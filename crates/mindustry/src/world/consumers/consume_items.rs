@@ -26,7 +26,9 @@ impl ConsumeItems {
         }
     }
     pub fn trigger(&self, build: &mut Building) {
-        let multiplier = self.base.multiplier.get(build);
+        self.trigger_with_multiplier(build, self.base.multiplier.get(build));
+    }
+    pub fn trigger_with_multiplier(&self, build: &mut Building, multiplier: f32) {
         for stack in &self.items {
             build.items.as_mut().unwrap().remove(
                 stack.item,
@@ -35,12 +37,15 @@ impl ConsumeItems {
         }
     }
     pub fn efficiency(&self, build: &Building, trigger_valid: bool) -> f32 {
+        self.efficiency_with_multiplier(build, trigger_valid, self.base.multiplier.get(build))
+    }
+    pub fn efficiency_with_multiplier(&self, build: &Building, trigger_valid: bool, multiplier: f32) -> f32 {
         if trigger_valid
             || build
                 .items
                 .as_ref()
                 .unwrap()
-                .has_stacks(&self.items, self.base.multiplier.get(build))
+                .has_stacks(&self.items, multiplier)
         {
             1.0
         } else {

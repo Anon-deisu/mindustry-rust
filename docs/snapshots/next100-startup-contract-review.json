@@ -1,0 +1,12 @@
+{
+  "time_utc": "2026-12-04T11:47:15.375720+00:00",
+  "source_hashes": {
+    "crates/desktop/src/startup_launcher.rs": "0ae315c45f2096ada85363e2e0935b3f8207de9f7cf7b8f860a2022d48fbe5bd",
+    "crates/desktop/src/main.rs": "c44cf0ce54c500c0ab5794ffc6f0dcb387c5faca54ec50ee4857ee723d835ed5",
+    "crates/desktop/src/renderer.rs": "096f5d0235a5dc0db334346342918e8bf128f7495a638de839909acf67ccce90",
+    "crates/desktop/src/load_renderer_gpu.rs": "6041637031f7b6189ca9745a5a7effbee7513fb66d7f1cbce563580b808710ec",
+    "crates/mindustry/src/graphics/load_renderer.rs": "66b11e46abb371fd56b03193e81637bccc4ff84853b9a945d5a860ef362fb20b"
+  },
+  "review": "next100-startup-contract-review.md",
+  "no_build_or_native_run": true
+}

@@ -177,7 +177,7 @@ impl PlanetRenderer {
         for planet in planets {
             if let crate::type_::planet::PlanetMeshSpec::Asteroid { tint, .. } = &planet.mesh_loader
             {
-                planet.icon_color = world.blocks[*tint as usize].map_color;
+                planet.icon_color = world.resolve_block(tint).map_color;
             }
         }
     }

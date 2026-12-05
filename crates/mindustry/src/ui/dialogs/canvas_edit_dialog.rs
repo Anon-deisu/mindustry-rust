@@ -19,7 +19,7 @@ use crate::{
         grid_image::GridImage,
     },
     world::{
-        BuildingRef,
+        BuildingRef, Definition,
         blocks::logic::{
             canvas_block::{CanvasBlock, CanvasBuild, CanvasPixmap},
             runtime::{LogicDefinition, LogicState},
@@ -44,7 +44,7 @@ pub enum CanvasEditAction {
 pub struct CanvasFileSession {
     pub target: BuildingRef,
     pub id: u64,
-    definition: CanvasBlock,
+    definition: Definition<LogicDefinition>,
     image: Rc<RefCell<Option<CanvasPixmap>>>,
     modified: Rc<Cell<bool>>,
 }
@@ -64,7 +64,7 @@ impl CanvasFileSession {
     pub fn import_pixmap(&self, source: CanvasPixmap) -> Result<(), CanvasImageDisposed> {
         let mut image = self.image.borrow_mut();
         let pixmap = image.as_mut().ok_or(CanvasImageDisposed)?;
-        import_pixmap_into(&self.definition, pixmap, source);
+        import_pixmap_into(&canvas_definition(&self.definition), pixmap, source);
         self.modified.set(true);
         Ok(())
     }
@@ -91,7 +91,7 @@ pub struct CanvasEditDialog {
     modified: Rc<Cell<bool>>,
     target_ref: Option<BuildingRef>,
     session_id: u64,
-    definition: Option<CanvasBlock>,
+    definition: Option<Definition<LogicDefinition>>,
     pixmap: Rc<RefCell<Option<CanvasPixmap>>>,
     elapsed: f32,
     width: f32,
@@ -128,25 +128,26 @@ impl Default for CanvasEditDialog {
 impl CanvasEditDialog {
     pub fn show_world(&mut self, reference: BuildingRef, world: &World, units: &UnitWorld) {
         let building = world.resolve_building_ref(units, &reference, None);
-        let LogicDefinition::Canvas(definition) = &world.processors.definitions[&building.block]
-        else {
-            unreachable!()
-        };
+        let definition = world.processors.definitions[&building.block.object_id()].clone();
         let LogicState::Canvas(canvas) = super::building_view::logic_state(world, units, &reference) else {
             unreachable!()
         };
         self.show(building.id, definition, canvas);
         self.target_ref = Some(building.reference.clone());
     }
-    fn show(&mut self, building: EntityId, definition: &CanvasBlock, canvas: &CanvasBuild) {
-        let mut pixmap = CanvasPixmap::new(definition.canvas_size, definition.canvas_size);
-        definition.make_pixmap(&canvas.data, &mut pixmap);
-        self.definition = Some(definition.clone());
+    fn show(&mut self, building: EntityId, definition: Definition<LogicDefinition>, canvas: &CanvasBuild) {
+        let (pixmap, initial_color) = {
+            let config = canvas_definition(&definition);
+            let mut pixmap = CanvasPixmap::new(config.canvas_size, config.canvas_size);
+            config.make_pixmap(&canvas.data, &mut pixmap);
+            (pixmap, config.palette[0])
+        };
+        self.definition = Some(definition);
         self.pixmap = Rc::new(RefCell::new(Some(pixmap)));
         self.modified = Rc::new(Cell::new(false));
         self.session_id += 1;
         self.building = Some(building);
-        self.current_color = definition.palette[0];
+        self.current_color = initial_color;
         self.fill = false;
         self.grid = true;
         self.elapsed = 0.0;
@@ -204,7 +205,7 @@ impl CanvasEditDialog {
     }
     pub fn pending_configuration(&self, canvas: &CanvasBuild) -> Option<Object> {
         self.modified.get().then(|| {
-            Object::Bytes(canvas.pack_pixmap(self.definition.as_ref().unwrap(), &self.pixmap()))
+            Object::Bytes(canvas.pack_pixmap(&canvas_definition(self.definition.as_ref().unwrap()), &self.pixmap()))
         })
     }
     pub fn saved(&mut self, close: bool) {
@@ -240,13 +241,13 @@ impl CanvasEditDialog {
         FileChooser::export_request("canvas", "png", bundle)
     }
     pub fn find_closest(&self, color: u32) -> u32 {
-        find_closest(self.definition.as_ref().unwrap(), color)
+        find_closest(&canvas_definition(self.definition.as_ref().unwrap()), color)
     }
     /// The platform decodes PNG/JPEG into the canonical top-left RGBA pixmap.
     /// Fitting, palette quantization, and alpha handling are the source editor's.
     pub fn import_pixmap(&mut self, source: CanvasPixmap) {
         import_pixmap_into(
-            self.definition.as_ref().unwrap(),
+            &canvas_definition(self.definition.as_ref().unwrap()),
             self.pixmap.borrow_mut().as_mut().unwrap(),
             source,
         );
@@ -309,7 +310,7 @@ impl CanvasEditDialog {
         } else {
             480.0
         } * self.scale;
-        let rows = self.definition.as_ref().unwrap().palette.len().div_ceil(8) as f32;
+        let rows = canvas_definition(self.definition.as_ref().unwrap()).palette.len().div_ceil(8) as f32;
         let total_height = size + rows * 44.0 * self.scale;
         Bounds::new(
             (self.width - size) / 2.0,
@@ -372,7 +373,7 @@ impl CanvasEditDialog {
         if has(self.toggle_bounds(true)) {
             return Some(Hit::Fill);
         }
-        for index in 0..self.definition.as_ref().unwrap().palette.len() {
+        for index in 0..canvas_definition(self.definition.as_ref().unwrap()).palette.len() {
             if has(self.palette_bounds(index)) {
                 return Some(Hit::Color(index));
             }
@@ -418,7 +419,7 @@ impl CanvasEditDialog {
                         Some(Hit::Grid) => self.grid = !self.grid,
                         Some(Hit::Fill) => self.fill = !self.fill,
                         Some(Hit::Color(index)) => {
-                            self.current_color = self.definition.as_ref().unwrap().palette[index]
+                            self.current_color = canvas_definition(self.definition.as_ref().unwrap()).palette[index]
                         }
                         _ => {}
                     }
@@ -477,10 +478,7 @@ impl CanvasEditDialog {
             list.stroke = 6.0 * self.scale;
             outline(list, Bounds::new(x, y, step_x, step_y));
         }
-        for (index, color) in self
-            .definition
-            .as_ref()
-            .unwrap()
+        for (index, color) in canvas_definition(self.definition.as_ref().unwrap())
             .palette
             .iter()
             .copied()
@@ -538,6 +536,13 @@ impl CanvasEditDialog {
         }
         list.reset();
     }
+}
+
+fn canvas_definition(definition: &Definition<LogicDefinition>) -> Ref<'_, CanvasBlock> {
+    Ref::map(definition.borrow(), |definition| match definition {
+        LogicDefinition::Canvas(canvas) => canvas,
+        _ => unreachable!("Canvas dialog retains its original CanvasBlock definition"),
+    })
 }
 
 fn outline(list: &mut DrawList, b: Bounds) {

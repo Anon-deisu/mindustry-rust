@@ -6,7 +6,7 @@ use crate::{
     core::World,
     world::{Block, Building, TILE_SIZE},
 };
-use std::collections::BTreeSet;
+use std::{cell::Ref, collections::BTreeSet};
 
 #[derive(Clone, Debug)]
 pub struct PowerNode {
@@ -57,9 +57,12 @@ impl PowerNode {
     pub fn init(&self, block: &mut Block) {
         block.clip_size = block.clip_size.max(self.laser_range * TILE_SIZE);
     }
-    pub fn definition(world: &World, position: TilePosition) -> Option<&Self> {
-        let block = world.build_at(position)?.block;
-        world.logistics.definitions.get(&block).and_then(LogisticsBlock::power_node)
+    pub fn definition(world: &World, position: TilePosition) -> Option<Ref<'_, Self>> {
+        Self::definition_ref(world, &world.build_at(position)?.block)
+    }
+    pub fn definition_ref<'a>(world: &'a World, block: &crate::ctype::ContentRef) -> Option<Ref<'a, Self>> {
+        let definition = world.logistics.definitions.get(&block.object_id())?;
+        Ref::filter_map(definition.borrow(), LogisticsBlock::power_node).ok()
     }
     pub fn overlaps(source: &Building, other: &Building, other_block: &Block, range: f32) -> bool {
         let half = other_block.size as f32 * TILE_SIZE / 2.0;
@@ -91,7 +94,7 @@ impl PowerNode {
         other: &Building,
         check_max: bool,
     ) -> bool {
-        let other_block = world.block(other.block);
+        let other_block = world.resolve_block(&other.block);
         if source.reference == other.reference
             || !other_block.has_power
             || !other_block.connected_power
@@ -100,13 +103,12 @@ impl PowerNode {
         {
             return false;
         }
-        let other_node = world.logistics.definitions.get(&other.block)
-            .and_then(LogisticsBlock::power_node);
+        let other_node = Self::definition_ref(world, &other.block);
         // PowerNode.overlaps(Building, Building) reads other.tile.getHitbox.
         // A retained Tile can now have a different block than other.block.
         let overlaps = |source: &Building, other: &Building, range: f32| {
             let tile = world.tiles.resolve(other.tile_ref());
-            let block = world.block(tile.block);
+            let block = world.resolve_block(&tile.block);
             let half = block.size as f32 * TILE_SIZE / 2.0;
             let nearest_x = source.x.clamp(tile.drawx(block) - half, tile.drawx(block) + half);
             let nearest_y = source.y.clamp(tile.drawy(block) - half, tile.drawy(block) + half);
@@ -115,7 +117,7 @@ impl PowerNode {
             dx * dx + dy * dy < range * range
         };
         if overlaps(source, other, self.laser_range * TILE_SIZE)
-            || other_node.is_some_and(|node| {
+            || other_node.as_deref().is_some_and(|node| {
                 overlaps(other, source, node.laser_range * TILE_SIZE)
             })
         {
@@ -136,7 +138,7 @@ impl PowerNode {
         World::raycast(a.tile_x(), a.tile_y(), b.tile_x(), b.tile_y(), |x, y| {
             world
                 .build(x, y)
-                .is_some_and(|tile| world.block(tile.block).insulated)
+                .is_some_and(|tile| world.resolve_block(&tile.block).insulated)
         })
     }
     pub fn potential_links(&self, world: &World, position: TilePosition) -> Vec<TilePosition> {
@@ -155,7 +157,7 @@ impl PowerNode {
             .buildings
             .values()
             .filter(|other| {
-                let block = world.block(other.block);
+                let block = world.resolve_block(&other.block);
                 other.tile != position
                     && other.power.is_some()
                     && block.connected_power

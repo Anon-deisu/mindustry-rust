@@ -122,7 +122,7 @@ impl RepairBeamWeapon {
         let mut closest = None;
         let mut distance = 0.0;
         for build in world.buildings.values() {
-            let block = world.block(build.block);
+            let block = world.resolve_block(&build.block);
             let hit_size = block.size as f32 * 8.0;
             if build.team != unit.team || !build.damaged() || !block.targetable {
                 continue;
@@ -264,7 +264,7 @@ impl RepairBeamWeapon {
                                     y: build.y,
                                     rotation: 0.0,
                                     color: self.heal_color,
-                                    block: build.block,
+                                    block: build.block.clone(),
                                 });
                                 heal.effect_timer = 0.0;
                             }
@@ -461,10 +461,10 @@ fn building_target(build: &crate::world::Building, world: &World) -> WeaponTarge
         team: build.team,
         position: Vec2::new(build.x, build.y),
         delta: Vec2::ZERO,
-        hit_size: world.block(build.block).size as f32 * 8.0,
+        hit_size: world.resolve_block(&build.block).size as f32 * 8.0,
         priority: 0.0,
         flying: false,
-        under_bullets: world.block(build.block).under_bullets,
+        under_bullets: world.resolve_block(&build.block).under_bullets,
         valid: !build.dead,
     }
 }

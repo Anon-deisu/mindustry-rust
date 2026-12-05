@@ -22,17 +22,19 @@ impl EnvironmentRuntime {
         draw: &mut DrawList,
         default: &mut impl FnMut(&mut DrawList),
     ) -> bool {
-        let Some(id) = plan.block else {
+        let Some(reference) = &plan.block else {
             return false;
         };
-        let Some(definition) = self.definitions.get(&id) else {
+        let Some(definition) = self.definitions.get(&reference.object_id()) else {
             return false;
         };
+        let block = world.resolve_block(reference);
+        let definition = definition.borrow();
         let config = match plan.config.as_deref() {
             Some(Object::Integer(value)) => Some(*value),
             _ => None,
         };
-        match definition {
+        match &*definition {
             EnvironmentBlock::CharacterOverlay(configure) => configure.draw_plan(
                 plan.draw_x(world),
                 plan.draw_y(world),
@@ -42,6 +44,7 @@ impl EnvironmentRuntime {
                 draw,
             ),
             EnvironmentBlock::RuneOverlay(configure) => configure.draw_plan(
+                block,
                 plan.draw_x(world),
                 plan.draw_y(world),
                 config,

@@ -5,14 +5,14 @@ use super::{
 };
 use crate::{
     content::{ContentRegistry, TechNodeId, TechTree, TechTreeContext},
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentKey, ContentType, ContentValue},
     game::Objective,
     io::json_reader::Jval,
 };
 
 pub(crate) struct PendingResearch {
     pub run: ContentLoadRun,
-    pub content: ContentKey,
+    pub content: ContentValue,
     pub value: Jval,
 }
 
@@ -53,7 +53,7 @@ impl PendingResearch {
         {
             tree.remove(previous);
         }
-        let node = tree.add_node(None, self.content, requirements, context);
+        let node = tree.add_node(None, self.content.clone(), requirements, context);
         Ok(ResearchNode {
             pending: self,
             node,
@@ -84,18 +84,18 @@ impl ResearchNode {
             }
         }
         if matches!(
-            self.pending.content.content_type,
+            self.pending.content.key().content_type,
             ContentType::Item | ContentType::Liquid
         ) {
             let objective = Objective::Produce {
-                content: self.pending.content,
+                content: self.pending.content.clone(),
             };
             if !tree.get(self.node).objectives.contains(&objective) {
                 tree.get_mut(self.node).objectives.push(objective);
             }
         }
         if !self.custom_requirements {
-            let requirements = context.research_requirements(self.pending.content);
+            let requirements = context.research_requirements(&self.pending.content);
             tree.get_mut(self.node)
                 .setup_requirements(requirements, context);
         }
@@ -114,7 +114,7 @@ impl ResearchNode {
         if root {
             let name = match property(value, "name") {
                 Some(value) => string(value)?,
-                None => context.content(self.pending.content).name.clone(),
+                None => context.content(&self.pending.content).name.clone(),
             };
             let mut requires_unlock = false;
             if let Some(value) = property(value, "requiresUnlock") {
@@ -127,7 +127,7 @@ impl ResearchNode {
             let mod_name = format!("{prefix}-{parent_name}");
             let renamed = crate::io::save_file_reader::map_fallback(parent_name);
             let parent = tree.all.iter().copied().find(|&id| {
-                let name = &context.content(tree.get(id).content).name;
+                let name = &context.content(&tree.get(id).content).name;
                 name == parent_name || name == &mod_name || name == renamed
             });
             if let Some(parent) = parent {
@@ -141,12 +141,12 @@ impl ResearchNode {
                 node.parent = Some(parent);
                 node.planet = planet;
             } else {
-                warnings.push(format!("Content '{parent_name}' isn't in the tech tree, but '{}' requires it to be researched.", context.content(self.pending.content).name));
+                warnings.push(format!("Content '{parent_name}' isn't in the tech tree, but '{}' requires it to be researched.", context.content(&self.pending.content).name));
             }
         } else {
             warnings.push(format!(
                 "{} is not a root node, and does not have a `parent: ` property. Ignoring.",
-                context.content(self.pending.content).name
+                context.content(&self.pending.content).name
             ));
         }
         Ok(warnings)
@@ -178,7 +178,7 @@ fn find_unlockable(
     prefix: &str,
     registry: &ContentRegistry,
     types: &[ContentType],
-) -> Result<ContentKey, String> {
+) -> Result<ContentValue, String> {
     for &kind in types {
         if !matches!(
             kind,
@@ -197,9 +197,10 @@ fn find_unlockable(
             .id(kind, name)
             .or_else(|| registry.id(kind, &format!("{prefix}-{name}")))
         {
-            return Ok(ContentKey {
-                content_type: kind,
-                id,
+            return Ok(if kind == ContentType::Block {
+                ContentValue::Block(registry.block_reference(id))
+            } else {
+                ContentValue::Other(ContentKey { content_type: kind, id })
             });
         }
     }

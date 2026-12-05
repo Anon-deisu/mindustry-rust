@@ -115,7 +115,7 @@ fn update_parts(
         unit.as_deref(),
         building.as_deref(),
     );
-    let block = source.block;
+    let block = source.block.clone();
     let elapsed = source.edelta(delta);
     state_mut(
         world,
@@ -125,10 +125,13 @@ fn update_parts(
         original.as_deref_mut(),
     )
     .counter += elapsed;
-    let LogisticsBlock::ItemSource(config) = &world.logistics.definitions[&block] else {
-        unreachable!()
+    let limit = {
+        let definition = world.logistics.definitions[&block.object_id()].borrow();
+        let LogisticsBlock::ItemSource(config) = &*definition else {
+            unreachable!()
+        };
+        60.0 / config.items_per_second as f32
     };
-    let limit = 60.0 / config.items_per_second as f32;
     while state(
         world,
         access,

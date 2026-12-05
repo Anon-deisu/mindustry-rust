@@ -1017,7 +1017,8 @@ impl WaveInfoDialog {
                         Some(Hit::Team(k)) => self.open(Popup::Team(k)),
                         Some(Hit::Spawn(k)) => {
                             if !self.checked_spawns {
-                                spawner.reset(world, Blocks::SPAWN);
+                                let spawn = world.block_ref(Blocks::SPAWN);
+                                spawner.reset(world, &spawn);
                                 self.checked_spawns = true;
                             }
                             let all = spawner.get_spawns();

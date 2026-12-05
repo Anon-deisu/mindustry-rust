@@ -42,9 +42,10 @@ pub(super) fn overrides(
     world: &World,
     building: &Building,
 ) -> Vec<(String, Option<CrafterBarKind>)> {
-    let Some(definition) = world.production.blocks.get(&building.block) else {
+    let Some(handle) = world.production.blocks.get(&building.block.object_id()) else {
         return Vec::new();
     };
+    let definition = handle.borrow();
     let mut result = Vec::new();
     // HeatCrafter and HeatProducer also inherit GenericCrafter. Their own
     // heat registrations are applied by the parent after this shared stage.
@@ -61,7 +62,7 @@ pub(super) fn overrides(
             }
         }
     }
-    if let ProductionBlock::AttributeCrafter(config) = definition {
+    if let ProductionBlock::AttributeCrafter(config) = &*definition {
         if config.display_efficiency && config.boost_scale > 0.0 {
             result.push(("efficiency".to_owned(), Some(CrafterBarKind::Efficiency)));
         }
@@ -87,10 +88,11 @@ pub(super) fn sample(
     world: &World,
     units: &UnitWorld,
     building: &Building,
-    block: &Block,
+    _block: &Block,
     bundle: &Bundle,
     environment_attributes: &Attributes,
 ) -> Bar {
+    let block = world.resolve_block(&building.block);
     match kind {
         CrafterBarKind::OutputLiquid(id) => {
             let liquid = &world.liquids[id as usize];
@@ -101,7 +103,8 @@ pub(super) fn sample(
             )
         }
         CrafterBarKind::Efficiency | CrafterBarKind::Yield => {
-            let ProductionBlock::AttributeCrafter(config) = &world.production.blocks[&building.block] else {
+            let definition = world.production.blocks[&building.block.object_id()].borrow();
+            let ProductionBlock::AttributeCrafter(config) = &*definition else {
                 unreachable!();
             };
             let ProductionState::Crafter { attrsum, .. } = state(world, units, building) else {

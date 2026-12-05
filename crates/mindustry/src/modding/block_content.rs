@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/mod/ContentParser.java (Block parser / resolve)
-pub(crate) use super::block_content_init::BlockClass;
-use crate::{ContentId, core::World};
+pub(crate) use crate::world::BlockClass;
+use crate::{ContentId, core::World, ctype::ContentRef};
 
 pub(crate) fn resolve_class(
     type_name: Option<&str>,
@@ -67,10 +67,14 @@ pub(crate) fn resolve_class(
 }
 
 /// Move constructor output into the one canonical base/subclass owner pair.
-pub(crate) fn install(world: &mut World, class: BlockClass, id: ContentId, name: &str) {
-    let (base, logistics) = super::block_content_init::construct(class, id, name);
-    world.blocks.push(base);
+pub(crate) fn install(world: &mut World, class: BlockClass, id: ContentId, name: &str) -> ContentRef {
+    let (base, logistics) = super::block_content_init::construct(class, id, name, world);
+    let reference = world.blocks.declare(base, class);
     if let Some(definition) = logistics {
-        world.logistics.definitions.insert(id, definition);
+        world.logistics.definitions.insert(
+            reference.object_id(),
+            crate::world::Definition::new(reference.clone(), definition),
+        );
     }
+    reference
 }

@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/content/TechTree.java
 use crate::{
     ContentId,
-    ctype::{ContentKey, ContentType, UnlockableContent},
+    ctype::{ContentKey, ContentType, ContentValue, UnlockableContent},
     game::Objective,
     type_::ItemStack,
     ui::styles::Drawable,
@@ -17,10 +17,12 @@ pub type ResearchCostMultipliers = Rc<RefCell<HashMap<ContentId, f32>>>;
 
 /// Access to the authoritative content and settings owners; no duplicate progression state is kept here.
 pub trait TechTreeContext {
-    fn content(&self, key: ContentKey) -> &UnlockableContent;
-    fn content_mut(&mut self, key: ContentKey) -> &mut UnlockableContent;
-    fn research_requirements(&mut self, key: ContentKey) -> Vec<ItemStack>;
-    fn dependencies(&mut self, key: ContentKey) -> Vec<ContentKey>;
+    /// Binds only a new current-loader declaration; retained nodes use their ContentValue directly.
+    fn bind_content(&self, key: ContentKey) -> ContentValue;
+    fn content(&self, content: &ContentValue) -> &UnlockableContent;
+    fn content_mut(&mut self, content: &ContentValue) -> &mut UnlockableContent;
+    fn research_requirements(&mut self, content: &ContentValue) -> Vec<ItemStack>;
+    fn dependencies(&mut self, content: &ContentValue) -> Vec<ContentValue>;
     fn item_name(&self, item: ContentId) -> &str;
     fn setting_int(&self, key: &str) -> Option<i32>;
     fn set_setting_int(&mut self, key: &str, value: i32);
@@ -36,7 +38,7 @@ pub struct TechNode {
     pub parent: Option<TechNodeId>,
     pub root_node: Option<TechNodeId>,
     pub research_cost_multipliers: ResearchCostMultipliers,
-    pub content: ContentKey,
+    pub content: ContentValue,
     pub requirements: Vec<ItemStack>,
     pub finished_requirements: Vec<ItemStack>,
     pub objectives: Vec<Objective>,
@@ -49,7 +51,7 @@ impl TechNode {
         requirements: Vec<ItemStack>,
         context: &dyn TechTreeContext,
     ) {
-        let name = &context.content(self.content).name;
+        let name = &context.content(&self.content).name;
         self.finished_requirements = requirements
             .iter()
             .map(|requirement| {
@@ -60,7 +62,7 @@ impl TechNode {
         self.requirements = requirements;
     }
     pub fn save(&self, context: &mut dyn TechTreeContext) {
-        let name = context.content(self.content).name.clone();
+        let name = context.content(&self.content).name.clone();
         for stack in &self.finished_requirements {
             let key = format!("req-{name}-{}", context.item_name(stack.item));
             if context.setting_int(&key).unwrap_or(0) != stack.amount {
@@ -84,7 +86,7 @@ impl TechNode {
     pub fn icon(&self, context: &dyn TechTreeContext) -> Option<Drawable> {
         self.icon.clone().or_else(|| {
             context
-                .content(self.content)
+                .content(&self.content)
                 .ui_icon
                 .clone()
                 .map(Drawable::Region)
@@ -116,7 +118,7 @@ impl TechTree {
     pub fn add_node(
         &mut self,
         parent: Option<TechNodeId>,
-        content: ContentKey,
+        content: ContentValue,
         mut requirements: Vec<ItemStack>,
         context: &mut dyn TechTreeContext,
     ) -> TechNodeId {
@@ -151,7 +153,7 @@ impl TechTree {
             parent,
             root_node,
             research_cost_multipliers: multipliers,
-            content,
+            content: content.clone(),
             requirements: Vec::new(),
             finished_requirements: Vec::new(),
             objectives: Vec::new(),
@@ -160,14 +162,14 @@ impl TechTree {
         };
         node.setup_requirements(requirements, context);
         let mut used = HashSet::new();
-        for dependency in context.dependencies(content) {
-            if used.insert(dependency) {
+        for dependency in context.dependencies(&content) {
+            if used.insert(dependency.clone()) {
                 node.objectives.push(Objective::Research {
                     content: dependency,
                 });
             }
         }
-        let source_content = context.content_mut(content);
+        let source_content = context.content_mut(&content);
         source_content.tech_node = Some(id);
         source_content.tech_nodes.push(id);
         self.nodes.push(node);
@@ -177,7 +179,7 @@ impl TechTree {
     pub fn node(
         &mut self,
         context: &mut dyn TechTreeContext,
-        content: ContentKey,
+        content: ContentValue,
         requirements: Vec<ItemStack>,
         objectives: Vec<Objective>,
         children: impl FnOnce(&mut Self, &mut dyn TechTreeContext),
@@ -185,7 +187,7 @@ impl TechTree {
         let id = self.add_node(self.context, content, requirements, context);
         self.nodes[id].objectives.extend(objectives);
         if let Some(parent) = self.context {
-            let parent_content = self.nodes[parent].content;
+            let parent_content = self.nodes[parent].content.key();
             if parent_content.content_type == ContentType::Sector && !self.nodes[id].objectives.iter().any(|objective|
                 matches!(objective, Objective::SectorComplete { preset } if *preset == parent_content.id)) {
                 self.nodes[id].objectives.insert(0, Objective::SectorComplete { preset: parent_content.id });
@@ -200,27 +202,27 @@ impl TechTree {
     pub fn node_default(
         &mut self,
         context: &mut dyn TechTreeContext,
-        content: ContentKey,
+        content: ContentValue,
         children: impl FnOnce(&mut Self, &mut dyn TechTreeContext),
     ) -> TechNodeId {
-        let requirements = context.research_requirements(content);
+        let requirements = context.research_requirements(&content);
         self.node(context, content, requirements, Vec::new(), children)
     }
     pub fn node_objectives(
         &mut self,
         context: &mut dyn TechTreeContext,
-        content: ContentKey,
+        content: ContentValue,
         objectives: Vec<Objective>,
         children: impl FnOnce(&mut Self, &mut dyn TechTreeContext),
     ) -> TechNodeId {
-        let requirements = context.research_requirements(content);
+        let requirements = context.research_requirements(&content);
         self.node(context, content, requirements, objectives, children)
     }
     pub fn node_root(
         &mut self,
         context: &mut dyn TechTreeContext,
         name: impl Into<String>,
-        content: ContentKey,
+        content: ContentValue,
         require_unlock: bool,
         children: impl FnOnce(&mut Self, &mut dyn TechTreeContext),
     ) -> TechNodeId {
@@ -233,12 +235,12 @@ impl TechTree {
     pub fn node_produce(
         &mut self,
         context: &mut dyn TechTreeContext,
-        content: ContentKey,
+        content: ContentValue,
         mut objectives: Vec<Objective>,
         children: impl FnOnce(&mut Self, &mut dyn TechTreeContext),
     ) -> TechNodeId {
-        objectives.push(Objective::Produce { content });
-        let requirements = context.research_requirements(content);
+        objectives.push(Objective::Produce { content: content.clone() });
+        let requirements = context.research_requirements(&content);
         self.node(context, content, requirements, objectives, children)
     }
     pub fn each(&self, node: TechNodeId, visitor: &mut impl FnMut(&TechNode)) {
@@ -250,11 +252,11 @@ impl TechTree {
     pub fn add_database_tab(
         &self,
         node: TechNodeId,
-        tab: ContentKey,
+        tab: ContentValue,
         context: &mut dyn TechTreeContext,
     ) {
         self.each(node, &mut |node| {
-            context.content_mut(node.content).database_tabs.insert(tab);
+            context.content_mut(&node.content).database_tabs.insert(tab.clone());
         });
     }
     pub fn add_planet(
@@ -265,7 +267,7 @@ impl TechTree {
     ) {
         self.each(node, &mut |node| {
             context
-                .content_mut(node.content)
+                .content_mut(&node.content)
                 .shown_planets
                 .insert(planet);
         });
@@ -287,10 +289,10 @@ impl TechTree {
         if let Some(root) = root.filter(|_| auto_assign_planet) {
             self.add_database_tab(
                 root,
-                ContentKey {
+                ContentValue::Other(ContentKey {
                     content_type: ContentType::Planet,
                     id: planet,
-                },
+                }),
                 context,
             );
             self.add_planet(root, planet, context);

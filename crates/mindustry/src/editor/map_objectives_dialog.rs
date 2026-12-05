@@ -6,6 +6,7 @@ use super::{
 use crate::{
     arc::scene::ui::text_field::{TextFieldCommand, TextFieldInput, TextFieldKey},
     content::ContentRegistry,
+    world::BlockStore,
     game::map_objectives::{MapObjective, MapObjectives, ObjectiveRef, ObjectiveMembership},
     graphics::draw::{DrawList, FontKind, align},
     ui::{Bundle, Styles, UiInput, dialogs::{database_context::DatabaseContext, network_widgets::DialogFrame},
@@ -312,7 +313,7 @@ impl MapObjectivesDialog {
                 match key {
                     TextFieldKey::C=>{
                         if let Some(index)=self.canvas.copy_target() {
-                            let json=self.canvas.objectives[index].borrow().to_clipboard_json(context.registry).map_err(io::Error::other)?;
+                            let json=self.canvas.objectives[index].borrow().to_clipboard_json(context.registry, &context.logic.world.blocks).map_err(io::Error::other)?;
                             return Ok(vec![MapObjectivesCommand::Copy(json.to_string())]);
                         }
                         return Ok(Vec::new());
@@ -330,14 +331,14 @@ impl MapObjectivesDialog {
             self.shown=false;return Ok(vec![MapObjectivesCommand::Closed]);
         }
         if event==UiInput::KeyEnter && self.page==Page::ConfirmClear {
-            return self.activate(Hit::Confirm,context.registry);
+            return self.activate(Hit::Confirm,context.registry, &context.logic.world.blocks);
         }
         let hit=self.buttons().into_iter().find(|(hit,r,_,enabled)|*enabled && r.contains(self.frame.pointer[0],self.frame.pointer[1]) && (!matches!(hit,Hit::Type(_)) || self.add_pane().contains(self.frame.pointer[0],self.frame.pointer[1]))).map(|(hit,_,_,_)|hit);
         match event {
             UiInput::PointerDown if hit.is_some()=>{ self.pressed=hit;return Ok(Vec::new()); }
             UiInput::PointerUp if self.pressed.is_some()=>{
                 let pressed=self.pressed.take();
-                if hit==pressed { return self.activate(hit.unwrap(),context.registry); }
+                if hit==pressed { return self.activate(hit.unwrap(),context.registry, &context.logic.world.blocks); }
                 return Ok(Vec::new());
             }
             _=>{}
@@ -355,13 +356,13 @@ impl MapObjectivesDialog {
         }
         Ok(Vec::new())
     }
-    fn activate(&mut self,hit:Hit,registry:&ContentRegistry)->io::Result<Vec<MapObjectivesCommand>> {
+    fn activate(&mut self,hit:Hit,registry:&ContentRegistry,blocks:&BlockStore)->io::Result<Vec<MapObjectivesCommand>> {
         Ok(match hit {
             Hit::Back=>{self.shown=false;vec![MapObjectivesCommand::Closed]}
             Hit::Add=>{self.add_scroll=0.;self.page=Page::Add;Vec::new()}
             Hit::Menu=>{self.page=Page::Menu;Vec::new()}
             Hit::Copy=>{
-                let json=MapObjectives::from_refs(self.canvas.objectives.clone()).to_json(registry).map_err(io::Error::other)?;
+                let json=MapObjectives::from_refs(self.canvas.objectives.clone()).to_json(registry, blocks).map_err(io::Error::other)?;
                 self.page=Page::Canvas;vec![MapObjectivesCommand::Copy(json.to_string())]
             }
             Hit::Paste=>vec![MapObjectivesCommand::PasteAll],

@@ -5,7 +5,7 @@ use crate::{
     core::World,
     entities::units::weapon_mount::WeaponEvent,
     type_::UnitType,
-    world::blocks::environment::Floor,
+    ctype::ContentRef,
 };
 
 impl Unit {
@@ -102,7 +102,7 @@ impl Unit {
                         x,
                         y,
                         rotation: self.hit_size / 8.0,
-                        color: world.block(tile.floor).map_color,
+                        color: world.resolve_block(&tile.floor).map_color,
                         parentize: false,
                     });
                 }
@@ -119,11 +119,12 @@ impl Unit {
         events
     }
 
-    pub fn mech_drown_floor<'a>(
+    pub fn mech_drown_floor(
         &self,
         definition: &UnitType,
-        world: &'a World,
-    ) -> Option<&'a Floor> {
+        world: &World,
+    ) -> Option<ContentRef> {
+        let air = world.block_ref(crate::content::Blocks::AIR);
         if self.hit_size >= 12.0 && self.is_grounded() && definition.can_drown {
             for offset in Geometry::D8 {
                 let floor = world
@@ -131,8 +132,8 @@ impl Unit {
                         self.x + offset.x as f32 * 8.0,
                         self.y + offset.y as f32 * 8.0,
                     )
-                    .map_or(&world.floors[&0], |tile| &world.floors[&tile.floor]);
-                if !floor.is_deep() {
+                    .map_or(&air, |tile| &tile.floor);
+                if !world.floor(floor).unwrap().is_deep() {
                     return None;
                 }
             }
@@ -140,7 +141,8 @@ impl Unit {
         Some(
             world
                 .tile_world(self.x, self.y)
-                .map_or(&world.floors[&0], |tile| &world.floors[&tile.floor]),
+                .filter(|tile| tile.block == air)
+                .map_or_else(|| air.clone(), |tile| tile.floor.clone()),
         )
     }
 }

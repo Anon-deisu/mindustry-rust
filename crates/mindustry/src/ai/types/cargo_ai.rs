@@ -323,12 +323,13 @@ impl CargoContext for CargoWorld<'_, '_, '_> {
     }
     fn accept_stack(&self, building: &BuildingRef, unit: &Unit) -> i32 {
         let building = self.building(building, unit);
+        let definition = self.world.cargo.definitions[&building.block.object_id()].borrow();
         let crate::world::blocks::units::cargo_runtime::CargoDefinition::UnloadPoint(config) =
-            &self.world.cargo.definitions[&building.block]
+            &*definition
         else {
             unreachable!("CargoAI target is UnitCargoUnloadPointBuild");
         };
-        config.accept_stack(building, unit.stack.amount)
+        config.accept_stack(self.world.resolve_block(&building.block), building, unit.stack.amount)
     }
     fn take_items(
         &mut self,

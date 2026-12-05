@@ -162,7 +162,7 @@ impl Decals {
             return None;
         }
         let tile = world.tile_world(x, y)?;
-        if !world.floors[&tile.floor].has_surface() {
+        if !world.floor(&tile.floor).unwrap().has_surface(world.resolve_block(&tile.floor)) {
             return None;
         }
         let mut decal = Self::obtain(world);

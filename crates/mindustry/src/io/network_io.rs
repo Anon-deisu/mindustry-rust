@@ -27,7 +27,7 @@ use crate::{
         Logic,
         runtime_context::{RuntimeServices, UnitFrameContext},
     },
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentKey, ContentType, ContentValue},
     entities::{Unit, UnitCombatAccess},
     game::MapMarkers,
     maps::Map,
@@ -121,7 +121,12 @@ pub fn write_world(
                     id: id as i16,
                 };
                 if (context.unlocked_with_tech_node)(logic, key) {
-                    logic.state.rules.researched.insert(key);
+                    let content = if kind == ContentType::Block {
+                        ContentValue::Block(context.registry.block_reference(key.id))
+                    } else {
+                        ContentValue::Other(key)
+                    };
+                    logic.state.rules.researched.insert(content);
                 }
             }
         }
@@ -134,7 +139,7 @@ pub fn write_world(
         false,
         context.asset_cache,
     )?;
-    output.write_utf(&json_io::write(&logic.state.rules, context.registry).map_err(invalid)?)?;
+    output.write_utf(&json_io::write(&logic.state.rules, context.registry, &logic.world.blocks).map_err(invalid)?)?;
     output.write_utf(&serde_json::to_string(&logic.state.map_locales).map_err(invalid)?)?;
     let tags = logic
         .state
@@ -187,7 +192,7 @@ pub fn write_world(
         context.entity_mapping,
         unit_filter,
     )?;
-    logic.state.markers.write(&mut output, context.registry)?;
+    logic.state.markers.write(&mut output, context.registry, &logic.world.blocks)?;
     context.custom_chunks.write(&mut output, logic, true)
 }
 
@@ -223,16 +228,18 @@ pub fn read_world(
     let mut clear_groups =
         |logic: &mut Logic, services: &mut RuntimeServices<'_>| logic.clear_groups(services);
     match context.asset_runtime.as_mut() {
-        Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
-            context.hooks.with_runtime_services(
-                logic,
-                context.registry,
-                Some((regions, minimap, announcement_text)),
-                context.player_units,
-                *context.local_player,
-                &mut clear_groups,
-            )
-        })?,
+        Some(runtime) => {
+            runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
+                context.hooks.with_runtime_services(
+                    logic,
+                    context.registry,
+                    Some((regions, minimap, announcement_text)),
+                    context.player_units,
+                    *context.local_player,
+                    &mut clear_groups,
+                )
+            })?
+        }
         None => context.hooks.with_runtime_services(
             logic,
             context.registry,
@@ -325,15 +332,17 @@ pub fn read_world(
     if !was_generating {
         logic.on_world_load();
         match context.asset_runtime.as_mut() {
-            Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
-                context.hooks.world_load_event(
-                    logic,
-                    registry,
-                    *context.local_player,
-                    Some((regions, minimap, announcement_text)),
-                    context.player_units,
-                )
-            })?,
+            Some(runtime) => {
+                runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
+                    context.hooks.world_load_event(
+                        logic,
+                        registry,
+                        *context.local_player,
+                        Some((regions, minimap, announcement_text)),
+                        context.player_units,
+                    )
+                })?
+            }
             None => context.hooks.world_load_event(
                 logic,
                 registry,
@@ -360,16 +369,18 @@ pub fn read_world(
         )
     };
     match context.asset_runtime.as_mut() {
-        Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
-            context.hooks.with_runtime_services(
-                logic,
-                registry,
-                Some((regions, minimap, announcement_text)),
-                context.player_units,
-                *context.local_player,
-                &mut install_entities,
-            )
-        })?,
+        Some(runtime) => {
+            runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
+                context.hooks.with_runtime_services(
+                    logic,
+                    registry,
+                    Some((regions, minimap, announcement_text)),
+                    context.player_units,
+                    *context.local_player,
+                    &mut install_entities,
+                )
+            })?
+        }
         None => context.hooks.with_runtime_services(
             logic,
             registry,
@@ -410,6 +421,7 @@ fn read_patches(
         editor: false,
         planet: planet.as_deref(),
         world_lifecycle: None,
+        content_array_fix: data.borrow().content_array_fix.clone(),
     };
     let report = match context.asset_runtime.as_mut() {
         Some(runtime) => data.borrow_mut().load(

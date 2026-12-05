@@ -6,15 +6,17 @@ use super::{
 use crate::{
     content::ContentRegistry,
     core::World,
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentKey, ContentRef, ContentType},
     entities::{CombatWorld, UnitWorld},
     io::json_reader::{Jval, parse_hjson_document},
     world::blocks::distribution::runtime::LogisticsBlock,
 };
-use std::{collections::HashSet, sync::Arc};
+use std::{cell::Cell, collections::HashSet, rc::Rc, sync::Arc};
 
 pub const MAX_IMAGE_SIZE: i32 = 2000;
 pub const PATCH_FORMAT_VERSION: i32 = 2;
+
+pub use crate::ctype::ContentValue as PatchTarget;
 
 /// A synchronous host borrows application services separately from content
 /// mutation, then binds the current registry for each original Tile.remove.
@@ -40,10 +42,11 @@ pub struct PatchContext<'a> {
     pub editor: bool,
     pub planet: Option<&'a str>,
     pub world_lifecycle: Option<&'a mut dyn PatchWorldLifecycle>,
+    pub content_array_fix: Rc<Cell<bool>>,
 }
 
 impl PatchContext<'_> {
-    fn root(&mut self, key: ContentKey) -> Result<Field<'_>, String> {
+    fn root_other(&mut self, key: ContentKey) -> Result<Field<'_>, String> {
         let index = usize::try_from(key.id).map_err(|_| "Negative content ID")?;
         Ok(match key.content_type {
             ContentType::Item => Field::Object(
@@ -58,7 +61,6 @@ impl PatchContext<'_> {
                     .get_mut(index)
                     .ok_or("Liquid exists in registry but has no live definition")?,
             ),
-            ContentType::Block => Field::BlockObject(self.world, key.id),
             ContentType::Unit => {
                 let units = self
                     .units
@@ -93,33 +95,73 @@ impl PatchContext<'_> {
             }
         })
     }
-    fn field(&mut self, key: ContentKey, path: &[String]) -> Result<Field<'_>, String> {
+    fn with_field<R>(
+        &mut self,
+        target: &PatchTarget,
+        path: &[String],
+        operation: impl FnOnce(Field<'_>) -> Result<R, String>,
+    ) -> Result<R, String> {
         let mut registry = self.registry.clone();
         registry.set_current_mod(Some("dp".into()));
-        let mut field = self.root(key)?;
-        for part in path {
-            field = field.child(part, &registry)?;
+        match target {
+            PatchTarget::Block(reference) => {
+                if let Some((first, rest)) = path.split_first() {
+                    super::patch_blocks::with_field(self.world, reference, first, |mut field| {
+                        for part in rest {
+                            field = field.child(part, &registry)?;
+                        }
+                        operation(field)
+                    })
+                } else {
+                    operation(Field::Object(self.world.resolve_block_mut(reference)))
+                }
+            }
+            PatchTarget::Other(key) => {
+                let mut field = self.root_other(*key)?;
+                for part in path {
+                    field = field.child(part, &registry)?;
+                }
+                operation(field)
+            }
         }
-        Ok(field)
     }
     fn canonical_path(
         &mut self,
-        mut key: ContentKey,
+        mut target: PatchTarget,
         path: &[String],
-    ) -> Result<(ContentKey, Vec<String>, Vec<ContentKey>), String> {
+    ) -> Result<(PatchTarget, Vec<String>, Vec<PatchTarget>), String> {
         let mut local = Vec::new();
         let mut visited = Vec::new();
         for part in path {
-            if let Some(target) = self.field(key, &local)?.content_target() {
-                key = target;
+            if let Some(next) = self.with_field(&target, &local, |field| Ok(field.content_target()))? {
+                target = next;
                 local.clear();
-                visited.push(key);
+                visited.push(target.clone());
             }
             local.push(part.clone());
         }
-        Ok((key, local, visited))
+        Ok((target, local, visited))
     }
-    fn after_patch(&mut self, key: ContentKey) -> Result<(), String> {
+    fn after_patch(&mut self, target: &PatchTarget) -> Result<(), String> {
+        if let PatchTarget::Block(reference) = target {
+            let item_count = self.registry.count(ContentType::Item);
+            let liquid_count = self.registry.count(ContentType::Liquid);
+            let block = self.world.blocks.resolve_mut(reference);
+            block.content.after_patch();
+            block.offset = ((block.size + 1) % 2) as f32 * 4.0;
+            block.size_offset = -((block.size - 1) / 2);
+            after_patch_block_consumers(block, &self.world.items[..item_count], &self.world.liquids[..liquid_count]);
+            if let Some(definition) = self.world.logistics.definitions.get(&reference.object_id()).cloned() {
+                match &*definition.borrow() {
+                    LogisticsBlock::ConsumeGenerator(generator) => generator.after_patch(block),
+                    LogisticsBlock::HeaterGenerator(generator) => generator.after_patch(block),
+                    _ => {}
+                }
+            }
+            self.world.production.after_patch(reference, block);
+            return Ok(());
+        }
+        let PatchTarget::Other(key) = target else { unreachable!() };
         match key.content_type {
             ContentType::Item => self.world.items[key.id as usize].after_patch(),
             ContentType::Liquid => self.world.liquids[key.id as usize].after_patch(),
@@ -138,45 +180,6 @@ impl PatchContext<'_> {
                     .ok_or("Missing patched UnitType")?,
             )
             .after_patch(),
-            ContentType::Block => {
-                let item_count = self.registry.count(ContentType::Item);
-                let liquid_count = self.registry.count(ContentType::Liquid);
-                // Floor's inherited Block and the name/ID table represent the same Java object.
-                if let Some(floor) = self.world.floors.get_mut(&key.id) {
-                    floor.block.content.after_patch();
-                    floor.block.offset = ((floor.block.size + 1) % 2) as f32 * 4.0;
-                    floor.block.size_offset = -((floor.block.size - 1) / 2);
-                    after_patch_block_consumers(
-                        &mut floor.block,
-                        &self.world.items[..item_count],
-                        &self.world.liquids[..liquid_count],
-                    );
-                    self.world.blocks[key.id as usize] = floor.block.clone();
-                } else {
-                    let block = &mut self.world.blocks[key.id as usize];
-                    block.content.after_patch();
-                    block.offset = ((block.size + 1) % 2) as f32 * 4.0;
-                    block.size_offset = -((block.size - 1) / 2);
-                    after_patch_block_consumers(
-                        block,
-                        &self.world.items[..item_count],
-                        &self.world.liquids[..liquid_count],
-                    );
-                }
-                match self.world.logistics.definitions.get(&key.id) {
-                    Some(LogisticsBlock::ConsumeGenerator(generator)) => {
-                        generator.after_patch(&mut self.world.blocks[key.id as usize]);
-                    }
-                    Some(LogisticsBlock::HeaterGenerator(generator)) => {
-                        generator.after_patch(&mut self.world.blocks[key.id as usize]);
-                    }
-                    _ => {}
-                }
-                self.world
-                    .production
-                    .after_patch(key.id, &mut self.world.blocks[key.id as usize]);
-                refresh_block_views(self.world, key.id);
-            }
             ContentType::Bullet => {}
             kind => return Err(format!("afterPatch for {} is not implemented", kind.name())),
         }
@@ -210,7 +213,7 @@ fn after_patch_block_consumers(
 }
 
 struct PatchRecord {
-    content: ContentKey,
+    content: PatchTarget,
     path: Vec<String>,
     previous: Stored,
 }
@@ -231,15 +234,15 @@ pub struct PatchReport {
 pub struct DataPatcher {
     applied: bool,
     records: Vec<PatchRecord>,
-    recorded: HashSet<(ContentKey, Vec<String>)>,
-    used_patches: HashSet<ContentKey>,
-    after_callbacks: Vec<ContentKey>,
+    recorded: HashSet<(PatchTarget, Vec<String>)>,
+    used_patches: HashSet<PatchTarget>,
+    after_callbacks: Vec<PatchTarget>,
     original_registry: Option<ContentRegistry>,
     original_item_count: usize,
     original_liquid_count: usize,
-    original_block_count: usize,
+    original_blocks: Vec<ContentRef>,
     original_status_count: Option<usize>,
-    added_content: Vec<ContentKey>,
+    added_content: Vec<PatchTarget>,
     added_vars: Vec<String>,
 }
 
@@ -247,10 +250,10 @@ impl DataPatcher {
     pub fn is_applied(&self) -> bool {
         self.applied
     }
-    pub fn is_patched(&self, content: ContentKey) -> bool {
-        self.used_patches.contains(&content)
+    pub fn is_patched(&self, content: &PatchTarget) -> bool {
+        self.used_patches.contains(content)
     }
-    pub fn added_content(&self) -> &[ContentKey] {
+    pub fn added_content(&self) -> &[PatchTarget] {
         &self.added_content
     }
 
@@ -262,8 +265,18 @@ impl DataPatcher {
         content: &mut [ContentAsset],
         context: &mut PatchContext<'_>,
     ) -> Result<PatchReport, String> {
+        self.apply_with_reload(patches, content, context, true)
+    }
+
+    pub fn apply_with_reload(
+        &mut self,
+        patches: &mut Vec<PatchAsset>,
+        content: &mut [ContentAsset],
+        context: &mut PatchContext<'_>,
+        reload_content_world: bool,
+    ) -> Result<PatchReport, String> {
         if self.applied {
-            self.unapply(context)?;
+            self.unapply_with_reload(context, reload_content_world)?;
         }
         let mut report = PatchReport::default();
         if patches.is_empty() && content.is_empty() {
@@ -273,7 +286,7 @@ impl DataPatcher {
         self.original_registry = Some(context.registry.clone());
         self.original_item_count = context.world.items.len();
         self.original_liquid_count = context.world.liquids.len();
-        self.original_block_count = context.world.blocks.len();
+        self.original_blocks = context.world.blocks.snapshot_membership();
         self.original_status_count = context
             .units
             .as_deref()
@@ -284,6 +297,9 @@ impl DataPatcher {
             asset.errored = false;
             asset.content = None;
             asset.warnings.clear();
+            if matches!(asset.content_type, ContentType::Item | ContentType::Liquid | ContentType::Block) {
+                context.content_array_fix.set(true);
+            }
             match super::content_parser::ContentParser::declare(
                 asset,
                 index,
@@ -292,7 +308,7 @@ impl DataPatcher {
                 context.registry,
             ) {
                 Ok(value) => {
-                    self.added_content.push(value.key);
+                    self.added_content.push(value.target.clone());
                     pending.push(value);
                 }
                 Err(error) => {
@@ -308,7 +324,7 @@ impl DataPatcher {
             match super::content_parser::ContentParser::read_definition_fields(
                 context.world,
                 context.units.as_deref_mut(),
-                value.key,
+                &value.target,
                 &value.fields,
                 &registry,
             ) {
@@ -330,7 +346,7 @@ impl DataPatcher {
             super::content_parser::initialize(
                 context.world,
                 context.units.as_deref_mut(),
-                value.key,
+                &value.target,
             )?;
             let name = registry.name(value.key.content_type, value.key.id).unwrap();
             let variable = if value.key.content_type == ContentType::Status {
@@ -347,9 +363,12 @@ impl DataPatcher {
             {
                 context.world.processors.globals.put_object(
                     &variable,
-                    Some(crate::logic::LogicObject::Content {
-                        kind: value.key.content_type as u8,
-                        id: value.key.id,
+                    Some(match &value.target {
+                        PatchTarget::Block(reference) => crate::logic::LogicObject::Block(reference.clone()),
+                        PatchTarget::Other(key) => crate::logic::LogicObject::Content {
+                            kind: key.content_type as u8,
+                            id: key.id,
+                        },
                     }),
                     false,
                 );
@@ -357,14 +376,9 @@ impl DataPatcher {
             }
             report.added_content.push(value.key);
         }
-        if pending.iter().any(|value| {
-            matches!(
-                value.key.content_type,
-                ContentType::Item | ContentType::Liquid | ContentType::Block
-            )
-        }) {
+        context.world.processors.registry = context.registry.clone();
+        if reload_content_world && !content.is_empty() {
             fix_content_arrays(context)?;
-            context.world.processors.registry = context.registry.clone();
         }
         let mut index = 0;
         while index < patches.len() {
@@ -431,7 +445,7 @@ impl DataPatcher {
             report.applied_assets += 1;
             index += 1;
         }
-        for &content in &self.after_callbacks {
+        for content in &self.after_callbacks {
             context.after_patch(content)?;
         }
         context.refresh_ammo_views();
@@ -470,8 +484,13 @@ impl DataPatcher {
             content_type: kind,
             id,
         };
-        if self.used_patches.insert(key) {
-            self.after_callbacks.push(key);
+        let target = if kind == ContentType::Block {
+            PatchTarget::Block(registry.block_reference(id))
+        } else {
+            PatchTarget::Other(key)
+        };
+        if self.used_patches.insert(target.clone()) {
+            self.after_callbacks.push(target.clone());
         }
         if path.len() == 2 {
             let Jval::Object(values) = value else {
@@ -482,14 +501,14 @@ impl DataPatcher {
             };
             for (name, value) in values {
                 let child: Vec<_> = name.split('.').map(str::to_owned).collect();
-                if let Err(error) = self.assign_field(context, registry, key, child, value, report)
+                if let Err(error) = self.assign_field(context, registry, target.clone(), child, value, report)
                 {
                     report.warnings.push(error);
                 }
             }
             Ok(())
         } else {
-            self.assign_field(context, registry, key, path[2..].to_vec(), value, report)
+            self.assign_field(context, registry, target, path[2..].to_vec(), value, report)
         }
     }
 
@@ -497,320 +516,235 @@ impl DataPatcher {
         &mut self,
         context: &mut PatchContext<'_>,
         registry: &ContentRegistry,
-        key: ContentKey,
+        target: PatchTarget,
         mut path: Vec<String>,
         value: &Jval,
         report: &mut PatchReport,
     ) -> Result<(), String> {
-        if path.last().is_some_and(String::is_empty) {
-            return Ok(());
-        }
+        if path.last().is_some_and(String::is_empty) { return Ok(()); }
         let append = path.last().is_some_and(|part| part == "+");
-        if append {
-            path.pop();
-        }
-        let (key, path, visited) = match context.canonical_path(key, &path) {
-            Ok(value) => value,
-            Err(error) => {
-                if !error.contains("@NoPatch") {
-                    report.unimplemented.push(error.clone());
-                }
-                return Err(error);
-            }
-        };
+        if append { path.pop(); }
+        let (target, path, visited) = context.canonical_path(target, &path).inspect_err(|error| {
+            if !error.contains("@NoPatch") { report.unimplemented.push(error.clone()); }
+        })?;
         for visited in visited {
-            if self.used_patches.insert(visited) {
-                self.after_callbacks.push(visited);
-            }
+            if self.used_patches.insert(visited.clone()) { self.after_callbacks.push(visited); }
         }
-        let bullets = context
-            .combat
-            .as_deref()
-            .and_then(|combat| combat.special_bullets);
-        let headless = context.headless;
-        let sound_assets: HashSet<_> = context
-            .world
-            .processors
-            .globals
-            .vars
-            .keys()
-            .filter_map(|name| name.strip_prefix("@sfx-").map(str::to_owned))
-            .collect();
-        let field = match context.field(key, &path) {
-            Ok(field) => field,
-            Err(error) => {
-                if !error.contains("@NoPatch") {
-                    report.unimplemented.push(format!(
-                        "{}#{}.{}: {error}",
-                        key.content_type.name(),
-                        key.id,
-                        path.join(".")
-                    ));
-                }
-                return Err(error);
+        let key = target.key();
+        let (content_target, nested, attributes) = context.with_field(&target, &path, |field| {
+            Ok((field.content_target(), field.nested(), matches!(field, Field::Attributes(_))))
+        }).inspect_err(|error| {
+            if !error.contains("@NoPatch") {
+                report.unimplemented.push(format!("{}#{}.{}: {error}", key.content_type.name(), key.id, path.join(".")));
             }
-        };
-        let has_constructor =
-            matches!(value,Jval::Object(values) if values.iter().any(|(name,_)|name=="type"));
-        if has_constructor && field.content_target().is_some() {
-            let error="Constructing replacement content references requires a concrete ContentParser constructor".to_owned();
+        })?;
+        let has_constructor = matches!(value, Jval::Object(values) if values.iter().any(|(name, _)| name == "type"));
+        if has_constructor && content_target.is_some() {
+            let error = "Constructing replacement content references requires a concrete ContentParser constructor".to_owned();
             report.unimplemented.push(error.clone());
             return Err(error);
         }
         if !append && !has_constructor {
-            if let (Some(target), Jval::Object(values)) = (field.content_target(), value) {
-                drop(field);
-                if self.used_patches.insert(target) {
-                    self.after_callbacks.push(target);
-                }
+            if let (Some(next), Jval::Object(values)) = (content_target, value) {
+                if self.used_patches.insert(next.clone()) { self.after_callbacks.push(next.clone()); }
                 for (name, value) in values {
-                    if let Err(error) = self.assign_field(
-                        context,
-                        registry,
-                        target,
-                        name.split('.').map(str::to_owned).collect(),
-                        value,
-                        report,
-                    ) {
+                    if let Err(error) = self.assign_field(context, registry, next.clone(), name.split('.').map(str::to_owned).collect(), value, report) {
                         report.warnings.push(error);
                     }
                 }
                 return Ok(());
             }
         }
-        if !append && field.nested() && !matches!(field, Field::Attributes(_)) && !has_constructor {
+        if !append && nested && !attributes && !has_constructor {
             if let Jval::Object(values) = value {
-                drop(field);
                 for (name, value) in values {
                     let mut child = path.clone();
                     child.extend(name.split('.').map(str::to_owned));
-                    if let Err(error) =
-                        self.assign_field(context, registry, key, child, value, report)
-                    {
+                    if let Err(error) = self.assign_field(context, registry, target.clone(), child, value, report) {
                         report.warnings.push(error);
                     }
                 }
                 return Ok(());
             }
         }
-        if !self.recorded.contains(&(key, path.clone())) {
-            let previous = match field.snapshot() {
-                Ok(previous) => previous,
-                Err(error) => {
-                    report.unimplemented.push(error.clone());
-                    return Err(error);
-                }
-            };
-            self.recorded.insert((key, path.clone()));
-            self.records.push(PatchRecord {
-                content: key,
-                path: path.clone(),
-                previous,
-            });
-        }
-        let result = if append {
-            field
-                .append_with_bullets(value, registry, bullets)
-                .map(|()| None)
-        } else {
-            field.assign_with_assets(value, registry, bullets, &sound_assets, headless)
-        };
+        let bullets = context.combat.as_deref().and_then(|combat| combat.special_bullets);
+        let headless = context.headless;
+        let sound_assets: HashSet<_> = context.world.processors.globals.vars.keys()
+            .filter_map(|name| name.strip_prefix("@sfx-").map(str::to_owned)).collect();
+        let result = context.with_field(&target, &path, |field| {
+            if !self.recorded.contains(&(target.clone(), path.clone())) {
+                let previous = field.snapshot().inspect_err(|error| report.unimplemented.push(error.clone()))?;
+                self.recorded.insert((target.clone(), path.clone()));
+                self.records.push(PatchRecord { content: target.clone(), path: path.clone(), previous });
+            }
+            if append {
+                field.append_with_bullets(value, registry, bullets).map(|()| None)
+            } else {
+                field.assign_with_assets(value, registry, bullets, &sound_assets, headless)
+            }
+        });
         match result {
             Ok(warning) => {
-                if let Some(warning) = warning {
-                    report.warnings.push(warning);
-                }
+                if let Some(warning) = warning { report.warnings.push(warning); }
                 report.assignments += 1;
                 Ok(())
             }
             Err(error) => {
-                if error.contains("constructor")
-                    || error.contains("not implemented")
-                    || error.contains("unimplemented")
-                    || error.contains("not-yet-mapped")
-                    || error.contains("typed factory")
-                {
+                if error.contains("constructor") || error.contains("not implemented") || error.contains("unimplemented")
+                    || error.contains("not-yet-mapped") || error.contains("typed factory") {
                     report.unimplemented.push(error.clone());
                 }
-                Err(format!(
-                    "Failed to assign {}#{}.{}: {error}",
-                    key.content_type.name(),
-                    key.id,
-                    path.join(".")
-                ))
+                Err(format!("Failed to assign {}#{}.{}: {error}", key.content_type.name(), key.id, path.join(".")))
             }
         }
     }
 
     pub fn unapply(&mut self, context: &mut PatchContext<'_>) -> Result<(), String> {
-        if !self.applied {
-            return Ok(());
-        }
-        for &key in &self.added_content {
-            match key.content_type {
-                ContentType::Item => context.world.items[key.id as usize].removed = true,
-                ContentType::Liquid => context.world.liquids[key.id as usize].removed = true,
-                // These declared Block classes inherit Content.removeContent's
-                // empty body; remove their registry-owned definition below.
-                ContentType::Block => context.world.blocks[key.id as usize].content.removed = true,
-                ContentType::Status => {
-                    context
-                        .units
-                        .as_deref_mut()
-                        .ok_or("Missing added status owner during unapply")?
-                        .status_effects[key.id as usize]
-                        .removed = true
-                }
-                _ => {}
+        self.unapply_with_reload(context, true)
+    }
+
+    pub fn unapply_with_reload(
+        &mut self,
+        context: &mut PatchContext<'_>,
+        reload_content_world: bool,
+    ) -> Result<(), String> {
+        if !self.applied { return Ok(()); }
+        for reference in context.world.blocks.snapshot_membership() {
+            let block = context.world.resolve_block_mut(&reference);
+            if block.content.is_patch_content() {
+                block.content.removed = true;
             }
         }
-        // Restore loader membership before resetters, while the removed original
-        // definitions still exist for source-object restores and Tile callbacks.
+        for target in &self.added_content {
+            match target {
+                PatchTarget::Block(_) => {}
+                PatchTarget::Other(key) => match key.content_type {
+                    ContentType::Item => context.world.items[key.id as usize].removed = true,
+                    ContentType::Liquid => context.world.liquids[key.id as usize].removed = true,
+                    ContentType::Status => context.units.as_deref_mut()
+                        .ok_or("Missing added status owner during unapply")?
+                        .status_effects[key.id as usize].removed = true,
+                    _ => {}
+                },
+            }
+        }
+        // Restoring loader membership never destroys original Block bodies/configurations.
         *context.registry = self.original_registry.take().unwrap();
+        context.world.blocks.restore_membership(std::mem::take(&mut self.original_blocks));
         context.world.processors.registry = context.registry.clone();
         self.applied = false;
+        let reset_registry = context.registry.clone();
         for record in self.records.drain(..).rev() {
-            // Java logs a failing resetter and continues with the remaining ones.
-            if let Err(error) = context.field(record.content, &record.path)
-                .and_then(|field| field.restore(record.previous))
-            {
+            if let Err(error) = context.with_field(&record.content, &record.path, |field| field.restore(record.previous, &reset_registry)) {
                 eprintln!("Failed to un-apply patch: {error}");
             }
         }
         for variable in self.added_vars.drain(..) {
             context.world.processors.globals.vars.remove(&variable);
         }
-        for &content in &self.after_callbacks {
-            context.after_patch(content)?;
-        }
-        if self.added_content.iter().any(|value| {
-            matches!(value.content_type, ContentType::Item | ContentType::Liquid | ContentType::Block)
-        }) {
-            fix_content_arrays(context)?;
-        }
-        // Current editor Tiles have now run original remove/remap while their
-        // old definitions and real subtype state were still available.
+        for target in &self.after_callbacks { context.after_patch(target)?; }
+        self.after_callbacks.clear();
+        self.used_patches.clear();
+        self.recorded.clear();
+        self.added_content.clear();
+        if reload_content_world { fix_content_arrays(context)?; }
+        // Non-Block content retains its pre-existing representation in this migration.
         context.world.items.truncate(self.original_item_count);
         context.world.liquids.truncate(self.original_liquid_count);
-        context.world.blocks.truncate(self.original_block_count);
-        context.world.logistics.definitions.retain(|id, _| {
-            (*id as usize) < self.original_block_count
-        });
-        if let (Some(units), Some(original_status_count)) =
-            (context.units.as_deref_mut(), self.original_status_count)
-        {
+        if let (Some(units), Some(original_status_count)) = (context.units.as_deref_mut(), self.original_status_count) {
             units.status_effects.truncate(original_status_count);
             for effect in &mut units.status_effects {
-                effect
-                    .opposites
-                    .retain(|id| (*id as usize) < original_status_count);
-                effect
-                    .affinities
-                    .retain(|id| (*id as usize) < original_status_count);
-                effect
-                    .transitions
-                    .retain(|id, _| (*id as usize) < original_status_count);
+                effect.opposites.retain(|id| (*id as usize) < original_status_count);
+                effect.affinities.retain(|id| (*id as usize) < original_status_count);
+                effect.transitions.retain(|id, _| (*id as usize) < original_status_count);
             }
         }
-        self.added_content.clear();
         context.refresh_ammo_views();
-        self.recorded.clear();
-        self.used_patches.clear();
-        self.after_callbacks.clear();
         Ok(())
     }
 }
 
-fn replacement_block(context: &PatchContext<'_>, id: crate::ContentId) -> crate::ContentId {
-    let old = context.world.block(id);
-    let Some(replacement) = context.registry.id(ContentType::Block, &old.name) else {
-        return crate::content::Blocks::AIR;
+fn replacement_block(context: &PatchContext<'_>, original: &ContentRef) -> ContentRef {
+    let old = context.world.resolve_block(original);
+    let Some(id) = context.registry.id(ContentType::Block, &old.name) else {
+        return context.world.block_ref(crate::content::Blocks::AIR);
     };
-    // The concrete runtime class must match, not merely its parent Block type.
-    if context.world.block(replacement).subclass == old.subclass {
+    let replacement = context.registry.block_reference(id);
+    if context.world.blocks.class(&replacement) == context.world.blocks.class(original) {
         replacement
     } else {
-        crate::content::Blocks::AIR
+        context.world.block_ref(crate::content::Blocks::AIR)
     }
 }
 
 pub fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> {
+    if !context.content_array_fix.get() { return Ok(()); }
     let item_count = context.registry.count(ContentType::Item);
     let liquid_count = context.registry.count(ContentType::Liquid);
     context.world.item_count = item_count;
     context.world.liquid_count = liquid_count;
-    for index in 0..context.registry.count(ContentType::Block) {
-        let block = &context.world.blocks[index];
-        if block.synthetic() {
-            let clear_config = block.last_config.as_deref().is_some_and(|config| {
-                if let crate::io::type_io::Object::Content(kind, id) = config {
-                    let index = *id as usize;
-                    match kind {
-                        ContentType::Block => context.world.blocks[index].content.removed,
-                        ContentType::Item => context.world.items[index].removed,
-                        ContentType::Liquid => context.world.liquids[index].removed,
-                        ContentType::Status => context.units.as_deref().unwrap().status_effects[index].removed,
-                        _ => false,
-                    }
-                } else { false }
-            });
-            let block = &mut context.world.blocks[index];
-            if clear_config { block.last_config = None; }
-            block.check_content_array_capacity(item_count, liquid_count);
-        }
+    for reference in context.world.blocks.snapshot_membership() {
+        let block = context.world.resolve_block(&reference);
+        if !block.synthetic() { continue; }
+        let clear_config = block.last_config.as_deref().is_some_and(|config| match config {
+            crate::io::type_io::Object::Block(original) => context.world.resolve_block(original).content.removed,
+            crate::io::type_io::Object::Content(kind, id) => {
+                let index = *id as usize;
+                match kind {
+                    ContentType::Item => context.world.items[index].removed,
+                    ContentType::Liquid => context.world.liquids[index].removed,
+                    ContentType::Status => context.units.as_deref().unwrap().status_effects[index].removed,
+                    _ => false,
+                }
+            }
+            _ => false,
+        });
+        let block = context.world.resolve_block_mut(&reference);
+        if clear_config { block.last_config = None; }
+        block.check_content_array_capacity(item_count, liquid_count);
     }
-    for index in 0..context.registry.count(ContentType::Block) {
-        refresh_block_views(context.world, index as crate::ContentId);
-    }
-    if !context.editor || context.headless { return Ok(()); }
-    let size = context.world.width() * context.world.height();
-    for index in 0..size as usize {
-        // Source captures this exact Tile before any reentrant mutation.
-        let tile = context.world.tiles.geti(index).object_ref();
-        let floor = context.world.resolve_tile(&tile).floor;
-        if context.world.block(floor).content.removed {
-            let mapped = replacement_block(context, floor);
-            context.world.set_floor_on_tile(&tile, mapped);
-        }
-        let overlay = context.world.resolve_tile(&tile).overlay;
-        if context.world.block(overlay).content.removed {
-            let mapped = replacement_block(context, overlay);
-            context.world.set_overlay_on_tile(&tile, mapped);
-        }
-        let block = context.world.resolve_tile(&tile).block;
-        if context.world.block(block).content.removed {
-            let mapped = replacement_block(context, block);
-            if mapped == crate::content::Blocks::AIR {
-                let host = context.world_lifecycle.as_deref_mut()
-                    .ok_or("Editor data patch removal requires its actual world lifecycle host")?;
+    if context.editor && !context.headless {
+        let size = context.world.width() * context.world.height();
+        for index in 0..size as usize {
+            let tile = context.world.tiles.geti(index).object_ref();
+            let floor = context.world.resolve_tile(&tile).floor.clone();
+            if context.world.resolve_block(&floor).content.removed {
+                let mapped = replacement_block(context, &floor);
+                context.world.set_floor_on_tile(&tile, mapped);
+            }
+            let overlay = context.world.resolve_tile(&tile).overlay.clone();
+            if context.world.resolve_block(&overlay).content.removed {
+                let mapped = replacement_block(context, &overlay);
+                context.world.set_overlay_on_tile(&tile, mapped);
+            }
+            let block = context.world.resolve_tile(&tile).block.clone();
+            if context.world.resolve_block(&block).content.removed {
+                let mapped = replacement_block(context, &block);
+                if mapped == context.world.block_ref(crate::content::Blocks::AIR) {
+                    let host = context.world_lifecycle.as_deref_mut()
+                        .ok_or("Editor data patch removal requires its actual world lifecycle host")?;
+                    let units = context.units.as_deref_mut()
+                        .ok_or("Editor data patch removal requires the actual UnitWorld")?;
+                    let combat = context.combat.as_deref_mut()
+                        .ok_or("Editor data patch removal requires the actual CombatWorld")?;
+                    host.remove_tile(context.world, units, combat, context.registry, &tile)
+                        .map_err(|error| error.to_string())?;
+                } else {
+                    context.world.resolve_tile_mut(&tile).update_block_reference(mapped);
+                }
+            }
+            let building = context.world.resolve_tile(&tile).build.clone();
+            if let Some(reference) = building {
                 let units = context.units.as_deref_mut()
-                    .ok_or("Editor data patch removal requires the actual UnitWorld")?;
-                let combat = context.combat.as_deref_mut()
-                    .ok_or("Editor data patch removal requires the actual CombatWorld")?;
-                host.remove_tile(context.world, units, combat, context.registry, &tile)
-                    .map_err(|error| error.to_string())?;
-            } else {
-                context.world.resolve_tile_mut(&tile).update_block_reference(mapped);
+                    .ok_or("Editor data patch modules require the actual UnitWorld")?;
+                let building = context.world.resolve_building_ref_mut(units, &reference, None);
+                if building.tile_ref() != &tile { continue; }
+                if let Some(items) = &mut building.items { items.check_array_capacity(item_count); }
+                // DataPatcher.java passes items to both original building modules.
+                if let Some(liquids) = &mut building.liquids { liquids.check_array_capacity(item_count); }
             }
         }
-        let building = context.world.resolve_tile(&tile).build.clone();
-        if let Some(reference) = building {
-            let units = context.units.as_deref_mut()
-                .ok_or("Editor data patch modules require the actual UnitWorld")?;
-            let building = context.world.resolve_building_ref_mut(units, &reference, None);
-            if building.tile_ref() != &tile { continue; }
-            if let Some(items) = &mut building.items { items.check_array_capacity(item_count); }
-            // DataPatcher.java passes items to both original building modules.
-            if let Some(liquids) = &mut building.liquids { liquids.check_array_capacity(item_count); }
-        }
     }
+    context.content_array_fix.set(false);
     Ok(())
-}
-
-pub(crate) fn refresh_block_views(world: &mut World, id: crate::ContentId) {
-    let block = &world.blocks[id as usize];
-    world.production.refresh_block_base(id, block);
-    world.defense.refresh_block_base(id, block);
-    world.payloads.refresh_block_base(id, block);
-    crate::world::blocks::environment::EnvironmentRuntime::refresh_block_base(world, id);
 }

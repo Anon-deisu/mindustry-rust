@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/Tiles.java
 use super::{Tile, TileRef};
 use std::collections::BTreeMap;
-use crate::{TilePosition, entities::entity_pool::EntityHandle};
+use crate::{TilePosition, ctype::ContentRef, entities::entity_pool::EntityHandle};
 
 #[derive(Debug)]
 pub struct Tiles {
@@ -12,6 +12,8 @@ pub struct Tiles {
     /// MapEditor publishes each old Tile before assigning its new x/y. Keep
     /// that original body resolvable during Building.config() in this interval.
     published_unpositioned: BTreeMap<u64, usize>,
+    /// The original Blocks.air object used by Tile's default constructor.
+    air: ContentRef,
     empty: Tile,
     puddles: Vec<Option<EntityHandle>>,
     fires: Vec<Option<EntityHandle>>,
@@ -20,17 +22,18 @@ pub struct Tiles {
 }
 impl Tiles {
     /// Rust initializes the array at construction, equivalent to Java new Tiles(...).fill().
-    pub fn new(width: i32, height: i32) -> Self {
+    pub fn new(width: i32, height: i32, air: ContentRef) -> Self {
         let count = (width * height) as usize;
         Self {
             width,
             height,
             array: (0..width * height)
-                .map(|i| Tile::new(i % width, i / width))
+                .map(|i| Tile::new(i % width, i / width, air.clone()))
                 .collect(),
             retired: BTreeMap::new(),
             published_unpositioned: BTreeMap::new(),
-            empty: Tile::new(i16::MAX as i32 - 20, i16::MAX as i32 - 20),
+            empty: Tile::new(i16::MAX as i32 - 20, i16::MAX as i32 - 20, air.clone()),
+            air,
             puddles: vec![None; count],
             fires: vec![None; count],
             tmp_floor_state: std::cell::RefCell::new(None),
@@ -38,7 +41,7 @@ impl Tiles {
         }
     }
     pub fn replace_grid(&mut self, width: i32, height: i32) {
-        let mut next = Self::new(width, height);
+        let mut next = Self::new(width, height, self.air.clone());
         std::mem::swap(&mut self.empty, &mut next.empty);
         std::mem::swap(&mut self.retired, &mut next.retired);
         for tile in self.array.drain(..) { next.retired.insert(tile.object_id(), tile); }
@@ -75,7 +78,7 @@ impl Tiles {
     }
     pub fn fill(&mut self) {
         for i in 0..self.array.len() {
-            self.seti(i, Tile::new(i as i32 % self.width, i as i32 / self.width));
+            self.seti(i, Tile::new(i as i32 % self.width, i as i32 / self.width, self.air.clone()));
         }
     }
     pub fn in_bounds(&self, x: i32, y: i32) -> bool {

@@ -48,7 +48,7 @@ pub fn build_blending_for(world: &World, build: &Building, rotation: i32) -> [i3
         let [dx, dy] = direction(rotation - relative as i32);
         if let Some(other) = world.build(build.tile_x() + dx, build.tile_y() + dy) {
             connects[relative] = other.team == build.team && blends(world, build, rotation, other);
-            if connects[relative] && !world.block(other.block).square_sprite {
+            if connects[relative] && !world.resolve_block(&other.block).square_sprite {
                 nonsquare |= 1 << relative;
             }
         }
@@ -102,20 +102,23 @@ pub fn build_blending_ref(world: &World, access: &crate::entities::UnitCombatAcc
         if connects(relative) {
             let [dx, dy] = direction(rotation - relative);
             if let Some(reference) = world.tile(build.tile_x() + dx, build.tile_y() + dy).and_then(|tile| tile.build.as_ref()) {
-                if !world.block(resolve_building(world, access, reference, None, None).block).square_sprite { bits[4] |= 1 << relative; }
+                if !world.resolve_block(&resolve_building(world, access, reference, None, None).block).square_sprite { bits[4] |= 1 << relative; }
             }
         }
     }
     bits
 }
 pub fn rotated_output(world: &World, block: &Block, x: i32, y: i32) -> bool {
-    if let Some(rotated) = world.defense.rotated_output(block.id, x, y) {
+    if let Some(rotated) = world.defense.rotated_output(&block.reference(), x, y) {
         return rotated;
     }
-    if let Some(PayloadDefinition::Unloader(config)) = world.payloads.definitions.get(&block.id) {
-        return config.rotated_output(0, 0);
+    if let Some(handle) = world.payloads.definitions.get(&block.object_id()) {
+        if let PayloadDefinition::Unloader(config) = &*handle.borrow() {
+            return config.rotated_output(0, 0);
+        }
     }
-    match world.logistics.definitions.get(&block.id) {
+    let logistics = world.logistics.definitions.get(&block.object_id()).map(|handle| handle.borrow());
+    match logistics.as_deref() {
         Some(LogisticsBlock::StackConveyor(config)) => {
             config.rotated_output(world, ((x as i16 as i32) << 16) | y as i16 as u16 as i32)
         }
@@ -149,22 +152,24 @@ pub fn rotated_output_to(
     rotated_output(world, block, x, y)
 }
 pub fn outputs_items(world: &World, block: &Block) -> bool {
-    if let Some(outputs) = world.cargo.outputs_items(block.id) {
+    if let Some(outputs) = world.cargo.outputs_items(block) {
         return outputs;
     }
-    if let Some(outputs) = world.production.outputs_items(block.id) {
+    if let Some(outputs) = world.production.outputs_items(&block.reference()) {
         return outputs;
     }
-    if let Some(outputs) = world.defense.outputs_items(block.id) {
+    if let Some(outputs) = world.defense.outputs_items(&block.reference()) {
         return outputs;
     }
-    match world.payloads.definitions.get(&block.id) {
-        Some(PayloadDefinition::Units(config)) => return config.outputs_items(),
+    let payload = world.payloads.definitions.get(&block.object_id()).map(|handle| handle.borrow());
+    match payload.as_deref() {
+        Some(PayloadDefinition::Units(config)) => return config.outputs_items(block),
         Some(PayloadDefinition::Loader(config)) => return config.outputs_items(),
         Some(PayloadDefinition::Unloader(config)) => return config.outputs_items(),
         _ => {}
     }
-    match world.logistics.definitions.get(&block.id) {
+    let logistics = world.logistics.definitions.get(&block.object_id()).map(|handle| handle.borrow());
+    match logistics.as_deref() {
         Some(
             LogisticsBlock::Storage(_)
             | LogisticsBlock::LaunchPad(_)
@@ -186,7 +191,7 @@ pub fn outputs_items(world: &World, block: &Block) -> bool {
 pub fn looking_at(world: &World, source: &Building, rotation: i32, other: &Building) -> bool {
     edges::get_facing_edge(
         &world.tiles,
-        world.block(other.block).size,
+        world.resolve_block(&other.block).size,
         other.tile_x(),
         other.tile_y(),
         source.tile_x(),
@@ -216,7 +221,7 @@ pub fn looking_at_either(
         other.tile_y(),
     ) || !rotated_output_to(
         world,
-        world.block(other.block),
+        world.resolve_block(&other.block),
         other.tile_x(),
         other.tile_y(),
         world.resolve_tile(source.tile_ref()),
@@ -237,7 +242,7 @@ pub fn blends_armored(
 ) -> bool {
     let rotated = rotated_output_to(
         world,
-        world.block(other.block),
+        world.resolve_block(&other.block),
         other.tile_x(),
         other.tile_y(),
         world.resolve_tile(source.tile_ref()),
@@ -251,7 +256,7 @@ pub fn blends_armored(
     ) || (!rotated
         && edges::get_facing_edge(
             &world.tiles,
-            world.block(other.block).size,
+            world.resolve_block(&other.block).size,
             other.tile_x(),
             other.tile_y(),
             source.tile_x(),
@@ -269,12 +274,13 @@ pub fn blends_armored(
             ))
 }
 pub fn blends(world: &World, source: &Building, rotation: i32, other: &Building) -> bool {
-    let block = world.block(other.block);
-    let other_definition = world.logistics.definitions.get(&other.block);
-    match world.logistics.definitions.get(&source.block) {
+    let block = world.resolve_block(&other.block);
+    let other_definition = world.logistics.definitions.get(&other.block.object_id()).map(|handle| handle.borrow());
+    let source_definition = world.logistics.definitions.get(&source.block.object_id()).map(|handle| handle.borrow());
+    match source_definition.as_deref() {
         Some(LogisticsBlock::StackConveyor(config)) => {
             let super::distribution::runtime::LogisticsState::StackConveyor(state) =
-                &world.logistics.states[&source.tile]
+                world.logistics.states.get_ref(&source.object_ref()).unwrap()
             else {
                 unreachable!("StackConveyor owns StackConveyorBuild");
             };
@@ -293,7 +299,7 @@ pub fn blends(world: &World, source: &Building, rotation: i32, other: &Building)
                     rotation,
                     other,
                     matches!(
-                        other_definition,
+                        other_definition.as_deref(),
                         Some(LogisticsBlock::Conveyor(_) | LogisticsBlock::ArmoredConveyor(_))
                     ),
                 ))
@@ -318,7 +324,7 @@ pub fn blends(world: &World, source: &Building, rotation: i32, other: &Building)
         Some(LogisticsBlock::ArmoredConduit(_)) => {
             (block.outputs_liquid && blends_armored(world, source, rotation, other, true))
                 || (looking_at(world, source, rotation, other) && block.has_liquids)
-                || matches!(other_definition, Some(LogisticsBlock::LiquidJunction))
+                || matches!(other_definition.as_deref(), Some(LogisticsBlock::LiquidJunction))
         }
         _ => false,
     }

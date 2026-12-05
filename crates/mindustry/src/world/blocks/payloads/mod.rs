@@ -1,8 +1,10 @@
 pub mod build_payload;
 pub mod payload;
+pub mod payload_content;
 pub mod unit_payload;
 pub use build_payload::BuildPayload;
 pub use payload::Payload;
+pub use payload_content::PayloadContent;
 pub use unit_payload::UnitPayload;
 pub mod block_producer;
 pub mod constructor;

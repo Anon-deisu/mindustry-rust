@@ -149,7 +149,7 @@ impl FogControl {
         for id in world.building_group.copy() {
             let building = &world.buildings[&id];
             if world
-                .block(building.block)
+                .resolve_block(&building.block)
                 .flags
                 .contains(&crate::world::meta::BlockFlag::HasFogRadius)
             {
@@ -522,7 +522,7 @@ impl FogControl {
         if build.team == viewer || !rules.fog {
             return false;
         }
-        let block = &world.blocks[build.block as usize];
+        let block = world.resolve_block(&build.block);
         let x = build.tile_x();
         let y = build.tile_y();
         if !self.building_is_discovered(build, Some(viewer), world, rules, campaign) {
@@ -560,7 +560,7 @@ impl FogControl {
         if viewer.is_none() || !rules.static_fog || !rules.fog {
             return true;
         }
-        let block = world.block(build.block);
+        let block = world.resolve_block(&build.block);
         if block.size <= 2 {
             return self.is_discovered(viewer, x, y, rules, campaign);
         }
@@ -647,7 +647,7 @@ fn current_building_events(world: &crate::core::World) -> HashMap<crate::EntityI
         .values()
         .filter(|building| {
             world
-                .block(building.block)
+                .resolve_block(&building.block)
                 .flags
                 .contains(&crate::world::meta::BlockFlag::HasFogRadius)
         })

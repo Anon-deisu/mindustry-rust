@@ -16,14 +16,18 @@ pub fn sense(
 ) {
     let unit = units.resolve_ref(world, reference, None);
     let def = &units.unit_type(unit.type_id);
+    if let LogicObject::Block(reference) = property {
+        output.setnum(
+            unit.payloads
+                .iter()
+                .filter(|payload| matches!(payload, Payload::Build(payload) if &payload.build.block == reference))
+                .count() as f64,
+        );
+        return;
+    }
     if let LogicObject::Content { kind, id } = property {
         let value = match kind {
             0 if unit.stack.item == *id => unit.stack.amount as f64,
-            1 => unit
-                .payloads
-                .iter()
-                .filter(|p| matches!(p,Payload::Build(p)if p.build.block==*id))
-                .count() as f64,
             6 => unit
                 .payloads
                 .iter()
@@ -64,10 +68,7 @@ pub fn sense(
                     kind: 6,
                     id: p.unit.type_id,
                 },
-                Payload::Build(p) => LogicObject::Content {
-                    kind: 1,
-                    id: p.build.block,
-                },
+                Payload::Build(p) => LogicObject::Block(p.build.block.clone()),
             }));
             return;
         }

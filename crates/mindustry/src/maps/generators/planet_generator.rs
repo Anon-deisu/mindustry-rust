@@ -7,7 +7,7 @@ use crate::{
     },
     content::{Blocks, Liquids, Weathers},
     core::World,
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentKey, ContentRef, ContentType},
     game::{GameState, Rules},
     type_::{Planet, Sector, SectorId, SectorRect, Weather, WeatherEntry},
     world::{Tile, TileGen, WorldParams},
@@ -53,16 +53,22 @@ impl PlanetGenerator {
         self.prepare(sector, params);
         let (width, height) = (world.width(), world.height());
         let mut rect = sector.rect.clone();
-        let mut output = TileGen::new();
+        let mut output = TileGen::new(&world.blocks);
         for y in 0..height {
             for x in 0..width {
-                output.reset();
+                output.reset(&world.blocks);
                 let position = rect.project(x as f32 / width as f32, y as f32 / height as f32);
                 generate_tile(world, position, &mut output, &mut self.rand);
                 world.tiles.set(
                     x,
                     y,
-                    Tile::with_blocks(x, y, output.floor, output.overlay, output.block),
+                    Tile::with_blocks(
+                        x,
+                        y,
+                        output.floor.clone(),
+                        output.overlay.clone(),
+                        output.block.clone(),
+                    ),
                 );
             }
         }
@@ -212,21 +218,21 @@ impl PlanetGenerator {
         world: &World,
         darkness: &impl Fn(&World, i32, i32) -> f32,
     ) -> Vec<ContentId> {
-        let mut counts: HashMap<ContentId, i32> = HashMap::new();
+        let mut counts: HashMap<ContentRef, i32> = HashMap::new();
         let mut first_seen = Vec::new();
         let mut content = HashSet::<ContentKey>::new();
         for tile in &world.tiles {
             if darkness(world, tile.x as i32, tile.y as i32) >= 3.0 {
                 continue;
             }
-            let floor = &world.floors[&tile.floor];
-            if let Some(item) = world.blocks[tile.floor as usize].item_drop {
+            let floor = world.floor(&tile.floor).unwrap();
+            if let Some(item) = world.resolve_block(&tile.floor).item_drop {
                 content.insert(ContentKey {
                     content_type: ContentType::Item,
                     id: item,
                 });
             }
-            if let Some(item) = world.blocks[tile.overlay as usize].item_drop {
+            if let Some(item) = world.resolve_block(&tile.overlay).item_drop {
                 content.insert(ContentKey {
                     content_type: ContentType::Item,
                     id: item,
@@ -238,16 +244,16 @@ impl PlanetGenerator {
                     id: liquid,
                 });
             }
-            if !world.blocks[tile.block as usize].is_static() {
+            if !world.resolve_block(&tile.block).is_static() {
                 for block in [
-                    Some(tile.floor),
-                    (tile.overlay != Blocks::AIR).then_some(tile.overlay),
+                    Some(tile.floor.clone()),
+                    (tile.overlay != world.block_ref(Blocks::AIR)).then(|| tile.overlay.clone()),
                 ]
                 .into_iter()
                 .flatten()
                 {
                     if !counts.contains_key(&block) {
-                        first_seen.push(block);
+                        first_seen.push(block.clone());
                     }
                     *counts.entry(block).or_insert(0) += 1;
                 }
@@ -255,10 +261,10 @@ impl PlanetGenerator {
         }
         first_seen.sort_by_key(|block| -counts[block]);
         first_seen.retain(|block| counts[block] >= 30);
-        let Some(&dominant) = first_seen.first() else {
+        let Some(dominant) = first_seen.first() else {
             return Vec::new();
         };
-        let name = &world.blocks[dominant as usize].name;
+        let name = &world.resolve_block(dominant).name;
         let snow = name.contains("ice") || name.contains("snow");
         let rain = !snow
             && content.contains(&ContentKey {
@@ -266,7 +272,7 @@ impl PlanetGenerator {
                 id: Liquids::WATER,
             })
             && !name.contains("sand");
-        let desert = !snow && !rain && dominant == Blocks::SAND;
+        let desert = !snow && !rain && dominant == &world.block_ref(Blocks::SAND);
         let spores = name.contains("spore") || name.contains("moss") || name.contains("tainted");
         let mut result = Vec::new();
         let mut add = |id: ContentId| {

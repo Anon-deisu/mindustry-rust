@@ -12,6 +12,8 @@ pub enum LogicObject {
     Building(EntityId),
     Unit(crate::entities::unit_ref::UnitRef),
     Team(TeamId),
+    Block(crate::ctype::ContentRef),
+    /// Non-Block content retains its current numeric representation.
     Content { kind: u8, id: ContentId },
     Access(LAccess),
     Sequence(Rc<LogicSequence>),
@@ -42,6 +44,7 @@ impl PartialEq for LogicData {
                     && ((a.y.is_nan() && b.y.is_nan()) || a.y.to_bits() == b.y.to_bits())
             }
             (Object::TechNode(ak, ai), Object::TechNode(bk, bi)) => ak == bk && ai == bi,
+            (Object::BlockTechNode(a), Object::BlockTechNode(b)) => a == b,
             (Object::UnitCommand(a), Object::UnitCommand(b)) => a == b,
             _ => false,
         }

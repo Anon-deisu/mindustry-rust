@@ -6,13 +6,13 @@ use crate::{
     ContentId,
     arc::graphics::Color,
     content::ContentRegistry,
-    ctype::{ContentKey, ContentType, UnlockableContent},
+    ctype::{ContentKey, ContentRef, ContentType, UnlockableContent},
     io::json_reader::Jval,
     type_::{
         ControllerFactory, ControllerSelection, ItemStack, LiquidStack, UnitEngine, UnitEntityKind,
         Weapon,
     },
-    world::blocks::Attributes,
+    world::blocks::{Attributes, payloads::PayloadContent},
 };
 use std::collections::{BTreeMap, HashSet};
 
@@ -42,6 +42,8 @@ pub(crate) enum Field<'a> {
     Color(&'a mut Color),
     Colors(&'a mut Vec<Color>),
     OptionalColor(&'a mut Option<Color>),
+    Block(&'a mut ContentRef),
+    OptionalBlock(&'a mut Option<ContentRef>),
     Content(&'a mut ContentId, ContentType),
     MassDriverBoltRef(&'a mut ContentId),
     OptionalContent(&'a mut Option<ContentId>, ContentType),
@@ -54,8 +56,8 @@ pub(crate) enum Field<'a> {
         ContentType,
     ),
     ContentMapEntry(&'a mut Vec<(ContentId, ContentId)>, ContentId, ContentType),
-    UnlockableBulletMap(&'a mut Vec<(ContentKey, ContentId)>),
-    UnlockableBulletEntry(&'a mut Vec<(ContentKey, ContentId)>, ContentKey),
+    UnlockableBulletMap(&'a mut Vec<(PayloadContent, ContentId)>),
+    UnlockableBulletEntry(&'a mut Vec<(PayloadContent, ContentId)>, PayloadContent),
     ContentFloatMap(&'a mut BTreeMap<ContentId, f32>, ContentType),
     ContentFloatEntry(&'a mut BTreeMap<ContentId, f32>, ContentId),
     F32Vec(&'a mut Vec<f32>),
@@ -73,8 +75,7 @@ pub(crate) enum Field<'a> {
     Attributes(&'a mut Attributes),
     Attribute(&'a mut Attributes, usize),
     Object(&'a mut dyn PatchObject),
-    BlockObject(&'a mut crate::core::World, ContentId),
-    Consumers(&'a mut crate::core::World, ContentId),
+    Consumers(&'a mut crate::core::World, ContentRef),
 }
 
 #[derive(Clone)]
@@ -95,13 +96,15 @@ pub(crate) enum Stored {
     Color(Color),
     Colors(Vec<Color>),
     OptionalColor(Option<Color>),
+    Block(ContentRef),
+    OptionalBlock(Option<ContentRef>),
     Content(ContentId),
     OptionalContent(Option<ContentId>),
     ContentSet(HashSet<ContentId>),
     ContentVec(Vec<ContentId>),
     OptionalContentVec(Option<Vec<ContentId>>),
     ContentMap(Vec<(ContentId, ContentId)>),
-    UnlockableBulletMap(Vec<(ContentKey, ContentId)>),
+    UnlockableBulletMap(Vec<(PayloadContent, ContentId)>),
     ContentFloatMap(BTreeMap<ContentId, f32>),
     ContentFloatEntry(Option<f32>),
     F32Vec(Vec<f32>),
@@ -221,8 +224,15 @@ impl<'a> Field<'a> {
             self.append(value, registry)
         }
     }
-    pub fn content_target(&self) -> Option<crate::ctype::ContentKey> {
-        match self {
+    pub fn content_target(&self) -> Option<super::data_patcher::PatchTarget> {
+        use super::data_patcher::PatchTarget;
+        if let Self::Block(reference) = self {
+            return Some(PatchTarget::Block((**reference).clone()));
+        }
+        if let Self::OptionalBlock(Some(reference)) = self {
+            return Some(PatchTarget::Block(reference.clone()));
+        }
+        let key = match self {
             Self::Content(id, kind) => Some(crate::ctype::ContentKey {
                 content_type: *kind,
                 id: **id,
@@ -250,12 +260,12 @@ impl<'a> Field<'a> {
                     id: entry.1,
                 }),
             _ => None,
-        }
+        };
+        key.map(PatchTarget::Other)
     }
     pub fn child(self, name: &str, registry: &ContentRegistry) -> Result<Field<'a>, String> {
         match self {
             Self::Object(object) => object.field(name),
-            Self::BlockObject(world, id) => super::patch_blocks::field(world, id, name),
             Self::Color(color) => color.field(name),
             Self::Colors(values) => {
                 let index = index(name, values.len())?;
@@ -321,7 +331,7 @@ impl<'a> Field<'a> {
             }
             Self::UnlockableBulletMap(values) => Ok(Self::UnlockableBulletEntry(
                 values,
-                unlockable(name, registry)?,
+                payload_content(name, registry)?,
             )),
             Self::ContentFloatMap(values, kind) => {
                 let key = content(&Jval::String(name.to_owned()), kind, registry)?;
@@ -353,7 +363,6 @@ impl<'a> Field<'a> {
         matches!(
             self,
             Self::Object(_)
-                | Self::BlockObject(_, _)
                 | Self::Color(_)
                 | Self::Colors(_)
                 | Self::OptionalColor(Some(_))
@@ -399,6 +408,8 @@ impl<'a> Field<'a> {
             Self::Color(v) => Stored::Color(**v),
             Self::Colors(v) => Stored::Colors((**v).clone()),
             Self::OptionalColor(v) => Stored::OptionalColor(**v),
+            Self::Block(v) => Stored::Block((**v).clone()),
+            Self::OptionalBlock(v) => Stored::OptionalBlock((**v).clone()),
             Self::Content(v, _) => Stored::Content(**v),
             Self::MassDriverBoltRef(v) => Stored::Content(**v),
             Self::OptionalContent(v, _) => Stored::OptionalContent(**v),
@@ -427,10 +438,10 @@ impl<'a> Field<'a> {
             Self::Engines(v) => Stored::Engines((**v).clone()),
             Self::Attributes(v) => Stored::Attributes((**v).clone()),
             Self::Attribute(v, index) => Stored::F32(v.get(*index)),
-            Self::Consumers(world, id) => {
-                Stored::Consumers(super::patch_consumers::snapshot(world, *id))
+            Self::Consumers(world, reference) => {
+                Stored::Consumers(super::patch_consumers::snapshot(world, reference))
             }
-            Self::Object(_) | Self::BlockObject(_, _) => {
+            Self::Object(_) => {
                 return Err(
                     "Whole-object assignment requires its concrete ContentParser constructor"
                         .into(),
@@ -438,7 +449,7 @@ impl<'a> Field<'a> {
             }
         })
     }
-    pub fn restore(self, previous: Stored) -> Result<(), String> {
+    pub fn restore(self, previous: Stored, registry: &ContentRegistry) -> Result<(), String> {
         match (self, previous) {
             (Self::F32(v), Stored::F32(p)) => *v = p,
             (Self::Interp(v), Stored::Interp(p)) => *v = p,
@@ -460,6 +471,8 @@ impl<'a> Field<'a> {
             (Self::Color(v), Stored::Color(p)) => *v = p,
             (Self::Colors(v), Stored::Colors(p)) => *v = p,
             (Self::OptionalColor(v), Stored::OptionalColor(p)) => *v = p,
+            (Self::Block(v), Stored::Block(p)) => *v = p,
+            (Self::OptionalBlock(v), Stored::OptionalBlock(p)) => *v = p,
             (Self::Content(v, _), Stored::Content(p)) => *v = p,
             (Self::MassDriverBoltRef(v), Stored::Content(p)) => *v = p,
             (Self::OptionalContent(v, _), Stored::OptionalContent(p)) => *v = p,
@@ -495,8 +508,8 @@ impl<'a> Field<'a> {
             (Self::Engines(v), Stored::Engines(p)) => *v = p,
             (Self::Attributes(v), Stored::Attributes(p)) => *v = p,
             (Self::Attribute(v, index), Stored::F32(p)) => v.set(index, p),
-            (Self::Consumers(world, id), Stored::Consumers(previous)) => {
-                super::patch_consumers::restore(world, id, previous)
+            (Self::Consumers(world, reference), Stored::Consumers(previous)) => {
+                super::patch_consumers::restore(world, &reference, previous, registry)
             }
             _ => return Err("Patch reset record no longer matches the live typed field".into()),
         }
@@ -559,6 +572,16 @@ impl<'a> Field<'a> {
                 } else {
                     Some(color(value)?)
                 }
+            }
+            Self::Block(v) => {
+                *v = registry.block_reference(content(value, ContentType::Block, registry)?);
+            }
+            Self::OptionalBlock(v) => {
+                *v = if matches!(value, Jval::Null) {
+                    None
+                } else {
+                    Some(registry.block_reference(content(value, ContentType::Block, registry)?))
+                };
             }
             Self::Content(v, kind) => *v = content(value, kind, registry)?,
             Self::MassDriverBoltRef(_) => return Err("MassDriverBolt replacement constructor is not implemented; existing bullet fields can be patched".into()),
@@ -705,12 +728,12 @@ impl<'a> Field<'a> {
                 }
                 *v = next;
             }
-            Self::Object(_) | Self::BlockObject(_, _) => {
+            Self::Object(_) => {
                 return Err(
                     "New object requires a supported concrete ContentParser constructor".into(),
                 );
             }
-            Self::Consumers(world,id) => super::patch_consumers::apply(world,id,value,registry)?,
+            Self::Consumers(world,reference) => super::patch_consumers::apply(world,&reference,value,registry)?,
         }
         Ok(())
     }
@@ -963,6 +986,14 @@ fn builtin_bullet(
         "spaceLiquid" => bullets.space_liquid,
         _ => return Err(format!("Unknown Bullets field '{name}'")),
     })
+}
+pub(super) fn payload_content(name: &str, registry: &ContentRegistry) -> Result<PayloadContent, String> {
+    let key = unlockable(name, registry)?;
+    match key.content_type {
+        ContentType::Block => Ok(PayloadContent::Block(registry.block_reference(key.id))),
+        ContentType::Unit => Ok(PayloadContent::Unit(key.id)),
+        _ => Ok(PayloadContent::Other(key)),
+    }
 }
 pub(super) fn unlockable(name: &str, registry: &ContentRegistry) -> Result<ContentKey, String> {
     // ContentParser's UnlockableContent class search is distinct from generic

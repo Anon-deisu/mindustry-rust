@@ -235,10 +235,10 @@ pub fn drawer(block: ContentId) -> Option<Drawer> {
                 part
             });
             draw.ammo_parts.insert(
-                crate::ctype::ContentKey {
+                crate::ctype::ContentValue::Other(crate::ctype::ContentKey {
                     content_type: crate::ctype::ContentType::Item,
                     id: Items::CARBIDE,
-                },
+                }),
                 vec![{
                     let mut part = RegionPart::new("-missile");
                     part.progress =
@@ -257,10 +257,10 @@ pub fn drawer(block: ContentId) -> Option<Drawer> {
                 }],
             );
             draw.ammo_parts.insert(
-                crate::ctype::ContentKey {
+                crate::ctype::ContentValue::Other(crate::ctype::ContentKey {
                     content_type: crate::ctype::ContentType::Item,
                     id: Items::PHASE_FABRIC,
-                },
+                }),
                 vec![{
                     let mut part = RegionPart::new("-missile-phase");
                     part.progress =
@@ -279,10 +279,10 @@ pub fn drawer(block: ContentId) -> Option<Drawer> {
                 }],
             );
             draw.ammo_parts.insert(
-                crate::ctype::ContentKey {
+                crate::ctype::ContentValue::Other(crate::ctype::ContentKey {
                     content_type: crate::ctype::ContentType::Item,
                     id: Items::SURGE_ALLOY,
-                },
+                }),
                 vec![{
                     let mut part = RegionPart::new("-missile-surge");
                     part.progress =

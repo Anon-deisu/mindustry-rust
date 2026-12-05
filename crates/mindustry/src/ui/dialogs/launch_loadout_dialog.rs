@@ -8,6 +8,7 @@ use crate::{
     ContentId,
     arc::settings::{SettingValue, Settings},
     content::{ContentRegistry, Loadouts},
+    ctype::ContentRef,
     game::{Schematic, SchematicHandle, SchematicsLibrary, Universe},
     graphics::draw::{DrawList, FontKind, align},
     type_::{ItemSeq, ItemStack, SectorId},
@@ -34,7 +35,7 @@ pub enum LaunchLoadoutCommand {
     Launch {
         from: SectorId,
         to: SectorId,
-        core: ContentId,
+        core: ContentRef,
     },
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -56,7 +57,7 @@ pub struct LaunchLoadoutDialog {
     pub last_capacity: i32,
     pub from: Option<SectorId>,
     pub destination: Option<SectorId>,
-    pub core: Option<ContentId>,
+    pub core: Option<ContentRef>,
     choices: Vec<SchematicHandle>,
     available: ItemSeq,
     resources: ItemSeq,
@@ -120,7 +121,7 @@ impl LaunchLoadoutDialog {
     }
     pub fn show(
         &mut self,
-        core: ContentId,
+        core: ContentRef,
         from: SectorId,
         to: SectorId,
         view: &CampaignView<'_>,
@@ -129,7 +130,7 @@ impl LaunchLoadoutDialog {
     ) -> io::Result<()> {
         self.from = Some(from);
         self.destination = Some(to);
-        self.core = Some(core);
+        self.core = Some(core.clone());
         self.scroll = 0.0;
         self.loadout.shown = false;
         let source = view.sector(from);
@@ -152,7 +153,7 @@ impl LaunchLoadoutDialog {
                 services.registry,
             )?;
         }
-        let block = &view.logic.world.blocks[core as usize];
+        let block = view.logic.world.resolve_block(&core);
         self.selected = Some(
             services
                 .universe
@@ -164,21 +165,21 @@ impl LaunchLoadoutDialog {
                 )
                 .unwrap_or_else(|| {
                     Rc::clone(
-                        &services.schematics.loadouts()[&crate::content::Blocks::CORE_SHARD][0],
+                        &services.schematics.loadouts()[&view.logic.world.block_ref(crate::content::Blocks::CORE_SHARD)][0],
                     )
                 }),
         );
         self.choices.clear();
         if self.allow_schematics(view) {
-            let mut cores: Vec<_> = services.schematics.loadouts().keys().copied().collect();
-            cores.sort_unstable();
+            let mut cores: Vec<_> = services.schematics.loadouts().keys().cloned().collect();
+            cores.sort_unstable_by_key(|reference| view.logic.world.resolve_block(reference).id);
             for candidate in cores {
-                if view.logic.world.blocks[candidate as usize].size > block.size {
+                if view.logic.world.resolve_block(&candidate).size > block.size {
                     continue;
                 }
                 for schematic in &services.schematics.loadouts()[&candidate] {
                     if schematic.borrow().tiles.iter().all(|tile| {
-                        let block = &view.logic.world.blocks[tile.block as usize];
+                        let block = view.logic.world.resolve_block(&tile.block);
                         block.supports_env(planet.default_env)
                             && block.is_on_planet(Some(planet.id), crate::content::Planets::SUN)
                     }) {
@@ -199,15 +200,15 @@ impl LaunchLoadoutDialog {
     ) -> io::Result<()> {
         let selected = self.selected.as_ref().unwrap().borrow();
         let core = selected
-            .find_core(|id| {
-                view.logic.world.blocks[id as usize]
+            .find_core(|reference| {
+                view.logic.world.resolve_block(reference)
                     .flags
                     .contains(&BlockFlag::Core)
             })
             .map_err(io::Error::other)?;
         self.last_capacity =
             (view.planets.all[self.from.unwrap().planet as usize].launch_capacity_multiplier
-                * view.logic.world.blocks[core as usize].item_capacity as f32) as i32;
+                * view.logic.world.resolve_block(&core).item_capacity as f32) as i32;
         self.schematic_items =
             selected.requirements(&view.logic.world.blocks, view.logic.world.item_count);
         let mut resources = services
@@ -354,7 +355,7 @@ impl LaunchLoadoutDialog {
                     let planet = self.from.unwrap().planet;
                     self.loadout
                         .reseed(&self.editing, &view.logic.world.items, |item| {
-                            view.unlocked(item.key())
+                            view.unlocked(&item.content_value())
                                 && item.is_on_planet(Some(planet), crate::content::Planets::SUN)
                         });
                 }
@@ -396,7 +397,7 @@ impl LaunchLoadoutDialog {
                                 &self.editing,
                                 &view.logic.world.items,
                                 |item| {
-                                    view.unlocked(item.key())
+                                    view.unlocked(&item.content_value())
                                         && item.is_on_planet(
                                             Some(planet),
                                             crate::content::Planets::SUN,
@@ -409,9 +410,9 @@ impl LaunchLoadoutDialog {
                             self.update(view, services)?;
                         }
                         Some(Hit::Launch) => {
-                            let core = self.core.unwrap();
+                            let core = self.core.as_ref().unwrap().clone();
                             services.universe.update_loadout(
-                                &view.logic.world.blocks[core as usize].name,
+                                &view.logic.world.resolve_block(&core).name,
                                 Rc::clone(self.selected.as_ref().unwrap()),
                                 services.settings,
                             );

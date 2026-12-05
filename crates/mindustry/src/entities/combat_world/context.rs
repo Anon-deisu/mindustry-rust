@@ -305,7 +305,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             return target;
         }
         for building in self.world.buildings.values() {
-            let block = self.world.block(building.block);
+            let block = self.world.resolve_block(&building.block);
             if building.dead
                 || !block.targetable
                 || bullet.has_collided(building.id)
@@ -787,7 +787,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                         y: building.y,
                         rotation: 0.0,
                         color: definition.heal_color,
-                        block: building.block,
+                        block: building.block.clone(),
                     });
                     let reference = building.object_ref();
                     let amount = definition.heal_percent / 100.0 * building.max_health
@@ -921,7 +921,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
     fn building_at(&self, x: i32, y: i32) -> Option<BulletBuilding> {
         let building = self.world.build(x, y)?;
         self.capture_building(building.id);
-        let block = self.world.block(building.block);
+        let block = self.world.resolve_block(&building.block);
         Some(BulletBuilding {
             target: Self::target_snapshot(building),
             tile_position: building.tile,
@@ -932,11 +932,15 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
     }
     fn tile_at(&self, x: i32, y: i32) -> Option<BulletTile> {
         let tile = self.world.tile(x, y)?;
+        let block = self.world.resolve_block(&tile.block);
         Some(BulletTile {
-            has_surface: self.world.floors[&tile.floor].has_surface(),
-            block_is_air: tile.block == 0,
-            static_wall: self.world.block(tile.block).is_static()
-                && self.world.block(tile.block).solid,
+            has_surface: self
+                .world
+                .floor(&tile.floor)
+                .unwrap()
+                .has_surface(self.world.resolve_block(&tile.floor)),
+            block_is_air: tile.block == self.world.block_ref(crate::content::Blocks::AIR),
+            static_wall: block.is_static() && block.solid,
         })
     }
     fn aim_building(&self, tile: TilePosition) -> Option<EntityId> {
@@ -950,7 +954,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             .or_else(|| {
                 self.world
                     .processors
-                    .building_collides(self.world.block(building.block))
+                    .building_collides(self.world.resolve_block(&building.block))
             })
             .unwrap_or(true) // BuildingComp.collide for classes without an override.
     }
@@ -974,7 +978,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         let definition = self.combat.bullet_types[bullet.type_id as usize].clone();
         let target = self.building_reference(&reference);
         let was_dead = target.health <= 0.0;
-        let armor = self.world.block(target.block).armor;
+        let armor = self.world.resolve_block(&target.block).armor;
         let mut amount = definition.building_damage(bullet);
         if !definition.pierce_armor {
             amount = damage::apply_armor(
@@ -1530,7 +1534,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             target.team,
             target.x,
             target.y,
-            target.block,
+            target.block.clone(),
             target.max_health,
         );
         if definition.make_fire && team != bullet.team {
@@ -1538,7 +1542,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         }
         if definition.heals()
             && team == bullet.team
-            && self.world.block(block).subclass.as_deref() != Some("ConstructBlock")
+            && self.world.resolve_block(&block).subclass.as_deref() != Some("ConstructBlock")
         {
             self.combat.events.push(CombatEvent::EffectBlock {
                 name: definition.heal_effect.clone(),
@@ -1697,7 +1701,7 @@ impl crate::entities::bullet::emp_bullet_type::EmpContext for CombatContext<'_, 
     }
     fn emp_building(&self, id: EntityId) -> crate::entities::bullet::emp_bullet_type::EmpBuilding {
         let building = self.captured_building(id);
-        let block = self.world.block(building.block);
+        let block = self.world.resolve_block(&building.block);
         crate::entities::bullet::emp_bullet_type::EmpBuilding {
             target: Self::target_snapshot(building),
             has_power: block.has_power,
@@ -1705,7 +1709,7 @@ impl crate::entities::bullet::emp_bullet_type::EmpContext for CombatContext<'_, 
             time_scale: building.time_scale,
             max_health: building.max_health,
             size: block.size,
-            block: building.block,
+            block: building.block.clone(),
             power_produced: building
                 .power
                 .as_ref()
@@ -1744,7 +1748,7 @@ impl crate::entities::bullet::emp_bullet_type::EmpContext for CombatContext<'_, 
         let reference = self.capture_building(id);
         let can_overdrive = self
             .world
-            .block(self.building_reference(&reference).block)
+            .resolve_block(&self.building_reference(&reference).block)
             .can_overdrive;
         self.building_reference_mut(&reference)
             .apply_boost(scale, duration, can_overdrive);
@@ -2037,7 +2041,7 @@ pub(super) struct CombatDrawQuery<'a> {
 impl crate::entities::damage_laser::LineQueryContext for CombatDrawQuery<'_> {
     fn query_building_at(&self, x: i32, y: i32) -> Option<BulletBuilding> {
         let building = self.world.build(x, y)?;
-        let block = self.world.block(building.block);
+        let block = self.world.resolve_block(&building.block);
         Some(BulletBuilding {
             target: CombatContext::target_snapshot(building),
             tile_position: building.tile,
@@ -2054,7 +2058,7 @@ impl crate::entities::damage_laser::LineQueryContext for CombatDrawQuery<'_> {
             .or_else(|| {
                 self.world
                     .processors
-                    .building_collides(self.world.block(building.block))
+                    .building_collides(self.world.resolve_block(&building.block))
             })
             .unwrap_or(true) // BuildingComp.collide for classes without an override.
     }
@@ -2108,7 +2112,7 @@ impl crate::entities::damage_laser::LineDamageContext for CombatContext<'_, '_, 
     }
     fn line_building(&self, id: EntityId) -> BulletBuilding {
         let building = self.captured_building(id);
-        let block = self.world.block(building.block);
+        let block = self.world.resolve_block(&building.block);
         BulletBuilding {
             target: Self::target_snapshot(building),
             tile_position: building.tile,
@@ -2234,7 +2238,7 @@ impl crate::entities::damage_suppression::SuppressionContext for SuppressionRunt
         reference: &Self::Building,
     ) -> crate::entities::damage_suppression::SuppressionBuilding {
         let building = self.building_reference(reference);
-        let block = self.world.block(building.block);
+        let block = self.world.resolve_block(&building.block);
         crate::entities::damage_suppression::SuppressionBuilding {
             x: building.x,
             y: building.y,
@@ -2337,7 +2341,7 @@ impl crate::entities::lightning::LightningContext for CombatContext<'_, '_, '_, 
     fn insulated_enemy(&self, team: TeamId, x: i32, y: i32) -> bool {
         self.world
             .build(x, y)
-            .is_some_and(|b| b.team != team && self.world.block(b.block).insulated)
+            .is_some_and(|b| b.team != team && self.world.resolve_block(&b.block).insulated)
     }
     fn nearby_enemy_units(
         &self,
@@ -2388,7 +2392,7 @@ impl damage::TileDamageWorld for CombatContext<'_, '_, '_, '_> {
             id: b.id,
             team: b.team,
             health: b.health,
-            size: self.world.block(b.block).size,
+            size: self.world.resolve_block(&b.block).size,
         })
     }
     fn damage_building(

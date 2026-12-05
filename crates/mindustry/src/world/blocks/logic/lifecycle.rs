@@ -54,10 +54,10 @@ impl LogicRuntime {
         let detached_buildings: Vec<_> = detached_building.into_iter().collect();
         let parts = world.building_ref_parts(access.world);
         let building = parts.resolve(reference, &detached_buildings, &detached_units, &detached_payloads);
-        let bits = match world.processors.definitions.get(&building.block) {
+        let bits = match world.processors.definitions.get(&building.block.object_id()).map(|definition| definition.borrow()).as_deref() {
             Some(LogicDefinition::Canvas(_)) => CanvasBuild::proximity_blending_with(building, world, |neighbor| {
                 let neighbor = parts.resolve(neighbor, &detached_buildings, &detached_units, &detached_payloads);
-                (neighbor.block, neighbor.tile_x(), neighbor.tile_y())
+                (neighbor.block.clone(), neighbor.tile_x(), neighbor.tile_y())
             }),
             Some(LogicDefinition::TileableDisplay(_)) => {
                 super::TileableLogicDisplayBuild::proximity_bits_with(building, world, |neighbor| {
@@ -90,12 +90,12 @@ impl LogicRuntime {
         let parts = world.building_ref_parts(access.world);
         let building = parts.resolve(reference, &[], &detached_units, &detached_payloads);
         if !matches!(
-            world.processors.definitions.get(&building.block),
+            world.processors.definitions.get(&building.block.object_id()).map(|definition| definition.borrow()).as_deref(),
             Some(LogicDefinition::TileableDisplay(_))
         ) {
             return;
         }
-        let (x, y, block, team) = (building.tile_x(), building.tile_y(), building.block, building.team);
+        let (x, y, block, team) = (building.tile_x(), building.tile_y(), building.block.clone(), building.team);
         let LogicState::TileableDisplay(display) = state_for_reference(
             world, access.world, reference, detached_unit.as_deref_mut(), detached_payload.as_deref_mut(),
         ) else { unreachable!() };
@@ -124,26 +124,26 @@ impl LogicRuntime {
         building: &Building,
         mut detached_unit: Option<&mut crate::entities::Unit>,
     ) {
-        if !matches!(world.processors.definitions.get(&building.block), Some(LogicDefinition::TileableDisplay(_))) {
+        if !matches!(world.processors.definitions.get(&building.block.object_id()).map(|definition| definition.borrow()).as_deref(), Some(LogicDefinition::TileableDisplay(_))) {
             return;
         }
         for neighbor in &building.proximity {
             let other = crate::world::blocks::defense::block_unit_world::resolve_building(
                 world, access, neighbor, detached_unit.as_deref(), Some(building),
             );
-            if matches!(world.processors.definitions.get(&other.block), Some(LogicDefinition::TileableDisplay(_))) {
+            if matches!(world.processors.definitions.get(&other.block.object_id()).map(|definition| definition.borrow()).as_deref(), Some(LogicDefinition::TileableDisplay(_))) {
                 let LogicState::TileableDisplay(display) = state_for_reference(
                     world, access.world, neighbor, detached_unit.as_deref_mut(), None,
                 ) else { unreachable!() };
                 display.needs_update = true;
             }
         }
-        Self::update_tileable_others(world, access, building.tile_x(), building.tile_y(), building.block, building.team, detached_unit, None, Some(building));
+        Self::update_tileable_others(world, access, building.tile_x(), building.tile_y(), building.block.clone(), building.team, detached_unit, None, Some(building));
     }
     fn update_tileable_others(
         world: &mut World,
         access: &mut crate::entities::UnitCombatAccess<'_>,
-        x: i32, y: i32, block: crate::ContentId, team: crate::TeamId,
+        x: i32, y: i32, block: crate::ctype::ContentRef, team: crate::TeamId,
         mut detached_unit: Option<&mut crate::entities::Unit>,
         mut detached_payload: Option<&mut crate::world::blocks::payloads::BuildPayload>,
         detached_building: Option<&Building>,
@@ -174,10 +174,10 @@ impl LogicRuntime {
             let LogicState::Canvas(canvas) = world.processors.states.get_mut(&id).unwrap() else { unreachable!() };
             canvas.blending = blending;
             Ok(true)
-        } else if world.block(world.buildings[&id].block).subclass.as_deref() == Some("CanvasBlock")
+        } else if world.resolve_block(&world.buildings[&id].block).subclass.as_deref() == Some("CanvasBlock")
         {
             Err(PayloadRuntimeError::RuntimeUnavailable(
-                world.buildings[&id].block,
+                world.buildings[&id].block.id(),
             ))
         } else {
             Ok(false)

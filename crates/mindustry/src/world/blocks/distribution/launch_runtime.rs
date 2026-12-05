@@ -120,12 +120,14 @@ impl World {
     pub fn update_launch_pad(
         &mut self,
         position: TilePosition,
-        config: &LaunchPad,
-        state: &mut LaunchPadBuild,
         delta: f32,
     ) {
         let id = self.build_at(position).unwrap().id;
-        let block_id = self.buildings[&id].block;
+        let reference = self.buildings[&id].object_ref();
+        let block = self.buildings[&id].block.clone();
+        let definition = self.logistics.definitions[&block.object_id()].borrow();
+        let LogisticsBlock::LaunchPad(config) = &*definition else { unreachable!() };
+        let LogisticsState::LaunchPad(state) = self.logistics.states.get_ref_mut(&reference).unwrap() else { unreachable!() };
         let mut context = LiveLaunchContext {
             payloads: &mut self.logistics.launch_payloads,
             group: &self.all_entities,
@@ -135,7 +137,7 @@ impl World {
         };
         state.update(
             config,
-            &self.blocks[block_id as usize],
+            self.blocks.resolve(&block),
             self.buildings.get_mut(&id).unwrap(),
             ConsumerContext {
                 items: &self.items,
@@ -256,23 +258,27 @@ impl World {
             } else {
                 None
             };
-            let live_core = live_core.map(|reference| {
-                let LogisticsState::Core(core) =
-                    super::state_refs::state(self, access, &reference, None, None).unwrap()
-                else {
-                    unreachable!()
-                };
-                let capacity = core.storage_capacity;
-                (
-                    crate::world::blocks::defense::block_unit_world::resolve_building_mut(
-                        self, access, &reference, None, None,
-                    )
-                    .items
-                    .as_mut()
-                    .unwrap(),
-                    capacity,
-                )
-            });
+            let live_core = match live_core {
+                Some(reference) => {
+                    let LogisticsState::Core(core) =
+                        super::state_refs::state(self, access, &reference, None, None).unwrap()
+                    else {
+                        unreachable!()
+                    };
+                    let capacity = core.storage_capacity;
+                    let building = crate::world::building_ref::BuildingRefPartsMut {
+                        buildings: &mut self.buildings,
+                        retired_buildings: &mut self.retired_buildings,
+                        payloads: &mut self.payloads.states,
+                        units: &mut access.world.units,
+                        block_units: &mut access.world.block_units,
+                        retired_units: &mut access.world.retired_units,
+                    }
+                    .resolve(&reference, None);
+                    Some((building.items.as_mut().unwrap(), capacity))
+                }
+                None => None,
+            };
             let planet = &mut frame.services.planets[destination.planet as usize];
             let name = &planet.unlockable.name;
             planet.sectors[destination.id as usize].add_items(
@@ -283,6 +289,7 @@ impl World {
                 name,
                 frame.services.settings,
                 frame.services.registry,
+                &self.blocks,
             )?;
         }
         Ok(())
@@ -298,11 +305,11 @@ impl World {
             .tile(Self::to_tile(payload.x), Self::to_tile(payload.y))
             .filter(|tile| {
                 matches!(
-                    self.logistics.definitions.get(&tile.block),
+                    self.logistics.definition(&tile.block).as_deref(),
                     Some(LogisticsBlock::LaunchPad(_))
                 )
             })
-            .map(|tile| format!("{}-pod", self.block(tile.block).name));
+            .map(|tile| format!("{}-pod", self.resolve_block(&tile.block).name));
         let region = match &name {
             Some(name) if regions.has_region(name) => name.as_str(),
             _ => "launchpod",

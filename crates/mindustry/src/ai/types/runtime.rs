@@ -92,16 +92,17 @@ impl AiRuntime {
         );
         self.controllers
             .retain(|id, _| units.units.contains_key(id));
+        let spawn = world.block_ref(crate::content::Blocks::SPAWN);
         let spawns: Vec<_> = world
             .tiles
             .iter()
-            .filter(|tile| tile.overlay == crate::content::Blocks::SPAWN)
+            .filter(|tile| tile.overlay == spawn)
             .map(|tile| Vec2::new(tile.worldx(), tile.worldy()))
             .collect();
         let spawn_positions: Vec<_> = world
             .tiles
             .iter()
-            .filter(|tile| tile.overlay == crate::content::Blocks::SPAWN)
+            .filter(|tile| tile.overlay == spawn)
             .map(|tile| tile.x as i32 + tile.y as i32 * world.width())
             .collect();
         let ids: Vec<_> = units
@@ -125,7 +126,7 @@ impl AiRuntime {
         .collect();
         {
             let status_damage = |id: ContentId| units.status_effects[id as usize].damage;
-            let building_solid = |building: &Building| world.block(building.block).solid;
+            let building_solid = |building: &Building| world.resolve_block(&building.block).solid;
             let adapter = WorldPathAdapter {
                 world,
                 rules: &state.rules,
@@ -330,7 +331,7 @@ impl AiRuntime {
                     definition,
                 );
                 let status_damage = |id: ContentId| units.status_effects[id as usize].damage;
-                let building_solid = |building: &Building| world.block(building.block).solid;
+                let building_solid = |building: &Building| world.resolve_block(&building.block).solid;
                 let adapter = WorldPathAdapter {
                     world,
                     rules: &frame.state.rules,

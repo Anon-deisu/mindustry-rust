@@ -4,8 +4,8 @@ use super::{
     data_asset_cache::DataAssetCache,
     data_patcher::{DataPatcher, PatchContext, PatchReport},
 };
-use crate::{core::World, ctype::ContentKey};
-use std::{cell::RefCell, fmt, rc::Rc};
+use crate::core::World;
+use std::{cell::{Cell, RefCell}, fmt, rc::Rc};
 
 /// GameState clones the reference, as Java does; patch undo records stay unique.
 pub type DataManagerHandle = Rc<RefCell<DataManager>>;
@@ -49,6 +49,8 @@ pub trait DataAssetRuntime {
 #[derive(Default)]
 pub struct DataManager {
     pub patcher: DataPatcher,
+    /// Shared by patch contexts from this actual map-data session.
+    pub content_array_fix: Rc<Cell<bool>>,
     pub assets: Vec<Asset>,
     pub warnings: Vec<String>,
     audio_loaded: bool,
@@ -207,6 +209,15 @@ impl DataManager {
         &mut self,
         context: &mut PatchContext<'_>,
     ) -> Result<PatchReport, String> {
+        self.reload_content_with_arrays(context, true)
+    }
+
+    pub fn reload_content_with_arrays(
+        &mut self,
+        context: &mut PatchContext<'_>,
+        reload_arrays: bool,
+    ) -> Result<PatchReport, String> {
+        context.content_array_fix = self.content_array_fix.clone();
         let mut patches = Vec::new();
         let mut content = Vec::new();
         let mut external = Vec::new();
@@ -217,7 +228,12 @@ impl DataManager {
                 asset => external.push(asset),
             }
         }
-        let result = self.patcher.apply(&mut patches, &mut content, context);
+        let result = self.patcher.apply_with_reload(
+            &mut patches,
+            &mut content,
+            context,
+            reload_arrays,
+        );
         self.assets.extend(patches.into_iter().map(Asset::Patch));
         self.assets.extend(content.into_iter().map(Asset::Content));
         self.assets.extend(external);
@@ -227,11 +243,18 @@ impl DataManager {
         Ok(report)
     }
 
+    /// MapAssetsDialog closes by repairing the session's deferred content changes.
+    pub fn fix_content_arrays(&mut self, context: &mut PatchContext<'_>) -> Result<(), String> {
+        context.content_array_fix = self.content_array_fix.clone();
+        super::data_patcher::fix_content_arrays(context)
+    }
+
     pub fn unload(
         &mut self,
         context: &mut PatchContext<'_>,
         runtime: Option<&mut dyn DataAssetRuntime>,
     ) -> Result<(), String> {
+        context.content_array_fix = self.content_array_fix.clone();
         self.patcher.unapply(context)?;
         self.unload_resources(context.world, context.headless, runtime)
     }
@@ -390,7 +413,7 @@ impl DataManager {
         self.get_assets(kind)
             .any(|asset| asset.base().name == name || asset.base().path == path)
     }
-    pub fn is_patched(&self, content: ContentKey) -> bool {
+    pub fn is_patched(&self, content: &super::data_patcher::PatchTarget) -> bool {
         self.patcher.is_patched(content)
     }
     pub fn clear_generated_images(&mut self) {

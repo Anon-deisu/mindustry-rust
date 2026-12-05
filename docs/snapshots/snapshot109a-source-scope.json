@@ -1,0 +1,168 @@
+{
+  "reviewed_utc": "2026-12-05T03:38:20.949506+00:00",
+  "publication_parent": "0a6430576897bb6a5148391b75676f5fac619a7a",
+  "snapshot": "snapshot109a-src",
+  "source_manifest_sha256": "a602313481b0a578a7e72243b3bc07b65e75d7a78d0a5f990d6eb65ad8ca6c8f",
+  "source_paths": 1742,
+  "manifest_delta_from_105": {
+    "added": [
+      "crates/desktop/src/editor_in_game.rs",
+      "crates/desktop/src/load_renderer_gpu.rs",
+      "crates/desktop/src/map_preview_textures.rs",
+      "crates/desktop/src/nv_gpu_info.rs",
+      "crates/desktop/src/startup_launcher.rs",
+      "crates/mindustry/src/ctype/content_value.rs",
+      "crates/mindustry/src/graphics/load_renderer.rs",
+      "crates/mindustry/src/net/tile_calls.rs",
+      "crates/mindustry/src/ui/fragments/building_consumption.rs",
+      "crates/mindustry/src/ui/fragments/building_consumption/dynamic.rs",
+      "crates/mindustry/src/world/block_class.rs",
+      "crates/mindustry/src/world/block_definition.rs",
+      "crates/mindustry/src/world/block_store.rs",
+      "crates/mindustry/src/world/blocks/defense/runtime_execution.rs",
+      "crates/mindustry/src/world/blocks/defense/runtime_projectors.rs",
+      "crates/mindustry/src/world/blocks/defense/runtime_views.rs",
+      "crates/mindustry/src/world/blocks/payloads/payload_content.rs",
+      "crates/mindustry/src/world/consumers/consumption_inputs.rs",
+      "crates/mindustry/src/world/consumers/requirement_array.rs"
+    ],
+    "modified_count": 541,
+    "deleted": []
+  },
+  "delta_from_106": [
+    "crates/desktop/src/desktop_launcher.rs",
+    "crates/desktop/src/load_renderer_gpu.rs",
+    "crates/desktop/src/main.rs",
+    "crates/desktop/src/startup_launcher.rs",
+    "crates/mindustry/src/graphics/load_renderer.rs"
+  ],
+  "delta_from_107": [
+    "crates/desktop/src/main.rs",
+    "crates/desktop/src/startup_launcher.rs"
+  ],
+  "ui105_preservation_required": [
+    {
+      "path": "crates/mindustry/src/editor/map_assets_dialog.rs",
+      "same_as_105": false,
+      "same_as_102": false,
+      "centered_font_calls_109a": 0,
+      "centered_font_calls_105": 3,
+      "glyph_region_fit_calls_109a": 0,
+      "glyph_region_fit_calls_105": 0
+    },
+    {
+      "path": "crates/mindustry/src/editor/map_info_dialog.rs",
+      "same_as_105": false,
+      "same_as_102": true,
+      "centered_font_calls_109a": 0,
+      "centered_font_calls_105": 1,
+      "glyph_region_fit_calls_109a": 0,
+      "glyph_region_fit_calls_105": 0
+    },
+    {
+      "path": "crates/mindustry/src/editor/map_objective_fields.rs",
+      "same_as_105": false,
+      "same_as_102": false,
+      "centered_font_calls_109a": 0,
+      "centered_font_calls_105": 2,
+      "glyph_region_fit_calls_109a": 0,
+      "glyph_region_fit_calls_105": 1
+    },
+    {
+      "path": "crates/mindustry/src/editor/map_objectives_canvas.rs",
+      "same_as_105": false,
+      "same_as_102": true,
+      "centered_font_calls_109a": 0,
+      "centered_font_calls_105": 1,
+      "glyph_region_fit_calls_109a": 0,
+      "glyph_region_fit_calls_105": 0
+    },
+    {
+      "path": "crates/mindustry/src/editor/sector_generate_dialog.rs",
+      "same_as_105": false,
+      "same_as_102": true,
+      "centered_font_calls_109a": 0,
+      "centered_font_calls_105": 1,
+      "glyph_region_fit_calls_109a": 0,
+      "glyph_region_fit_calls_105": 0
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/editor_maps_dialog.rs",
+      "same_as_105": false,
+      "same_as_102": true,
+      "centered_font_calls_109a": 0,
+      "centered_font_calls_105": 1,
+      "glyph_region_fit_calls_109a": 0,
+      "glyph_region_fit_calls_105": 0
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/map_generate_dialog.rs",
+      "same_as_105": false,
+      "same_as_102": false,
+      "centered_font_calls_109a": 0,
+      "centered_font_calls_105": 2,
+      "glyph_region_fit_calls_109a": 0,
+      "glyph_region_fit_calls_105": 0
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/mod_browser_dialog.rs",
+      "same_as_105": false,
+      "same_as_102": true,
+      "centered_font_calls_109a": 0,
+      "centered_font_calls_105": 2,
+      "glyph_region_fit_calls_109a": 0,
+      "glyph_region_fit_calls_105": 0
+    }
+  ],
+  "sampled_fixed_source_sha256": {
+    "crates/mindustry/src/world/block_store.rs": "5356252175e0b62eba2151e5ca74f021ab9351b7508142eef8629e1dae1b152a",
+    "crates/mindustry/src/world/block_definition.rs": "91b184e8585a63161cd81850b0fa441be405837ab8060140ed5be12b60cd2bb9",
+    "crates/mindustry/src/core/world.rs": "a1a1e7f5519044b5199a37d53d8b06e298a176717c6278d7455384224500c6b7",
+    "crates/mindustry/src/world/building.rs": "be5da458a7b5bd0413a3761d778ab5b7faa036d2acae5ebf7ed9f0d2f9f5c02d",
+    "crates/mindustry/src/world/tile.rs": "94aa14add54576b82a5268c14328e88a7fcc4b3624765ad4f8c25ed4ca83fb5e",
+    "crates/mindustry/src/io/type_io.rs": "410eb252710f9db1ad89a5b9d8af8ccb21e1d63f095ce0b908ad7c85e748f8e9",
+    "crates/mindustry/src/io/building_save.rs": "ee42f866e55c9ae472df1df5b93900859ee16e76202d9822f5b96d190543a32d",
+    "crates/mindustry/src/io/map_io.rs": "5a4dab19126dc4ab8406e94491da9dd4f954048efa169b11815af37b7df26dd3",
+    "crates/mindustry/src/modding/data_manager.rs": "16cceb35a7a95d756c13d47c607d34c9f4c893e367362bcab765ef397d9dcada",
+    "crates/mindustry/src/modding/data_patcher.rs": "a670e151802fd0065cec556bd32d76ccd01327ac52e2e007d2848c77bc9fe421",
+    "crates/mindustry/src/world/retained_objects.rs": "bee0b6b83b9499a139ab6f3fa06ceeb017b47bac160f4f8645752305b2b4fd8e",
+    "crates/mindustry/src/content/blocks.rs": "62dcdbe266239b46f28434b5befb21d7b4077d64df2f0d53918826d907ddaa99",
+    "crates/mindustry/src/world/block.rs": "f653e62008e8c19b5337a4f80af34711b8209a32d13b0e0717e3e20d442e4483",
+    "crates/mindustry/src/world/consumers/requirement_array.rs": "7c338cb4b4c37bd7a57be389a73fb498e0cdfa3317dac2fd6858e81586264d28",
+    "crates/mindustry/src/entities/units/weapon_mount.rs": "869f77d890e80fb283519f8ae610b29816eff573cd3405562493e09601ccee54",
+    "crates/mindustry/src/net/tile_calls.rs": "3b0f07cc5a698dc10a2762945f579fd57e4d152b5ba7c0b0bc18d3cc700f1f49",
+    "crates/desktop/src/main.rs": "dfb8e195feac3c82550249667c4dab8d60a981f41881574d1c3da9448d101bc1",
+    "crates/desktop/src/startup_launcher.rs": "accf093b625ecc8e14b14262872e4fe69cc4e35907e9b2d3bc9e2aab215dc063",
+    "crates/mindustry/src/graphics/load_renderer.rs": "f5fc1d9fc34e46c6d3572425400e80470c20b91e0f5dc9f8d70cf6389ee2c45e",
+    "crates/desktop/src/editor_in_game.rs": "280f4ae27575f8d6d2e5893950e6ef0ef418d80e14febd4c78bc5b093ac8c951",
+    "crates/desktop/src/native_network.rs": "7ce66da4d485a556375887932db51566fa33ccd4d22434ee7df0c05dfcb13135",
+    "crates/mindustry/src/editor/map_assets_dialog.rs": "4b7c05d2e26fb24e4a89072166d8806c770afd10abf84f1ea294b7a7e1281fb5",
+    "crates/mindustry/src/editor/map_info_dialog.rs": "e565367fe50b7ef569dfabe3c5239374ea5aaaa131b1d47f5998a8e126f68cec",
+    "crates/mindustry/src/editor/map_objective_fields.rs": "6f6785eecb92756111792c9917639ee1e46cc3a4cf2e9336b443ce14c6d9de37",
+    "crates/mindustry/src/editor/map_objectives_canvas.rs": "11891268a5be0830b18084c1ea1c658e1d2d4efced673d32b3f4f7d1b2a1544b",
+    "crates/mindustry/src/editor/sector_generate_dialog.rs": "c03bd5f3a2b4867fc5760f90103b1f4bc4c0952a85e4e20b80e1e96b905184dc",
+    "crates/mindustry/src/ui/dialogs/editor_maps_dialog.rs": "420f9b42c00a6aa31d39208b52a5b25e3c56264c26d19a1e2c8552ccd0ed1a54",
+    "crates/mindustry/src/ui/dialogs/map_generate_dialog.rs": "34ff33f42c328e8dbc833b57b40c981c3a38c0e8f533830caf7595d193003f13",
+    "crates/mindustry/src/ui/dialogs/mod_browser_dialog.rs": "a2492efa8a7e4740e5d20bfd0920d72c17bbdebfd573698df122a1ec6bf4a23c"
+  },
+  "consulted_evidence_sha256": {
+    "native109a-result.md": "3098a7e506069d856875e89fccc90fae9ef317fb7eac32d776dfa9284c0d4561",
+    "native109a-acceptance.json": "1812fdc5f61ef2f1782db42f06834c396d3c553d84116358117b0495496d8763",
+    "native109a-stack-owner-readback.md": "1d7ff520b831dd4483d235798e4df19d6f4fb56346324196572bbce0c532e95e",
+    "native109a-stack-owner-readback.json": "b3f9f1537411f1c1f5859d0834747e884d058643545f11cdacbb30a0515d4644",
+    "native107-future-layout-review.md": "6579b6202018476b6fb4f25ead51219723fd9d6f6834664b50e98aa1d37a4534",
+    "next-startup-heap-owner-result.md": "aed971313206db66a4af6656ab7c821d4a391c97a316c1968ba2a6702e0f8af8",
+    "next100-startup-contract-review.md": "49058f3652008f2c21a14f5b749d0fa27b05ff636240ed2c50304b15783f65de",
+    "check106-command.json": "8e9df3fe05bfbce9a7737d30f687ac1ea17ce8c7cbc0102a6475ed1f03a8d4f0",
+    "check106-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "check106-errors.json": "a5338d955b09046ec0b16f3a9625b7955c763aae07dc722e474e6078745f932f",
+    "build109a-command.json": "0a116ec90c5d142c690d7e79df0a4976127a96e57f3b2d42a71f39cfa244df2a",
+    "build109a-evidence.json": "b2102fa16b795ebdaf1f29e826d537a4f1dc60346c04d1662905aaaabe1f845d",
+    "build109a-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354"
+  },
+  "full_upstream_vendor_audit_repeated": false,
+  "full_native_evidence_reaudit": false,
+  "source_or_candidate_edited": false,
+  "cargo_tests_native_git_run": false,
+  "final_publication_candidate": false
+}

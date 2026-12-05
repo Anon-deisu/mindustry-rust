@@ -22,6 +22,7 @@ impl GlobalVars {
     pub fn register_content(
         &mut self,
         registry: &crate::content::ContentRegistry,
+        blocks: &crate::world::BlockStore,
         exposed: impl Fn(crate::ctype::ContentType, i16) -> bool,
     ) {
         use crate::ctype::ContentType;
@@ -56,10 +57,12 @@ impl GlobalVars {
                 };
                 self.put_object(
                     &symbol,
-                    Some(LogicObject::Content {
+                    Some(if kind == ContentType::Block {
+                        LogicObject::Block(blocks.current_ref(id as i16))
+                    } else { LogicObject::Content {
                         kind: kind as u8,
                         id: id as i16,
-                    }),
+                    }}),
                     false,
                 );
             }
@@ -71,6 +74,7 @@ impl GlobalVars {
         &mut self,
         reader: impl std::io::Read,
         registry: &crate::content::ContentRegistry,
+        blocks: &crate::world::BlockStore,
     ) -> std::io::Result<()> {
         use crate::{ctype::ContentType, io::data::Reads};
         let mut input = Reads::new(reader);
@@ -88,10 +92,12 @@ impl GlobalVars {
             for (index, slot) in by_logic.iter_mut().enumerate() {
                 let name = input.read_utf()?;
                 if let Some(id) = registry.id(kind, &name) {
-                    *slot = Some(LogicObject::Content {
+                    *slot = Some(if kind == ContentType::Block {
+                        LogicObject::Block(blocks.current_ref(id))
+                    } else { LogicObject::Content {
                         kind: kind as u8,
                         id,
-                    });
+                    }});
                     by_content[id as usize] = index as i32;
                 }
             }

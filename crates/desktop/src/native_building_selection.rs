@@ -37,7 +37,7 @@ impl Application {
             advanced_launch_pad_unlocked: advanced,
             sun_id: mindustry::content::Planets::SUN,
         };
-        self.ui.placement.has_mouse(self.input.pointer, self.desktop_input.handler.block, &context)
+        self.ui.placement.has_mouse(self.input.pointer, self.desktop_input.handler.block.as_ref(), &context)
     }
 
     pub(super) fn append_native_power_configuration(&mut self) {

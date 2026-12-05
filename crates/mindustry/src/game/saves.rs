@@ -290,6 +290,7 @@ impl Saves {
         settings: &mut Settings,
         planets: &mut [Planet],
         presets: &[SectorPreset],
+        blocks: &crate::world::BlockStore,
     ) -> io::Result<SaveLoadReport> {
         for slot in self.saves.drain(..) {
             self.detached_slots.insert(slot.id, slot);
@@ -370,6 +371,7 @@ impl Saves {
                 name,
                 registry.count(ContentType::Item),
                 settings,
+                registry.block_reference(crate::content::Blocks::CORE_SHARD),
             );
             if let Err(error) = fs::remove_file(&slot.file) {
                 report.failures.push((slot.file.clone(), error.to_string()));
@@ -434,7 +436,7 @@ impl Saves {
                         || {
                             super::SectorInfo::new(
                                 registry.count(ContentType::Item),
-                                crate::content::Blocks::CORE_SHARD,
+                                registry.block_reference(crate::content::Blocks::CORE_SHARD),
                             )
                         },
                     );
@@ -472,7 +474,7 @@ impl Saves {
                 .unwrap();
             settings.put_json(
                 &format!("{name}-s-{}-info", remap.destination.id),
-                &remap.info.to_json(registry).map_err(io::Error::other)?,
+                &remap.info.to_json(registry, blocks).map_err(io::Error::other)?,
             )?;
             let target = &mut planets[remap.destination.planet as usize].sectors
                 [remap.destination.id as usize];
@@ -490,6 +492,7 @@ impl Saves {
                     name,
                     registry.count(ContentType::Item),
                     settings,
+                    registry.block_reference(crate::content::Blocks::CORE_SHARD),
                 );
             }
         }

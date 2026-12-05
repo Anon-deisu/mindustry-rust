@@ -18,35 +18,61 @@ pub fn check_overlapping_plans(
 ) {
     let tile = world.resolve_tile(tile);
     let bounds = crate::world::build::Build::bounds(
-        world.block(tile.block), tile.x as i32, tile.y as i32,
+        world.resolve_block(&tile.block),
+        tile.x as i32,
+        tile.y as i32,
     );
-    state.teams.get_mut(team).plans.borrow_mut().retain(|reference| {
-        let mut plan = reference.borrow_mut();
-        let overlaps = bounds.overlaps(crate::world::build::Build::bounds(
-            world.block(plan.block), plan.x as i32, plan.y as i32,
-        ));
-        if overlaps { plan.removed = true; }
-        !overlaps
-    });
+    state
+        .teams
+        .get_mut(team)
+        .plans
+        .borrow_mut()
+        .retain(|reference| {
+            let mut plan = reference.borrow_mut();
+            let overlaps = bounds.overlaps(crate::world::build::Build::bounds(
+                world.resolve_block(&plan.block),
+                plan.x as i32,
+                plan.y as i32,
+            ));
+            if overlaps {
+                plan.removed = true;
+            }
+            !overlaps
+        });
 }
 
 /// The source event retains the original Tile, including the canonical emptyTile.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceTileRef(crate::world::TileRef);
 impl From<crate::world::TileRef> for SourceTileRef {
-    fn from(tile: crate::world::TileRef) -> Self { Self(tile) }
+    fn from(tile: crate::world::TileRef) -> Self {
+        Self(tile)
+    }
 }
 impl From<&SourceTileRef> for SourceTileRef {
-    fn from(tile: &SourceTileRef) -> Self { tile.clone() }
+    fn from(tile: &SourceTileRef) -> Self {
+        tile.clone()
+    }
 }
 impl SourceTileRef {
-    pub fn reference(&self) -> &crate::world::TileRef { &self.0 }
-    pub fn position(&self) -> TilePosition { self.0.pos() }
-    pub fn is_empty(&self, world: &World) -> bool { self.0 == world.empty_tile_ref() }
-    pub fn block(&self, world: &World) -> crate::ContentId { world.resolve_tile(&self.0).block }
-    pub fn building(&self, world: &World) -> Option<EntityId> { world.resolve_tile(&self.0).build_id() }
-    pub fn building_ref<'a>(&self, world: &'a World) -> Option<&'a crate::world::BuildingRef> { world.resolve_tile(&self.0).build.as_ref() }
-
+    pub fn reference(&self) -> &crate::world::TileRef {
+        &self.0
+    }
+    pub fn position(&self) -> TilePosition {
+        self.0.pos()
+    }
+    pub fn is_empty(&self, world: &World) -> bool {
+        self.0 == world.empty_tile_ref()
+    }
+    pub fn block(&self, world: &World) -> crate::ctype::ContentRef {
+        world.resolve_tile(&self.0).block.clone()
+    }
+    pub fn building(&self, world: &World) -> Option<EntityId> {
+        world.resolve_tile(&self.0).build_id()
+    }
+    pub fn building_ref<'a>(&self, world: &'a World) -> Option<&'a crate::world::BuildingRef> {
+        world.resolve_tile(&self.0).build.as_ref()
+    }
 }
 
 /// The first Logic BlockDestroyEvent listener. It runs while the old tile,
@@ -65,23 +91,37 @@ pub fn record_ghost_plan(
     let Some(reference) = tile.building_ref(world) else {
         return Ok(());
     };
-    if !world.block(tile.block(world)).rebuildable {
+    if !world.resolve_block(&tile.block(world)).rebuildable {
         return Ok(());
     }
     let parts = world.building_ref_parts(units);
     let building = parts.resolve(reference, detached_buildings, detached_units, &[]);
-    let payload = detached_units.iter()
+    let payload = detached_units
+        .iter()
         .find_map(|unit| crate::world::building_ref::find_in_unit(unit, reference))
         .or_else(|| parts.find_payload(reference));
     let construction = match payload {
         Some(payload) => payload.construction.as_deref(),
         None => world.construction.states.get(&building.id),
     };
-    add_plan_from_building(world, environment, building, construction, true, false, || {
-        crate::world::building_configuration::configuration_for_reference_detached(
-            world, units, reference, detached_buildings, detached_units,
-        ).map_err(|error| error.to_string())
-    })
+    add_plan_from_building(
+        world,
+        environment,
+        building,
+        construction,
+        true,
+        false,
+        || {
+            crate::world::building_configuration::configuration_for_reference_detached(
+                world,
+                units,
+                reference,
+                detached_buildings,
+                detached_units,
+            )
+            .map_err(|error| error.to_string())
+        },
+    )
 }
 
 /// Adds the original BlockPlan object to the canonical team's front queue.
@@ -94,8 +134,13 @@ pub fn add_plan(
     ignore_conditions: bool,
 ) -> Result<(), String> {
     add_plan_from_building(
-        world, environment, &world.buildings[&id], world.construction.states.get(&id),
-        check_previous, ignore_conditions, || world.building_configuration(id),
+        world,
+        environment,
+        &world.buildings[&id],
+        world.construction.states.get(&id),
+        check_previous,
+        ignore_conditions,
+        || world.building_configuration(id),
     )
 }
 
@@ -116,9 +161,18 @@ pub fn add_plan_ref(
         None => world.construction.states.get(&building.id),
     };
     add_plan_from_building(
-        world, environment, building, construction, check_previous, ignore_conditions,
-        || crate::world::building_configuration::configuration_for_reference(world, units, reference)
-            .map_err(|error| error.to_string()),
+        world,
+        environment,
+        building,
+        construction,
+        check_previous,
+        ignore_conditions,
+        || {
+            crate::world::building_configuration::configuration_for_reference(
+                world, units, reference,
+            )
+            .map_err(|error| error.to_string())
+        },
     )
 }
 
@@ -131,7 +185,7 @@ fn add_plan_from_building(
     ignore_conditions: bool,
     configuration: impl FnOnce() -> Result<Object, String>,
 ) -> Result<(), String> {
-    let block = world.block(building.block);
+    let block = world.resolve_block(&building.block);
     let state = environment.state;
     if !ignore_conditions
         && (!block.rebuildable
@@ -146,11 +200,11 @@ fn add_plan_from_building(
         return Ok(());
     }
 
-    let mut to_add = building.block;
+    let mut to_add = building.block.clone();
     let mut override_config = None;
     if let Some(construct) = construction {
-        if world.block(construct.current).synthetic() && construct.was_constructing {
-            to_add = construct.current;
+        if world.resolve_block(&construct.current).synthetic() && construct.was_constructing {
+            to_add = construct.current.clone();
             override_config = construct.last_config.clone();
         } else {
             return Ok(());
@@ -195,13 +249,13 @@ pub fn record_destroyed_stats(
     planets: &mut [Planet],
     network_client: bool,
     team: TeamId,
-    block: crate::ContentId,
+    block: &crate::ctype::ContentRef,
 ) {
     let own_team = team == state.rules.default_team;
     if own_team {
         state.stats.buildings_destroyed = state.stats.buildings_destroyed.wrapping_add(1);
     } else {
-        let count = state.stats.destroyed_block_count.entry(block).or_default();
+        let count = state.stats.destroyed_block_count.entry(block.clone()).or_default();
         *count = count.wrapping_add(1);
     }
     if state.is_campaign() && !network_client {
@@ -215,7 +269,7 @@ pub fn record_destroyed_stats(
         } else {
             &mut stats.enemy_buildings_destroyed
         };
-        let count = counts.entry(block).or_default();
+        let count = counts.entry(block.clone()).or_default();
         *count = count.wrapping_add(1);
     }
 }

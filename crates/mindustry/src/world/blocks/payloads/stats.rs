@@ -8,17 +8,17 @@ use crate::{
         consumers::ConsumerContext,
         meta::{Stat, StatUnit, StatValue, Stats},
     },
-    ContentId,
 };
 impl PayloadRuntime {
     pub fn compute_stats(
-        &self,
-        world: &World,
-        id: ContentId,
+        world: &mut World,
+        reference: &crate::ctype::ContentRef,
         localize: impl FnMut(&str) -> String,
     ) -> Option<Stats> {
-        let definition = self.definitions.get(&id)?;
-        let mut block = definition.block().clone();
+        let handle = world.payloads.definitions.get(&reference.object_id())?.clone();
+        let guard = handle.borrow();
+        let definition = &*guard;
+        let block = world.blocks.resolve_mut(reference);
         if let PayloadDefinition::Units(config) = definition {
             if let Some(time) = config.stats_time_period() {
                 block.stats.time_period = time;
@@ -31,10 +31,10 @@ impl PayloadRuntime {
                 liquids: &world.liquids,
             },
         );
-        let mut stats = block.content.stats;
+        let stats = &mut block.content.stats;
         match definition {
-            PayloadDefinition::Units(config) => config.set_stats(&mut stats),
-            PayloadDefinition::Extra(config) => config.add_stats(&mut stats),
+            PayloadDefinition::Units(config) => config.set_stats(stats),
+            PayloadDefinition::Extra(config) => config.add_stats(stats),
             PayloadDefinition::Conveyor(config) => stats.add(
                 Stat::PAYLOAD_CAPACITY,
                 StatValue::Squared {
@@ -73,6 +73,6 @@ impl PayloadRuntime {
             }
             _ => {}
         }
-        Some(stats)
+        Some(stats.clone())
     }
 }

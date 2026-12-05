@@ -19,6 +19,13 @@ impl Default for Stats {
     }
 }
 impl Stats {
+    pub fn visit_block_refs(&self, visitor: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        for category in self.map.values() {
+            for values in category.values() {
+                for value in values { value.visit_block_refs(visitor); }
+            }
+        }
+    }
     pub fn add(&mut self, stat: Stat, value: StatValue) {
         self.map
             .entry(stat.category.clone())

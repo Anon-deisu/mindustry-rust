@@ -40,13 +40,13 @@ impl LogisticsRuntime {
         delta: f32,
         paused: bool,
     ) -> bool {
-        let Some(definition) = world.logistics.definitions.get(&building.block) else {
+        let Some(definition) = world.logistics.definition(&building.block) else {
             return false;
         };
-        let block = world.block(building.block);
+        let block = world.resolve_block(&building.block);
         // These concrete Java payloadDraw overrides deliberately use fullIcon.
         if matches!(
-            definition,
+            &*definition,
             LogisticsBlock::Conveyor(_)
                 | LogisticsBlock::ArmoredConveyor(_)
                 | LogisticsBlock::Duct(_)
@@ -66,7 +66,7 @@ impl LogisticsRuntime {
                 world,
                 units,
                 building,
-                definition,
+                &definition,
                 state,
                 regions,
                 draw,
@@ -85,7 +85,7 @@ impl LogisticsRuntime {
                 world,
                 units,
                 building,
-                definition,
+                &definition,
                 state,
                 regions,
                 draw,
@@ -124,14 +124,14 @@ fn draw_phase(
                     config,
                     state,
                     building,
-                    world.block(building.block),
+                    world.resolve_block(&building.block),
                     regions,
                     draw,
                 );
             } else {
                 BlockRenderer::draw_building_default(
                     building,
-                    world.block(building.block),
+                    world.resolve_block(&building.block),
                     regions,
                     draw,
                 );
@@ -143,11 +143,11 @@ fn draw_phase(
             true
         }
         (LogisticsBlock::Accelerator(config), LogisticsState::Accelerator(state)) => {
-            let launch_block = world.block(config.launch_block);
-            let icons = BlockRenderer::generated_icons(world, launch_block.id, regions);
+            let launch_block = world.resolve_block(&config.launch_block);
+            let icons = BlockRenderer::generated_icons(world, &config.launch_block, regions);
             state.draw(
                 config,
-                world.block(building.block),
+                world.resolve_block(&building.block),
                 building,
                 launch_block,
                 launch_block
@@ -201,5 +201,5 @@ fn draw_phase(
     ) {
         return;
     }
-    BlockRenderer::draw_building_default(building, world.block(building.block), regions, draw);
+    BlockRenderer::draw_building_default(building, world.resolve_block(&building.block), regions, draw);
 }

@@ -75,7 +75,7 @@ impl SchematicRenderer {
         let size = Self::size(schematic);
         let mut shadow = DrawList::new();
         for tile in &schematic.tiles {
-            let block = world.block(tile.block);
+            let block = world.resolve_block(&tile.block);
             // Java's integer division truncates toward zero, including even sizes.
             let offset = -(block.size - 1) / 2;
             for dx in 0..block.size {
@@ -97,7 +97,7 @@ impl SchematicRenderer {
                     tile.x as i32,
                     tile.y as i32,
                     tile.rotation as i32,
-                    world.block(tile.block),
+                    world.resolve_block(&tile.block),
                     Some(Rc::new(tile.config.clone())),
                 );
                 plan.anim_scale = 1.0;
@@ -177,7 +177,7 @@ impl<'a> PlanRenderer<'a> {
     }
 
     pub fn context(&self, plan: &BuildPlan) -> PlanContext<'a> {
-        let block = self.world.block(plan.block.unwrap());
+        let block = self.world.resolve_block(plan.block.as_ref().unwrap());
         PlanContext {
             world: self.world,
             block,
@@ -208,7 +208,7 @@ impl<'a> PlanRenderer<'a> {
             blocks::distribution::runtime::LogisticsRuntime,
             draw::{DrawBehavior, DrawDefault},
         };
-        let block = world.block(plan.block.unwrap());
+        let block = world.resolve_block(plan.block.as_ref().unwrap());
         DrawDefault.draw_plan(
             &PlanContext {
                 world,
@@ -240,27 +240,32 @@ impl<'a> PlanRenderer<'a> {
         } else {
             None
         };
-        if let Some(LogicDefinition::Canvas(canvas)) =
-            world.processors.definitions.get(&plan.block.unwrap())
+        if let Some(definition) = world
+            .processors
+            .definitions
+            .get(&plan.block.as_ref().unwrap().object_id())
         {
-            let region = format!("{}-canvas-{}", self.texture_namespace, self.textures.len());
-            if let Some(pixmap) = canvas.draw_plan_region(
-                world.block(plan.block.unwrap()),
-                plan,
-                plans,
-                &region,
-                regions,
-                draw,
-            ) {
-                self.textures.push(PlanTexture {
-                    region,
-                    image: RgbaImage {
-                        width: pixmap.width as u32,
-                        height: pixmap.height as u32,
-                        pixels: pixmap.rgba,
-                    },
-                });
-                return;
+            let config = definition.borrow();
+            if let LogicDefinition::Canvas(canvas) = &*config {
+                let region = format!("{}-canvas-{}", self.texture_namespace, self.textures.len());
+                if let Some(pixmap) = canvas.draw_plan_region(
+                    world.resolve_block(plan.block.as_ref().unwrap()),
+                    plan,
+                    plans,
+                    &region,
+                    regions,
+                    draw,
+                ) {
+                    self.textures.push(PlanTexture {
+                        region,
+                        image: RgbaImage {
+                            width: pixmap.width as u32,
+                            height: pixmap.height as u32,
+                            pixels: pixmap.rgba,
+                        },
+                    });
+                    return;
+                }
             }
         }
         if LogisticsRuntime::draw_plan_region(world, plan, plans, regions, draw, team)

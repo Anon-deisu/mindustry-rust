@@ -21,9 +21,8 @@ use crate::{
 };
 use std::io::{Read, Write};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TargetDummy {
-    pub block: Block,
     pub dps_update_time: i32,
     pub unit_type: ContentId,
     pub pull_scale: f32,
@@ -31,8 +30,7 @@ pub struct TargetDummy {
 }
 impl TargetDummy {
     pub const MAX_DUMMY_SIZE: f32 = 30.0;
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         let dps_update_time = block.timers;
         block.timers += 1;
         block.update = true;
@@ -45,7 +43,6 @@ impl TargetDummy {
         block.can_overdrive = false;
         block.save_config = true;
         Self {
-            block,
             dps_update_time,
             unit_type: UnitTypes::DUMMY,
             pull_scale: 0.33,
@@ -183,7 +180,7 @@ impl TargetDummyBuild {
     pub fn update_tile(
         &mut self,
         building: &mut Building,
-        block: &TargetDummy,
+        definition: &crate::world::Definition<super::runtime::DefenseBlock>,
         delta: f32,
         context: &mut impl TargetDummyContext,
     ) -> std::io::Result<()> {
@@ -203,7 +200,7 @@ impl TargetDummyBuild {
             self.unit_team = building.team;
         }
         if self.unit.is_none() && !context.client() {
-            let unit = context.spawn_unit(block.unit_type, building)?;
+            let unit = context.spawn_unit(definition.with_target_dummy(|config| config.unit_type), building)?;
             let id = unit.id();
             self.unit = Some(unit);
             context.unit_tether_spawned(building, id)?;
@@ -216,7 +213,7 @@ impl TargetDummyBuild {
             unit.hit_size = self.dummy_size;
             unit.hitbox.hit_size = self.dummy_size;
             let mut impulse = Vec2::new(building.x - unit.x, building.y - unit.y);
-            impulse.limit(impulse.len() * block.pull_scale);
+            impulse.limit(impulse.len() * definition.with_target_dummy(|config| config.pull_scale));
             unit.vel.add(impulse);
             let remote = unit.is_remote();
             if remote {
@@ -230,7 +227,7 @@ impl TargetDummyBuild {
         }
         self.time += delta;
         self.reset += delta;
-        if building.timer(block.dps_update_time as usize, 20.0, context.time()) {
+        if building.timer(definition.with_target_dummy(|config| config.dps_update_time) as usize, 20.0, context.time()) {
             self.dps = self.total / self.time * 60.0;
             self.total_display = self.total;
             self.time_display = self.time / 60.0;
@@ -313,6 +310,7 @@ impl TargetDummyBuild {
         &self,
         building: &Building,
         block: &TargetDummy,
+        base: &Block,
         unit: Option<&Unit>,
         unit_ground_layer: f32,
         unit_hit_size: f32,
@@ -349,10 +347,10 @@ impl TargetDummyBuild {
             draw,
             &text,
             building.x,
-            building.y + block.block.size as f32 / 5.0,
+            building.y + base.size as f32 / 5.0,
             0.0,
             team_color,
-            block.block.size as f32 / 2.5,
+            base.size as f32 / 2.5,
             align::CENTER,
             ui_scale,
         );

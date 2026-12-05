@@ -15,9 +15,8 @@ use crate::{
     world::{Block, Building},
 };
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ShockwaveTower {
-    pub block: Block,
     pub timer_check: i32,
     pub range: f32,
     pub reload: f32,
@@ -37,14 +36,12 @@ pub struct ShockwaveTower {
     pub shape_sides: i32,
 }
 impl ShockwaveTower {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         let timer_check = block.timers;
         block.timers += 1;
         block.update = true;
         block.solid = true;
         Self {
-            block,
             timer_check,
             range: 110.0,
             reload: 90.0,
@@ -113,30 +110,30 @@ impl ShockwaveTowerBuild {
     pub fn update_tile(
         &mut self,
         building: &mut Building,
-        block: &ShockwaveTower,
+        definition: &crate::world::Definition<super::runtime::DefenseBlock>,
         delta: f32,
         context: &mut impl ShockwaveContext,
     ) -> std::io::Result<()> {
         if building.potential_efficiency > 0.0 {
             self.reload_counter += building.edelta(delta);
-            if self.reload_counter >= block.reload
+            if self.reload_counter >= definition.with_shockwave(|config| config.reload)
                 && building.timer(
-                    block.timer_check as usize,
-                    block.check_interval,
+                    definition.with_shockwave(|config| config.timer_check) as usize,
+                    definition.with_shockwave(|config| config.check_interval),
                     context.time(),
                 )
             {
                 self.targets.clear();
                 for bullet in context.bullets_in_rect(
-                    building.x - block.range,
-                    building.y - block.range,
-                    block.range * 2.0,
-                    block.range * 2.0,
+                    building.x - definition.with_shockwave(|config| config.range),
+                    building.y - definition.with_shockwave(|config| config.range),
+                    definition.with_shockwave(|config| config.range) * 2.0,
+                    definition.with_shockwave(|config| config.range) * 2.0,
                 ) {
                     if bullet.team != building.team
                         && bullet.hittable
                         && (bullet.x - building.x).powi(2) + (bullet.y - building.y).powi(2)
-                            < (block.range + 1.0).powi(2)
+                            < (definition.with_shockwave(|config| config.range) + 1.0).powi(2)
                     {
                         self.targets.push(bullet.reference);
                     }
@@ -145,18 +142,18 @@ impl ShockwaveTowerBuild {
                     self.heat = 1.0;
                     self.reload_counter = 0.0;
                     context.effect(
-                        &block.wave_effect,
+                        &definition.with_shockwave(|config| config.wave_effect.clone()),
                         building.x,
                         building.y,
-                        block.range,
-                        block.wave_color,
+                        definition.with_shockwave(|config| config.range),
+                        definition.with_shockwave(|config| config.wave_color),
                     );
                     let pitch = 1.0 + context.random_range(0.15);
-                    context.sound(&block.shoot_sound, building.x, building.y, pitch, 1.0);
-                    context.shake(building, block.shake);
+                    context.sound(&definition.with_shockwave(|config| config.shoot_sound.clone()), building.x, building.y, pitch, 1.0);
+                    context.shake(building, definition.with_shockwave(|config| config.shake));
                     let damage = Mathf::min(
-                        block.bullet_damage,
-                        block.bullet_damage * block.falloff_count / self.targets.len() as f32,
+                        definition.with_shockwave(|config| config.bullet_damage),
+                        definition.with_shockwave(|config| config.bullet_damage) * definition.with_shockwave(|config| config.falloff_count) / self.targets.len() as f32,
                     );
                     for reference in &self.targets {
                         let target = context.bullet(reference);
@@ -167,11 +164,11 @@ impl ShockwaveTowerBuild {
                         }
                         let target = context.bullet(reference);
                         context.effect(
-                            &block.hit_effect,
+                            &definition.with_shockwave(|config| config.hit_effect.clone()),
                             target.x,
                             target.y,
                             0.0,
-                            block.wave_color,
+                            definition.with_shockwave(|config| config.wave_color),
                         );
                     }
                     if building.team == context.default_team() {
@@ -180,7 +177,7 @@ impl ShockwaveTowerBuild {
                 }
             }
         }
-        self.heat = (self.heat - delta / block.reload * block.cooldown_multiplier).clamp(0.0, 1.0);
+        self.heat = (self.heat - delta / definition.with_shockwave(|config| config.reload) * definition.with_shockwave(|config| config.cooldown_multiplier)).clamp(0.0, 1.0);
         Ok(())
     }
     pub fn draw_overlay(

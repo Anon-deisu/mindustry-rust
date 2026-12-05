@@ -5,6 +5,7 @@ use super::{DesktopInput, PlaceMode, placement::Placement};
 use crate::{
     arc::math::{Vec2, geom::Rect},
     core::World,
+    ctype::ContentRef,
     entities::{UnitWorld, comp::Player, units::BuildPlan},
     game::{Schematic, Schematics, team::DERELICT},
     io::type_io::Object,
@@ -60,11 +61,11 @@ impl DesktopInput {
         environment: &BuildEnvironment<'_>,
     ) -> bool {
         let building = world.resolve_building_ref(units, reference, None);
-        if world.block(building.block).subclass.as_deref() != Some("ConstructBlock") {
+        if world.resolve_block(&building.block).subclass.as_deref() != Some("ConstructBlock") {
             return false;
         }
         let state = &world.construction.states[&building.id];
-        let block = world.block(state.current);
+        let block = world.resolve_block(&state.current);
         if block.is_placeable(
             &environment.state.rules,
             Some(environment.visibility),
@@ -114,7 +115,7 @@ impl DesktopInput {
             if plan.breaking {
                 continue;
             }
-            let block = world.block(plan.block.unwrap());
+            let block = world.resolve_block(plan.block.as_ref().unwrap());
             let off = if block.size % 2 == 0 { -0.5 } else { 0.0 };
             plan.try_point_config(
                 |point| {
@@ -152,7 +153,7 @@ impl DesktopInput {
             if plan.breaking {
                 continue;
             }
-            let block = world.block(plan.block.unwrap());
+            let block = world.resolve_block(plan.block.as_ref().unwrap());
             let value = if x_axis { plan.x } else { plan.y } as f32 * TILE_SIZE;
             let position =
                 ((-(value - origin + block.offset) + origin - block.offset) / TILE_SIZE) as i32;
@@ -234,7 +235,7 @@ impl DesktopInput {
         let team = environment.state.teams.get(player.team).unwrap();
         for plan in team.plans.borrow().iter() {
             let plan = plan.borrow();
-            let block = world.block(plan.block);
+            let block = world.resolve_block(&plan.block);
             if Build::bounds(block, plan.x as i32, plan.y as i32).overlaps(bounds) {
                 let plan = BuildPlan::configured(
                     plan.x as i32,
@@ -261,14 +262,14 @@ impl DesktopInput {
                 {
                     continue;
                 }
-                let block = world.block(building.block);
+                let block = world.resolve_block(&building.block);
                 if !block.unlocked_now_rules(
                     environment.state.is_campaign(),
                     network_client,
                     &environment.state.rules.researched,
                 ) || !Build::valid_place(
                     &environment.context(world, units),
-                    block.id,
+                    &building.block,
                     player.team,
                     building.tile_x(),
                     building.tile_y(),
@@ -303,11 +304,11 @@ impl DesktopInput {
 
 fn transform_config(
     world: &World,
-    block: crate::ContentId,
+    block: &ContentRef,
     config: &Object,
     transform: &mut dyn FnMut(&mut crate::arc::math::geom::Point2),
 ) -> io::Result<Object> {
-    if world.block(block).subclass.as_deref() == Some("LogicBlock") {
+    if world.resolve_block(block).subclass.as_deref() == Some("LogicBlock") {
         LogicBlock::point_config(config, transform).map_err(io::Error::other)
     } else {
         Ok(config.clone())

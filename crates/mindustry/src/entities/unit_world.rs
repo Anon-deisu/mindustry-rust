@@ -678,7 +678,7 @@ impl UnitWorld {
             });
         }
         for build in world.buildings.values() {
-            let block = world.block(build.block);
+            let block = world.resolve_block(&build.block);
             targets.push(WeaponTarget {
                 id: WeaponTargetId::Building(build.id),
                 team: build.team,
@@ -703,15 +703,18 @@ impl UnitWorld {
         step: super::comp::legs_comp::LegStep,
     ) -> io::Result<()> {
         let rules = &frame.state.rules;
-        let tile = world.tile_world(step.x, step.y);
-        let floor = tile.map_or(&world.floors[&0], |tile| &world.floors[&tile.floor]);
-        let liquid = floor.is_liquid && tile.is_some_and(|tile| tile.block == 0);
+        let air = world.block_ref(crate::content::Blocks::AIR);
+        let tile_ref = world.tile_world(step.x, step.y).map(|tile| tile.object_ref());
+        let tile = tile_ref.as_ref().map(|tile| world.resolve_tile(tile));
+        let floor_ref = tile.map_or_else(|| air.clone(), |tile| tile.floor.clone());
+        let liquid = world.floor(&floor_ref).unwrap().is_liquid
+            && tile.is_some_and(|tile| tile.block == air);
         if !self.headless && !unit.hidden_in_fog {
-            let color = tile.map_or(Color::CLEAR, |tile| world.block(tile.floor).map_color);
+            let color = tile.map_or(Color::CLEAR, |tile| world.resolve_block(&tile.floor).map_color);
             self.events.push(UnitEvent::Effect {
                 unit: unit.id,
                 name: if liquid {
-                    floor.walk_effect.clone()
+                    world.floor(&floor_ref).unwrap().walk_effect.clone()
                 } else {
                     "unitLandSmall".into()
                 },
@@ -723,7 +726,7 @@ impl UnitWorld {
             });
             self.weapon_events.push(WeaponEvent::Sound {
                 name: if liquid {
-                    floor.walk_sound.clone()
+                    world.floor(&floor_ref).unwrap().walk_sound.clone()
                 } else {
                     definition.step_sound.clone()
                 },
@@ -735,7 +738,7 @@ impl UnitWorld {
                     definition.step_sound_pitch + world.rng.range(definition.step_sound_pitch_range)
                 },
                 volume: if liquid {
-                    floor.walk_sound_volume
+                    world.floor(&floor_ref).unwrap().walk_sound_volume
                 } else {
                     definition.step_sound_volume
                 },
@@ -765,10 +768,10 @@ impl UnitWorld {
                 true,
                 frame,
             )?;
-            if let Some(tile) = world.tile_world(step.x, step.y) {
-                if world.block(tile.block).unit_move_breakable {
-                    let tile_ref = tile.object_ref();
-                    let block = tile.block;
+            if let Some(tile_ref) = tile_ref {
+                let tile = world.resolve_tile(&tile_ref);
+                if world.resolve_block(&tile.block).unit_move_breakable {
+                    let block = tile.block.clone();
                     let builder = unit.unit_ref();
                     crate::net::construction_calls::deconstruct_finish(
                         world,
@@ -917,22 +920,25 @@ impl UnitWorld {
                 }
             }
             unit.shield_comp.update(delta);
-            let floor = world
+            let air = world.block_ref(crate::content::Blocks::AIR);
+            let status_floor = world
                 .tile_world(unit.x, unit.y)
-                .filter(|tile| tile.block == 0)
-                .and_then(|tile| world.floors.get(&tile.floor));
+                .filter(|tile| tile.block == air)
+                .map_or_else(|| air.clone(), |tile| tile.floor.clone());
             if unit.is_grounded() && !def.hovering {
-                if let Some(floor) = floor {
-                    if let Some(effect) = floor.status {
-                        unit.apply_status(
-                            effect,
-                            floor.status_duration,
-                            def,
-                            &self.status_effects,
-                            frame.state.rules.wave_team,
-                            &mut world.rng,
-                        );
-                    }
+                let (effect, duration) = {
+                    let floor = world.floor(&status_floor).unwrap();
+                    (floor.status, floor.status_duration)
+                };
+                if let Some(effect) = effect {
+                    unit.apply_status(
+                        effect,
+                        duration,
+                        def,
+                        &self.status_effects,
+                        frame.state.rules.wave_team,
+                        &mut world.rng,
+                    );
                 }
             }
             unit.update_statuses(
@@ -1011,28 +1017,30 @@ impl UnitWorld {
                     return Err(error);
                 }
             }
-            let floor = world
+            let air = world.block_ref(crate::content::Blocks::AIR);
+            let floor_ref = world
                 .tile_world(unit.x, unit.y)
-                .filter(|tile| tile.block == 0)
-                .and_then(|tile| world.floors.get(&tile.floor));
+                .filter(|tile| tile.block == air)
+                .map_or_else(|| air.clone(), |tile| tile.floor.clone());
             let drown_floor = if let Some(crawl) = &unit.crawl {
-                crawl.last_deep_floor.and_then(|id| world.floors.get(&id))
+                crawl.last_deep_floor.clone()
             } else if let Some(legs) = &unit.legs {
-                legs.last_deep_floor.and_then(|id| world.floors.get(&id))
+                legs.last_deep_floor.clone()
             } else if unit.entity_kind == UnitEntityKind::Mech {
                 unit.mech_drown_floor(def, world)
             } else {
-                floor
+                Some(floor_ref.clone())
             };
             let mut drowned = false;
             let mut drown_effect = None;
-            if let Some(floor) = drown_floor {
+            if let Some(reference) = drown_floor {
+                let floor = world.floor(&reference).unwrap();
                 if floor.is_liquid && floor.drown_time > 0.0 && unit.is_grounded() && def.can_drown
                 {
-                    unit.last_drown_floor = Some(floor.block.id);
+                    unit.last_drown_floor = Some(reference.clone());
                     unit.drown_time += delta
                         / (unit.hit_size / 8.0 * def.drown_time_multiplier * floor.drown_time);
-                    drown_effect = Some((floor.drown_update_effect.clone(), floor.block.map_color));
+                    drown_effect = Some((floor.drown_update_effect.clone(), world.resolve_block(&reference).map_color));
                     drowned = unit.drown_time >= 0.999 && !frame.services.net.client();
                 } else {
                     unit.drown_time -= delta / 50.0;
@@ -1040,7 +1048,6 @@ impl UnitWorld {
             } else {
                 unit.drown_time -= delta / 50.0;
             }
-            let floor_damage = floor.map_or(0.0, |floor| floor.damage_taken);
             if let Some((effect, color)) = drown_effect {
                 if Mathf::chance_delta(&mut world.rng, 0.05, delta) {
                     frame.emit_position_effect(
@@ -1116,13 +1123,18 @@ impl UnitWorld {
                     delta,
                 );
             }
-            let floor_drag = world
-                .tile_world(unit.x, unit.y)
-                .filter(|tile| tile.block == 0)
-                .and_then(|tile| world.floors.get(&tile.floor))
-                .map_or(1.0, |floor| floor.drag_multiplier);
+            let floor_drag = if unit.is_grounded() {
+                let air = world.block_ref(crate::content::Blocks::AIR);
+                let floor_ref = world
+                    .tile_world(unit.x, unit.y)
+                    .filter(|tile| tile.block == air)
+                    .map_or_else(|| air.clone(), |tile| tile.floor.clone());
+                world.floor(&floor_ref).unwrap().drag_multiplier
+            } else {
+                1.0
+            };
             unit.drag = def.drag
-                * if unit.is_grounded() { floor_drag } else { 1.0 }
+                * floor_drag
                 * unit.drag_multiplier
                 * frame.state.rules.drag_multiplier;
             if unit.dead || unit.health <= 0.0 {
@@ -1164,6 +1176,7 @@ impl UnitWorld {
                         return Err(error);
                     }
                 }
+                let floor_damage = world.floor(&floor_ref).unwrap().damage_taken;
                 if floor_damage > 0.0 {
                     let reference = unit.unit_ref();
                     if let Err(error) = super::unit_combat_access::UnitCombatAccess::new(self)

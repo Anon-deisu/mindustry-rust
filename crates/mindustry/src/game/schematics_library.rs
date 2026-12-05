@@ -2,11 +2,10 @@
 //! The canonical user collection and launch-loadout index; rendering owns its preview buffers.
 use super::{SchematicBlockKind, SchematicHandle, Schematics};
 use crate::{
-    ContentId,
     content::{ContentRegistry, Loadouts},
-    ctype::ContentKey,
+    ctype::{ContentRef, ContentValue},
     world::{
-        Block,
+        Block, BlockStore,
         meta::{BlockFlag, BuildVisibility},
     },
 };
@@ -20,9 +19,9 @@ use std::{
 
 pub struct SchematicLibraryContext<'a> {
     pub registry: &'a ContentRegistry,
-    pub blocks: &'a [Block],
+    pub blocks: &'a BlockStore,
     pub network_client: bool,
-    pub researched: &'a HashSet<ContentKey>,
+    pub researched: &'a HashSet<ContentValue>,
 }
 
 #[derive(Default, Debug)]
@@ -33,8 +32,8 @@ pub struct SchematicLoadReport {
 pub struct SchematicsLibrary {
     pub directory: PathBuf,
     all: Vec<SchematicHandle>,
-    loadouts: HashMap<ContentId, Vec<SchematicHandle>>,
-    default_loadouts: HashMap<ContentId, SchematicHandle>,
+    loadouts: HashMap<ContentRef, Vec<SchematicHandle>>,
+    default_loadouts: HashMap<ContentRef, SchematicHandle>,
 }
 
 impl SchematicsLibrary {
@@ -49,14 +48,14 @@ impl SchematicsLibrary {
     pub fn all(&self) -> &[SchematicHandle] {
         &self.all
     }
-    pub fn loadouts(&self) -> &HashMap<ContentId, Vec<SchematicHandle>> {
+    pub fn loadouts(&self) -> &HashMap<ContentRef, Vec<SchematicHandle>> {
         &self.loadouts
     }
-    pub fn get_loadouts(&mut self, core: ContentId) -> &[SchematicHandle] {
-        self.loadouts.entry(core).or_default()
+    pub fn get_loadouts(&mut self, core: &ContentRef) -> &[SchematicHandle] {
+        self.loadouts.entry(core.clone()).or_default()
     }
-    pub fn get_default_loadout(&self, core: ContentId) -> Option<&SchematicHandle> {
-        self.default_loadouts.get(&core)
+    pub fn get_default_loadout(&self, core: &ContentRef) -> Option<&SchematicHandle> {
+        self.default_loadouts.get(core)
     }
     pub fn is_default_loadout(&self, schematic: &SchematicHandle) -> bool {
         self.default_loadouts
@@ -72,7 +71,7 @@ impl SchematicsLibrary {
         workshop_files: &[PathBuf],
         mod_files: &[(String, PathBuf)],
         context: &SchematicLibraryContext<'_>,
-        kind: impl Fn(ContentId) -> SchematicBlockKind,
+        kind: impl Fn(&ContentRef) -> SchematicBlockKind,
     ) -> io::Result<SchematicLoadReport> {
         self.all.clear();
         for schematic in builtins.all() {
@@ -101,7 +100,7 @@ impl SchematicsLibrary {
         &mut self,
         path: &Path,
         context: &SchematicLibraryContext<'_>,
-        kind: impl Fn(ContentId) -> SchematicBlockKind,
+        kind: impl Fn(&ContentRef) -> SchematicBlockKind,
     ) -> io::Result<Option<SchematicHandle>> {
         if path.extension().and_then(|value| value.to_str()) != Some("msch") {
             return Ok(None);
@@ -109,6 +108,7 @@ impl SchematicsLibrary {
         let schematic = Rc::new(RefCell::new(Schematics::read_file(
             path,
             context.registry,
+            context.blocks,
             kind,
         )?));
         self.all.push(Rc::clone(&schematic));
@@ -134,7 +134,7 @@ impl SchematicsLibrary {
         self.all.push(Rc::clone(&schematic));
         let name = crate::arc::util::strings::sanitize_filename(schematic.borrow().name());
         let path = self.find_file(&name);
-        let result = self.write_file(&schematic, &path, context.registry);
+        let result = self.write_file(&schematic, &path, context.registry, context.blocks);
         if result.is_ok() {
             schematic.borrow_mut().file = Some(path);
         }
@@ -147,10 +147,11 @@ impl SchematicsLibrary {
         &mut self,
         schematic: &SchematicHandle,
         registry: &ContentRegistry,
+        blocks: &BlockStore,
     ) -> io::Result<()> {
         let file = schematic.borrow().file.clone();
         let result = match file {
-            Some(file) => self.write_file(schematic, &file, registry),
+            Some(file) => self.write_file(schematic, &file, registry, blocks),
             None => Ok(()),
         };
         self.sort();
@@ -204,6 +205,7 @@ impl SchematicsLibrary {
             replacement,
             target.borrow().file.as_ref().unwrap(),
             context.registry,
+            context.blocks,
         )
     }
     pub fn export_file(
@@ -211,25 +213,28 @@ impl SchematicsLibrary {
         schematic: &SchematicHandle,
         path: &Path,
         registry: &ContentRegistry,
+        blocks: &BlockStore,
     ) -> io::Result<()> {
-        self.write_file(schematic, path, registry)
+        self.write_file(schematic, path, registry, blocks)
     }
     pub fn export_base64(
         &self,
         schematic: &SchematicHandle,
         registry: &ContentRegistry,
+        blocks: &BlockStore,
     ) -> io::Result<String> {
-        Schematics::write_base64(&mut schematic.borrow_mut(), registry)
+        Schematics::write_base64(&mut schematic.borrow_mut(), registry, blocks)
     }
     pub fn import_file(
         &mut self,
         path: &Path,
         context: &SchematicLibraryContext<'_>,
-        kind: impl Fn(ContentId) -> SchematicBlockKind,
+        kind: impl Fn(&ContentRef) -> SchematicBlockKind,
     ) -> io::Result<SchematicHandle> {
         let schematic = Rc::new(RefCell::new(Schematics::read_file(
             path,
             context.registry,
+            context.blocks,
             kind,
         )?));
         self.add(Rc::clone(&schematic), context)?;
@@ -239,11 +244,12 @@ impl SchematicsLibrary {
         &mut self,
         text: &str,
         context: &SchematicLibraryContext<'_>,
-        kind: impl Fn(ContentId) -> SchematicBlockKind,
+        kind: impl Fn(&ContentRef) -> SchematicBlockKind,
     ) -> io::Result<SchematicHandle> {
         let schematic = Rc::new(RefCell::new(Schematics::read_base64(
             text,
             context.registry,
+            context.blocks,
             kind,
         )?));
         self.add(Rc::clone(&schematic), context)?;
@@ -254,9 +260,10 @@ impl SchematicsLibrary {
         schematic: &SchematicHandle,
         path: &Path,
         registry: &ContentRegistry,
+        blocks: &BlockStore,
     ) -> io::Result<()> {
         fs::create_dir_all(path.parent().unwrap())?;
-        Schematics::write_file(&mut schematic.borrow_mut(), path, registry)
+        Schematics::write_file(&mut schematic.borrow_mut(), path, registry, blocks)
     }
     fn find_file(&self, name: &str) -> PathBuf {
         let name = if name.is_empty() { "empty" } else { name };
@@ -280,39 +287,39 @@ impl SchematicsLibrary {
         context: &SchematicLibraryContext<'_>,
     ) {
         let value = schematic.borrow();
-        let is_core = |block: ContentId| {
-            context.blocks[block as usize]
+        let is_core = |block: &ContentRef| {
+            context.blocks.resolve(block)
                 .flags
                 .contains(&BlockFlag::Core)
         };
-        let Some(core) = value.tiles.iter().find(|tile| is_core(tile.block)) else {
+        let Some(core) = value.tiles.iter().find(|tile| is_core(&tile.block)) else {
             return;
         };
-        let max_size = Self::get_max_launch_size(&context.blocks[core.block as usize]);
+        let max_size = Self::get_max_launch_size(context.blocks.resolve(&core.block));
         if custom
             && (value.width > max_size
                 || value.height > max_size
                 || value.tiles.iter().any(|tile| {
-                    let block = &context.blocks[tile.block as usize];
+                    let block = context.blocks.resolve(&tile.block);
                     matches!(block.build_visibility, BuildVisibility::SandboxOnly)
                         || !block.unlocked_rules(context.network_client, context.researched)
                 })
                 || value
                     .tiles
                     .iter()
-                    .filter(|tile| is_core(tile.block))
+                    .filter(|tile| is_core(&tile.block))
                     .count()
                     > 1)
         {
             return;
         }
         self.loadouts
-            .entry(core.block)
+            .entry(core.block.clone())
             .or_default()
             .push(Rc::clone(schematic));
         if !custom {
             self.default_loadouts
-                .insert(core.block, Rc::clone(schematic));
+                .insert(core.block.clone(), Rc::clone(schematic));
         }
     }
     fn sort(&mut self) {

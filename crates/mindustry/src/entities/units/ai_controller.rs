@@ -391,7 +391,7 @@ impl AIController {
         let cost = crate::ai::types::path_cost(definition.flowfield_path_type);
         let status_damage = |id: crate::ContentId| context.units.status_effects[id as usize].damage;
         let building_solid =
-            |building: &crate::world::Building| context.world.block(building.block).solid;
+            |building: &crate::world::Building| context.world.resolve_block(&building.block).solid;
         let adapter = crate::ai::WorldPathAdapter {
             world: context.world,
             rules: &context.state.rules,

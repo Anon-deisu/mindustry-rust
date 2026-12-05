@@ -1,0 +1,130 @@
+[
+  {
+    "file": "crates/mindustry/src/editor/map_assets_dialog.rs",
+    "command": [
+      "C:/Users/yuyu/.cargo/bin/rustfmt.exe",
+      "--edition",
+      "2024",
+      "--emit",
+      "stdout",
+      "--config",
+      "skip_children=true",
+      "D:\\MDT\\mindustryrust\\target\\verification\\next109b-ui-overlay\\crates\\mindustry\\src\\editor\\map_assets_dialog.rs"
+    ],
+    "exit_code": 0,
+    "stderr": "",
+    "source_unchanged": true
+  },
+  {
+    "file": "crates/mindustry/src/editor/map_info_dialog.rs",
+    "command": [
+      "C:/Users/yuyu/.cargo/bin/rustfmt.exe",
+      "--edition",
+      "2024",
+      "--emit",
+      "stdout",
+      "--config",
+      "skip_children=true",
+      "D:\\MDT\\mindustryrust\\target\\verification\\next109b-ui-overlay\\crates\\mindustry\\src\\editor\\map_info_dialog.rs"
+    ],
+    "exit_code": 0,
+    "stderr": "",
+    "source_unchanged": true
+  },
+  {
+    "file": "crates/mindustry/src/editor/map_objective_fields.rs",
+    "command": [
+      "C:/Users/yuyu/.cargo/bin/rustfmt.exe",
+      "--edition",
+      "2024",
+      "--emit",
+      "stdout",
+      "--config",
+      "skip_children=true",
+      "D:\\MDT\\mindustryrust\\target\\verification\\next109b-ui-overlay\\crates\\mindustry\\src\\editor\\map_objective_fields.rs"
+    ],
+    "exit_code": 0,
+    "stderr": "",
+    "source_unchanged": true
+  },
+  {
+    "file": "crates/mindustry/src/editor/map_objectives_canvas.rs",
+    "command": [
+      "C:/Users/yuyu/.cargo/bin/rustfmt.exe",
+      "--edition",
+      "2024",
+      "--emit",
+      "stdout",
+      "--config",
+      "skip_children=true",
+      "D:\\MDT\\mindustryrust\\target\\verification\\next109b-ui-overlay\\crates\\mindustry\\src\\editor\\map_objectives_canvas.rs"
+    ],
+    "exit_code": 0,
+    "stderr": "",
+    "source_unchanged": true
+  },
+  {
+    "file": "crates/mindustry/src/editor/sector_generate_dialog.rs",
+    "command": [
+      "C:/Users/yuyu/.cargo/bin/rustfmt.exe",
+      "--edition",
+      "2024",
+      "--emit",
+      "stdout",
+      "--config",
+      "skip_children=true",
+      "D:\\MDT\\mindustryrust\\target\\verification\\next109b-ui-overlay\\crates\\mindustry\\src\\editor\\sector_generate_dialog.rs"
+    ],
+    "exit_code": 0,
+    "stderr": "",
+    "source_unchanged": true
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/editor_maps_dialog.rs",
+    "command": [
+      "C:/Users/yuyu/.cargo/bin/rustfmt.exe",
+      "--edition",
+      "2024",
+      "--emit",
+      "stdout",
+      "--config",
+      "skip_children=true",
+      "D:\\MDT\\mindustryrust\\target\\verification\\next109b-ui-overlay\\crates\\mindustry\\src\\ui\\dialogs\\editor_maps_dialog.rs"
+    ],
+    "exit_code": 0,
+    "stderr": "",
+    "source_unchanged": true
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/map_generate_dialog.rs",
+    "command": [
+      "C:/Users/yuyu/.cargo/bin/rustfmt.exe",
+      "--edition",
+      "2024",
+      "--emit",
+      "stdout",
+      "--config",
+      "skip_children=true",
+      "D:\\MDT\\mindustryrust\\target\\verification\\next109b-ui-overlay\\crates\\mindustry\\src\\ui\\dialogs\\map_generate_dialog.rs"
+    ],
+    "exit_code": 0,
+    "stderr": "",
+    "source_unchanged": true
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/mod_browser_dialog.rs",
+    "command": [
+      "C:/Users/yuyu/.cargo/bin/rustfmt.exe",
+      "--edition",
+      "2024",
+      "--emit",
+      "stdout",
+      "--config",
+      "skip_children=true",
+      "D:\\MDT\\mindustryrust\\target\\verification\\next109b-ui-overlay\\crates\\mindustry\\src\\ui\\dialogs\\mod_browser_dialog.rs"
+    ],
+    "exit_code": 0,
+    "stderr": "",
+    "source_unchanged": true
+  }
+]

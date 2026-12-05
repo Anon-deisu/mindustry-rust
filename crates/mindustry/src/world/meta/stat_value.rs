@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/world/meta/StatValue.java
 use super::StatUnit;
-use crate::{ContentId, ctype::ContentKey, type_::ItemStack};
+use crate::{ContentId, type_::ItemStack, world::{blocks::payloads::PayloadContent, consumers::RequirementArray}};
 
 /// Semantic stat cells consumed by the native content-information table.
 #[derive(Clone, Debug)]
@@ -17,12 +17,12 @@ pub enum StatValue {
         effects: Vec<ContentId>,
     },
     Ammo {
-        entries: Vec<(ContentKey, ContentId)>,
+        entries: Vec<(PayloadContent, ContentId)>,
         show_unit: bool,
         block_name: Option<String>,
     },
     UnitPlans {
-        plans: Vec<(ContentId, f32, Vec<ItemStack>)>,
+        plans: Vec<(ContentId, f32, RequirementArray<ItemStack>)>,
     },
     UnitUpgrades {
         upgrades: Vec<[ContentId; 2]>,
@@ -31,9 +31,9 @@ pub enum StatValue {
         plans: Vec<(
             ContentId,
             f32,
-            Vec<crate::type_::PayloadStack>,
-            Vec<ItemStack>,
-            Vec<crate::type_::LiquidStack>,
+            RequirementArray<crate::type_::PayloadStack>,
+            RequirementArray<ItemStack>,
+            RequirementArray<crate::type_::LiquidStack>,
         )>,
     },
     ItemFilter {
@@ -54,7 +54,7 @@ pub enum StatValue {
         hardness_multiplier: f32,
         size: f32,
         multipliers: Option<Vec<(ContentId, f32)>>,
-        blocks: Vec<ContentId>,
+        blocks: Vec<crate::ctype::ContentRef>,
     },
     SpeedBoosters {
         unit: String,
@@ -101,4 +101,33 @@ pub enum StatValue {
         start_zero: bool,
     },
     Sequence(Vec<StatValue>),
+}
+
+impl StatValue {
+    pub fn visit_block_refs(&self, visitor: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        match self {
+            Self::Ammo { entries, .. } => {
+                for (content, _) in entries {
+                    if let PayloadContent::Block(block) = content { visitor(block); }
+                }
+            }
+            Self::Drillables { blocks, .. } => {
+                for block in blocks { visitor(block); }
+            }
+            Self::AssemblerPlans { plans } => {
+                for (_, _, payloads, _, _) in plans {
+                    for payload in payloads.borrow().iter() {
+                        let payload = payload.borrow();
+                        if let crate::world::blocks::payloads::PayloadContent::Block(block) = &payload.item {
+                            visitor(block);
+                        }
+                    }
+                }
+            }
+            Self::Sequence(values) => {
+                for value in values { value.visit_block_refs(visitor); }
+            }
+            _ => {}
+        }
+    }
 }

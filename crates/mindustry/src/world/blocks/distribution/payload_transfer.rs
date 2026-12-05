@@ -21,7 +21,7 @@ impl LogisticsState {
         item: ContentId,
         _item_context: ItemContext<'_>,
     ) -> Result<bool, &'static str> {
-        let block = world.block(build.block);
+        let block = world.resolve_block(&build.block);
         Ok(match self {
             Self::ItemSource(_) => false,
             Self::ItemVoid(state) => state.accept_item(build),
@@ -31,24 +31,26 @@ impl LogisticsState {
             }
             Self::LandingPad(state) => state.accept_item(),
             Self::Accelerator(state) => {
-                let LogisticsBlock::Accelerator(config) =
-                    &world.logistics.definitions[&build.block]
-                else {
+                let definition = world.logistics.definitions[&build.block.object_id()].clone();
+        let definition_body = definition.borrow();
+        let LogisticsBlock::Accelerator(config) = &*definition_body else {
                     unreachable!()
                 };
-                state.accept_item(config, world.block(config.launch_block), build, item)
+                state.accept_item(config, world.resolve_block(&config.launch_block), build, item)
             }
             Self::MassDriver(state) => {
-                let LogisticsBlock::MassDriver(config) = &world.logistics.definitions[&build.block]
-                else {
+                let definition = world.logistics.definitions[&build.block.object_id()].clone();
+        let definition_body = definition.borrow();
+        let LogisticsBlock::MassDriver(config) = &*definition_body else {
                     unreachable!()
                 };
                 build.items.as_ref().unwrap().total() < block.item_capacity
                     && state.link_valid_building(config, world, build)
             }
             Self::LaunchPad(state) => {
-                let LogisticsBlock::LaunchPad(config) = &world.logistics.definitions[&build.block]
-                else {
+                let definition = world.logistics.definitions[&build.block.object_id()].clone();
+        let definition_body = definition.borrow();
+        let LogisticsBlock::LaunchPad(config) = &*definition_body else {
                     unreachable!("LaunchPadBuild owns LaunchPad");
                 };
                 state.accept_item(config, block, build, item)
@@ -73,8 +75,9 @@ impl LogisticsState {
                 state.last_item.is_none() && build.items.as_ref().unwrap().total() == 0
             }
             Self::Duct(state) => {
-                let LogisticsBlock::Duct(config) = &world.logistics.definitions[&build.block]
-                else {
+                let definition = world.logistics.definitions[&build.block.object_id()].clone();
+        let definition_body = definition.borrow();
+        let LogisticsBlock::Duct(config) = &*definition_body else {
                     unreachable!("DuctBuild belongs to Duct");
                 };
                 state.current.is_none()
@@ -135,9 +138,9 @@ impl LogisticsState {
             Self::ItemVoid(state) => state.handle_item(item),
             Self::StackConveyor(state) => {
                 if state.handle_item(build, item) {
-                    let LogisticsBlock::StackConveyor(config) =
-                        &world.logistics.definitions[&build.block]
-                    else {
+                    let definition = world.logistics.definitions[&build.block.object_id()].clone();
+        let definition_body = definition.borrow();
+        let LogisticsBlock::StackConveyor(config) = &*definition_body else {
                         unreachable!("StackConveyor owns StackConveyorBuild");
                     };
                     world.logistics.power_events.push(
@@ -313,7 +316,7 @@ impl LogisticsState {
             | Self::ImpactReactor(_)
             | Self::VariableReactor(_)
             | Self::Unloader(_)
-            | Self::DirectionalUnloader(_) => build.accept_liquid(world.block(build.block), liquid),
+            | Self::DirectionalUnloader(_) => build.accept_liquid(world.resolve_block(&build.block), liquid),
         })
     }
 
@@ -331,9 +334,9 @@ impl LogisticsState {
             Self::StackConveyor(state) => {
                 let (removed, poof) = state.remove_stack(build, item, amount);
                 if poof {
-                    let LogisticsBlock::StackConveyor(config) =
-                        &world.logistics.definitions[&build.block]
-                    else {
+                    let definition = world.logistics.definitions[&build.block.object_id()].clone();
+        let definition_body = definition.borrow();
+        let LogisticsBlock::StackConveyor(config) = &*definition_body else {
                         unreachable!("StackConveyor owns StackConveyorBuild");
                     };
                     world.logistics.power_events.push(

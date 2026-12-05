@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/entities/comp/BlockUnitComp.java
 use crate::{
-    ContentId, EntityId, TeamId,
+    EntityId, TeamId,
+    ctype::ContentRef,
     entities::Unit,
     type_::UnitType,
     world::{Block, Building, BuildingRef},
@@ -15,7 +16,7 @@ pub struct BlockUnitComp {
 /// Building lifecycle calls retain their virtual World implementations.
 pub trait BlockUnitContext {
     fn building(&self, reference: &BuildingRef) -> &Building;
-    fn block(&self, id: ContentId) -> &Block;
+    fn block(&self, reference: &ContentRef) -> &Block;
     fn is_building_valid(&self, reference: &BuildingRef) -> bool;
     fn kill_building(&mut self, reference: &BuildingRef) -> std::io::Result<()>;
     fn damage_building(
@@ -72,8 +73,8 @@ impl BlockUnitComp {
         self.unit.dead = self.dead(context);
         self.unit.added = self.is_added(context);
     }
-    pub fn icon_block(&self, context: &impl BlockUnitContext) -> ContentId {
-        context.building(self.tile.as_ref().unwrap()).block
+    pub fn icon_block(&self, context: &impl BlockUnitContext) -> ContentRef {
+        context.building(self.tile.as_ref().unwrap()).block.clone()
     }
     pub fn ammof(&self) -> f32 {
         self.unit.ammo

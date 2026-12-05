@@ -3,8 +3,9 @@ use crate::{
     ContentId, TilePosition,
     arc::{math::windowed_mean::WindowedMean, util::interval::Interval},
     content::{Blocks, ContentRegistry},
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentRef, ContentType, ContentValue},
     type_::{ItemSeq, ItemStack, SectorId},
+    world::BlockStore,
 };
 use std::collections::HashMap;
 
@@ -38,7 +39,7 @@ pub struct SectorInfo {
     pub export: HashMap<ContentId, ExportStat>,
     pub imports: HashMap<ContentId, ExportStat>,
     pub items: ItemSeq,
-    pub best_core_type: ContentId,
+    pub best_core_type: ContentRef,
     pub storage_capacity: i32,
     pub has_core: bool,
     pub last_preset_name: Option<String>,
@@ -47,7 +48,7 @@ pub struct SectorInfo {
     pub was_captured: bool,
     pub origin: Option<SectorId>,
     pub destination: Option<SectorId>,
-    pub resources: Vec<ContentKey>,
+    pub resources: Vec<ContentValue>,
     pub waves: bool,
     pub attack: bool,
     pub has_spawns: bool,
@@ -60,7 +61,7 @@ pub struct SectorInfo {
     pub light_coverage: f32,
     pub name: Option<String>,
     pub icon: Option<String>,
-    pub content_icon: Option<ContentKey>,
+    pub content_icon: Option<ContentValue>,
     pub wave_version: i32,
     pub shown: bool,
     pub import_cooldown_timers: HashMap<ContentId, f32>,
@@ -73,7 +74,7 @@ pub struct SectorInfo {
 impl SectorInfo {
     pub const VALUE_WINDOW: usize = 60;
     pub const REFRESH_PERIOD: f32 = 60.0;
-    pub fn new(item_count: usize, best_core_type: ContentId) -> Self {
+    pub fn new(item_count: usize, best_core_type: ContentRef) -> Self {
         Self {
             production: HashMap::new(),
             raw_production: HashMap::new(),
@@ -426,14 +427,14 @@ impl SectorInfo {
         self.attack = state.rules.attack_mode;
         self.has_core = core.is_some();
         self.best_core_type = if core.is_none() {
-            Blocks::AIR
+            world.block_ref(Blocks::AIR)
         } else {
             // Seq.max(Floatf) selects the last entry when values compare equal.
-            let mut best = world.resolve_building_ref(units, &cores[0], None).block;
+            let mut best = world.resolve_building_ref(units, &cores[0], None).block.clone();
             for reference in &cores[1..] {
-                let candidate = world.resolve_building_ref(units, reference, None).block;
-                if world.block(candidate).size >= world.block(best).size {
-                    best = candidate;
+                let candidate = &world.resolve_building_ref(units, reference, None).block;
+                if world.resolve_block(candidate).size >= world.resolve_block(&best).size {
+                    best = candidate.clone();
                 }
             }
             best
@@ -449,7 +450,7 @@ impl SectorInfo {
         if let Some(team) = state.teams.get(state.rules.default_team) {
             for &id in team.buildings().iter() {
                 let building = &world.buildings[&id];
-                let block = world.block(building.block);
+                let block = world.resolve_block(&building.block);
                 if block.emit_light {
                     self.light_coverage += block.light_radius * building.efficiency;
                 }
@@ -471,7 +472,7 @@ impl SectorInfo {
             self.export.clear();
         }
     }
-    pub fn to_json(&self, registry: &ContentRegistry) -> Result<serde_json::Value, String> {
+    pub fn to_json(&self, registry: &ContentRegistry, blocks: &BlockStore) -> Result<serde_json::Value, String> {
         use serde_json::{Map, Value};
         let mut object = Map::new();
         macro_rules! fields { ($($field:ident => $name:literal),* $(,)?) => { $(object.insert($name.into(), serde_json::to_value(&self.$field).map_err(|e| e.to_string())?);)* }; }
@@ -498,7 +499,7 @@ impl SectorInfo {
         object.insert("items".into(), self.items.to_json(registry));
         object.insert(
             "bestCoreType".into(),
-            content_name(registry, ContentType::Block, self.best_core_type)?.into(),
+            blocks.resolve(&self.best_core_type).name.clone().into(),
         );
         for (field, sector) in [("origin", self.origin), ("destination", self.destination)] {
             object.insert(
@@ -519,14 +520,14 @@ impl SectorInfo {
             Value::Array(
                 self.resources
                     .iter()
-                    .map(|key| content_name(registry, key.content_type, key.id).map(Value::from))
+                    .map(|content| content_value_name(registry, blocks, content).map(Value::from))
                     .collect::<Result<_, _>>()?,
             ),
         );
         object.insert(
             "contentIcon".into(),
-            match self.content_icon {
-                Some(key) => content_name(registry, key.content_type, key.id)?.into(),
+            match &self.content_icon {
+                Some(content) => content_value_name(registry, blocks, content)?.into(),
                 None => Value::Null,
             },
         );
@@ -545,7 +546,7 @@ impl SectorInfo {
         registry: &ContentRegistry,
     ) -> Result<Self, String> {
         let object = value.as_object().ok_or("SectorInfo must be an object")?;
-        let mut info = Self::new(registry.count(ContentType::Item), Blocks::CORE_SHARD);
+        let mut info = Self::new(registry.count(ContentType::Item), registry.block_reference(Blocks::CORE_SHARD));
         macro_rules! fields { ($($field:ident => $name:literal),* $(,)?) => { $(if let Some(value) = object.get($name) { info.$field = serde_json::from_value(value.clone()).map_err(|e| format!("SectorInfo.{}: {e}",$name))?; })* }; }
         fields!(storage_capacity => "storageCapacity", has_core => "hasCore", last_preset_name => "lastPresetName",
             last_width => "lastWidth", last_height => "lastHeight", was_captured => "wasCaptured", waves => "waves",
@@ -590,7 +591,7 @@ impl SectorInfo {
             let name = value
                 .as_str()
                 .ok_or("SectorInfo.bestCoreType must be a block name")?;
-            info.best_core_type = registry
+            let block = registry
                 .id(ContentType::Block, name)
                 .or_else(|| {
                     registry.id(
@@ -599,6 +600,7 @@ impl SectorInfo {
                     )
                 })
                 .unwrap_or(Blocks::AIR);
+            info.best_core_type = registry.block_reference(block);
         }
         for (field, destination) in [
             ("origin", &mut info.origin),
@@ -627,11 +629,11 @@ impl SectorInfo {
                 .as_array()
                 .ok_or("SectorInfo.resources must be an array")?
                 .iter()
-                .filter_map(|value| value.as_str().and_then(|name| registry.by_name(name)))
+                .filter_map(|value| value.as_str().and_then(|name| read_unlockable_content(registry, name)))
                 .collect();
         }
         if let Some(value) = object.get("contentIcon") {
-            info.content_icon = value.as_str().and_then(|name| registry.by_name(name));
+            info.content_icon = value.as_str().and_then(|name| read_unlockable_content(registry, name));
         }
         if let Some(value) = object.get("importCooldownTimers") {
             for (name, value) in value
@@ -647,6 +649,27 @@ impl SectorInfo {
             }
         }
         Ok(info)
+    }
+}
+
+// JsonIO's UnlockableContent serializer accepts only the original subclass kinds.
+fn read_unlockable_content(registry: &ContentRegistry, name: &str) -> Option<ContentValue> {
+    registry.by_name_value(name).filter(|content| matches!(
+        content.key().content_type,
+        ContentType::Item | ContentType::Block | ContentType::Liquid | ContentType::Status
+            | ContentType::Unit | ContentType::Weather | ContentType::Sector
+            | ContentType::Planet | ContentType::Team
+    ))
+}
+
+fn content_value_name<'a>(
+    registry: &'a ContentRegistry,
+    blocks: &'a BlockStore,
+    content: &ContentValue,
+) -> Result<&'a str, String> {
+    match content {
+        ContentValue::Block(reference) => Ok(&blocks.resolve(reference).name),
+        ContentValue::Other(key) => content_name(registry, key.content_type, key.id),
     }
 }
 

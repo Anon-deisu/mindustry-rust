@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/maps/filters/FilterOption.java
 use super::{Filter, FilterKind};
-use crate::{ContentId, world::Block};
+use crate::{ctype::ContentRef, world::Block};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockOption {
@@ -13,7 +13,7 @@ pub enum BlockOption {
     AnyOptional,
 }
 impl BlockOption {
-    pub fn accepts(self, block: &Block) -> bool {
+    pub fn accepts(self, block: &Block, air: &ContentRef) -> bool {
         let found = block
             .content
             .full_icon
@@ -23,17 +23,21 @@ impl BlockOption {
         let wall = !block.synthetic() && !block.is_floor() && found;
         let ore = block.is_overlay() && found;
         match self {
-            Self::FloorsOptional => block.id == 0 || floor,
-            Self::WallsOptional => (block.id == 0 || wall) && block.in_editor,
+            Self::FloorsOptional => block.reference() == *air || floor,
+            Self::WallsOptional => (block.reference() == *air || wall) && block.in_editor,
             Self::WallsOnly => wall && block.in_editor,
-            Self::WallsOresOptional => block.id == 0 || ((wall || ore) && block.in_editor),
+            Self::WallsOresOptional => {
+                block.reference() == *air || ((wall || ore) && block.in_editor)
+            }
             Self::OresOnly => ore,
             Self::OresFloorsOptional => block.is_floor() && found,
-            Self::AnyOptional => (floor || wall || ore || block.id == 0) && block.in_editor,
+            Self::AnyOptional => {
+                (floor || wall || ore || block.reference() == *air) && block.in_editor
+            }
         }
     }
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum FilterOption {
     Slider {
         name: &'static str,
@@ -44,7 +48,7 @@ pub enum FilterOption {
     },
     Block {
         name: &'static str,
-        value: ContentId,
+        value: ContentRef,
         selection: BlockOption,
     },
     Toggle {
@@ -53,7 +57,7 @@ pub enum FilterOption {
     },
 }
 impl FilterOption {
-    pub fn name(self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         match self {
             Self::Slider { name, .. } | Self::Block { name, .. } | Self::Toggle { name, .. } => {
                 name
@@ -102,17 +106,17 @@ impl Filter {
                 },
                 FilterOption::Block {
                     name: "target",
-                    value: filter.target,
+                    value: filter.target.clone(),
                     selection: BlockOption::AnyOptional,
                 },
                 FilterOption::Block {
                     name: "floor",
-                    value: filter.floor,
+                    value: filter.floor.clone(),
                     selection: BlockOption::FloorsOptional,
                 },
                 FilterOption::Block {
                     name: "wall",
-                    value: filter.block,
+                    value: filter.block.clone(),
                     selection: BlockOption::WallsOptional,
                 },
             ],
@@ -126,17 +130,17 @@ impl Filter {
                 },
                 FilterOption::Block {
                     name: "flooronto",
-                    value: filter.floor_onto,
+                    value: filter.floor_onto.clone(),
                     selection: BlockOption::FloorsOptional,
                 },
                 FilterOption::Block {
                     name: "floor",
-                    value: filter.floor,
+                    value: filter.floor.clone(),
                     selection: BlockOption::FloorsOptional,
                 },
                 FilterOption::Block {
                     name: "block",
-                    value: filter.block,
+                    value: filter.block.clone(),
                     selection: BlockOption::WallsOresOptional,
                 },
             ],
@@ -192,12 +196,12 @@ impl Filter {
                 },
                 FilterOption::Block {
                     name: "floor",
-                    value: filter.floor,
+                    value: filter.floor.clone(),
                     selection: BlockOption::FloorsOptional,
                 },
                 FilterOption::Block {
                     name: "wall",
-                    value: filter.block,
+                    value: filter.block.clone(),
                     selection: BlockOption::WallsOnly,
                 },
             ],
@@ -255,22 +259,22 @@ impl Filter {
                 },
                 FilterOption::Block {
                     name: "target",
-                    value: filter.target,
+                    value: filter.target.clone(),
                     selection: BlockOption::AnyOptional,
                 },
                 FilterOption::Block {
                     name: "block",
-                    value: filter.block,
+                    value: filter.block.clone(),
                     selection: BlockOption::WallsOptional,
                 },
                 FilterOption::Block {
                     name: "floor",
-                    value: filter.floor,
+                    value: filter.floor.clone(),
                     selection: BlockOption::FloorsOptional,
                 },
                 FilterOption::Block {
                     name: "floor2",
-                    value: filter.floor2,
+                    value: filter.floor2.clone(),
                     selection: BlockOption::FloorsOptional,
                 },
             ],
@@ -312,12 +316,12 @@ impl Filter {
                 },
                 FilterOption::Block {
                     name: "ore",
-                    value: filter.ore,
+                    value: filter.ore.clone(),
                     selection: BlockOption::OresOnly,
                 },
                 FilterOption::Block {
                     name: "target",
-                    value: filter.target,
+                    value: filter.target.clone(),
                     selection: BlockOption::OresFloorsOptional,
                 },
             ],
@@ -363,17 +367,17 @@ impl Filter {
                 },
                 FilterOption::Block {
                     name: "block",
-                    value: filter.block,
+                    value: filter.block.clone(),
                     selection: BlockOption::AnyOptional,
                 },
                 FilterOption::Block {
                     name: "floor",
-                    value: filter.floor,
+                    value: filter.floor.clone(),
                     selection: BlockOption::AnyOptional,
                 },
                 FilterOption::Block {
                     name: "ignore",
-                    value: filter.ignore,
+                    value: filter.ignore.clone(),
                     selection: BlockOption::AnyOptional,
                 },
             ],
@@ -393,17 +397,17 @@ impl Filter {
             FilterKind::Clear(filter) => vec![
                 FilterOption::Block {
                     name: "target",
-                    value: filter.target,
+                    value: filter.target.clone(),
                     selection: BlockOption::AnyOptional,
                 },
                 FilterOption::Block {
                     name: "replacement",
-                    value: filter.replace,
+                    value: filter.replace.clone(),
                     selection: BlockOption::AnyOptional,
                 },
                 FilterOption::Block {
                     name: "ignore",
-                    value: filter.ignore,
+                    value: filter.ignore.clone(),
                     selection: BlockOption::AnyOptional,
                 },
             ],
@@ -425,7 +429,7 @@ impl Filter {
                 },
                 FilterOption::Block {
                     name: "wall",
-                    value: filter.block,
+                    value: filter.block.clone(),
                     selection: BlockOption::WallsOnly,
                 },
             ],

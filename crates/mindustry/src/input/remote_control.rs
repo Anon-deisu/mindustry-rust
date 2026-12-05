@@ -71,7 +71,7 @@ pub fn player_controllable(world: &World, units: &UnitWorld, reference: &UnitRef
     }
     if let Some(ControllerState::Logic(controller)) = units.controller_ref(world, reference) {
         if let Some(building) = controller.controller {
-            if world.block(world.buildings[&building].block).privileged {
+            if world.resolve_block(&world.buildings[&building].block).privileged {
                 return false;
             }
         }
@@ -306,7 +306,8 @@ pub fn unit_clear(
         if docked.is_none() {
             if let Some(core) = actor.best_core(frame.state, world, units) {
                 let building = world.resolve_building_ref(units, &core, None);
-                let LogisticsBlock::Core(core) = &world.logistics.definitions[&building.block]
+                let definition = world.logistics.definition(&building.block).unwrap();
+                let LogisticsBlock::Core(core) = &*definition
                 else {
                     unreachable!();
                 };

@@ -28,10 +28,8 @@ pub(crate) fn rotation(
         .values()
         .find(|building| building.reference == *reference)
     {
-        if !matches!(
-            world.defense.blocks.get(&building.block),
-            Some(DefenseBlock::RepairTurret(_))
-        ) {
+        if !world.defense.blocks.get(&building.block.object_id())
+            .is_some_and(|definition| matches!(&*definition.borrow(), DefenseBlock::RepairTurret(_))) {
             return None;
         }
         let DefenseState::RepairTurret(state) = &world.defense.states[&building.id] else {
@@ -47,10 +45,8 @@ pub(crate) fn rotation(
 }
 
 fn payload_rotation(world: &World, payload: &BuildPayload) -> Option<f32> {
-    if !matches!(
-        world.defense.blocks.get(&payload.build.block),
-        Some(DefenseBlock::RepairTurret(_))
-    ) {
+    if !world.defense.blocks.get(&payload.build.block.object_id())
+        .is_some_and(|definition| matches!(&*definition.borrow(), DefenseBlock::RepairTurret(_))) {
         return None;
     }
     let DefenseState::RepairTurret(state) =

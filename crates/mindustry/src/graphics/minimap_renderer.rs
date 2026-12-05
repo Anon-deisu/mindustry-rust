@@ -11,7 +11,7 @@ use super::{
     unit_icons::{RgbaImage, blend},
 };
 use crate::{
-    ContentId, TeamId, TilePosition,
+    TeamId, TilePosition,
     arc::{graphics::Color, math::{Mat, Mathf, geom::Rect}},
     core::{Logic, World},
     entities::{comp::unit_comp::Unit, unit_ref::UnitRef},
@@ -139,7 +139,7 @@ impl MinimapRenderer {
         if tile.build.is_some() && is_center(world, tile) {
             linked_tiles(world, tile, |other| {
                 if !is_center(world, other) { self.update_pixel(other); }
-                if world.block(tile.block).solid && other.y > 0 {
+                if world.resolve_block(&tile.block).solid && other.y > 0 {
                     let low = world.tiles.getn(other.x as i32, other.y as i32 - 1);
                     if !world.solid(low.x as i32, low.y as i32) { self.update_pixel(low); }
                 }
@@ -150,18 +150,18 @@ impl MinimapRenderer {
     pub fn tile_changed(&mut self, world: &World, tile: &Tile, editor_shown: bool, is_game: bool) {
         if editor_shown { return; }
         self.update_tile(world, tile, is_game);
-        if world.block(tile.block).solid && tile.y > 0 && is_center(world, tile) {
+        if world.resolve_block(&tile.block).solid && tile.y > 0 && is_center(world, tile) {
             linked_tiles(world, tile, |other| {
                 if let Some(low) = world.tile(other.x as i32, other.y as i32 - 1) {
-                    if world.block(low.block).is_air() { self.update_tile(world, low, is_game); }
+                    if world.resolve_block(&low.block).is_air() { self.update_tile(world, low, is_game); }
                 }
             });
         }
     }
     pub fn tile_pre_change(&mut self, world: &World, tile: &Tile) {
-        if world.block(tile.block).solid && tile.y > 0 {
+        if world.resolve_block(&tile.block).solid && tile.y > 0 {
             let low = world.tiles.getn(tile.x as i32, tile.y as i32 - 1);
-            if world.block(low.block).is_air() { self.deferred.push(low.pos()); }
+            if world.resolve_block(&low.block).is_air() { self.deferred.push(low.pos()); }
         }
     }
     pub fn build_team_changed(&mut self, world: &World, building: crate::EntityId, is_game: bool) {
@@ -201,7 +201,7 @@ fn is_center(world: &World, tile: &Tile) -> bool {
 }
 fn linked_tiles(world: &World, tile: &Tile, mut each: impl FnMut(&Tile)) {
     let center = tile.build_id().map_or(tile, |id| world.tile_at(world.buildings[&id].tile).unwrap());
-    let block = world.block(center.block);
+    let block = world.resolve_block(&center.block);
     for dx in 0..block.size {
         for dy in 0..block.size {
             if let Some(other) = world.tile(center.x as i32 + dx + block.size_offset, center.y as i32 + dy + block.size_offset) {
@@ -216,17 +216,19 @@ fn clamp(value: f32, min: f32, max: f32) -> f32 { Mathf::clamp_range(value, min,
 fn real_block<'a>(context: &'a MinimapWorld<'_>, tile: &Tile) -> &'a Block {
     if context.rules.fog && tile.build_id().is_some_and(|id| !context.world.buildings[&id].was_visible) {
         context.world.block(0)
-    } else { context.world.block(tile.block) }
+    } else { context.world.resolve_block(&tile.block) }
 }
 
 /// Every vanilla Block.minimapColor override; zero is the source method's
 /// explicit "use MapIO.colorFor" sentinel, never an invented image color.
-pub fn block_minimap_color(world: &World, tile: &Tile, block: ContentId) -> u32 {
+pub fn block_minimap_color(world: &World, tile: &Tile, block: &crate::ctype::ContentRef) -> u32 {
     if let Some(color) = world.environment.minimap_color(tile, block) { return color as u32; }
-    if let Some(EnvironmentBlock::Cliff(cliff)) = world.environment.definitions.get(&block) {
-        return cliff.minimap_color(world.block(tile.floor).map_color);
+    if let Some(definition) = world.environment.definitions.get(&block.object_id()) {
+        if let EnvironmentBlock::Cliff(cliff) = &*definition.borrow() {
+            return cliff.minimap_color(world.resolve_block(&tile.floor).map_color);
+        }
     }
-    if block != tile.block { return 0; }
+    if block != &tile.block { return 0; }
     let Some(id) = tile.build_id() else { return 0; };
     let building = &world.buildings[&id];
     if let Some(LogicState::Light(light)) = world.processors.states.get(&id) { return light.color as u32 | 255; }
@@ -240,18 +242,18 @@ pub fn block_minimap_color(world: &World, tile: &Tile, block: ContentId) -> u32 
 }
 
 /// Block.getColor: custom tile color when defined, otherwise its loaded palette.
-pub fn block_color(world: &World, tile: &Tile, block: ContentId) -> Color {
+pub fn block_color(world: &World, tile: &Tile, block: &crate::ctype::ContentRef) -> Color {
     let color = block_minimap_color(world, tile, block);
-    if color == 0 { world.block(block).map_color } else { Color::rgba8888(color) }
+    if color == 0 { world.resolve_block(block).map_color } else { Color::rgba8888(color) }
 }
 
 /// MapIO.colorFor's wall-ore/solid/overlay priority and exact Pixmap blend.
-pub fn map_color_for(world: &World, wall: ContentId, floor: ContentId, overlay: ContentId, team: TeamId) -> u32 {
-    let wall = world.block(wall);
-    let floor = world.block(floor);
-    let overlay_block = world.block(overlay);
+pub fn map_color_for(world: &World, wall: &crate::ctype::ContentRef, floor: &crate::ctype::ContentRef, overlay: &crate::ctype::ContentRef, team: TeamId) -> u32 {
+    let wall = world.resolve_block(wall);
+    let floor = world.resolve_block(floor);
+    let overlay_block = world.resolve_block(overlay);
     if wall.synthetic() { return Team::get(team as i32).color.rgba(); }
-    if world.floors[&overlay].wall_ore { return overlay_block.map_color.rgba(); }
+    if world.floor(overlay).unwrap().wall_ore { return overlay_block.map_color.rgba(); }
     if wall.solid { return wall.map_color.rgba(); }
     if !overlay_block.use_color { return floor.map_color.rgba(); }
     if matches!(overlay_block.kind, BlockKind::OverlayFloor | BlockKind::OreBlock) {
@@ -264,20 +266,20 @@ pub fn map_color_for(world: &World, wall: ContentId, floor: ContentId, overlay: 
 pub fn color_for(context: &MinimapWorld<'_>, tile: &Tile) -> u32 {
     let world = context.world;
     let real = real_block(context, tile);
-    let mut bc = block_minimap_color(world, tile, real.id);
-    if bc == 0 && world.block(tile.block).is_air() && world.block(tile.overlay).is_air() {
-        bc = block_minimap_color(world, tile, tile.floor);
+    let mut bc = block_minimap_color(world, tile, &real.reference());
+    if bc == 0 && world.resolve_block(&tile.block).is_air() && world.resolve_block(&tile.overlay).is_air() {
+        bc = block_minimap_color(world, tile, &tile.floor);
     }
     if bc == 0 {
         let team = tile.build_id().map_or(0, |id| world.buildings[&id].team);
-        bc = map_color_for(world, real.id, tile.floor, tile.overlay, team);
+        bc = map_color_for(world, &real.reference(), &tile.floor, &tile.overlay, team);
     }
     let mut color = Color::rgba8888(bc);
     color.mul(1.0 - Mathf::clamp((context.darkness)(tile.x as i32, tile.y as i32) / 4.0));
     let above = world.tile(tile.x as i32, tile.y as i32 + 1);
     if real.is_air() && above.is_some_and(|above| real_block(context, above).solid) {
         color.mul(0.7);
-    } else if world.floors[&tile.floor].is_liquid && above.is_none_or(|above| !world.floors[&above.floor].is_liquid) {
+    } else if world.floor(&tile.floor).unwrap().is_liquid && above.is_none_or(|above| !world.floor(&above.floor).unwrap().is_liquid) {
         color.mul_color(Color { r: 0.84, g: 0.84, b: 0.9, a: 1.0 });
     }
     color.rgba()
@@ -416,7 +418,7 @@ impl MinimapRenderer {
             let position = indicator.position();
             let x = (position >> 16) as i16 as f32;
             let y = position as i16 as f32;
-            let offset = world.build_at(position).map_or(0.0, |build| world.block(build.block).offset / TILE_SIZE);
+            let offset = world.build_at(position).map_or(0.0, |build| world.resolve_block(&build.block).offset / TILE_SIZE);
             overlays.color = Color::ORANGE;
             overlays.color.lerp(Color::SCARLET, (indicator.time() / 70.0).clamp(0.0, 1.0));
             rectangle(&mut overlays, Rect::new((x + 0.5 + offset)*TILE_SIZE-radius, (y + 0.5 + offset)*TILE_SIZE-radius, radius*2.0, radius*2.0));

@@ -150,7 +150,7 @@ impl UnitFrameContext<'_, '_> {
         world: &crate::core::World,
         building: &crate::world::Building,
     ) {
-        if !self.services.headless && world.block(building.block).draw_cached {
+        if !self.services.headless && world.resolve_block(&building.block).draw_cached {
             self.services
                 .blocks
                 .as_deref_mut()
@@ -204,7 +204,7 @@ impl RuntimePlayerUnitResolver {
         detached_unit: Option<&mut crate::entities::Unit>,
         detached_building: Option<&mut crate::world::Building>,
     ) -> std::io::Result<Option<crate::entities::unit_ref::UnitRef>> {
-        let block_id = {
+        let block_ref = {
             let access = crate::entities::UnitCombatAccess::new(units);
             crate::world::blocks::defense::block_unit_world::resolve_building(
                 world,
@@ -213,19 +213,18 @@ impl RuntimePlayerUnitResolver {
                 detached_unit.as_deref(),
                 detached_building.as_deref(),
             )
-            .block
+            .block.clone()
         };
-        if world.defense.turrets.is_control_block(block_id) {
+        if world.defense.turrets.is_control_block(&block_ref) {
             return Ok(Some(
                 crate::world::blocks::defense::turrets::runtime::TurretRuntime::control_unit_ref_with_detached(
                     world, units, reference, detached_unit, detached_building,
                 ),
             ));
         }
-        if matches!(
-            world.logistics.definitions.get(&block_id),
-            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::Router(_))
-        ) {
+        if world.logistics.definitions.get(&block_ref.object_id()).is_some_and(|definition| {
+            matches!(&*definition.borrow(), crate::world::blocks::distribution::runtime::LogisticsBlock::Router(_))
+        }) {
             return world
                 .router_control_unit_with_detached(
                     units,
@@ -236,7 +235,7 @@ impl RuntimePlayerUnitResolver {
                 )
                 .map(Some);
         }
-        if world.block(block_id).subclass.as_deref() == Some("BuildTurret") {
+        if world.resolve_block(&block_ref).subclass.as_deref() == Some("BuildTurret") {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::Unsupported,
                 "BuildTurret ControlBlock runtime is not registered",
@@ -252,17 +251,16 @@ impl RuntimePlayerUnitResolver {
         building: EntityId,
         rules: &crate::game::Rules,
     ) -> std::io::Result<Option<crate::entities::unit_ref::UnitRef>> {
-        let block_id = world.buildings[&building].block;
-        let can_control = if let Some(value) = world.defense.turrets.can_control(block_id) {
+        let block_ref = world.buildings[&building].block.clone();
+        let can_control = if let Some(value) = world.defense.turrets.can_control(&block_ref) {
             value
-        } else if matches!(
-            world.logistics.definitions.get(&block_id),
-            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::Router(_))
-        ) {
+        } else if world.logistics.definitions.get(&block_ref.object_id()).is_some_and(|definition| {
+            matches!(&*definition.borrow(), crate::world::blocks::distribution::runtime::LogisticsBlock::Router(_))
+        }) {
             crate::world::blocks::distribution::router::RouterBuild::can_control(
-                world.block(block_id).size,
+                world.resolve_block(&block_ref).size,
             )
-        } else if world.block(block_id).subclass.as_deref() == Some("BuildTurret") {
+        } else if world.resolve_block(&block_ref).subclass.as_deref() == Some("BuildTurret") {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::Unsupported,
                 "BuildTurret ControlBlock runtime is not registered",

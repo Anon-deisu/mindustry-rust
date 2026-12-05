@@ -249,7 +249,7 @@ impl super::Application {
                 .as_mut()
                 .unwrap()
                 .renderer
-                .remove_generated_texture(&region.name);
+                .dispose_map_preview_texture(&region.name);
         }
         self.ui.editor_maps.list.previews.remove(map);
     }

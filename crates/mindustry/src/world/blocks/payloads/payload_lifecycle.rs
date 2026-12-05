@@ -24,7 +24,7 @@ fn state<'a>(
         detached_unit,
         detached_building,
     );
-    if !world.payloads.definitions.contains_key(&building.block) {
+    if !world.payloads.definitions.contains_key(&building.block.object_id()) {
         return None;
     }
     if world

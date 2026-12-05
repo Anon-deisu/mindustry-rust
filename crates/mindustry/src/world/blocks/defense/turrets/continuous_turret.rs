@@ -9,7 +9,7 @@ use crate::{
 };
 use std::io::{Read, Write};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ContinuousTurret {
     pub turret: Turret,
     pub shoot_type: ContentId,
@@ -28,10 +28,10 @@ impl std::ops::DerefMut for ContinuousTurret {
     }
 }
 impl ContinuousTurret {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut turret = Turret::new(id, name);
+    pub fn new(block: &mut crate::world::Block) -> Self {
+        let mut turret = Turret::new(block);
         turret.coolant_multiplier = 1.0;
-        turret.block.env_enabled |= env::SPACE;
+        block.env_enabled |= env::SPACE;
         turret.display_ammo_multiplier = false;
         Self {
             turret,
@@ -40,8 +40,8 @@ impl ContinuousTurret {
             scale_damage_efficiency: false,
         }
     }
-    pub fn init(&mut self, _bullets: &[BulletDefinition]) {
-        self.turret.init();
+    pub fn init(&mut self, block: &mut crate::world::Block, _bullets: &[BulletDefinition]) {
+        self.turret.init(block);
     }
     pub fn estimate_dps(&self, bullets: &[BulletDefinition], has_ammo: bool) -> f32 {
         if !has_ammo {
@@ -50,10 +50,10 @@ impl ContinuousTurret {
         let bullet = &bullets[self.shoot_type as usize];
         bullet.damage * 60.0 / bullet.continuous_type().map_or(5.0, |c| c.damage_interval)
     }
-    pub fn ammo_fraction(&self, building: &Building) -> f32 {
+    pub fn ammo_fraction(&self, block: &crate::world::Block, building: &Building) -> f32 {
         let mut fraction = building.efficiency;
         // findConsumer returns the first ConsumeLiquidBase, not the first ConsumeLiquid.
-        let liquid = self.block.consumers.iter().find(|c| {
+        let liquid = block.consumers.iter().find(|c| {
             matches!(
                 c,
                 Consumer::Liquid(_)
@@ -65,7 +65,7 @@ impl ContinuousTurret {
         if let Some(Consumer::Liquid(consumer)) = liquid {
             fraction = fraction.min(
                 building.liquids.as_ref().unwrap().get(consumer.liquid)
-                    / self.block.liquid_capacity,
+                    / block.liquid_capacity,
             );
         }
         fraction
@@ -79,10 +79,10 @@ pub struct ContinuousState {
     pub last_length: f32,
 }
 impl ContinuousState {
-    pub fn new(config: &ContinuousTurret) -> Self {
+    pub fn new(block: &crate::world::Block) -> Self {
         Self {
             bullets: Vec::new(),
-            last_length: config.block.size as f32 * 4.0,
+            last_length: block.size as f32 * 4.0,
         }
     }
     pub fn handle_bullet(

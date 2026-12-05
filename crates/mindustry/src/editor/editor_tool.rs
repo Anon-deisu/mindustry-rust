@@ -4,6 +4,7 @@ use crate::{
     content::Blocks,
     core::World,
     core::runtime_context::UnitFrameContext,
+    ctype::ContentRef,
     entities::{CombatWorld, UnitCombatAccess},
     world::{Tile, blocks::environment::runtime::EnvironmentRuntime},
 };
@@ -84,18 +85,19 @@ impl EditorTool {
                 let Some(tile) = world.tile(x, y) else {
                     return Ok(());
                 };
+                let air = world.block_ref(Blocks::AIR);
                 editor.draw_block =
-                    if tile.block == Blocks::AIR || !world.blocks[tile.block as usize].in_editor {
-                        if tile.overlay == Blocks::AIR {
-                            tile.floor
+                    if tile.block == air || !world.resolve_block(&tile.block).in_editor {
+                        if tile.overlay == air {
+                            tile.floor.clone()
                         } else {
-                            tile.overlay
+                            tile.overlay.clone()
                         }
                     } else {
-                        tile.block
+                        tile.block.clone()
                     };
                 let position = tile.pos();
-                EnvironmentRuntime::editor_picked(world, position, editor.draw_block);
+                EnvironmentRuntime::editor_picked(world, position, &editor.draw_block);
             }
             Self::Pencil => {
                 if mode == 2 {
@@ -103,25 +105,20 @@ impl EditorTool {
                         EditorTile::set_team(editor, world, x, y, team, false, access, frame);
                     }
                 } else {
-                    let floor = world.blocks[editor.draw_block as usize].is_floor();
-                    if mode == 3 && floor && world.floors[&editor.draw_block].is_liquid {
+                    let floor = world.resolve_block(&editor.draw_block).is_floor();
+                    if mode == 3 && floor && world.floor(&editor.draw_block).unwrap().is_liquid {
                         return Ok(());
                     }
-                    let liquids: std::collections::HashSet<_> = world
-                        .floors
-                        .iter()
-                        .filter(|(_, floor)| floor.is_liquid)
-                        .map(|(id, _)| *id)
-                        .collect();
+                    let air = world.block_ref(Blocks::AIR);
                     editor.draw_blocks(
                         world,
                         x,
                         y,
                         mode == 1,
                         mode == 3,
-                        |tile| match mode {
-                            0 => tile.block != Blocks::AIR || floor,
-                            3 => liquids.contains(&tile.floor),
+                        |world, tile| match mode {
+                            0 => tile.block != air || floor,
+                            3 => world.floor(&tile.floor).unwrap().is_liquid,
                             _ => true,
                         },
                         place_ended,
@@ -132,16 +129,17 @@ impl EditorTool {
                 }
             }
             Self::Eraser => {
+                let air = world.block_ref(Blocks::AIR);
                 for (x, y) in brush_tiles(editor, world, x, y) {
                     if mode == 0 {
-                        EditorTile::set_overlay(editor, world, x, y, Blocks::AIR, false);
+                        EditorTile::set_overlay(editor, world, x, y, air.clone(), false);
                     } else {
                         EditorTile::set_block(
                             editor,
                             world,
                             x,
                             y,
-                            Blocks::AIR,
+                            air.clone(),
                             0,
                             0,
                             false,
@@ -154,11 +152,12 @@ impl EditorTool {
             }
             Self::Fill => fill(editor, world, x, y, mode, combat, access, frame)?,
             Self::Spray => {
-                let block = editor.draw_block;
+                let block = editor.draw_block.clone();
                 let points = brush_tiles(editor, world, x, y);
-                if world.blocks[block as usize].is_floor() {
+                if world.resolve_block(&block).is_floor() {
                     for (x, y) in points {
                         if world.rng.chance(0.012) {
+                            let block = editor.draw_block.clone();
                             EditorTile::set_floor(editor, world, x, y, block, false);
                         }
                     }
@@ -167,15 +166,16 @@ impl EditorTool {
                         .into_iter()
                         .filter(|_| world.rng.chance(0.012))
                         .collect();
+                    let air = world.block_ref(Blocks::AIR);
                     editor.draw_blocks(
                         world,
                         x,
                         y,
                         false,
                         false,
-                        |tile| {
+                        |_, tile| {
                             selected.contains(&(tile.x as i32, tile.y as i32))
-                                && (mode != 0 || tile.block != Blocks::AIR)
+                                && (mode != 0 || tile.block != air)
                         },
                         place_ended,
                         combat,
@@ -267,13 +267,14 @@ fn place_ended(
     world: &mut World,
     x: i32,
     y: i32,
-    block: crate::ContentId,
+    block: &ContentRef,
     rotation: i32,
     combat: &mut CombatWorld,
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
 ) -> std::io::Result<()> {
-    let config = world.blocks[block as usize]
+    let config = world
+        .resolve_block(block)
         .last_config
         .as_deref()
         .and_then(|value| {
@@ -300,70 +301,79 @@ fn fill(
     let Some(origin) = world.tile(x, y) else {
         return Ok(());
     };
-    let (origin_block, origin_floor, origin_overlay) = (origin.block, origin.floor, origin.overlay);
-    let block = world.blocks[editor.draw_block as usize].clone();
+    let (origin_block, origin_floor, origin_overlay) = (
+        origin.block.clone(),
+        origin.floor.clone(),
+        origin.overlay.clone(),
+    );
+    let block = editor.draw_block.clone();
+    let is_overlay = world.resolve_block(&block).is_overlay();
+    let is_floor = world.resolve_block(&block).is_floor();
+    let air = world.block_ref(Blocks::AIR);
+    let cliff = world.block_ref(Blocks::CLIFF);
     let team = editor.draw_team;
     let rotation = editor.rotation;
-    if block.is_multiblock() && (mode == -1 || mode == 0) {
+    if world.resolve_block(&block).is_multiblock() && (mode == -1 || mode == 0) {
         EditorTool::Pencil.touched(editor, world, x, y, -1, combat, access, frame)?;
         return Ok(());
     }
-    if (mode == -1 || mode == 0) && world.blocks[origin_block as usize].is_multiblock() {
+    if (mode == -1 || mode == 0) && world.resolve_block(&origin_block).is_multiblock() {
         return Ok(());
     }
     if mode == -1 || mode == 0 {
-        let destination = if block.is_overlay() {
-            origin_overlay
-        } else if block.is_floor() {
-            origin_floor
+        let destination = if is_overlay {
+            &origin_overlay
+        } else if is_floor {
+            &origin_floor
         } else {
-            origin_block
+            &origin_block
         };
-        if destination == block.id {
+        if destination == &block {
             return Ok(());
         }
     }
     let origin_team = world.build(x, y).map_or(0, |build| build.team);
     if mode == 1
-        && (!world.blocks[origin_block as usize].synthetic() || origin_team == editor.draw_team)
+        && (!world.resolve_block(&origin_block).synthetic() || origin_team == editor.draw_team)
     {
         return Ok(());
     }
-    if mode == 3
-        && (!world.blocks[origin_block as usize].is_static() || origin_block == Blocks::CLIFF)
-    {
+    if mode == 3 && (!world.resolve_block(&origin_block).is_static() || origin_block == cliff) {
         return Ok(());
     }
     if mode == 4
-        && (!block.is_floor()
-            || world.floors[&block.id].is_liquid
-            || !world.floors[&origin_floor].is_liquid)
+        && (!world.resolve_block(&block).is_floor()
+            || world.floor(&block).unwrap().is_liquid
+            || !world.floor(&origin_floor).unwrap().is_liquid)
     {
         return Ok(());
     }
     let matches = |tile: &Tile| match mode {
         1 => {
-            world.blocks[tile.block as usize].synthetic()
+            world.resolve_block(&tile.block).synthetic()
                 && world
                     .build(tile.x as i32, tile.y as i32)
                     .map_or(0, |build| build.team)
                     == origin_team
         }
         2 => {
-            if origin_block != Blocks::AIR {
+            if origin_block != air {
                 tile.block == origin_block
             } else {
-                origin_overlay != Blocks::AIR && tile.overlay == origin_overlay
+                origin_overlay != air && tile.overlay == origin_overlay
             }
         }
-        3 => world.blocks[tile.block as usize].is_static() && tile.block != Blocks::CLIFF,
+        3 => world.resolve_block(&tile.block).is_static() && tile.block != cliff,
         4 => tile.floor == origin_floor && tile.overlay == origin_overlay,
         _ => {
-            if block.is_overlay() {
+            if is_overlay {
                 tile.overlay == origin_overlay
-                    && (world.floors[&tile.floor].has_surface()
-                        || !world.floors[&tile.floor].needs_surface)
-            } else if block.is_floor() {
+                    && (world
+                        .floor(&tile.floor)
+                        .unwrap()
+                        .has_surface(world.resolve_block(&tile.floor))
+                        || !world.floor(&tile.floor).unwrap().needs_surface)
+            } else if is_floor {
                 tile.floor == origin_floor
             } else {
                 tile.block == origin_block
@@ -403,13 +413,13 @@ fn fill(
         match mode {
             1 => EditorTile::set_team(editor, world, x, y, team, false, access, frame),
             2 => {
-                if origin_block != Blocks::AIR {
+                if origin_block != air {
                     EditorTile::set_block(
                         editor,
                         world,
                         x,
                         y,
-                        Blocks::AIR,
+                        air.clone(),
                         0,
                         0,
                         false,
@@ -418,7 +428,7 @@ fn fill(
                         frame,
                     )?;
                 } else {
-                    EditorTile::set_overlay(editor, world, x, y, Blocks::AIR, false);
+                    EditorTile::set_overlay(editor, world, x, y, air.clone(), false);
                 }
             }
             3 => {
@@ -437,7 +447,7 @@ fn fill(
                 .enumerate()
                 {
                     if world.tile(x + dx, y + dy).is_some_and(|other| {
-                        !world.blocks[other.block as usize].is_static()
+                        !world.resolve_block(&other.block).is_static()
                             && !was_static.contains(&other.pos())
                     }) {
                         rotation |= 1 << bit;
@@ -449,9 +459,9 @@ fn fill(
                     x,
                     y,
                     if rotation == 0 {
-                        Blocks::AIR
+                        air.clone()
                     } else {
-                        Blocks::CLIFF
+                        cliff.clone()
                     },
                     0,
                     0,
@@ -465,9 +475,12 @@ fn fill(
                 }
                 world.tiles.getn_mut(x, y).data = rotation as i8;
             }
-            4 => EditorTile::set_overlay(editor, world, x, y, block.id, false),
+            4 => {
+                let block = editor.draw_block.clone();
+                EditorTile::set_overlay(editor, world, x, y, block, false);
+            }
             _ => {
-                if block.save_data {
+                if world.resolve_block(&editor.draw_block).save_data {
                     let tile = world.tiles.getn(x, y);
                     editor.add_tile_op(TileOp::get(
                         x,
@@ -482,22 +495,40 @@ fn fill(
                         tile.extra_data,
                     ));
                 }
-                if block.is_overlay() {
-                    EditorTile::set_overlay(editor, world, x, y, block.id, false);
-                } else if block.is_floor() {
-                    EditorTile::set_floor(editor, world, x, y, block.id, false);
-                    if !world.blocks[world.tiles.getn(x, y).overlay as usize].is_overlay()
-                        && !world.floors[&block.id].supports_overlay
+                let drawn = editor.draw_block.clone();
+                if is_overlay {
+                    EditorTile::set_overlay(editor, world, x, y, drawn, false);
+                } else if is_floor {
+                    EditorTile::set_floor(editor, world, x, y, drawn, false);
+                    if !world
+                        .resolve_block(&world.tiles.getn(x, y).overlay)
+                        .is_overlay()
+                        && !world
+                            .floor(&world.tiles.getn(x, y).floor)
+                            .unwrap()
+                            .supports_overlay
                     {
-                        EditorTile::set_overlay(editor, world, x, y, Blocks::AIR, false);
+                        EditorTile::set_overlay(editor, world, x, y, air.clone(), false);
                     }
                 } else {
+                    let team = editor.draw_team;
                     EditorTile::set_block(
-                        editor, world, x, y, block.id, team, 0, false, combat, access, frame,
+                        editor, world, x, y, drawn, team, 0, false, combat, access, frame,
                     )?;
                 }
-                if !block.synthetic() && block.save_config {
-                    place_ended(world, x, y, block.id, rotation, combat, access, frame)?;
+                if !world.resolve_block(&editor.draw_block).synthetic()
+                    && world.resolve_block(&editor.draw_block).save_config
+                {
+                    place_ended(
+                        world,
+                        x,
+                        y,
+                        &editor.draw_block,
+                        rotation,
+                        combat,
+                        access,
+                        frame,
+                    )?;
                     editor
                         .invalidations
                         .static_tiles

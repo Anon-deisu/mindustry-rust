@@ -36,7 +36,7 @@ impl MineWeapon {
         mount.rotate = true;
         if self.mining(unit, definition, world, rules, editor) {
             let tile = world.tile_at(unit.mine_tile.unwrap()).unwrap();
-            let block = world.block(tile.block);
+            let block = world.resolve_block(&tile.block);
             mount.aim_x = tile.drawx(block);
             mount.aim_y = tile.drawy(block);
         } else {

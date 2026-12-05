@@ -39,7 +39,7 @@ fn building_target(building: &Building) -> EnergyTarget {
         health: building.health,
         max_health: building.max_health,
         unit_type: None,
-        block: Some(building.block),
+        block: Some(building.block.clone()),
     }
 }
 impl EnergyFieldWorld for UnitAbilityContext<'_, '_, '_> {
@@ -81,7 +81,7 @@ impl EnergyFieldWorld for UnitAbilityContext<'_, '_, '_> {
                 .all_buildings(self.world, x, y, range)
             {
                 let building = &self.world.buildings[&id];
-                let block = self.world.block(building.block);
+                let block = self.world.resolve_block(&building.block);
                 if (building.team != crate::game::team::DERELICT
                     || self.frame.state.rules.core_capture)
                     && ((building.team != owner.team && block.targetable) || building.damaged())
@@ -125,7 +125,7 @@ impl EnergyFieldWorld for UnitAbilityContext<'_, '_, '_> {
             World::to_tile(target_y),
             |tx, ty| {
                 if let Some(building) = self.world.build(tx, ty) {
-                    if building.team != team && self.world.block(building.block).absorb_lasers {
+                    if building.team != team && self.world.resolve_block(&building.block).absorb_lasers {
                         absorber = Some(AbilityHealthRef::Building(building.object_ref()));
                         return true;
                     }

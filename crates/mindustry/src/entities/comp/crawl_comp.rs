@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/entities/comp/CrawlComp.java
 use super::unit_comp::Unit;
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     arc::math::{Angles, Mathf, Rand},
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, UnitWorld, unit_combat_access::UnitCombatAccess},
@@ -13,7 +13,7 @@ use std::io;
 
 #[derive(Clone, Debug)]
 pub struct CrawlComp {
-    pub last_deep_floor: Option<ContentId>,
+    pub last_deep_floor: Option<ContentRef>,
     pub last_crawl_slowdown: f32,
     pub segment_rot: f32,
     pub crawl_time: f32,
@@ -34,15 +34,16 @@ impl CrawlComp {
     }
 
     pub fn floor_speed_multiplier(&self, unit: &Unit, def: &UnitType, world: &World) -> f32 {
-        let floor_id = if unit.is_flying() {
-            0
+        let air = world.block_ref(crate::content::Blocks::AIR);
+        let floor_ref = if unit.is_flying() {
+            air.clone()
         } else {
             world
                 .tile_world(unit.x, unit.y)
-                .filter(|tile| tile.block == 0)
-                .map_or(0, |tile| tile.floor)
+                .filter(|tile| tile.block == air)
+                .map_or_else(|| air.clone(), |tile| tile.floor.clone())
         };
-        let floor = &world.floors[&floor_id];
+        let floor = world.floor(&floor_ref).unwrap();
         Mathf::pow(
             if floor.is_deep() {
                 0.45
@@ -90,9 +91,9 @@ impl CrawlComp {
                         if world.solid(tile.x as i32, tile.y as i32) {
                             solids += 1;
                         }
-                        if world.floors[&tile.floor].is_deep() {
+                        if world.floor(&tile.floor).unwrap().is_deep() {
                             deeps += 1;
-                            unit.crawl.as_mut().unwrap().last_deep_floor = Some(tile.floor);
+                            unit.crawl.as_mut().unwrap().last_deep_floor = Some(tile.floor.clone());
                         }
                         let target = tile.build.as_ref().and_then(|reference| {
                             let building = world.resolve_building_ref_with_detached(
@@ -129,7 +130,7 @@ impl CrawlComp {
                                 tile.worldx(),
                                 tile.worldy(),
                                 0.0,
-                                block_color(world, tile, tile.floor),
+                                block_color(world, tile, &tile.floor),
                             );
                         }
                     }

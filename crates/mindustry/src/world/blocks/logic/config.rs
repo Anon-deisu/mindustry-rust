@@ -114,7 +114,7 @@ impl LogicRuntime {
         rules: &Rules,
     ) -> Result<bool, AssembleError> {
         let base = &mut payload.build;
-        let block = world.block(base.block);
+        let block = world.blocks.resolve(&base.block);
         if block.subclass.as_deref() == Some("SwitchBlock") {
             if let Object::Boolean(enabled) = value {
                 base.enabled = *enabled;
@@ -122,11 +122,13 @@ impl LogicRuntime {
             }
             return Ok(false);
         }
-        let Some(definition) = world.processors.definitions.get(&base.block) else {
+        let Some(definition) = world.processors.definitions.get(&base.block.object_id()) else {
             return Ok(false);
         };
         let state = payload.logic.as_deref_mut().unwrap();
-        match (definition, state, value) {
+        let definition = definition.clone();
+        let definition = definition.borrow();
+        match (&*definition, state, value) {
             (
                 LogicDefinition::Message(definition),
                 LogicState::Message(message),
@@ -208,8 +210,8 @@ impl LogicRuntime {
                 }
                 let target = target.unwrap();
                 let (id, x, y, block_id) =
-                    (target.id, target.tile_x(), target.tile_y(), target.block);
-                let auto_reset = world.block(block_id).auto_reset_enabled;
+                    (target.id, target.tile_x(), target.tile_y(), target.block.clone());
+                let auto_reset = world.blocks.resolve(&block_id).auto_reset_enabled;
                 let before = processor.links.len();
                 processor.links.retain_mut(|link| {
                     let remove = world
@@ -229,7 +231,7 @@ impl LogicRuntime {
                     }
                 } else {
                     let mut link =
-                        LogicLink::new(x, y, processor.find_link_name(world.block(block_id)), true);
+                        LogicLink::new(x, y, processor.find_link_name(world.blocks.resolve(&block_id)), true);
                     link.last_build = Some(id);
                     link.last_block = Some(block_id);
                     link.try_set(&processor.executor, Some(id));
@@ -287,7 +289,7 @@ impl LogicRuntime {
         rules: &Rules,
     ) -> Result<bool, AssembleError> {
         let base = &world.buildings[&id];
-        let block = world.block(base.block);
+        let block = world.blocks.resolve(&base.block);
         if block.subclass.as_deref() == Some("SwitchBlock") {
             if let Object::Boolean(enabled) = value {
                 world.buildings.get_mut(&id).unwrap().enabled = *enabled;
@@ -295,71 +297,65 @@ impl LogicRuntime {
             }
             return Ok(false);
         }
-        match (world.processors.definitions.get(&base.block), value) {
-            (Some(LogicDefinition::Message(definition)), Object::StringUtf16(text)) => {
-                let definition = definition.clone();
-                let block = block.clone();
-                let LogicState::Message(message) = world.processors.states.get_mut(&id).unwrap()
-                else {
-                    unreachable!()
-                };
-                message.configure(text, &definition, &block, rules);
+        let reference = base.block.clone();
+        let Some(definition) = world.processors.definitions.get(&reference.object_id()).cloned() else {
+            return Ok(false);
+        };
+        enum ConfigKind { Message, Canvas, Light, Processor, Other }
+        let kind = match &*definition.borrow() {
+            LogicDefinition::Message(_) => ConfigKind::Message,
+            LogicDefinition::Canvas(_) => ConfigKind::Canvas,
+            LogicDefinition::Light(_) => ConfigKind::Light,
+            LogicDefinition::Processor(_) => ConfigKind::Processor,
+            _ => ConfigKind::Other,
+        };
+        match (kind, value) {
+            (ConfigKind::Message, Object::StringUtf16(text)) => {
+                let definition = definition.borrow();
+                let LogicDefinition::Message(definition) = &*definition else { unreachable!() };
+                let block = world.blocks.resolve(&reference);
+                let LogicState::Message(message) = world.processors.states.get_mut(&id).unwrap() else { unreachable!() };
+                message.configure(text, definition, block, rules);
                 Ok(true)
             }
-            (Some(LogicDefinition::Canvas(_)), Object::Bytes(data)) => {
-                let LogicState::Canvas(canvas) = world.processors.states.get_mut(&id).unwrap()
-                else {
-                    unreachable!()
-                };
+            (ConfigKind::Message, Object::String(text)) => {
+                let definition = definition.borrow();
+                let LogicDefinition::Message(definition) = &*definition else { unreachable!() };
+                let block = world.blocks.resolve(&reference);
+                let LogicState::Message(message) = world.processors.states.get_mut(&id).unwrap() else { unreachable!() };
+                message.configure(&text.encode_utf16().collect::<Vec<_>>(), definition, block, rules);
+                Ok(true)
+            }
+            (ConfigKind::Canvas, Object::Bytes(data)) => {
+                let LogicState::Canvas(canvas) = world.processors.states.get_mut(&id).unwrap() else { unreachable!() };
                 canvas.configure(data);
                 Ok(true)
             }
-            (Some(LogicDefinition::Light(_)), Object::Integer(color)) => {
-                let LogicState::Light(light) = world.processors.states.get_mut(&id).unwrap() else {
-                    unreachable!()
-                };
+            (ConfigKind::Light, Object::Integer(color)) => {
+                let LogicState::Light(light) = world.processors.states.get_mut(&id).unwrap() else { unreachable!() };
                 light.configure(*color);
                 Ok(true)
             }
-            (Some(LogicDefinition::Processor(_)), Object::Bytes(data)) => {
-                if LogicBlock::accessible(block, rules) {
+            (ConfigKind::Processor, Object::Bytes(data)) => {
+                if LogicBlock::accessible(world.blocks.resolve(&reference), rules) {
                     configure_compressed(world, id, data, rules)?;
                 }
                 Ok(true)
             }
-            (Some(LogicDefinition::Processor(_)), Object::String(tag)) => {
-                if LogicBlock::accessible(block, rules)
-                    && block.privileged
+            (ConfigKind::Processor, Object::String(tag)) => {
+                let block = world.blocks.resolve(&reference);
+                if LogicBlock::accessible(block, rules) && block.privileged
                     && tag.encode_utf16().count() < LogicBlock::MAX_NAME_LENGTH
                 {
-                    let LogicState::Processor(processor) =
-                        world.processors.states.get_mut(&id).unwrap()
-                    else {
-                        unreachable!()
-                    };
+                    let LogicState::Processor(processor) = world.processors.states.get_mut(&id).unwrap() else { unreachable!() };
                     processor.tag = Some(tag.clone());
                 }
                 Ok(true)
             }
-            (Some(LogicDefinition::Processor(_)), Object::Integer(position)) => {
-                if LogicBlock::accessible(block, rules) {
+            (ConfigKind::Processor, Object::Integer(position)) => {
+                if LogicBlock::accessible(world.blocks.resolve(&reference), rules) {
                     configure_link(world, id, *position, rules);
                 }
-                Ok(true)
-            }
-            (Some(LogicDefinition::Message(definition)), Object::String(text)) => {
-                let definition = definition.clone();
-                let block = block.clone();
-                let LogicState::Message(message) = world.processors.states.get_mut(&id).unwrap()
-                else {
-                    unreachable!()
-                };
-                message.configure(
-                    &text.encode_utf16().collect::<Vec<_>>(),
-                    &definition,
-                    &block,
-                    rules,
-                );
                 Ok(true)
             }
             _ => Ok(false),
@@ -368,7 +364,7 @@ impl LogicRuntime {
 
     pub fn configuration(world: &World, id: EntityId) -> io::Result<Option<Object>> {
         let building = &world.buildings[&id];
-        if world.block(building.block).subclass.as_deref() == Some("SwitchBlock") {
+        if world.blocks.resolve(&building.block).subclass.as_deref() == Some("SwitchBlock") {
             return Ok(Some(Object::Boolean(building.enabled)));
         }
         match world.processors.states.get(&id) {
@@ -402,7 +398,7 @@ impl LogicRuntime {
             .find_map(|unit| crate::world::building_ref::find_in_unit(unit, reference))
             .or_else(|| parts.find_payload(reference));
         let building = parts.resolve(reference, detached_buildings, detached_units, &[]);
-        if world.block(building.block).subclass.as_deref() == Some("SwitchBlock") {
+        if world.blocks.resolve(&building.block).subclass.as_deref() == Some("SwitchBlock") {
             return Ok(Some(Object::Boolean(building.enabled)));
         }
         let state = match payload {
@@ -451,7 +447,7 @@ fn read_compressed_links(
                     if !used.insert(building.id) {
                         continue;
                     }
-                    let block = world.block(building.block);
+                    let block = world.blocks.resolve(&building.block);
                     if !name.starts_with(LogicBlock::link_name(block)) {
                         name = LogicBuild::find_link_name_in(current, block);
                     }
@@ -475,7 +471,7 @@ fn configure_compressed(
     match code {
         Ok(code) => {
             let mut links = links.unwrap();
-            let LogicDefinition::Processor(definition) = &world.processors.definitions[&base.block]
+            let LogicDefinition::Processor(definition) = &*world.processors.definitions[&base.block.object_id()].borrow()
             else {
                 unreachable!()
             };
@@ -519,7 +515,7 @@ fn configure_compressed(
 
 fn configure_link(world: &mut World, id: EntityId, position: crate::TilePosition, rules: &Rules) {
     let base = &world.buildings[&id];
-    let LogicDefinition::Processor(definition) = &world.processors.definitions[&base.block] else {
+    let LogicDefinition::Processor(definition) = &*world.processors.definitions[&base.block.object_id()].borrow() else {
         unreachable!()
     };
     let target = world.build_at(position);
@@ -531,10 +527,10 @@ fn configure_link(world: &mut World, id: EntityId, position: crate::TilePosition
         target.id,
         target.tile_x(),
         target.tile_y(),
-        target.block,
+        target.block.clone(),
         base.tile,
     );
-    let auto_reset = world.block(target.block).auto_reset_enabled;
+    let auto_reset = world.blocks.resolve(&target.block).auto_reset_enabled;
     let LogicState::Processor(processor) = &world.processors.states[&id] else {
         unreachable!()
     };
@@ -547,7 +543,7 @@ fn configure_link(world: &mut World, id: EntityId, position: crate::TilePosition
                 .is_some_and(|building| building.id == target_id)
         })
         .collect();
-    let name = processor.find_link_name(world.block(target_block));
+    let name = processor.find_link_name(world.blocks.resolve(&target_block));
     let removed = remove.iter().any(|remove| *remove);
     let LogicState::Processor(processor) = world.processors.states.get_mut(&id).unwrap() else {
         unreachable!()

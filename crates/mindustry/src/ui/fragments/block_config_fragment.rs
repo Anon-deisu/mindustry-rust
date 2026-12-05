@@ -25,7 +25,7 @@ use crate::{
     ContentId, EntityId,
     arc::math::geom::Point2,
     core::World,
-    ctype::{ContentKey, ContentType, UnlockContext},
+    ctype::{ContentKey, ContentType, ContentValue, UnlockContext},
     entities::UnitWorld,
     game::{GameState, Team},
     graphics::draw::{DrawList, FontKind, align},
@@ -63,7 +63,7 @@ pub enum BuildingConfigValue {
     Clear,
     Integer(i32),
     Boolean(bool),
-    Content(ContentKey),
+    Content(ContentValue),
     Ints(Vec<i32>),
     Point2Array(Vec<Point2>),
     UnitCommand(ContentId),
@@ -76,7 +76,8 @@ impl BuildingConfigValue {
             Self::Clear => Object::Null,
             Self::Integer(value) => Object::Integer(value),
             Self::Boolean(value) => Object::Boolean(value),
-            Self::Content(key) => Object::Content(key.content_type, key.id),
+            Self::Content(ContentValue::Block(reference)) => Object::Block(reference),
+            Self::Content(ContentValue::Other(key)) => Object::Content(key.content_type, key.id),
             Self::Ints(values) => Object::Ints(values),
             Self::Point2Array(points) => Object::Point2Array(points),
             Self::UnitCommand(command) => Object::UnitCommand(command as u16),
@@ -164,7 +165,7 @@ pub struct BlockConfigFragment {
     hiding: bool,
     elapsed: f32,
     animation_start: f32,
-    display_holder: Option<ContentKey>,
+    display_holder: Option<ContentValue>,
     pointer: [f32; 2],
     bounds: Bounds,
     scale: f32,
@@ -286,9 +287,10 @@ impl BlockConfigFragment {
         };
         let building = world.resolve_building_ref(context.units, self.actor_ref.as_ref().unwrap(), None);
         let other = &world.buildings[&other];
-        let block = &world.blocks[building.block as usize];
+        let block = world.resolve_block(&building.block);
         let same = building.reference == other.reference;
-        if let Some(node) = world.logistics.definitions.get(&building.block).and_then(
+        let logistics = world.logistics.definitions.get(&building.block.object_id()).map(|handle| handle.borrow());
+        if let Some(node) = logistics.as_deref().and_then(
             crate::world::blocks::distribution::runtime::LogisticsBlock::power_node,
         ) {
             if node.link_valid_buildings(world, building, other, true) {
@@ -322,8 +324,8 @@ impl BlockConfigFragment {
                     self.hide_config();
                     return false;
                 }
-                let crate::world::blocks::logic::runtime::LogicDefinition::Processor(definition) =
-                    &world.processors.definitions[&building.block]
+                let definition = world.processors.definitions[&building.block.object_id()].borrow();
+                let crate::world::blocks::logic::runtime::LogicDefinition::Processor(definition) = &*definition
                 else {
                     unreachable!()
                 };
@@ -356,7 +358,7 @@ impl BlockConfigFragment {
         }
         if block.clear_on_double_tap && same {
             self.hide_config();
-            if matches!(world.cargo.definitions.get(&building.block), Some(CargoDefinition::UnloadPoint(_))) {
+            if world.cargo.definitions.get(&building.block.object_id()).is_some_and(|handle| matches!(&*handle.borrow(), CargoDefinition::UnloadPoint(_))) {
                 self.actions.push(BuildingConfigCommand::ConfigureRef {
                     building: self.actor_ref.as_ref().unwrap().clone(),
                     value: BuildingConfigValue::Clear,
@@ -393,7 +395,7 @@ impl BlockConfigFragment {
     ) -> bool {
         let build = world.resolve_building_ref(context.units, reference, None);
         let id = build.id;
-        let block = &world.blocks[build.block as usize];
+        let block = world.resolve_block(&build.block);
         if block.subclass.as_deref() == Some("SwitchBlock") {
             if SwitchBlock::accessible(block, &context.game.rules) {
                 self.actions
@@ -406,9 +408,7 @@ impl BlockConfigFragment {
             return false;
         }
         let panel = match block.subclass.as_deref() {
-            _ if world.logistics.definitions.get(&build.block).and_then(
-                crate::world::blocks::distribution::runtime::LogisticsBlock::power_node,
-            ).is_some() => Panel::PowerNode,
+            _ if world.logistics.definitions.get(&build.block.object_id()).is_some_and(|handle| handle.borrow().power_node().is_some()) => Panel::PowerNode,
             Some(
                 "Sorter"
                 | "DuctRouter"
@@ -425,8 +425,8 @@ impl BlockConfigFragment {
             Some("PayloadSource") => Panel::PayloadSource,
             Some("UnitFactory") => Panel::Factory,
             Some("Reconstructor") => {
-                let PayloadDefinition::Units(UnitDefinition::Reconstructor(definition)) =
-                    &world.payloads.definitions[&build.block]
+                let definition = world.payloads.definitions[&build.block.object_id()].borrow();
+                let PayloadDefinition::Units(UnitDefinition::Reconstructor(definition)) = &*definition
                 else {
                     unreachable!()
                 };
@@ -500,8 +500,8 @@ impl BlockConfigFragment {
             ];
         }
         if panel == Panel::Factory {
-            let PayloadDefinition::Units(UnitDefinition::Factory(factory)) =
-                &world.payloads.definitions[&build.block]
+            let definition = world.payloads.definitions[&build.block.object_id()].borrow();
+            let PayloadDefinition::Units(UnitDefinition::Factory(factory)) = &*definition
             else {
                 unreachable!()
             };
@@ -598,8 +598,8 @@ impl BlockConfigFragment {
                 })
                 .collect(),
             Panel::Factory => {
-                let PayloadDefinition::Units(UnitDefinition::Factory(factory)) =
-                    &world.payloads.definitions[&building.block]
+                let definition = world.payloads.definitions[&building.block.object_id()].borrow();
+                let PayloadDefinition::Units(UnitDefinition::Factory(factory)) = &*definition
                 else {
                     unreachable!()
                 };
@@ -615,8 +615,8 @@ impl BlockConfigFragment {
                     .collect()
             }
             Panel::Constructor => {
-                let PayloadDefinition::Constructor(constructor) =
-                    &world.payloads.definitions[&building.block]
+                let definition = world.payloads.definitions[&building.block.object_id()].borrow();
+                let PayloadDefinition::Constructor(constructor) = &*definition
                 else {
                     unreachable!()
                 };
@@ -628,7 +628,7 @@ impl BlockConfigFragment {
                             constructor.can_produce(
                                 block,
                                 visible(block),
-                                rules.is_block_banned(block.id),
+                                rules.is_block_banned(&block.reference()),
                                 block.environment_buildable(Some(context.planet), context.sun),
                             )
                         })
@@ -638,19 +638,19 @@ impl BlockConfigFragment {
                     constructor
                         .filter
                         .iter()
-                        .map(|&id| select_block(&world.blocks[id as usize]))
+                        .map(|reference| select_block(world.resolve_block(reference)))
                         .collect()
                 }
             }
             Panel::PayloadRouter | Panel::PayloadSource => {
                 let source = self.panel == Some(Panel::PayloadSource);
-                let size = world.blocks[building.block as usize].size;
+                let size = world.resolve_block(&building.block).size;
                 let mut contents: Vec<_> = world
                     .blocks
                     .iter()
                     .filter(|block| {
                         visible(block)
-                            && !rules.is_block_banned(block.id)
+                            && !rules.is_block_banned(&block.reference())
                             && block.environment_buildable(Some(context.planet), context.sun)
                             && if source {
                                 !block.removed && block.size < size && block.allowed_in_payloads
@@ -681,28 +681,28 @@ impl BlockConfigFragment {
             _ => Vec::new(),
         }
     }
-    fn holder(&self, world: &World, units: &UnitWorld) -> Option<ContentKey> {
-        if matches!(world.cargo.definitions.get(&world.resolve_building_ref(units, self.actor_ref.as_ref().unwrap(), None).block), Some(CargoDefinition::UnloadPoint(_))) {
+    fn holder(&self, world: &World, units: &UnitWorld) -> Option<ContentValue> {
+        if world.cargo.definitions.get(&world.resolve_building_ref(units, self.actor_ref.as_ref().unwrap(), None).block.object_id()).is_some_and(|handle| matches!(&*handle.borrow(), CargoDefinition::UnloadPoint(_))) {
             let body = world.cargo.state_ref(self.actor_ref.as_ref().unwrap());
             let body = body.borrow();
             let CargoState::UnloadPoint(state) = &*body else {
                 unreachable!("cargo unload configuration owns its original item state");
             };
-            return state.item.map(|id| ContentKey { content_type: ContentType::Item, id });
+            return state.item.map(|id| ContentValue::Other(ContentKey { content_type: ContentType::Item, id }));
         }
         if self.panel == Some(Panel::Factory) {
-            let PayloadDefinition::Units(UnitDefinition::Factory(factory)) =
-                &world.payloads.definitions[&world.resolve_building_ref(units, self.actor_ref.as_ref().unwrap(), None).block]
+            let definition = world.payloads.definitions[&world.resolve_building_ref(units, self.actor_ref.as_ref().unwrap(), None).block.object_id()].borrow();
+            let PayloadDefinition::Units(UnitDefinition::Factory(factory)) = &*definition
             else {
                 unreachable!()
             };
             let PayloadState::Units(UnitState::Factory(state)) = crate::ui::dialogs::building_view::payload_state(world, units, self.actor_ref.as_ref().unwrap()) else {
                 unreachable!()
             };
-            state.unit_type(factory).map(|id| ContentKey {
+            state.unit_type(factory).map(|id| ContentValue::Other(ContentKey {
                 content_type: ContentType::Unit,
                 id,
-            })
+            }))
         } else if matches!(
             self.panel,
             Some(
@@ -716,7 +716,8 @@ impl BlockConfigFragment {
             match crate::world::building_configuration::configuration_for_reference(world, units, self.actor_ref.as_ref().unwrap())
                 .expect("registered content configuration provider")
             {
-                Object::Content(content_type, id) => Some(ContentKey { content_type, id }),
+                Object::Block(reference) => Some(ContentValue::Block(reference)),
+                Object::Content(content_type, id) => Some(ContentValue::Other(ContentKey { content_type, id })),
                 Object::Null => None,
                 _ => unreachable!("content selection owns a content configuration"),
             }
@@ -735,8 +736,8 @@ impl BlockConfigFragment {
                 if !self.factory_has_units {
                     return (Vec::new(), None, self.factory_columns, 40.0);
                 }
-                let PayloadDefinition::Units(UnitDefinition::Factory(factory)) =
-                    &world.payloads.definitions[&building.block]
+                let definition = world.payloads.definitions[&building.block.object_id()].borrow();
+                let PayloadDefinition::Units(UnitDefinition::Factory(factory)) = &*definition
                 else {
                     unreachable!()
                 };
@@ -756,8 +757,8 @@ impl BlockConfigFragment {
                 )
             }
             Panel::Reconstructor => {
-                let PayloadDefinition::Units(UnitDefinition::Reconstructor(definition)) =
-                    &world.payloads.definitions[&building.block]
+                let definition = world.payloads.definitions[&building.block.object_id()].borrow();
+                let PayloadDefinition::Units(UnitDefinition::Reconstructor(definition)) = &*definition
                 else {
                     unreachable!()
                 };
@@ -816,7 +817,7 @@ impl BlockConfigFragment {
             return;
         };
         let build = world.resolve_building_ref(context.units, self.actor_ref.as_ref().unwrap(), None);
-        let block = &world.blocks[build.block as usize];
+        let block = world.resolve_block(&build.block);
         if block.is_air()
             || !world.building_is_valid(build)
             || (self.panel == Some(Panel::Core) && !context.game.rules.core_build_and_config)
@@ -1031,7 +1032,7 @@ impl BlockConfigFragment {
                 .min_by(|(_, a), (_, b)| (*a - x).abs().total_cmp(&(*b - x).abs()))
                 .map_or(0, |(index, _)| index);
         }
-        let block = world.resolve_building_ref(context.units, self.actor_ref.as_ref().unwrap(), None).block;
+        let block = world.resolve_building_ref(context.units, self.actor_ref.as_ref().unwrap(), None).block.clone();
         let before = self.actions.len();
         if self.selector.is_some() {
             let holder = self.holder(world, context.units);
@@ -1042,7 +1043,7 @@ impl BlockConfigFragment {
                     x: point[0],
                     y: point[1],
                 },
-                holder,
+                holder.as_ref(),
                 &items,
                 unlocks,
                 context.planet,
@@ -1058,7 +1059,7 @@ impl BlockConfigFragment {
             };
             let change = selector.input(
                 forwarded,
-                holder,
+                holder.as_ref(),
                 &items,
                 unlocks,
                 context.planet,
@@ -1066,15 +1067,18 @@ impl BlockConfigFragment {
             );
             let close = selector.close_select;
             let scroll = selector.scroll;
-            world.blocks[block as usize].select_scroll = scroll;
+            world.resolve_block_mut(&block).select_scroll = scroll;
             if let Some(content) = change {
                 let value = if self.panel == Some(Panel::Factory) {
-                    let PayloadDefinition::Units(UnitDefinition::Factory(factory)) =
-                        &world.payloads.definitions[&block]
+                    let definition = world.payloads.definitions[&block.object_id()].borrow();
+                    let PayloadDefinition::Units(UnitDefinition::Factory(factory)) = &*definition
                     else {
                         unreachable!()
                     };
                     BuildingConfigValue::Integer(content.map_or(-1, |content| {
+                        let ContentValue::Other(content) = content else {
+                            unreachable!("factory selector contains unit types");
+                        };
                         factory
                             .plans
                             .iter()
@@ -1084,7 +1088,7 @@ impl BlockConfigFragment {
                 } else {
                     content.map_or(BuildingConfigValue::Clear, BuildingConfigValue::Content)
                 };
-                if matches!(world.cargo.definitions.get(&block), Some(CargoDefinition::UnloadPoint(_))) {
+                if world.cargo.definitions.get(&block.object_id()).is_some_and(|handle| matches!(&*handle.borrow(), CargoDefinition::UnloadPoint(_))) {
                     self.actions.push(BuildingConfigCommand::ConfigureRef {
                         building: self.actor_ref.as_ref().unwrap().clone(),
                         value,
@@ -1368,7 +1372,7 @@ impl BlockConfigFragment {
             } else {
                 selector.draw(
                     list,
-                    self.display_holder,
+                    self.display_holder.as_ref(),
                     &items,
                     unlocks,
                     context.planet,

@@ -1,14 +1,14 @@
 // Source: core/src/mindustry/world/blocks/environment/RemoveOre.java
 use super::OverlayFloor;
-use crate::{ContentId, core::World, world::Tile};
-#[derive(Clone, Debug)]
+use crate::{core::World, world::Tile};
+use crate::{ctype::ContentRef, world::Block};
+#[derive(Debug)]
 pub struct RemoveOre {
     pub overlay: OverlayFloor,
 }
 impl RemoveOre {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut overlay = OverlayFloor::new(id, name);
-        let block = &mut overlay.floor.block;
+    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
+        let overlay = OverlayFloor::new(block, air);
         block.allow_rectangle_placement = true;
         block.instant_build = true;
         block.ignore_build_darkness = true;
@@ -17,8 +17,8 @@ impl RemoveOre {
         block.variants = 0;
         Self { overlay }
     }
-    pub fn can_place_on(&self, tile: &Tile) -> bool {
-        tile.overlay != 0
+    pub fn can_place_on(&self, tile: &Tile, air: &ContentRef) -> bool {
+        &tile.overlay != air
     }
     pub fn can_replace(&self) -> bool {
         true
@@ -28,6 +28,7 @@ impl RemoveOre {
         Self::place_ended_on_tile(world, &tile);
     }
     pub fn place_ended_on_tile(world: &mut World, tile: &crate::world::TileRef) {
-        world.set_overlay_on_tile(tile, 0);
+        let air = world.block_ref(crate::content::Blocks::AIR);
+        world.set_overlay_on_tile(tile, air);
     }
 }

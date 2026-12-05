@@ -33,10 +33,14 @@ pub(super) fn overrides(
     world: &World,
     building: &Building,
 ) -> Vec<(String, Option<HeatBarKind>)> {
-    let kind = match world.production.blocks.get(&building.block) {
-        Some(ProductionBlock::HeatCrafter(_)) => HeatBarKind::Crafter,
-        Some(ProductionBlock::HeatProducer(_)) => HeatBarKind::Producer,
-        Some(ProductionBlock::HeatConductor(_)) => HeatBarKind::Conductor,
+    let Some(handle) = world.production.blocks.get(&building.block.object_id()) else {
+        return Vec::new();
+    };
+    let definition = handle.borrow();
+    let kind = match &*definition {
+        ProductionBlock::HeatCrafter(_) => HeatBarKind::Crafter,
+        ProductionBlock::HeatProducer(_) => HeatBarKind::Producer,
+        ProductionBlock::HeatConductor(_) => HeatBarKind::Conductor,
         _ => return Vec::new(),
     };
     vec![("heat".to_owned(), Some(kind))]
@@ -73,10 +77,10 @@ pub(super) fn sample(
     bundle: &Bundle,
 ) -> Bar {
     let heat = state(world, units, building).heat;
-    let definition = &world.production.blocks[&building.block];
+    let definition = world.production.blocks[&building.block.object_id()].borrow();
     match kind {
         HeatBarKind::Crafter => {
-            let ProductionBlock::HeatCrafter(config) = definition else {
+            let ProductionBlock::HeatCrafter(config) = &*definition else {
                 unreachable!();
             };
             let over = Mathf::max(heat - config.heat_requirement, 0.0);
@@ -98,7 +102,7 @@ pub(super) fn sample(
             )
         }
         HeatBarKind::Producer => {
-            let ProductionBlock::HeatProducer(config) = definition else {
+            let ProductionBlock::HeatProducer(config) = &*definition else {
                 unreachable!();
             };
             Bar::new(
@@ -108,7 +112,7 @@ pub(super) fn sample(
             )
         }
         HeatBarKind::Conductor => {
-            let ProductionBlock::HeatConductor(config) = definition else {
+            let ProductionBlock::HeatConductor(config) = &*definition else {
                 unreachable!();
             };
             Bar::new(

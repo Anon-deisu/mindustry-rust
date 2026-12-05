@@ -1,0 +1,782 @@
+// Source: core/src/mindustry/entities/comp/BuildingComp.java (defense execution)
+use super::{
+    ForceBuild, ForceProjector, MendBuild, OverdriveBuild, ShieldWallBuild, Wall, WallBuild,
+    force_projector::{ForceContext, ShieldBulletSnapshot},
+    mend_projector::MendContext,
+    overdrive_projector::OverdriveContext,
+    turrets::runtime::TurretRuntime,
+    runtime::{DefenseBlock, DefenseEvent, DefenseRuntime, DefenseState, finish_building_update},
+    runtime_projectors::{ForceRuntimeContext, RuntimeContext},
+};
+use crate::{
+    ContentId, EntityId, TeamId,
+    arc::{graphics::Color, math::Mathf},
+    core::{runtime_context::UnitFrameContext, world::World},
+    entities::{CombatWorld, UnitWorld, bullet::{Bullet, BulletType, defense_adapter::WallBulletRef}},
+    world::{Block, Building, Definition, consumers::{ConsumerContext, ConsumptionState}},
+};
+
+macro_rules! definition_reader {
+    ($method:ident, $variant:ident, $type:ty) => {
+        pub(super) fn $method<R>(&self, read: impl FnOnce(&$type) -> R) -> R {
+            let definition = self.borrow();
+            let DefenseBlock::$variant(config) = &*definition else { unreachable!() };
+            read(config)
+        }
+    };
+}
+
+impl Definition<DefenseBlock> {
+    definition_reader!(with_door, Door, super::door::Door);
+    definition_reader!(with_shock_mine, ShockMine, super::shock_mine::ShockMine);
+    definition_reader!(with_mend, Mend, super::MendProjector);
+    definition_reader!(with_overdrive, Overdrive, super::OverdriveProjector);
+    definition_reader!(with_force, Force, super::ForceProjector);
+    definition_reader!(with_base_shield, BaseShield, super::base_shield::BaseShield);
+    definition_reader!(with_regen, Regen, super::regen_projector::RegenProjector);
+    definition_reader!(with_shockwave, Shockwave, super::shockwave_tower::ShockwaveTower);
+    definition_reader!(with_radar, Radar, super::radar::Radar);
+    definition_reader!(with_target_dummy, TargetDummy, super::target_dummy::TargetDummy);
+    pub(super) fn with_wall<R>(&self, read: impl FnOnce(&Wall) -> R) -> R {
+        let definition = self.borrow();
+        let wall = match &*definition {
+            DefenseBlock::Wall(wall) => wall,
+            DefenseBlock::Thruster(thruster) => &thruster.wall,
+            DefenseBlock::ShieldWall(shield) => &shield.wall,
+            _ => unreachable!(),
+        };
+        read(wall)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ExecutionKind {
+    RepairTurret, RepairTower, Door, AutoDoor, ShockMine, Thruster, Radar,
+    BaseShield, Regen, Shockwave, TargetDummy, Wall, ShieldWall, Mend, Overdrive, Force,
+}
+fn config_kind(definition: &Definition<DefenseBlock>) -> ExecutionKind {
+    match &*definition.borrow() {
+        DefenseBlock::RepairTurret(_) => ExecutionKind::RepairTurret,
+        DefenseBlock::RepairTower(_) => ExecutionKind::RepairTower,
+        DefenseBlock::Door(_) => ExecutionKind::Door,
+        DefenseBlock::AutoDoor(_) => ExecutionKind::AutoDoor,
+        DefenseBlock::ShockMine(_) => ExecutionKind::ShockMine,
+        DefenseBlock::Thruster(_) => ExecutionKind::Thruster,
+        DefenseBlock::Radar(_) => ExecutionKind::Radar,
+        DefenseBlock::BaseShield(_) => ExecutionKind::BaseShield,
+        DefenseBlock::Regen(_) => ExecutionKind::Regen,
+        DefenseBlock::Shockwave(_) => ExecutionKind::Shockwave,
+        DefenseBlock::TargetDummy(_) => ExecutionKind::TargetDummy,
+        DefenseBlock::Wall(_) => ExecutionKind::Wall,
+        DefenseBlock::ShieldWall(_) => ExecutionKind::ShieldWall,
+        DefenseBlock::Mend(_) => ExecutionKind::Mend,
+        DefenseBlock::Overdrive(_) => ExecutionKind::Overdrive,
+        DefenseBlock::Force(_) => ExecutionKind::Force,
+    }
+}
+
+impl DefenseRuntime {
+    pub fn unit_on(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        units: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        reference: &crate::world::BuildingRef,
+        owner: &mut crate::entities::Unit,
+    ) -> std::io::Result<()> {
+        let building =
+            super::block_unit_world::resolve_building(world, units, reference, Some(owner), None);
+        let Some(config) = world.defense.blocks.get(&building.block.object_id()).cloned() else {
+            return Ok(());
+        };
+        if !matches!(&*config.borrow(), DefenseBlock::ShockMine(_)) { return Ok(()); }
+        crate::world::building_ref::with_building_ref_detached(
+            world,
+            units.world,
+            reference,
+            Some(owner),
+            |target, world, units, owner| {
+                let owner = owner.unwrap();
+                let team = owner.team;
+                match target {
+                    crate::world::building_ref::BuildingRefTarget::Live(id) => {
+                        let mut building = world.buildings.remove(&id).unwrap();
+                        let state = world.defense.states.remove(&id).unwrap();
+                        let DefenseState::ShockMine(mine) = &state else {
+                            unreachable!()
+                        };
+                        let result = mine.unit_on(
+                            &mut building,
+                            &config,
+                            team,
+                            &mut super::leaf_context::ShockMineOwnerContext {
+                                world,
+                                combat,
+                                units: &mut crate::entities::UnitCombatAccess::new(units),
+                                frame,
+                                owner,
+                            },
+                        );
+                        world.defense.states.insert(id, state);
+                        finish_building_update(world, building);
+                        result
+                    }
+                    crate::world::building_ref::BuildingRefTarget::Payload(payload) => {
+                        let DefenseState::ShockMine(mine) =
+                            payload.defense.as_ref().unwrap().defense.as_ref().unwrap()
+                        else {
+                            unreachable!()
+                        };
+                        mine.unit_on(
+                            &mut payload.build,
+                            &config,
+                            team,
+                            &mut super::leaf_context::ShockMineOwnerContext {
+                                world,
+                                combat,
+                                units: &mut crate::entities::UnitCombatAccess::new(units),
+                                frame,
+                                owner,
+                            },
+                        )
+                    }
+                }
+            },
+        )
+    }
+    pub fn post_wall_collision(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        units: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        reference: &crate::world::BuildingRef,
+        bullet: &mut Bullet,
+        definition: &BulletType,
+        detached_unit: Option<&mut crate::entities::Unit>,
+        detached_building: Option<&mut Building>,
+    ) -> std::io::Result<Option<bool>> {
+        let building = super::block_unit_world::resolve_building(
+            world,
+            units,
+            reference,
+            detached_unit.as_deref(),
+            detached_building.as_deref(),
+        );
+        let Some(config) = world.defense.blocks.get(&building.block.object_id()).cloned() else {
+            return Ok(None);
+        };
+        if !matches!(&*config.borrow(), DefenseBlock::Wall(_) | DefenseBlock::Thruster(_) | DefenseBlock::ShieldWall(_)) {
+            return Ok(None);
+        }
+        let mut context = WallPostRuntimeContext {
+            world,
+            combat,
+            units,
+            frame,
+            reference,
+            detached_unit,
+            detached_building,
+        };
+        Wall::post_collision(
+                &config,
+                &mut WallBulletRef {
+                    bullet,
+                    definition,
+                    owner_building: reference.clone(),
+                },
+                &mut context,
+            )
+            .map(Some)
+    }
+    pub fn configured_door(
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        reference: &crate::world::BuildingRef,
+        open: bool,
+    ) -> std::io::Result<()> {
+        Self::configured_door_detached(world, units, combat, frame, reference, open, None)
+    }
+    pub fn configured_door_detached(
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        reference: &crate::world::BuildingRef,
+        open: bool,
+        detached_unit: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<()> {
+        let block = world.resolve_building_ref_with_detached(
+            units, reference, &[], detached_unit.as_deref().as_slice(), &[],
+        ).block.clone();
+        let config = world.defense.blocks[&block.object_id()].clone();
+        let mut core = super::block_unit_world::BlockUnitWorldContext {
+            world,
+            combat,
+            units,
+            frame,
+        };
+        super::door::Door::configure(
+            &config,
+            reference,
+            open,
+            &mut super::door_context::DoorRuntimeContext {
+                core: &mut core,
+                detached: None,
+                detached_unit,
+            },
+        );
+        Ok(())
+    }
+    pub fn control_door(
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        reference: &crate::world::BuildingRef,
+        access: crate::logic::LAccess,
+        p1: f64,
+    ) -> std::io::Result<bool> {
+        let block = &world.resolve_building_ref(units, reference, None).block;
+        let Some(config) = world.defense.blocks.get(&block.object_id()).cloned() else {
+            return Ok(false);
+        };
+        if !matches!(&*config.borrow(), DefenseBlock::Door(_)) { return Ok(false); }
+        if access == crate::logic::LAccess::Enabled {
+            let mut core = super::block_unit_world::BlockUnitWorldContext {
+                world,
+                combat,
+                units,
+                frame,
+            };
+            super::door::Door::control_enabled(
+                &config,
+                reference,
+                p1,
+                &mut super::door_context::DoorRuntimeContext {
+                    core: &mut core,
+                    detached: None,
+                    detached_unit: None,
+                },
+            )?;
+        }
+        Ok(true)
+    }
+    pub fn tapped_door(
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        reference: &crate::world::BuildingRef,
+    ) -> std::io::Result<bool> {
+        let block = &world.resolve_building_ref(units, reference, None).block;
+        let Some(config) = world.defense.blocks.get(&block.object_id()).cloned() else {
+            return Ok(false);
+        };
+        if !matches!(&*config.borrow(), DefenseBlock::Door(_)) { return Ok(false); }
+        let mut core = super::block_unit_world::BlockUnitWorldContext {
+            world,
+            combat,
+            units,
+            frame,
+        };
+        super::door::Door::tapped(
+            &config,
+            reference,
+            &mut super::door_context::DoorRuntimeContext {
+                core: &mut core,
+                detached: None,
+                detached_unit: None,
+            },
+        )?;
+        Ok(true)
+    }
+    pub fn auto_door_toggle(
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        tile: Option<i32>,
+        open: bool,
+    ) -> std::io::Result<()> {
+        let Some(id) = tile
+            .and_then(|position| world.tile_at(position))
+            .and_then(|tile| tile.build_id())
+        else {
+            return Ok(());
+        };
+        let block = &world.buildings[&id].block;
+        let Some(config) = world.defense.blocks.get(&block.object_id()).cloned() else {
+            return Ok(());
+        };
+        if !matches!(&*config.borrow(), DefenseBlock::AutoDoor(_)) { return Ok(()); }
+        let building = world.buildings.remove(&id).unwrap();
+        let mut state = world.defense.states.remove(&id).unwrap();
+        let DefenseState::AutoDoor(door) = &mut state else {
+            unreachable!()
+        };
+        let mut core = super::block_unit_world::BlockUnitWorldContext {
+            world,
+            combat,
+            units,
+            frame,
+        };
+        door.set_open(
+            &building,
+            &config,
+            open,
+            &mut super::door_context::AutoDoorRuntimeContext { core: &mut core },
+        );
+        world.defense.states.insert(id, state);
+        finish_building_update(world, building);
+        Ok(())
+    }
+    pub fn update_one(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        units: &mut UnitWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        id: EntityId,
+        delta: f32,
+    ) -> std::io::Result<()> {
+        if world.buildings[&id].sleeping {
+            return Ok(());
+        }
+        if world.defense.blocks.get(&world.buildings[&id].block.object_id())
+            .is_some_and(|definition| matches!(&*definition.borrow(), DefenseBlock::RepairTower(_))) {
+            let mut building = world.buildings.remove(&id).unwrap();
+            let mut state = world.defense.states.remove(&id).unwrap();
+            let DefenseState::RepairTower(tower) = &mut state else { unreachable!() };
+            building.update_time_scale(delta);
+            let mut consumption = ConsumptionState::base(&building);
+            consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
+            consumption.should_consume = tower.should_consume();
+            building.update_consumption(world.resolve_block(&building.block), delta, consumption,
+                ConsumerContext { items: &world.items, liquids: &world.liquids });
+            if building.enabled || !world.resolve_block(&building.block).no_update_disabled {
+                tower.update_tile(&building, world, &mut crate::entities::UnitCombatAccess::new(units), frame, delta, None);
+            }
+            world.defense.states.insert(id, state);
+            finish_building_update(world, building);
+            Ok(())
+        } else if world.defense.turrets.handles(&world.buildings[&id].block) {
+            TurretRuntime::update_one_world(world, combat, units, frame, id, delta)
+        } else {
+            Self::update_defense_one(world, combat, units, frame, id, delta)
+        }
+    }
+    fn update_defense_one(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        units: &mut UnitWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        id: EntityId,
+        delta: f32,
+    ) -> std::io::Result<()> {
+        let mut building = world.buildings.remove(&id).unwrap();
+        let config = world.defense.blocks[&building.block.object_id()].clone();
+        let block = world.resolve_block(&building.block);
+        building.update_time_scale(delta);
+        let mut consumption = ConsumptionState::base(&building);
+        consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
+        match (&*config.borrow(), &world.defense.states[&id]) {
+            (DefenseBlock::RepairTurret(_), DefenseState::RepairTurret(state)) => {
+                consumption.should_consume = state.should_consume(&building)
+            }
+            (DefenseBlock::RepairTower(_), DefenseState::RepairTower(state)) => {
+                consumption.should_consume = state.should_consume()
+            }
+            (DefenseBlock::Regen(_), DefenseState::Regen(state)) => {
+                consumption.should_consume = state.should_consume()
+            }
+            (DefenseBlock::Shockwave(config), DefenseState::Shockwave(state)) => {
+                consumption.should_consume = state.should_consume(config)
+            }
+            _ => {}
+        }
+        building.update_consumption(
+            block,
+            delta,
+            consumption,
+            ConsumerContext {
+                items: &world.items,
+                liquids: &world.liquids,
+            },
+        );
+        if !building.enabled && block.no_update_disabled {
+            world.buildings.insert(id, building);
+            return Ok(());
+        }
+        let mut state = world.defense.states.remove(&id).unwrap();
+        let mut events = Vec::new();
+        let mut context = RuntimeContext {
+            world,
+            frame,
+            events: &mut events,
+        };
+        let mut result = Ok(());
+        let kind = config_kind(&config);
+        let building = match (kind, &mut state) {
+            (ExecutionKind::RepairTurret, DefenseState::RepairTurret(state)) => {
+                let mut building = building;
+                state.update_tile(&mut building, context.world,
+                    &mut crate::entities::UnitCombatAccess::new(units), delta, None);
+                building
+            }
+            (ExecutionKind::RepairTower, DefenseState::RepairTower(state)) => {
+                state.update_tile(&building, context.world,
+                    &mut crate::entities::UnitCombatAccess::new(units), context.frame, delta, None);
+                building
+            }
+            (ExecutionKind::Door, DefenseState::Door(_)) => building,
+            (ExecutionKind::AutoDoor, DefenseState::AutoDoor(state)) => {
+                let mut building = building;
+                let mut core = super::block_unit_world::BlockUnitWorldContext {
+                    world: context.world,
+                    combat,
+                    units,
+                    frame: context.frame,
+                };
+                let mut leaf = super::door_context::AutoDoorRuntimeContext { core: &mut core };
+                result = state.update_tile(&mut building, &config, &mut leaf);
+                building
+            }
+            (ExecutionKind::ShockMine, DefenseState::ShockMine(_)) => building,
+            (ExecutionKind::Thruster, DefenseState::Wall { bits, .. }) => {
+                if config.with_wall(|wall| wall.autotile) {
+                    *bits = neighbor_bits(context.world, &building, context.world.resolve_block(&building.block).size)
+                        .into_iter()
+                        .enumerate()
+                        .fold(0, |bits, (i, same)| bits | ((same as u8) << i));
+                }
+                building
+            }
+            (ExecutionKind::Radar, DefenseState::Radar(state)) => {
+                let mut core = super::block_unit_world::BlockUnitWorldContext {
+                    world: context.world,
+                    combat,
+                    units,
+                    frame: context.frame,
+                };
+                let mut leaf = super::leaf_context::LeafRuntimeContext {
+                    core: &mut core,
+                    delta,
+                };
+                state.update_tile(&building, &config, delta, &mut leaf);
+                building
+            }
+            (ExecutionKind::BaseShield, DefenseState::BaseShield(state)) => {
+                let mut core = super::block_unit_world::BlockUnitWorldContext {
+                    world: context.world,
+                    combat,
+                    units,
+                    frame: context.frame,
+                };
+                let mut leaf = super::leaf_context::LeafRuntimeContext {
+                    core: &mut core,
+                    delta,
+                };
+                result = state.update_tile(&building, &config, delta, &mut leaf);
+                building
+            }
+            (ExecutionKind::Shockwave, DefenseState::Shockwave(state)) => {
+                let mut building = building;
+                let mut core = super::block_unit_world::BlockUnitWorldContext {
+                    world: context.world,
+                    combat,
+                    units,
+                    frame: context.frame,
+                };
+                let mut leaf = super::leaf_context::LeafRuntimeContext {
+                    core: &mut core,
+                    delta,
+                };
+                result = state.update_tile(&mut building, &config, delta, &mut leaf);
+                building
+            }
+            (ExecutionKind::Regen, DefenseState::Regen(state)) => {
+                let shared = context.world.defense.regen_shared.clone();
+                let mut building = building;
+                let mut core = super::block_unit_world::BlockUnitWorldContext {
+                    world: context.world,
+                    combat,
+                    units,
+                    frame: context.frame,
+                };
+                let mut leaf = super::leaf_context::LeafRuntimeContext {
+                    core: &mut core,
+                    delta,
+                };
+                result = state.update_tile(
+                    &mut building,
+                    &config,
+                    &mut shared.borrow_mut(),
+                    delta,
+                    &mut leaf,
+                );
+                building
+            }
+            (ExecutionKind::TargetDummy, DefenseState::TargetDummy(state)) => {
+                let mut building = building;
+                let mut core = super::block_unit_world::BlockUnitWorldContext {
+                    world: context.world,
+                    combat,
+                    units,
+                    frame: context.frame,
+                };
+                let mut leaf = super::leaf_context::LeafRuntimeContext {
+                    core: &mut core,
+                    delta,
+                };
+                result = state.update_tile(&mut building, &config, delta, &mut leaf);
+                building
+            }
+            (ExecutionKind::Wall, DefenseState::Wall { bits, hit }) => {
+                let mut build = WallBuild {
+                    base: building,
+                    autotile_bits: *bits,
+                    hit: *hit,
+                };
+                if config.with_wall(|wall| wall.autotile) {
+                    build.update_autotile_bits(neighbor_bits(
+                        context.world,
+                        &build.base,
+                        context.world.resolve_block(&build.base.block).size,
+                    ));
+                }
+                *bits = build.autotile_bits;
+                *hit = build.hit;
+                build.base
+            }
+            (
+                ExecutionKind::ShieldWall,
+                DefenseState::ShieldWall {
+                    bits,
+                    hit,
+                    shield,
+                    radius,
+                    break_timer,
+                },
+            ) => {
+                let mut build = ShieldWallBuild {
+                    wall: WallBuild {
+                        base: building,
+                        autotile_bits: *bits,
+                        hit: *hit,
+                    },
+                    shield: *shield,
+                    shield_radius: *radius,
+                    break_timer: *break_timer,
+                };
+                let can_consume = build.wall.base.potential_efficiency > 0.0;
+                {
+                    let definition = config.borrow();
+                    let DefenseBlock::ShieldWall(shield) = &*definition else { unreachable!() };
+                    build.update_tile(shield, delta, can_consume);
+                }
+                if config.with_wall(|wall| wall.autotile) {
+                    build.wall.update_autotile_bits(neighbor_bits(
+                        context.world,
+                        &build.wall.base,
+                        context.world.resolve_block(&build.wall.base.block).size,
+                    ));
+                }
+                *bits = build.wall.autotile_bits;
+                *hit = build.wall.hit;
+                *shield = build.shield;
+                *radius = build.shield_radius;
+                *break_timer = build.break_timer;
+                build.wall.base
+            }
+            (
+                ExecutionKind::Mend,
+                DefenseState::Mend {
+                    heat,
+                    charge,
+                    phase_heat,
+                    smooth_efficiency,
+                },
+            ) => {
+                let mut build = MendBuild {
+                    base: building,
+                    heat: *heat,
+                    charge: *charge,
+                    phase_heat: *phase_heat,
+                    smooth_efficiency: *smooth_efficiency,
+                };
+                build.update_tile(&config, delta, &mut context);
+                *heat = build.heat;
+                *charge = build.charge;
+                *phase_heat = build.phase_heat;
+                *smooth_efficiency = build.smooth_efficiency;
+                build.base
+            }
+            (
+                ExecutionKind::Overdrive,
+                DefenseState::Overdrive {
+                    heat,
+                    charge,
+                    phase_heat,
+                    smooth_efficiency,
+                    use_progress,
+                },
+            ) => {
+                let mut build = OverdriveBuild {
+                    base: building,
+                    heat: *heat,
+                    charge: *charge,
+                    phase_heat: *phase_heat,
+                    smooth_efficiency: *smooth_efficiency,
+                    use_progress: *use_progress,
+                };
+                build.update_tile(&config, delta, &mut context);
+                *heat = build.heat;
+                *charge = build.charge;
+                *phase_heat = build.phase_heat;
+                *smooth_efficiency = build.smooth_efficiency;
+                *use_progress = build.use_progress;
+                build.base
+            }
+            (
+                ExecutionKind::Force,
+                DefenseState::Force {
+                    broken,
+                    buildup,
+                    radscl,
+                    hit,
+                    warmup,
+                    phase_heat,
+                },
+            ) => {
+                let mut build = ForceBuild {
+                    base: building,
+                    broken: *broken,
+                    buildup: *buildup,
+                    radscl: *radscl,
+                    hit: *hit,
+                    warmup: *warmup,
+                    phase_heat: *phase_heat,
+                };
+                let mut force_context = ForceRuntimeContext {
+                    common: &mut context,
+                    combat,
+                    units,
+                    config: &config,
+                    delta,
+                };
+                result = build.update_tile(&config, delta, &mut force_context);
+                *broken = build.broken;
+                *buildup = build.buildup;
+                *radscl = build.radscl;
+                *hit = build.hit;
+                *warmup = build.warmup;
+                *phase_heat = build.phase_heat;
+                build.base
+            }
+            _ => unreachable!("defense configuration changed without replacing its building"),
+        };
+        context.world.defense.states.insert(id, state);
+        finish_building_update(context.world, building);
+        context.world.defense.events.append(context.events);
+        result
+    }
+}
+
+struct WallPostRuntimeContext<'a, 'units, 'frame, 'services> {
+    world: &'a mut World,
+    combat: &'a mut CombatWorld,
+    units: &'a mut crate::entities::UnitCombatAccess<'units>,
+    frame: &'a mut UnitFrameContext<'frame, 'services>,
+    reference: &'a crate::world::BuildingRef,
+    detached_unit: Option<&'a mut crate::entities::Unit>,
+    detached_building: Option<&'a mut Building>,
+}
+impl super::wall::WallPostContext for WallPostRuntimeContext<'_, '_, '_, '_> {
+    fn building(&self) -> &Building {
+        super::block_unit_world::resolve_building(
+            self.world,
+            self.units,
+            self.reference,
+            self.detached_unit.as_deref(),
+            self.detached_building.as_deref(),
+        )
+    }
+    fn hit(&mut self) {
+        crate::world::building_ref::with_building_ref_detached(
+            self.world,
+            self.units.world,
+            self.reference,
+            self.detached_unit.as_deref_mut(),
+            |target, world, _, _| {
+                let state = match target {
+                    crate::world::building_ref::BuildingRefTarget::Live(id) => {
+                        world.defense.states.get_mut(&id).unwrap()
+                    }
+                    crate::world::building_ref::BuildingRefTarget::Payload(payload) => {
+                        payload.defense.as_mut().unwrap().defense.as_mut().unwrap()
+                    }
+                };
+                match state {
+                    DefenseState::Wall { hit, .. } | DefenseState::ShieldWall { hit, .. } => {
+                        *hit = 1.0
+                    }
+                    _ => unreachable!(),
+                }
+            },
+        );
+    }
+    fn chance(&mut self, probability: f64) -> bool {
+        self.world.rng.chance(probability)
+    }
+    fn lightning(&mut self, definition: &Definition<DefenseBlock>, rotation: f32) -> std::io::Result<()> {
+        let building = self.building();
+        let (team, x, y) = (building.team, building.x, building.y);
+        let (color, damage, length) = definition.with_wall(|wall| {
+            (wall.lightning_color, wall.lightning_damage, wall.lightning_length)
+        });
+        self.combat.create_lightning_internal(
+            self.world,
+            self.units,
+            self.detached_unit.as_deref_mut(),
+            team,
+            color,
+            damage,
+            x,
+            y,
+            rotation,
+            length,
+            self.frame,
+        )
+    }
+    fn sound(&mut self, name: &str) {
+        let building = self.building();
+        let (x, y) = (building.x, building.y);
+        self.world.defense.events.push(DefenseEvent::Sound {
+            name: name.into(),
+            x,
+            y,
+            pitch: self.world.rng.random(0.9, 1.1),
+            volume: 1.0,
+        });
+    }
+}
+pub(super) fn neighbor_bits(world: &World, building: &Building, size: i32) -> [bool; 8] {
+    let directions = [
+        (1, 0),
+        (1, 1),
+        (0, 1),
+        (-1, 1),
+        (-1, 0),
+        (-1, -1),
+        (0, -1),
+        (1, -1),
+    ];
+    std::array::from_fn(|i| {
+        let (dx, dy) = directions[i];
+        world
+            .build(building.tile_x() + dx * size, building.tile_y() + dy * size)
+            .is_some_and(|other| other.block == building.block && other.team == building.team)
+    })
+}
+

@@ -1,0 +1,72 @@
+{
+  "method": "Read-only Python parse of existing MSF/PDB TPI CodeView LF_CLASS/LF_STRUCTURE/LF_UNION records; no compilation or game execution.",
+  "exe_path": "target\\verification\\snapshot107-bin\\Mindustry.exe",
+  "exe_sha256": "e38404b99b696166018acb692438ce899a138dbb1261420e6054861df0969d34",
+  "pdb_path": "target\\diagnostic35\\debug\\mindustry_desktop.pdb",
+  "pdb_sha256": "a18ef2bf9dda99f87655f2dfc2c95596d281665b5ea2f34df67e18dc150f8826",
+  "exe_pdb_rsds_guid": "2ada33af-9d8a-4180-9afc-79990da0084f",
+  "pdb_guid": "2ada33af-9d8a-4180-9afc-79990da0084f",
+  "age": 1,
+  "matching_image_and_pdb": true,
+  "types": [
+    {
+      "type_index": "0x1a07",
+      "size_bytes": 22800,
+      "name": "mindustry::core::logic::Logic"
+    },
+    {
+      "type_index": "0x1ae9",
+      "size_bytes": 14320,
+      "name": "mindustry::core::world::World"
+    },
+    {
+      "type_index": "0xe7d5",
+      "size_bytes": 80888,
+      "name": "mindustry_desktop::Application"
+    },
+    {
+      "type_index": "0xe884",
+      "size_bytes": 44568,
+      "name": "mindustry::ui::Ui"
+    },
+    {
+      "type_index": "0x17175",
+      "size_bytes": 81208,
+      "name": "mindustry_desktop::startup_launcher::ClientLauncher"
+    },
+    {
+      "type_index": "0x19d6c",
+      "size_bytes": 170360,
+      "name": "enum2$<mindustry_desktop::startup_launcher::impl$6::start::async_block_env$0>"
+    },
+    {
+      "type_index": "0x19dc3",
+      "size_bytes": 88240,
+      "name": "enum2$<mindustry_desktop::impl$0::new::async_fn_env$0>"
+    },
+    {
+      "type_index": "0x19dee",
+      "size_bytes": 3552,
+      "name": "enum2$<mindustry_desktop::impl$0::create_window::async_fn_env$0>"
+    },
+    {
+      "type_index": "0x19f23",
+      "size_bytes": 56,
+      "name": "enum2$<mindustry_desktop::startup_launcher::impl$1::stage::async_fn_env$0>"
+    },
+    {
+      "type_index": "0x19f29",
+      "size_bytes": 112,
+      "name": "enum2$<mindustry_desktop::startup_launcher::impl$1::stage_settings::async_fn_env$0>"
+    },
+    {
+      "type_index": "0x1a39e",
+      "size_bytes": 80904,
+      "name": "mindustry_desktop::startup_launcher::LoadFailure"
+    }
+  ],
+  "ran_cargo": false,
+  "ran_tests": false,
+  "ran_native": false,
+  "ran_git": false
+}

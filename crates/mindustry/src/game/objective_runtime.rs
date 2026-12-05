@@ -4,7 +4,7 @@ use super::{GameState, GameStats, MapObjectiveUpdateContext};
 use crate::{
     ContentId, TeamId,
     core::{World, simulation_events::UnitFrameContext},
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentRef, ContentType, ContentValue},
     entities::{CombatWorld, UnitWorld},
     logic::{LExecutor, LogicError},
 };
@@ -47,17 +47,19 @@ struct RuntimeContext<'a, 'frame, 'services> {
     events: Vec<ObjectiveRuntimeEvent>,
 }
 impl MapObjectiveUpdateContext for RuntimeContext<'_, '_, '_> {
-    fn unlocked(&self, key: ContentKey) -> bool {
-        let content = match key.content_type {
-            ContentType::Item => &self.world.items[key.id as usize].unlockable,
-            ContentType::Block => &self.world.block(key.id).content,
-            ContentType::Liquid => &self.world.liquids[key.id as usize].unlockable,
-            ContentType::Unit => &self.units.unit_type(key.id).unlockable,
-            ContentType::Status => &self.units.status_effects[key.id as usize].unlockable,
-            ContentType::Weather => &self.environment.weather[key.id as usize].unlockable,
-            ContentType::Planet => &self.frame.services.planets[key.id as usize].unlockable,
-            ContentType::Sector => &self.frame.services.presets[key.id as usize].unlockable,
-            _ => unreachable!("Research/Produce reference UnlockableContent"),
+    fn unlocked(&self, value: &ContentValue) -> bool {
+        let content = match value {
+            ContentValue::Block(reference) => &self.world.resolve_block(reference).content,
+            ContentValue::Other(key) => match key.content_type {
+                ContentType::Item => &self.world.items[key.id as usize].unlockable,
+                ContentType::Liquid => &self.world.liquids[key.id as usize].unlockable,
+                ContentType::Unit => &self.units.unit_type(key.id).unlockable,
+                ContentType::Status => &self.units.status_effects[key.id as usize].unlockable,
+                ContentType::Weather => &self.environment.weather[key.id as usize].unlockable,
+                ContentType::Planet => &self.frame.services.planets[key.id as usize].unlockable,
+                ContentType::Sector => &self.frame.services.presets[key.id as usize].unlockable,
+                _ => unreachable!("Research/Produce reference UnlockableContent"),
+            },
         };
         content.unlocked_rules(
             self.frame.services.net.client(),
@@ -92,10 +94,10 @@ impl MapObjectiveUpdateContext for RuntimeContext<'_, '_, '_> {
     fn timer_multiplier(&self) -> f32 {
         self.frame.state.rules.objective_timer_multiplier
     }
-    fn building_at(&self, x: i32, y: i32) -> Option<(TeamId, ContentId)> {
+    fn building_at(&self, x: i32, y: i32) -> Option<(TeamId, ContentRef)> {
         self.world
             .build(x, y)
-            .map(|building| (building.team, building.block))
+            .map(|building| (building.team, building.block.clone()))
     }
     fn wave_core_count(&self) -> usize {
         self.frame

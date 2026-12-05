@@ -4,6 +4,7 @@ use crate::{
     ContentId, TilePosition,
     arc::math::{Angles, Mathf, Rect, Vec2},
     core::World,
+    ctype::ContentRef,
     entities::{
         comp::unit_comp::Unit,
         units::{BuildPlan, ai_controller::AIController},
@@ -21,7 +22,7 @@ use std::collections::VecDeque;
 pub struct PrebuildAI {
     pub base: AIController,
     last_plan: Option<BlockPlanRef>,
-    collect_block: Option<ContentId>,
+    collect_block: Option<ContentRef>,
     collecting_items: bool,
     mining: bool,
     last_target_item: Option<ContentId>,
@@ -39,6 +40,14 @@ impl PrebuildAI {
             ore: None,
         }
     }
+    pub(crate) fn visit_block_refs(&self, visitor: &mut dyn FnMut(&ContentRef)) {
+        if let Some(block) = &self.collect_block {
+            visitor(block);
+        }
+    }
+    pub(crate) fn last_plan_ref(&self) -> Option<&BlockPlanRef> {
+        self.last_plan.as_ref()
+    }
     fn priority(category: Category) -> f32 {
         match category {
             Category::Production => 11.0,
@@ -51,8 +60,8 @@ impl PrebuildAI {
     pub fn sort_plans(plans: &mut VecDeque<BlockPlanRef>, world: &World) {
         let mut copy: Vec<_> = plans.drain(..).collect();
         copy.sort_by(|a, b| {
-            let a = world.block(a.borrow().block);
-            let b = world.block(b.borrow().block);
+            let a = world.resolve_block(&a.borrow().block);
+            let b = world.resolve_block(&b.borrow().block);
             Self::priority(a.category)
                 .total_cmp(&Self::priority(b.category))
                 .then_with(|| a.build_time.total_cmp(&b.build_time))
@@ -64,14 +73,14 @@ impl PrebuildAI {
     fn can_build(
         unit: &Unit,
         core: &Building,
-        block: ContentId,
+        block: &ContentRef,
         world: &World,
         rules: &Rules,
     ) -> bool {
         rules.infinite_resources
             || rules.teams.get(unit.team).infinite_resources
             || core.items.as_ref().unwrap().has_stacks(
-                &world.block(block).requirements,
+                &world.resolve_block(block).requirements,
                 rules.build_cost_multiplier,
             )
     }
@@ -88,8 +97,8 @@ impl PrebuildAI {
         let plans = data.plans.borrow();
         let candidates = plans.iter().filter(|plan| {
             let plan = plan.borrow();
-            let block = world.block(plan.block);
-            (Self::can_build(unit, core, plan.block, world, &context.state.rules)
+            let block = world.resolve_block(&plan.block);
+            (Self::can_build(unit, core, &plan.block, world, &context.state.rules)
                 || !block
                     .requirements
                     .iter()
@@ -113,7 +122,7 @@ impl PrebuildAI {
         for handle in candidates {
             let plan = handle.borrow();
             let score = Mathf::dst(unit.x, unit.y, plan.x as f32 * 8.0, plan.y as f32 * 8.0)
-                - Self::priority(world.block(plan.block).category) * 200.0;
+                - Self::priority(world.resolve_block(&plan.block).category) * 200.0;
             if score <= minimum {
                 minimum = score;
                 result = Some(handle.clone());
@@ -158,13 +167,13 @@ impl PrebuildAI {
                 && (world
                     .build(plan.x, plan.y)
                     .and_then(|building| world.construction.states.get(&building.id))
-                    .is_some_and(|construct| Some(construct.current) == plan.block)
+                    .is_some_and(|construct| Some(&construct.current) == plan.block.as_ref())
                     || if plan.breaking {
                         Build::valid_break(&build_context, unit.team, plan.x, plan.y)
                     } else {
                         Build::valid_place(
                             &build_context,
-                            plan.block.unwrap(),
+                            plan.block.as_ref().unwrap(),
                             unit.team,
                             plan.x,
                             plan.y,
@@ -206,7 +215,7 @@ impl PrebuildAI {
                 let plan = plan_ref.borrow();
                 if Build::valid_place(
                     &environment.context(world, context.units),
-                    plan.block,
+                    &plan.block,
                     unit.team,
                     plan.x as i32,
                     plan.y as i32,
@@ -219,9 +228,9 @@ impl PrebuildAI {
                         context.state.teams.get(unit.team).unwrap().core().unwrap(),
                         None,
                     );
-                    if !Self::can_build(unit, core, plan.block, world, &context.state.rules) {
+                    if !Self::can_build(unit, core, &plan.block, world, &context.state.rules) {
                         self.collecting_items = true;
-                        self.collect_block = Some(plan.block);
+                        self.collect_block = Some(plan.block.clone());
                         self.last_target_item = None;
                         self.ore = None;
                         self.base.timers[0] = context.time;
@@ -232,7 +241,7 @@ impl PrebuildAI {
                             plan.x as i32,
                             plan.y as i32,
                             plan.rotation as i32,
-                            world.block(plan.block),
+                            world.resolve_block(&plan.block),
                             plan.config.clone(),
                         ),
                         true,
@@ -243,17 +252,21 @@ impl PrebuildAI {
             }
         }
         if !definition.flying {
-            let floor_id = world
+            let air = world.block_ref(crate::content::Blocks::AIR);
+            let floor_ref = world
                 .tile_world(unit.x, unit.y)
-                .filter(|tile| tile.block == crate::content::Blocks::AIR)
-                .map_or(crate::content::Blocks::AIR, |tile| tile.floor);
-            let floor = &world.floors[&floor_id];
+                .filter(|tile| tile.block == air)
+                .map_or_else(|| air.clone(), |tile| tile.floor.clone());
+            let boost_floor = {
+                let floor = world.floor(&floor_ref).unwrap();
+                world.resolve_block(&floor_ref).is_duct
+                    || floor.damage_taken > 0.0
+                    || floor.is_deep()
+            };
             unit.update_boosting(
                 definition.boost_when_building
                     || moving
-                    || world.block(floor_id).is_duct
-                    || floor.damage_taken > 0.0
-                    || floor.is_deep(),
+                    || boost_floor,
                 false,
                 definition,
                 world,
@@ -277,7 +290,7 @@ impl PrebuildAI {
                 .resolve_building_ref_with_detached(
                     context.units, building, &[], &[unit], &[],
                 ),
-            self.collect_block.unwrap(),
+            self.collect_block.as_ref().unwrap(),
             context.world,
             &context.state.rules,
         ) {
@@ -303,7 +316,7 @@ impl PrebuildAI {
             return None;
         }
         let core = core.unwrap();
-        let block = self.collect_block.unwrap();
+        let block = self.collect_block.as_ref().unwrap();
         if !unit.valid_mine(
             unit.mine_tile.and_then(|position| world.tile_at(position)),
             true,
@@ -315,7 +328,7 @@ impl PrebuildAI {
         let mut transfer = None;
         if self.mining {
             let mut item = world
-                .block(block)
+                .resolve_block(block)
                 .requirements
                 .iter()
                 .find(|stack| {

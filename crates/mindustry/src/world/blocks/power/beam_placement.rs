@@ -49,13 +49,13 @@ pub fn draw_place(
                         world, access, reference, None, None,
                     )
                 });
-            if other.is_some_and(|other| world.block(other.block).insulated) {
+            if other.is_some_and(|other| world.resolve_block(&other.block).insulated) {
                 break;
             }
             if let Some(other) = other {
-                if world.block(other.block).has_power
+                if world.resolve_block(&other.block).has_power
                     && other.team == team
-                    && world.logistics.definitions.get(&other.block).and_then(LogisticsBlock::power_node).is_none()
+                    && super::PowerNode::definition_ref(world, &other.block).is_none()
                 {
                     max_len = j;
                     destination = Some(other);
@@ -76,7 +76,7 @@ pub fn draw_place(
                 draw,
                 other.x,
                 other.y,
-                world.block(other.block).size as f32 * TILE_SIZE / 2.0 + 2.5,
+                world.resolve_block(&other.block).size as f32 * TILE_SIZE / 2.0 + 2.5,
                 0.0,
                 Pal::ACCENT,
                 Pal::GRAY,
@@ -115,11 +115,12 @@ pub fn draw_potential_links(
             let other = super::super::defense::block_unit_world::resolve_building(
                 world, access, &reference, None, None,
             );
-            let LogisticsBlock::BeamNode(config) = &world.logistics.definitions[&other.block]
+            let definition = world.logistics.definitions[&other.block.object_id()].borrow();
+            let LogisticsBlock::BeamNode(config) = &*definition
             else {
                 unreachable!()
             };
-            let node = world.block(other.block);
+            let node = world.resolve_block(&other.block);
             draw.color = config.laser_color1;
             draw.color.a = opacity * 0.5;
             let (x2, y2) = (

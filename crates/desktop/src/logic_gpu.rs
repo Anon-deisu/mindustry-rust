@@ -75,12 +75,12 @@ impl Renderer {
         for &id in requests {
             let building = &world.buildings[&id];
             if let LogicState::Canvas(state) = world.processors.states.get_mut(&id).unwrap() {
-                let LogicDefinition::Canvas(definition) =
-                    &world.processors.definitions[&building.block]
-                else {
+                let config = world.processors.definitions[&building.block.object_id()].borrow();
+                let LogicDefinition::Canvas(definition) = &*config else {
                     unreachable!("Canvas owns CanvasBuild");
                 };
                 let dirty = state.update_texture(definition, false);
+                drop(config);
                 if dirty || !self.logic_gpu.canvases.contains(&building.object_id) {
                     let image = state.texture.as_ref().unwrap();
                     self.upload_logic_rgba(
@@ -128,8 +128,9 @@ impl Renderer {
         world: &mut World,
     ) -> Result<(), Box<dyn Error>> {
         let building = &world.buildings[&id];
+        let config = world.processors.definitions[&building.block.object_id()].borrow();
         match (
-            &world.processors.definitions[&building.block],
+            &*config,
             world.processors.states.get_mut(&id).unwrap(),
         ) {
             (LogicDefinition::Display(definition), LogicState::Display(_)) => {
@@ -262,19 +263,22 @@ impl Renderer {
                 }
             }
         }
-        let definition = match &world.processors.definitions[&world.buildings[&id].block] {
-            LogicDefinition::Display(definition) => definition,
-            LogicDefinition::TileableDisplay(definition) => &definition.display,
-            _ => unreachable!("Display root owns a display definition"),
+        let operations = {
+            let config = world.processors.definitions[&world.buildings[&id].block.object_id()].borrow();
+            let definition = match &*config {
+                LogicDefinition::Display(definition) => definition,
+                LogicDefinition::TileableDisplay(definition) => &definition.display,
+                _ => unreachable!("Display root owns a display definition"),
+            };
+            world
+                .processors
+                .states
+                .get_mut(&id)
+                .unwrap()
+                .display_mut()
+                .unwrap()
+                .process_commands(definition)
         };
-        let operations = world
-            .processors
-            .states
-            .get_mut(&id)
-            .unwrap()
-            .display_mut()
-            .unwrap()
-            .process_commands(definition);
         let buffer = self.logic_gpu.buffers[&key];
         let viewport = [buffer.texture.width, buffer.texture.height];
         unsafe {
@@ -414,9 +418,10 @@ impl Renderer {
                     (None, false)
                 };
             let building = &world.buildings[&id];
-            let block = world.block(building.block);
+            let block = world.resolve_block(&building.block);
+            let config = world.processors.definitions[&building.block.object_id()].borrow();
             match (
-                &world.processors.definitions[&building.block],
+                &*config,
                 &world.processors.states[&id],
             ) {
                 (LogicDefinition::Display(definition), LogicState::Display(_)) => {
@@ -476,12 +481,11 @@ impl Renderer {
         for (&id, state) in &world.processors.states {
             if let LogicState::Light(state) = state {
                 let building = &world.buildings[&id];
-                let LogicDefinition::Light(definition) =
-                    &world.processors.definitions[&building.block]
-                else {
+                let config = world.processors.definitions[&building.block.object_id()].borrow();
+                let LogicDefinition::Light(definition) = &*config else {
                     unreachable!("LightBlock owns LightBuild");
                 };
-                state.draw_light(definition, building, world.block(building.block), draw);
+                state.draw_light(definition, building, world.resolve_block(&building.block), draw);
             }
         }
     }

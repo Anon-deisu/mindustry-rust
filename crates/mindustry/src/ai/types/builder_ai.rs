@@ -284,13 +284,13 @@ impl BuilderAI {
                 && (world
                     .build(plan.x, plan.y)
                     .and_then(|build| world.construction.states.get(&build.id))
-                    .is_some_and(|construct| Some(construct.current) == plan.block)
+                    .is_some_and(|construct| Some(&construct.current) == plan.block.as_ref())
                     || if plan.breaking {
                         Build::valid_break(&build_context, unit.team, plan.x, plan.y)
                     } else {
                         Build::valid_place(
                             &build_context,
-                            plan.block.unwrap(),
+                            plan.block.as_ref().unwrap(),
                             unit.team,
                             plan.x,
                             plan.y,
@@ -429,7 +429,7 @@ impl BuilderAI {
                             ))
                             && Build::valid_place(
                                 &build_context,
-                                block.block,
+                                &block.block,
                                 unit.team,
                                 block.x as i32,
                                 block.y as i32,
@@ -443,7 +443,7 @@ impl BuilderAI {
                                     block.x as i32,
                                     block.y as i32,
                                     block.rotation as i32,
-                                    world.block(block.block),
+                                    world.resolve_block(&block.block),
                                     block.config.clone(),
                                 ),
                                 true,
@@ -468,7 +468,7 @@ impl BuilderAI {
                     } else {
                         if Build::valid_place(
                             &build_context,
-                            block.block,
+                            &block.block,
                             unit.team,
                             block.x as i32,
                             block.y as i32,
@@ -492,7 +492,7 @@ impl BuilderAI {
                                     block.x as i32,
                                     block.y as i32,
                                     block.rotation as i32,
-                                    world.block(block.block),
+                                    world.resolve_block(&block.block),
                                     block.config.clone(),
                                 ),
                                 true,
@@ -507,17 +507,21 @@ impl BuilderAI {
             }
         }
         if !definition.flying {
-            let floor_id = world
+            let air = world.block_ref(crate::content::Blocks::AIR);
+            let floor_ref = world
                 .tile_world(unit.x, unit.y)
-                .filter(|tile| tile.block == crate::content::Blocks::AIR)
-                .map_or(crate::content::Blocks::AIR, |tile| tile.floor);
-            let floor = &world.floors[&floor_id];
+                .filter(|tile| tile.block == air)
+                .map_or_else(|| air.clone(), |tile| tile.floor.clone());
+            let boost_floor = {
+                let floor = world.floor(&floor_ref).unwrap();
+                world.resolve_block(&floor_ref).is_duct
+                    || floor.damage_taken > 0.0
+                    || floor.is_deep()
+            };
             unit.update_boosting(
                 definition.boost_when_building
                     || moving
-                    || world.block(floor_id).is_duct
-                    || floor.damage_taken > 0.0
-                    || floor.is_deep(),
+                    || boost_floor,
                 false,
                 definition,
                 world,

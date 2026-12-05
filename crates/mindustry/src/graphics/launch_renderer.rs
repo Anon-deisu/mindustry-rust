@@ -140,12 +140,17 @@ pub fn core_definition<'a>(
     world: &'a World,
     units: &UnitWorld,
     source: &BuildingRef,
-) -> &'a CoreBlock {
-    let block = world.resolve_building_ref(units, source, None).block;
-    let LogisticsBlock::Core(config) = &world.logistics.definitions[&block] else {
-        unreachable!()
-    };
-    config
+) -> std::cell::Ref<'a, CoreBlock> {
+    let object_id = world
+        .resolve_building_ref(units, source, None)
+        .block
+        .object_id();
+    std::cell::Ref::map(world.logistics.definitions[&object_id].borrow(), |definition| {
+        let LogisticsBlock::Core(config) = definition else {
+            unreachable!()
+        };
+        config
+    })
 }
 pub fn core_begin_launch(
     world: &mut World,
@@ -162,7 +167,7 @@ pub fn core_begin_launch(
             name: "coreLaunchConstruct".into(),
             x: building.x,
             y: building.y,
-            rotation: world.block(building.block).size as f32,
+            rotation: world.resolve_block(&building.block).size as f32,
             color: Color::WHITE,
         });
     }
@@ -189,7 +194,7 @@ pub fn core_update_launch(
         let (cx, cy, tile) = (building.x, building.y, building.tile);
         // Tile.getLinkedTiles obtains the tile's current block and x-major footprint.
         let tile = world.tile_at(tile).unwrap();
-        let block = world.block(tile.block);
+        let block = world.resolve_block(&tile.block);
         let (tx, ty, size, offset) = (tile.x as i32, tile.y as i32, block.size, block.size_offset);
         for dx in 0..size {
             for dy in 0..size {
@@ -197,7 +202,7 @@ pub fn core_update_launch(
                     let (x, y, mut color) = (
                         tile.x as f32 * TILE_SIZE,
                         tile.y as f32 * TILE_SIZE,
-                        world.block(tile.floor).map_color,
+                        world.resolve_block(&tile.floor).map_color,
                     );
                     if world.rng.chance(0.4f32 as f64) {
                         let rotation = Mathf::angle(x - cx, y - cy) + world.rng.range(30.0);

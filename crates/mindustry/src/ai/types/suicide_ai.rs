@@ -33,15 +33,15 @@ impl SuicideAI {
                 |target, _| target.check_target(definition.target_air, definition.target_ground),
                 |building| {
                     definition.target_ground
-                        && !matches!(
-                            context.world.logistics.definitions.get(&building.block),
-                            Some(
+                        && !context.world.logistics.definitions
+                            .get(&building.block.object_id())
+                            .is_some_and(|definition| matches!(
+                                &*definition.borrow(),
                                 LogisticsBlock::Conveyor(_)
                                     | LogisticsBlock::ArmoredConveyor(_)
                                     | LogisticsBlock::Conduit(_)
                                     | LogisticsBlock::ArmoredConduit(_)
-                            )
-                        )
+                            ))
                 },
             );
         }
@@ -69,7 +69,7 @@ impl SuicideAI {
                     + target.hit_size / 2.0,
             );
             let obstacle = if let WeaponTargetId::Building(id) = target.id {
-                let block = context.world.block(context.world.buildings[&id].block);
+                let block = context.world.resolve_block(&context.world.buildings[&id].block);
                 !block.flags.contains(&BlockFlag::Core)
                     && matches!(
                         block.group,

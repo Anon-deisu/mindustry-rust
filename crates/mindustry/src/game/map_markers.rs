@@ -5,7 +5,7 @@ use crate::io::{
     data::{Reads, Writes},
     ubjson,
 };
-use crate::{content::ContentRegistry, logic::LMarkerControl};
+use crate::{content::ContentRegistry, logic::LMarkerControl, world::BlockStore};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 use serde_json::{Map, Value};
 use std::io::{self, Read, Write};
@@ -138,10 +138,10 @@ impl MapMarkers {
             channel.set(self.map.get_mut(&moved).unwrap(), index as i32);
         }
     }
-    pub fn to_json(&self, registry: &ContentRegistry) -> Result<Value, String> {
+    pub fn to_json(&self, registry: &ContentRegistry, blocks: &BlockStore) -> Result<Value, String> {
         let mut object = Map::new();
         for (&id, marker) in &self.map {
-            object.insert(id.to_string(), marker.to_json(registry)?);
+            object.insert(id.to_string(), marker.to_json(registry, blocks)?);
         }
         Ok(Value::Object(object))
     }
@@ -161,12 +161,14 @@ impl MapMarkers {
         &self,
         output: &mut Writes<W>,
         registry: &ContentRegistry,
+        blocks: &BlockStore,
     ) -> io::Result<()> {
         ubjson::write_serialized(
             output,
             &SerializedMarkers {
                 markers: self,
                 registry,
+                blocks,
             },
         )
     }
@@ -213,13 +215,14 @@ impl MapMarkers {
 struct SerializedMarkers<'a> {
     markers: &'a MapMarkers,
     registry: &'a ContentRegistry,
+    blocks: &'a BlockStore,
 }
 impl Serialize for SerializedMarkers<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(self.markers.map.len()))?;
         for (id, marker) in &self.markers.map {
             let marker = marker
-                .serialized(self.registry)
+                .serialized(self.registry, self.blocks)
                 .map_err(serde::ser::Error::custom)?;
             map.serialize_entry(&id.to_string(), &marker)?;
         }

@@ -74,6 +74,7 @@ impl MapPlayDialog {
     pub fn prepare_rules(
         &mut self,
         registry: &crate::content::ContentRegistry,
+        blocks: &crate::world::BlockStore,
         waves: &mut crate::game::Waves,
     ) -> Result<(), String> {
         if self.shown && self.prepared_rules.is_none() {
@@ -82,7 +83,7 @@ impl MapPlayDialog {
                 registry,
                 waves,
             )?;
-            self.reset_rules = Some(rules.copy(registry)?);
+            self.reset_rules = Some(rules.copy(registry, blocks)?);
             self.prepared_rules = Some(rules);
         }
         Ok(())
@@ -104,22 +105,24 @@ impl MapPlayDialog {
     pub fn copy_rules_text(
         &self,
         registry: &crate::content::ContentRegistry,
+        blocks: &crate::world::BlockStore,
     ) -> Result<String, String> {
         let mut rules = self.prepared_rules.as_ref().unwrap().clone();
         rules.spawns.clear();
-        crate::io::json_io::write(&rules, registry)
+        crate::io::json_io::write(&rules, registry, blocks)
     }
     pub fn paste_rules_text(
         &mut self,
         text: &str,
         registry: &crate::content::ContentRegistry,
+        blocks: &crate::world::BlockStore,
     ) -> Result<(), String> {
         self.custom_rules.clipboard_completed();
         let mut rules: crate::game::Rules = crate::io::json_io::read(text, registry)?;
         let previous = self.prepared_rules.as_ref().unwrap();
         rules.spawns = previous.spawns.clone();
         rules.objectives = previous.objectives.clone();
-        let rules = rules.copy(registry)?;
+        let rules = rules.copy(registry, blocks)?;
         self.custom_rules.changed = true;
         self.custom_rules.show(&rules);
         self.prepared_rules = Some(rules);

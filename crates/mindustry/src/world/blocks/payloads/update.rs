@@ -9,11 +9,12 @@ use super::{
 use crate::{
     arc::math::{Mathf, Vec2},
     core::World,
+    ctype::ContentRef,
     entities::unit_world::UnitWorld,
     game::GameState,
     world::{
-        consumers::{ConsumeItems, Consumer, ConsumerContext, ConsumptionState},
-        TILE_SIZE,
+        consumers::{ConsumerContext, ConsumptionInputs, ConsumptionState},
+        Block, Definition, TILE_SIZE,
     },
     ContentId, EntityId,
 };
@@ -25,7 +26,7 @@ pub enum PayloadEvent {
     UnitAux(crate::world::blocks::units::UnitAuxEvent),
     ProducedBlock {
         building: EntityId,
-        block: ContentId,
+        block: ContentRef,
         x: f32,
         y: f32,
         size: f32,
@@ -39,7 +40,7 @@ pub enum PayloadEvent {
     },
     SyncBuilding(EntityId),
     Deconstruct {
-        block: ContentId,
+        block: ContentRef,
         x: f32,
         y: f32,
         size: f32,
@@ -71,8 +72,8 @@ impl PayloadRuntime {
     ) -> Result<(), PayloadRuntimeError> {
         let building = resolve_payload_build(world, units, receiver, detached.as_deref());
         if matches!(
-            world.payloads.definitions.get(&building.block),
-            Some(PayloadDefinition::Router(_))
+            world.payloads.definitions.get(&building.block.object_id()).map(|handle| handle.borrow()),
+            Some(ref definition) if matches!(&**definition, PayloadDefinition::Router(_))
         ) {
             Self::pick_next_ref(world, units, combat, frame, receiver, delta, detached)?;
         }
@@ -97,70 +98,47 @@ impl PayloadRuntime {
         delta: f32,
         game: &GameState,
     ) {
-        let definition = &world.payloads.definitions[&world.buildings[&id].block];
-        let mut block = match definition {
-            PayloadDefinition::Units(config) => {
-                let PayloadState::Units(state) = &world.payloads.states[&id] else {
-                    unreachable!()
-                };
-                config.consumption_block(state, &game.rules, world.buildings[&id].team)
-            }
-            _ => definition.block().clone(),
+        let reference = world.buildings[&id].block.clone();
+        let handle = world.payloads.definitions[&reference.object_id()].clone();
+        let guard = handle.borrow();
+        let definition = &*guard;
+        let recipe = world.payloads.recipe(id, &reference);
+        let producer = matches!(definition, PayloadDefinition::Constructor(_) | PayloadDefinition::SingleBlockProducer(_));
+        let requirements = match definition {
+            PayloadDefinition::Constructor(config) => Some(config.producer.requirements(
+                recipe.as_ref().map(|reference| world.resolve_block(reference)), &game.rules)),
+            PayloadDefinition::SingleBlockProducer(config) => Some(config.producer.requirements(
+                recipe.as_ref().map(|reference| world.resolve_block(reference)), &game.rules)),
+            _ => None,
         };
-        let recipe = world.payloads.recipe(id, block.id);
-        let producer = matches!(
-            definition,
-            PayloadDefinition::Constructor(_) | PayloadDefinition::SingleBlockProducer(_)
-        );
-        if producer {
-            // ConsumeItemDynamic obtains the current recipe on every efficiency/trigger call.
-            block.consumers.push(Consumer::Items(ConsumeItems::new(
-                BlockProducer::requirements(recipe.map(|id| world.block(id)), &game.rules),
-            )));
-            block.has_consumers = true;
-        }
         let should_consume = world.payloads.payload_should_consume(
-            world,
-            &world.buildings[&id],
-            &world.payloads.states[&id],
-            units,
-            game,
-        );
+            world, &world.buildings[&id], &world.payloads.states[&id], units, game);
         let extra = match definition {
             PayloadDefinition::Units(config) => {
-                let PayloadState::Units(state) = &world.payloads.states[&id] else {
-                    unreachable!()
-                };
+                let PayloadState::Units(state) = &world.payloads.states[&id] else { unreachable!() };
                 config.payload_efficiency(state, &world.buildings[&id], &game.rules)
             }
             _ => None,
         };
-        let base = world.buildings.get_mut(&id).unwrap();
-        base.update_time_scale(delta);
-        let mut state = ConsumptionState::base(base);
-        state.cheating = game.rules.teams.get(base.team).cheat;
+        let inputs = match definition {
+            PayloadDefinition::Units(config) => {
+                let PayloadState::Units(state) = &world.payloads.states[&id] else { unreachable!() };
+                config.consumption_inputs(state, &game.rules, world.buildings[&id].team)
+            }
+            _ => ConsumptionInputs { items: requirements, ..ConsumptionInputs::default() },
+        };
+        let building = world.buildings.get_mut(&id).unwrap();
+        building.update_time_scale(delta);
+        let mut state = ConsumptionState::base(building);
+        state.cheating = game.rules.teams.get(building.team).cheat;
         state.should_consume = should_consume;
         if producer {
-            state.should_consume =
-                base.enabled && recipe.is_some() && world.payloads.states[&id].payload().is_none();
+            state.should_consume = building.enabled && recipe.is_some() && world.payloads.states[&id].payload().is_none();
         }
-        let content = ConsumerContext {
-            items: &world.items,
-            liquids: &world.liquids,
-        };
-        if let Some(extra) = extra {
-            base.update_consumption_with_extra(&block, delta, state, content, |_| extra);
-        } else {
-            base.update_consumption(
-                &block,
-                delta,
-                state,
-                ConsumerContext {
-                    items: &world.items,
-                    liquids: &world.liquids,
-                },
-            );
-        }
+        building.update_consumption_inputs(
+            world.blocks.resolve(&reference), delta, state,
+            ConsumerContext { items: &world.items, liquids: &world.liquids }, inputs, extra,
+        );
     }
     pub(crate) fn move_out(
         world: &mut World,
@@ -169,11 +147,11 @@ impl PayloadRuntime {
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
 
         id: EntityId,
-        block: &PayloadBlock,
+        definition: &Definition<PayloadDefinition>,
         delta: f32,
     ) -> Result<(), PayloadRuntimeError> {
         let receiver = world.buildings[&id].object_ref();
-        Self::move_out_ref(world, units, combat, frame, &receiver, block, delta, None)
+        Self::move_out_ref(world, units, combat, frame, &receiver, definition, delta, None)
     }
     pub(crate) fn move_out_ref(
         world: &mut World,
@@ -182,7 +160,7 @@ impl PayloadRuntime {
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
 
         receiver: &crate::world::BuildingRef,
-        block: &PayloadBlock,
+        definition: &Definition<PayloadDefinition>,
         delta: f32,
         mut detached: Option<&mut crate::entities::Unit>,
     ) -> Result<(), PayloadRuntimeError> {
@@ -192,14 +170,15 @@ impl PayloadRuntime {
         {
             return Ok(());
         }
-        let (distance, arrived) = with_payload_state(
+        let (distance, arrived) = with_payload_state_base(
             world,
             units,
             receiver,
             detached.as_deref_mut(),
-            |building, state| {
+            |base, building, state| {
+                let guard = definition.borrow();
                 let state = state.block_state_mut();
-                let (dest, arrived) = state.approach_out(building, block, delta);
+                let (dest, arrived) = state.approach_out(building, base, payload_block(&guard), delta);
                 (
                     ((state.pay_vector.x - dest.x).powi(2) + (state.pay_vector.y - dest.y).powi(2))
                         .sqrt(),
@@ -209,7 +188,7 @@ impl PayloadRuntime {
         );
         let building = resolve_payload_build(world, units, receiver, detached.as_deref());
         let (dx, dy) = [(1, 0), (0, 1), (-1, 0), (0, -1)][building.rotation.rem_euclid(4) as usize];
-        let stride = block.block.size / 2 + 1;
+        let stride = world.resolve_block(definition.content_ref()).size / 2 + 1;
         let front = world
             .build(
                 building.tile_x() + dx * stride,
@@ -222,7 +201,7 @@ impl PayloadRuntime {
         });
         let can_move = front.as_ref().is_some_and(|front| {
             let building = resolve_payload_build(world, units, front, detached.as_deref());
-            let block = world.block(building.block);
+            let block = world.resolve_block(&building.block);
             block.outputs_payload || block.accepts_payload
         });
         if can_dump && !can_move {
@@ -230,7 +209,7 @@ impl PayloadRuntime {
                 world,
                 units,
                 receiver,
-                1.0 - distance / (block.block.size as f32 * TILE_SIZE / 2.0),
+                1.0 - distance / (world.resolve_block(definition.content_ref()).size as f32 * TILE_SIZE / 2.0),
                 detached.as_deref_mut(),
             );
         }
@@ -290,7 +269,7 @@ impl PayloadRuntime {
                 );
                 payload.set(payload.x() + dx, payload.y() + dy, rotation);
                 let building = resolve_payload_build(world, units, receiver, detached.as_deref());
-                let unit_block = matches!(&world.payloads.definitions[&building.block], PayloadDefinition::Units(config) if config.is_unit_block());
+                let unit_block = matches!(&*definition.borrow(), PayloadDefinition::Units(config) if config.is_unit_block());
                 if unit_block && frame.services.net.client() {
                     let Payload::Unit(unit) = &mut payload else {
                         unreachable!("UnitBlock owns UnitPayload")
@@ -317,7 +296,7 @@ impl PayloadRuntime {
                 }
                 match payload.dump(world, units, frame).map_err(|error| {
                     PayloadRuntimeError::Event {
-                        block: block.block.id,
+                        block: definition.content_ref().id(),
                         error: error.to_string(),
                     }
                 })? {
@@ -354,17 +333,19 @@ impl PayloadRuntime {
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
 
         receiver: &crate::world::BuildingRef,
-        block: &PayloadConveyor,
+        definition: &Definition<PayloadDefinition>,
         delta: f32,
         mut detached: Option<&mut crate::entities::Unit>,
     ) -> Result<(), PayloadRuntimeError> {
         let time = world.time;
-        let enabled = with_payload_state(
+        let enabled = with_payload_state_base(
             world,
             units,
             receiver,
             detached.as_deref_mut(),
-            |building, state| {
+            |base, building, state| {
+                let guard = definition.borrow();
+                let block = conveyor_block(&guard);
                 let state = state.conveyor_mut();
                 if building.enabled {
                     state.last_interp = state.cur_interp;
@@ -374,7 +355,7 @@ impl PayloadRuntime {
                     }
                     state.progress = time % block.move_time;
                 }
-                state.update_payload(block, building);
+                state.update_payload(block, building, base);
                 building.enabled
             },
         );
@@ -383,10 +364,10 @@ impl PayloadRuntime {
         }
         let state = payload_state(world, units, receiver, detached.as_deref()).conveyor();
         if state.item.is_some() && state.next.is_none() {
-            let progress = state.progress / block.move_time;
+            let progress = state.progress / conveyor_block(&definition.borrow()).move_time;
             Self::push_output_ref(world, units, receiver, progress, detached.as_deref_mut());
         }
-        let current = PayloadConveyorState::cur_step(block, time);
+        let current = PayloadConveyorState::cur_step(conveyor_block(&definition.borrow()), time);
         let transition = with_payload_state(
             world,
             units,
@@ -405,7 +386,7 @@ impl PayloadRuntime {
         );
         if let Some((had, transfer)) = transition {
             if transfer {
-                Self::check_blocked_ref(world, units, receiver, block, detached.as_deref_mut());
+                Self::check_blocked_ref(world, units, receiver, detached.as_deref_mut());
                 let next = payload_state(world, units, receiver, detached.as_deref())
                     .conveyor()
                     .next
@@ -472,7 +453,7 @@ impl PayloadRuntime {
                     );
                     match payload.dump(world, units, frame).map_err(|error| {
                         PayloadRuntimeError::Event {
-                            block: block.block.id,
+                            block: definition.content_ref().id(),
                             error: error.to_string(),
                         }
                     })? {
@@ -516,11 +497,11 @@ impl PayloadRuntime {
         delta: f32,
         detached: Option<&mut crate::entities::Unit>,
     ) -> Result<(), PayloadRuntimeError> {
-        let block = resolve_payload_build(world, units, receiver, detached.as_deref()).block;
-        if world.payloads.definitions.contains_key(&block) {
+        let block = resolve_payload_build(world, units, receiver, detached.as_deref()).block.clone();
+        if world.payloads.definitions.contains_key(&block.object_id()) {
             Self::update_one_ref(world, units, combat, frame, receiver, delta, detached)
-        } else if Self::unported_override(world.block(block)) {
-            Err(PayloadRuntimeError::RuntimeUnavailable(block))
+        } else if Self::unported_override(world.resolve_block(&block)) {
+            Err(PayloadRuntimeError::RuntimeUnavailable(block.id()))
         } else {
             Ok(())
         }
@@ -543,10 +524,10 @@ impl PayloadRuntime {
         // The receiver may belong to the retired store or an original payload.
         // Its own coordinates still query CURRENT world neighbours, as nearby()
         // does in PayloadConveyorBuild.onProximityUpdate.
-        let type_id = resolve_payload_build(world, units, receiver, detached.as_deref()).block;
+        let type_id = resolve_payload_build(world, units, receiver, detached.as_deref()).block.clone();
         if !matches!(
-            world.payloads.definitions.get(&type_id),
-            Some(PayloadDefinition::Conveyor(_) | PayloadDefinition::Router(_))
+            world.payloads.definitions.get(&type_id.object_id()).map(|handle| handle.borrow()),
+            Some(ref definition) if matches!(&**definition, PayloadDefinition::Conveyor(_) | PayloadDefinition::Router(_))
         ) {
             return;
         }
@@ -556,22 +537,12 @@ impl PayloadRuntime {
             building.no_sleep();
         });
         let building = resolve_payload_build(world, units, receiver, detached.as_deref());
-        let block = match world.payloads.definitions.get(&building.block) {
-            Some(PayloadDefinition::Conveyor(block)) => block,
-            Some(PayloadDefinition::Router(block)) => &block.conveyor,
-            _ => unreachable!("Payload conveyor proximity receiver retains its subtype"),
-        };
-        let next = proximity_target(world, units, building, block, detached.as_deref());
+        let next = proximity_target(world, units, building, detached.as_deref());
         with_payload_state(world, units, receiver, detached.as_deref_mut(), |_, state| {
             state.conveyor_mut().next = next;
         });
         // Java publishes next before checkBlocked reads this.next.
         let building = resolve_payload_build(world, units, receiver, detached.as_deref());
-        let block = match &world.payloads.definitions[&building.block] {
-            PayloadDefinition::Conveyor(block) => block,
-            PayloadDefinition::Router(block) => &block.conveyor,
-            _ => unreachable!("Payload conveyor proximity receiver retains its subtype"),
-        };
         let next = payload_state(world, units, receiver, detached.as_deref())
             .conveyor()
             .next
@@ -579,7 +550,6 @@ impl PayloadRuntime {
         let blocked = conveyor_blocked(
             world,
             building,
-            block,
             next
                 .map(|next| resolve_payload_build(world, units, next, detached.as_deref())),
         );
@@ -591,7 +561,6 @@ impl PayloadRuntime {
         world: &mut World,
         units: &mut UnitWorld,
         receiver: &crate::world::BuildingRef,
-        block: &PayloadConveyor,
         detached: Option<&mut crate::entities::Unit>,
     ) {
         let next = payload_state(world, units, receiver, detached.as_deref())
@@ -602,7 +571,6 @@ impl PayloadRuntime {
         let blocked = conveyor_blocked(
             world,
             building,
-            block,
             next.map(|next| resolve_payload_build(world, units, next, detached.as_deref())),
         );
         with_payload_state(world, units, receiver, detached, |_, state| {
@@ -677,10 +645,10 @@ impl PayloadRuntime {
                         .clone();
                     if let Some(next) = next {
                         let next_block =
-                            resolve_payload_build(world, units, &next, detached.as_deref()).block;
+                            resolve_payload_build(world, units, &next, detached.as_deref()).block.clone();
                         if matches!(
-                            world.payloads.definitions.get(&next_block),
-                            Some(PayloadDefinition::Conveyor(_))
+                            world.payloads.definitions.get(&next_block.object_id()).map(|handle| handle.borrow()),
+                            Some(ref definition) if matches!(&**definition, PayloadDefinition::Conveyor(_))
                         ) {
                             Self::update_one_ref(
                                 world,
@@ -734,7 +702,7 @@ impl PayloadRuntime {
         detached: Option<&crate::entities::Unit>,
     ) -> Result<(), PayloadRuntimeError> {
         let building = resolve_payload_build(world, units, receiver, detached);
-        let (tile, block) = (building.tile, building.block);
+        let (tile, block) = (building.tile, building.block.id());
         let rpc = crate::net::rpc_schema::RpcId::UnitBlockSpawn;
         if frame.services.net.invokes_locally(rpc) {
             crate::world::blocks::units::UnitDefinition::unit_block_spawned(
@@ -789,7 +757,7 @@ impl PayloadRuntime {
             });
         }
         if let super::runtime::PayloadAcceptance::CannotUpgrade { receiver, .. } = &decision {
-            let block = resolve_payload_build(world, units, receiver, detached.as_deref()).block;
+            let block = resolve_payload_build(world, units, receiver, detached.as_deref()).block.id();
             frame
                 .fire_trigger_with_detached(
                     world,
@@ -950,31 +918,78 @@ pub(crate) fn with_payload_state<R>(
         .unwrap();
     action(&mut payload.build, payload.payloads.as_deref_mut().unwrap())
 }
+/// Short mutable state operation paired with its actual original definition.
+/// No game callback is invoked while the base borrow is held.
+pub(crate) fn with_payload_state_base<R>(
+    world: &mut World,
+    units: &mut UnitWorld,
+    reference: &crate::world::BuildingRef,
+    detached: Option<&mut crate::entities::Unit>,
+    action: impl FnOnce(&Block, &mut crate::world::Building, &mut PayloadState) -> R,
+) -> R {
+    let blocks = &world.blocks;
+    if let Some((&id, _)) = world.buildings.iter().find(|(_, building)| building.reference == *reference) {
+        let building = world.buildings.get_mut(&id).unwrap();
+        let base = blocks.resolve(&building.block);
+        return action(base, building, world.payloads.states.get_mut(&id).unwrap());
+    }
+    let payload = crate::world::building_ref::BuildingRefPartsMut {
+        buildings: &mut world.buildings,
+        retired_buildings: &mut world.retired_buildings,
+        payloads: &mut world.payloads.states,
+        units: &mut units.units,
+        block_units: &mut units.block_units,
+        retired_units: &mut units.retired_units,
+    }.find_payload(reference, detached, None).unwrap();
+    let base = blocks.resolve(&payload.build.block);
+    action(base, &mut payload.build, payload.payloads.as_deref_mut().unwrap())
+}
+
+pub(crate) fn payload_block(definition: &PayloadDefinition) -> &PayloadBlock {
+    match definition {
+        PayloadDefinition::Block(config) => config,
+        PayloadDefinition::Void(config) => &config.payload,
+        PayloadDefinition::Constructor(config) => &config.producer.payload,
+        PayloadDefinition::SingleBlockProducer(config) => &config.producer.payload,
+        PayloadDefinition::Loader(config) => &config.payload,
+        PayloadDefinition::Unloader(config) => &config.loader.payload,
+        PayloadDefinition::Units(config) => config.payload_block(),
+        PayloadDefinition::Extra(config) => config.payload_block(),
+        PayloadDefinition::Conveyor(_) | PayloadDefinition::Router(_) => unreachable!("PayloadBlock subclass operation"),
+    }
+}
+fn conveyor_block(definition: &PayloadDefinition) -> &PayloadConveyor {
+    match definition {
+        PayloadDefinition::Conveyor(config) => config,
+        PayloadDefinition::Router(config) => &config.conveyor,
+        _ => unreachable!("PayloadConveyor subclass operation"),
+    }
+}
+
 fn proximity_target(
     world: &World,
     units: &UnitWorld,
     base: &crate::world::Building,
-    block: &PayloadConveyor,
     detached: Option<&crate::entities::Unit>,
 ) -> Option<crate::world::BuildingRef> {
     let (dx, dy) = [(1, 0), (0, 1), (-1, 0), (0, -1)][base.rotation.rem_euclid(4) as usize];
-    let stride = block.block.size / 2 + 1;
+    let stride = world.resolve_block(&base.block).size / 2 + 1;
     world
         .tile(base.tile_x() + dx * stride, base.tile_y() + dy * stride)
         .and_then(|tile| tile.build.as_ref())
         .filter(|reference| {
             let other = resolve_payload_build(world, units, reference, detached);
-            let size = world.block(other.block).size;
-            (size == block.block.size
+            let size = world.resolve_block(&other.block).size;
+            (size == world.resolve_block(&base.block).size
                 && base.tile_x() + dx * size == other.tile_x()
                 && base.tile_y() + dy * size == other.tile_y())
-                || (size > block.block.size
+                || (size > world.resolve_block(&base.block).size
                     && if base.rotation % 2 == 0 {
                         (other.y - base.y).abs()
-                            <= (size - block.block.size) as f32 * TILE_SIZE / 2.0
+                            <= (size - world.resolve_block(&base.block).size) as f32 * TILE_SIZE / 2.0
                     } else {
                         (other.x - base.x).abs()
-                            <= (size - block.block.size) as f32 * TILE_SIZE / 2.0
+                            <= (size - world.resolve_block(&base.block).size) as f32 * TILE_SIZE / 2.0
                     })
         })
         .cloned()
@@ -982,19 +997,18 @@ fn proximity_target(
 fn conveyor_blocked(
     world: &World,
     base: &crate::world::Building,
-    block: &PayloadConveyor,
     next: Option<&crate::world::Building>,
 ) -> bool {
     let (dx, dy) = [(1, 0), (0, 1), (-1, 0), (0, -1)][base.rotation.rem_euclid(4) as usize];
-    let stride = block.block.size / 2 + 1;
+    let stride = world.resolve_block(&base.block).size / 2 + 1;
     world
         .tile(base.tile_x() + dx * stride, base.tile_y() + dy * stride)
         .is_some_and(|tile| {
             world.solid(tile.x as i32, tile.y as i32)
-                && !(world.block(tile.block).outputs_payload
-                    || world.block(tile.block).accepts_payload)
+                && !(world.resolve_block(&tile.block).outputs_payload
+                    || world.resolve_block(&tile.block).accepts_payload)
         })
         || next.is_some_and(|next| {
-            world.block(next.block).rotate && (next.rotation + 2) % 4 == base.rotation
+            world.resolve_block(&next.block).rotate && (next.rotation + 2) % 4 == base.rotation
         })
 }

@@ -5,7 +5,7 @@ use crate::{
     arc::graphics::Color,
     content::{ContentRegistry, Planets, SectorPresets},
     core::Logic,
-    ctype::{ContentKey, ContentType, UnlockableContent},
+    ctype::{ContentKey, ContentType, ContentValue, UnlockableContent},
     world::meta::VisibilityContext,
 };
 
@@ -58,6 +58,22 @@ impl DatabaseContext<'_> {
         }
     }
 
+    /// Current catalog entries bind once, before a row or callback retains them.
+    pub fn bind(&self, key: ContentKey) -> ContentValue {
+        if key.content_type == ContentType::Block {
+            ContentValue::Block(self.logic.world.block_ref(key.id))
+        } else {
+            ContentValue::Other(key)
+        }
+    }
+
+    pub fn content_value(&self, value: &ContentValue) -> &UnlockableContent {
+        match value {
+            ContentValue::Block(reference) => &self.logic.world.resolve_block(reference).content,
+            ContentValue::Other(key) => self.content(*key),
+        }
+    }
+
     pub fn hidden(&self, key: ContentKey) -> bool {
         let id = key.id as usize;
         match key.content_type {
@@ -97,7 +113,42 @@ impl DatabaseContext<'_> {
     }
 
     pub fn patched(&self, key: ContentKey) -> bool {
-        self.logic.state.is_game() && self.logic.state.data.borrow().is_patched(key)
+        let target = if key.content_type == ContentType::Block {
+            crate::modding::data_patcher::PatchTarget::Block(self.logic.world.block_ref(key.id))
+        } else {
+            crate::modding::data_patcher::PatchTarget::Other(key)
+        };
+        self.logic.state.is_game() && self.logic.state.data.borrow().is_patched(&target)
+    }
+
+    pub fn hidden_value(&self, value: &ContentValue) -> bool {
+        match value {
+            ContentValue::Block(reference) => self.logic.world.resolve_block(reference).is_hidden(
+                &self.logic.state.rules,
+                Some(self.visibility),
+                self.advanced_launch_pad_unlocked,
+            ),
+            ContentValue::Other(key) => self.hidden(*key),
+        }
+    }
+
+    pub fn banned_value(&self, value: &ContentValue) -> bool {
+        match value {
+            ContentValue::Block(reference) => self.logic.world.resolve_block(reference).is_banned(&self.logic.state.rules),
+            ContentValue::Other(key) => self.banned(*key),
+        }
+    }
+
+    pub fn unlocked_value(&self, value: &ContentValue) -> bool {
+        (!self.logic.state.is_campaign() && !self.logic.state.is_menu())
+            || self.content_value(value).unlocked_rules(
+                self.logic.network_client,
+                &self.logic.state.rules.researched,
+            )
+    }
+
+    pub fn patched_value(&self, value: &ContentValue) -> bool {
+        self.logic.state.is_game() && self.logic.state.data.borrow().is_patched(value)
     }
 
     pub fn sun(&self) -> ContentKey {

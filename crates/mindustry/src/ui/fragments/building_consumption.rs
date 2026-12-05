@@ -1,0 +1,366 @@
+// Source: entities/comp/BuildingComp.java (displayConsumption)
+// Source: world/consumers/Consume*.java (build), ui/ReqImage.java, ui/MultiReqImage.java
+//! Persistent requirement actors belonging to the original hovered Building.
+//! This view reads inventory; it never consumes items, advances a plan, or
+//! substitutes efficiency / consumeTriggerValid for the original UI predicate.
+use crate::{
+    ContentId, TeamId,
+    core::{Logic, World},
+    ctype::ContentValue,
+    graphics::draw::{DrawList, FontKind, TextureRegion, align},
+    ui::{
+        Bundle,
+        element::{Bounds, TextMetrics, WHITE},
+        format::format_amount,
+        multi_req_image::MultiReqImage,
+        req_image::ReqImage,
+    },
+    world::{Building, BuildingRef, consumers::Consumer},
+};
+
+mod dynamic;
+
+/// StatValues.stack's image and optional, creation-time amount Label. Capturing
+/// presentation data does not duplicate a Building or a content definition.
+pub(super) struct Requirement {
+    pub image: ReqImage,
+    pub amount: Option<i32>,
+    pub stretch: bool,
+    pub content: Option<ContentValue>,
+    pub name: Option<String>,
+}
+
+impl Requirement {
+    pub fn new(region: &TextureRegion, amount: Option<i32>, valid: bool) -> Self {
+        Self {
+            image: ReqImage::new(&region.name, [region.width, region.height], valid),
+            amount,
+            stretch: false,
+            content: None,
+            name: None,
+        }
+    }
+
+    pub fn with_content(mut self, content: ContentValue, name: &str) -> Self {
+        self.content = Some(content);
+        self.name = Some(name.to_owned());
+        self
+    }
+
+    fn amount_text(&self, bundle: &Bundle) -> Option<String> {
+        self.amount.filter(|amount| *amount != 0)
+            .map(|amount| format_amount(amount as i64, bundle))
+    }
+
+    fn size(&self, scale: f32, bundle: &Bundle, metrics: &dyn TextMetrics) -> [f32; 2] {
+        let image = 32.0 * scale;
+        match self.amount_text(bundle) {
+            Some(text) => [
+                image.max(metrics.width(&text, FontKind::Outline, scale)),
+                image.max(metrics.wrapped_height(&text, FontKind::Outline, scale, 0.0)),
+            ],
+            None => [image, image],
+        }
+    }
+
+    fn draw(&self, list: &mut DrawList, bounds: Bounds, scale: f32, bundle: &Bundle) {
+        if !self.image.visible { return; }
+        // The stack's first Table is left aligned, containing an explicit 32px
+        // Image. A plain ReqImage(TextureRegion) instead fills its actor.
+        let image_bounds = if self.amount.is_some() {
+            Bounds::new(bounds.x, bounds.y + (bounds.height - 32.0 * scale) / 2.0,
+                32.0 * scale, 32.0 * scale)
+        } else { bounds };
+        self.image.draw_image(list, image_bounds, self.stretch);
+        if let Some(text) = self.amount_text(bundle) {
+            list.color = WHITE;
+            list.text(text, [bounds.x, bounds.y], scale, 0.0,
+                align::LEFT | align::BOTTOM, FontKind::Outline);
+        }
+        self.image.draw_invalid(list, bounds, scale);
+    }
+}
+
+enum Layout {
+    Grid { left: bool },
+    Single { top: bool },
+    Cycle { time: f32, active: Option<usize> },
+}
+
+/// Each Consume.build adds one outer cell, not one global merged four-column
+/// grid. Four-column wrapping is local to each Items/Liquids/Payload group.
+pub(super) struct ConsumptionGroup {
+    requirements: Vec<Requirement>,
+    layout: Layout,
+}
+
+impl ConsumptionGroup {
+    pub fn grid(requirements: Vec<Requirement>) -> Self {
+        Self { requirements, layout: Layout::Grid { left: false } }
+    }
+    pub fn grid_left(requirements: Vec<Requirement>) -> Self {
+        Self { requirements, layout: Layout::Grid { left: true } }
+    }
+    pub fn single(requirement: Requirement, top: bool) -> Self {
+        Self { requirements: vec![requirement], layout: Layout::Single { top } }
+    }
+    pub fn cycle(requirements: Vec<Requirement>) -> Self {
+        Self { requirements, layout: Layout::Cycle { time: 0.0, active: None } }
+    }
+    pub fn requirements_mut(&mut self) -> &mut [Requirement] { &mut self.requirements }
+
+    fn act(&mut self, delta: f32) {
+        if let Layout::Cycle { time, active } = &mut self.layout {
+            *active = MultiReqImage::active_index(time, delta, self.requirements.len(),
+                |index| self.requirements[index].image.valid());
+            for (index, requirement) in self.requirements.iter_mut().enumerate() {
+                requirement.image.visible = Some(index) == *active;
+            }
+        }
+    }
+
+    fn grid_sizes(&self, scale: f32, bundle: &Bundle, metrics: &dyn TextMetrics) -> ([f32; 4], Vec<f32>) {
+        let mut columns = [0.0_f32; 4];
+        let mut rows = vec![0.0_f32; self.requirements.len().div_ceil(4)];
+        for (index, requirement) in self.requirements.iter().enumerate() {
+            let size = requirement.size(scale, bundle, metrics);
+            columns[index % 4] = columns[index % 4].max(size[0]);
+            rows[index / 4] = rows[index / 4].max(size[1]);
+        }
+        (columns, rows)
+    }
+
+    fn size(&self, scale: f32, bundle: &Bundle, metrics: &dyn TextMetrics) -> [f32; 2] {
+        match self.layout {
+            Layout::Grid { .. } => {
+                let (columns, rows) = self.grid_sizes(scale, bundle, metrics);
+                [columns.iter().take(self.requirements.len().min(4)).map(|width| width + 8.0 * scale).sum(), rows.iter().sum()]
+            }
+            Layout::Single { .. } | Layout::Cycle { .. } => [32.0 * scale, 32.0 * scale],
+        }
+    }
+
+    fn draw(&self, list: &mut DrawList, bounds: Bounds, scale: f32, bundle: &Bundle,
+        metrics: &dyn TextMetrics, links: &mut Vec<RequirementLink>) {
+        let mut emit = |requirement: &Requirement, bounds: Bounds| {
+            if !requirement.image.visible { return; }
+            requirement.draw(list, bounds, scale, bundle);
+            if let Some(content) = &requirement.content {
+                links.push(RequirementLink { bounds, content: content.clone(), name: requirement.name.clone().unwrap() });
+            }
+        };
+        match self.layout {
+            Layout::Grid { left } => {
+                let (columns, rows) = self.grid_sizes(scale, bundle, metrics);
+                for (index, requirement) in self.requirements.iter().enumerate() {
+                    let size = requirement.size(scale, bundle, metrics);
+                    let column = index % 4;
+                    let row = index / 4;
+                    let x = bounds.x + columns[..column].iter().sum::<f32>() + column as f32 * 8.0 * scale
+                        + if left { 0.0 } else { (columns[column] - size[0]) / 2.0 };
+                    let y = bounds.y + bounds.height - rows[..=row].iter().sum::<f32>() + (rows[row] - size[1]) / 2.0;
+                    emit(requirement, Bounds::new(x, y, size[0], size[1]));
+                }
+            }
+            Layout::Single { .. } | Layout::Cycle { .. } => {
+                for requirement in &self.requirements { emit(requirement, bounds); }
+            }
+        }
+    }
+}
+
+struct RequirementLink {
+    bounds: Bounds,
+    content: ContentValue,
+    name: String,
+}
+
+enum Predicate {
+    Items(Vec<(ContentId, i32)>),
+    Liquids(Vec<ContentId>),
+    Liquid(ContentId),
+    LandingPad(ContentId),
+    ItemFilter(Vec<ContentId>),
+    LiquidFilter(Vec<ContentId>),
+}
+
+struct StaticGroup {
+    consumer_index: usize,
+    predicate: Predicate,
+    group: ConsumptionGroup,
+}
+
+#[derive(Default)]
+pub struct BuildingConsumption {
+    target: Option<(BuildingRef, TeamId)>,
+    groups: Vec<StaticGroup>,
+    dynamic: dynamic::DynamicConsumption,
+    links: Vec<RequirementLink>,
+}
+
+impl BuildingConsumption {
+    pub fn clear(&mut self) {
+        self.target = None;
+        self.groups.clear();
+        self.dynamic = dynamic::DynamicConsumption::default();
+        self.links.clear();
+    }
+
+    pub fn prepare(&mut self, logic: &Logic, reference: &BuildingRef, player_team: TeamId,
+        planets: &crate::content::Planets, presets: &crate::content::SectorPresets) {
+        let rebuild = self.target.as_ref().is_none_or(|(target, team)| target != reference || *team != player_team);
+        if rebuild {
+            self.clear();
+            self.target = Some((reference.clone(), player_team));
+        }
+        let world = &logic.world;
+        let building = world.resolve_building_ref(&logic.units, reference, None);
+        if building.team != player_team { return; }
+        self.dynamic.prepare(logic, reference, rebuild, planets, presets);
+        let block = world.resolve_block(&building.block);
+        if rebuild {
+            for (index, consumer) in block.consumers.iter().enumerate() {
+                if consumer.base().optional && consumer.base().booster { continue; }
+                if let Some(group) = make_static(logic, building, consumer, index) {
+                    self.groups.push(group);
+                }
+            }
+        }
+        for entry in &mut self.groups {
+            let consumer = &block.consumers[entry.consumer_index];
+            let multiplier = dynamic::consumer_multiplier(logic, reference)
+                .unwrap_or_else(|| consumer.base().multiplier.get(building));
+            let requirements = entry.group.requirements_mut();
+            match &entry.predicate {
+                Predicate::Items(stacks) => {
+                    for (requirement, &(item, amount)) in requirements.iter_mut().zip(stacks) {
+                        requirement.image.valid = building.items.as_ref().unwrap()
+                            .has_amount(item, (amount as f32 * multiplier + 0.5).floor() as i32);
+                    }
+                }
+                Predicate::Liquids(liquids) => {
+                    for (requirement, &liquid) in requirements.iter_mut().zip(liquids) {
+                        requirement.image.valid = building.liquids.as_ref().unwrap().get(liquid) > 0.0;
+                    }
+                }
+                Predicate::Liquid(liquid) => {
+                    requirements[0].image.valid = building.liquids.as_ref().unwrap().get(*liquid) > 0.0;
+                }
+                Predicate::LandingPad(liquid) => {
+                    let Consumer::LandingPadLiquid(consumer) = consumer else { unreachable!("LandingPad consumer actor") };
+                    requirements[0].image.valid = building.liquids.as_ref().unwrap().get(*liquid) >= consumer.liquid.amount;
+                }
+                Predicate::ItemFilter(items) => {
+                    for (requirement, &item) in requirements.iter_mut().zip(items) {
+                        requirement.image.valid = building.items.as_ref().unwrap().has(item);
+                    }
+                }
+                Predicate::LiquidFilter(liquids) => {
+                    let consumed = liquid_consumed(consumer, building, world);
+                    for (requirement, &liquid) in requirements.iter_mut().zip(liquids) {
+                        requirement.image.valid = consumed == Some(liquid);
+                    }
+                }
+            }
+        }
+        for group in self.dynamic.before.iter_mut().chain(self.groups.iter_mut().map(|entry| &mut entry.group)).chain(self.dynamic.after.iter_mut()) {
+            group.act(logic.time.delta);
+        }
+    }
+
+    fn groups(&self) -> impl Iterator<Item = &ConsumptionGroup> {
+        self.dynamic.before.iter().chain(self.groups.iter().map(|entry| &entry.group)).chain(self.dynamic.after.iter())
+    }
+
+    pub fn height(&self, scale: f32, bundle: &Bundle, metrics: &dyn TextMetrics) -> f32 {
+        self.groups().map(|group| group.size(scale, bundle, metrics)[1]).fold(0.0, f32::max)
+    }
+
+    pub fn draw(&mut self, list: &mut DrawList, bounds: Bounds, scale: f32, bundle: &Bundle, metrics: &dyn TextMetrics) {
+        let mut links = Vec::new();
+        let mut x = bounds.x;
+        for group in self.groups() {
+            let [width, height] = group.size(scale, bundle, metrics);
+            let y = if matches!(group.layout, Layout::Single { top: true }) {
+                bounds.y + bounds.height - height
+            } else { bounds.y + (bounds.height - height) / 2.0 };
+            group.draw(list, Bounds::new(x, y, width, height), scale, bundle, metrics, &mut links);
+            x += width;
+        }
+        self.links = links;
+        list.color = WHITE;
+    }
+
+    pub fn content_at(&self, point: [f32; 2]) -> Option<ContentValue> {
+        self.links.iter().rev().find(|link| link.bounds.contains(point[0], point[1])).map(|link| link.content.clone())
+    }
+
+    pub fn tooltip_at(&self, point: [f32; 2]) -> Option<&str> {
+        self.links.iter().rev().find(|link| link.bounds.contains(point[0], point[1])).map(|link| link.name.as_str())
+    }
+}
+
+fn make_static(logic: &Logic, building: &Building, consumer: &Consumer, consumer_index: usize) -> Option<StaticGroup> {
+    let world = &logic.world;
+    let multiplier = dynamic::consumer_multiplier(logic, &building.reference)
+        .unwrap_or_else(|| consumer.base().multiplier.get(building));
+    let (predicate, group) = match consumer {
+        Consumer::Power(_) => return None,
+        Consumer::Items(consumer) => {
+            let requirements = consumer.items.iter().map(|stack| {
+                let item = &world.items[stack.item as usize];
+                Requirement::new(item.ui_icon.as_ref().unwrap(), Some((stack.amount as f32 * multiplier + 0.5).floor() as i32), false)
+                    .with_content(ContentValue::Other(item.key()), &item.localized_name)
+            }).collect();
+            (Predicate::Items(consumer.items.iter().map(|stack| (stack.item, stack.amount)).collect()), ConsumptionGroup::grid(requirements))
+        }
+        Consumer::Liquid(consumer) => {
+            let liquid = &world.liquids[consumer.liquid as usize];
+            (Predicate::Liquid(liquid.id), ConsumptionGroup::single(Requirement::new(liquid.ui_icon.as_ref().unwrap(), None, false), true))
+        }
+        Consumer::LandingPadLiquid(consumer) => {
+            let liquid = &world.liquids[consumer.liquid.liquid as usize];
+            (Predicate::LandingPad(liquid.id), ConsumptionGroup::single(Requirement::new(liquid.ui_icon.as_ref().unwrap(), None, false), true))
+        }
+        Consumer::Liquids(consumer) => {
+            let ids: Vec<_> = consumer.liquids.iter().map(|stack| stack.liquid).collect();
+            let requirements = ids.iter().map(|&id| Requirement::new(world.liquids[id as usize].ui_icon.as_ref().unwrap(), None, false)).collect();
+            (Predicate::Liquids(ids), ConsumptionGroup::grid(requirements))
+        }
+        consumer if consumer.is_item_filter() => {
+            let ids: Vec<_> = world.items.iter().filter(|item| consumer.accepts_item(item) && !item.hidden
+                && item.unlocked_now_rules(logic.state.is_campaign(), logic.network_client, &logic.state.rules.researched)).map(|item| item.id).collect();
+            let requirements = ids.iter().map(|&id| {
+                let item = &world.items[id as usize];
+                Requirement::new(item.ui_icon.as_ref().unwrap(), Some(1), false)
+                    .with_content(ContentValue::Other(item.key()), &item.localized_name)
+            }).collect();
+            (Predicate::ItemFilter(ids), ConsumptionGroup::cycle(requirements))
+        }
+        consumer if consumer.is_liquid_filter() => {
+            let ids: Vec<_> = world.liquids.iter().filter(|liquid| !liquid.is_hidden() && liquid_filter(consumer, liquid)).map(|liquid| liquid.id).collect();
+            let requirements = ids.iter().map(|&id| Requirement::new(world.liquids[id as usize].ui_icon.as_ref().unwrap(), None, false)).collect();
+            (Predicate::LiquidFilter(ids), ConsumptionGroup::cycle(requirements))
+        }
+        _ => unreachable!("all registered Consume.build implementations"),
+    };
+    Some(StaticGroup { consumer_index, predicate, group })
+}
+
+fn liquid_filter(consumer: &Consumer, liquid: &crate::type_::Liquid) -> bool {
+    match consumer {
+        Consumer::LiquidFilter(consumer) => consumer.consumes(liquid),
+        Consumer::LiquidFlammable(consumer) => consumer.consumes(liquid),
+        Consumer::Coolant(consumer) => consumer.consumes(liquid),
+        _ => unreachable!("liquid-filter consumer"),
+    }
+}
+
+fn liquid_consumed(consumer: &Consumer, building: &Building, world: &World) -> Option<ContentId> {
+    match consumer {
+        Consumer::LiquidFilter(consumer) => consumer.get_consumed(building, &world.liquids),
+        Consumer::LiquidFlammable(consumer) => consumer.get_consumed(building, &world.liquids),
+        Consumer::Coolant(consumer) => consumer.get_consumed(building, &world.liquids),
+        _ => unreachable!("liquid-filter consumer"),
+    }
+}

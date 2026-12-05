@@ -110,6 +110,14 @@ impl Content {
             identity: self.identity.clone(),
         }
     }
+    /// Counts the original identity's owners without creating a temporary handle.
+    pub fn reference_count(&self) -> usize {
+        Arc::strong_count(&self.identity)
+    }
+    /// Reads the original token without constructing an additional identity handle.
+    pub fn object_id(&self) -> u64 {
+        self.identity.object_id
+    }
     pub fn has_errored(&self) -> bool {
         self.minfo.error.is_some()
     }

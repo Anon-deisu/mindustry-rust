@@ -191,7 +191,7 @@ pub trait LogicHost {
         x: i32,
         y: i32,
         layer: super::TileLayer,
-        block: crate::ContentId,
+        block: &crate::ctype::ContentRef,
         team: TeamId,
         rotation: i32,
     ) -> Result<(), LogicExecutionError>;
@@ -217,7 +217,7 @@ pub trait LogicHost {
         access: LogicAccess,
     );
     fn name(&self, object: &LogicObject) -> Vec<u16>;
-    fn emoji(&self, kind: u8, id: i16) -> Option<u16>;
+    fn emoji(&self, object: &LogicObject) -> Option<u16>;
     fn lookup_content(&self, kind: u8, id: i32) -> Option<LogicObject>;
 }
 
@@ -442,12 +442,12 @@ impl LExecutor {
                 rotation,
             } => {
                 let block = block.borrow().obj().cloned();
-                if let Some(LogicObject::Content { kind: 1, id }) = block {
+                if let Some(LogicObject::Block(reference)) = block {
                     host.set_block(
                         x.borrow().numi(),
                         y.borrow().numi(),
                         layer,
-                        id,
+                        &reference,
                         team.borrow().team().unwrap_or(0),
                         rotation.borrow().numi().clamp(0, 3),
                     )?;
@@ -534,8 +534,8 @@ impl LExecutor {
                 }
                 let value = value.borrow();
                 if value.isobj {
-                    if let Some(LogicObject::Content { kind, id }) = value.obj() {
-                        if let Some(emoji) = host.emoji(*kind, *id) {
+                    if let Some(object) = value.obj() {
+                        if let Some(emoji) = host.emoji(object) {
                             self.text_buffer.push(emoji);
                         }
                     }
@@ -762,6 +762,10 @@ impl LExecutor {
             );
             if kind == 10 {
                 let packed = match p1.obj() {
+                    // DisplayCmd is the source's numeric graphics protocol.
+                    Some(LogicObject::Block(reference)) => {
+                        (reference.id() as i32) << 5 | crate::ctype::ContentType::Block as i32
+                    }
                     Some(LogicObject::Content { kind, id }) => {
                         (*id as i32) << 5 | (*kind as i32 & 31)
                     }

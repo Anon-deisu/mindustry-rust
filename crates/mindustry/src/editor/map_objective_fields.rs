@@ -11,7 +11,7 @@ use crate::{
         },
         util::strings,
     },
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentKey, ContentType, ContentValue},
     game::{
         Team,
         map_objectives::{MapObjective, MapObjectiveKind},
@@ -73,7 +73,7 @@ enum Value {
     Float(f32),
     Bool(bool),
     Color(Color),
-    Content(ContentKey),
+    Content(ContentValue),
     Team(u8),
 }
 #[derive(Clone, Copy, Debug)]
@@ -138,7 +138,7 @@ enum Hit {
     Remove(Array, usize),
     Add(Array),
     MoveMarker(usize, bool),
-    PickContent(ContentKey),
+    PickContent(ContentValue),
     PickTeam(u8),
     PickAlignment(i32),
     PickMarker(usize),
@@ -208,14 +208,14 @@ fn group(array: Array, name: &str) -> Spec {
 fn texture_text(value: &TextureReference, context: &DatabaseContext<'_>) -> String {
     match value {
         TextureReference::String(value) => value.clone(),
-        TextureReference::Content(key) => context.content(*key).name.clone(),
+        TextureReference::Content(value) => context.content_value(value).name.clone(),
         TextureReference::Building(position) => match context.logic.world.build_at(*position) {
             Some(build) => format!(
                 "Building#{}[{},{}]:{}",
                 build.id,
                 build.tile_x(),
                 build.tile_y(),
-                context.logic.world.blocks[build.block as usize].name
+                context.logic.world.resolve_block(&build.block).name
             ),
             None => "null".into(),
         },
@@ -313,17 +313,17 @@ fn specs(objective: &MapObjective, context: &DatabaseContext<'_>) -> Vec<Spec> {
             Path::Content,
             "content",
             Widget::Content(ContentChoice::Researchable),
-            Value::Content(*content),
+            Value::Content(content.clone()),
         )),
         Item { item, amount } | CoreItem { item, amount } => {
             rows.push(spec(
                 Path::Item,
                 "item",
                 Widget::Content(ContentChoice::Item),
-                Value::Content(ContentKey {
+                Value::Content(ContentValue::Other(ContentKey {
                     content_type: ContentType::Item,
                     id: *item,
-                }),
+                })),
             ));
             rows.push(spec(
                 Path::Amount,
@@ -337,10 +337,7 @@ fn specs(objective: &MapObjective, context: &DatabaseContext<'_>) -> Vec<Spec> {
                 Path::Block,
                 "block",
                 Widget::Content(ContentChoice::Block),
-                Value::Content(ContentKey {
-                    content_type: ContentType::Block,
-                    id: *block,
-                }),
+                Value::Content(ContentValue::Block(block.clone())),
             ));
             rows.push(spec(Path::Count, "count", Widget::Int, Value::Int(*count)));
         }
@@ -349,10 +346,10 @@ fn specs(objective: &MapObjective, context: &DatabaseContext<'_>) -> Vec<Spec> {
                 Path::Unit,
                 "unit",
                 Widget::Content(ContentChoice::Unit),
-                Value::Content(ContentKey {
+                Value::Content(ContentValue::Other(ContentKey {
                     content_type: ContentType::Unit,
                     id: *unit,
-                }),
+                })),
             ));
             rows.push(spec(Path::Count, "count", Widget::Int, Value::Int(*count)));
         }
@@ -381,10 +378,7 @@ fn specs(objective: &MapObjective, context: &DatabaseContext<'_>) -> Vec<Spec> {
                 Path::Block,
                 "block",
                 Widget::Content(ContentChoice::Block),
-                Value::Content(ContentKey {
-                    content_type: ContentType::Block,
-                    id: *block,
-                }),
+                Value::Content(ContentValue::Block(block.clone())),
             ));
         }
         DestroyBlocks {
@@ -409,10 +403,7 @@ fn specs(objective: &MapObjective, context: &DatabaseContext<'_>) -> Vec<Spec> {
                 Path::Block,
                 "block",
                 Widget::Content(ContentChoice::Block),
-                Value::Content(ContentKey {
-                    content_type: ContentType::Block,
-                    id: *block,
-                }),
+                Value::Content(ContentValue::Block(block.clone())),
             ));
         }
         Flag { flag, text } => {
@@ -469,7 +460,7 @@ fn set(objective: &mut MapObjective, path: &Path, value: Value) {
             (Research { content } | Produce { content }, Path::Content, Value::Content(v)) => {
                 *content = v
             }
-            (Item { item, .. } | CoreItem { item, .. }, Path::Item, Value::Content(v)) => {
+            (Item { item, .. } | CoreItem { item, .. }, Path::Item, Value::Content(ContentValue::Other(v))) => {
                 *item = v.id
             }
             (Item { amount, .. } | CoreItem { amount, .. }, Path::Amount, Value::Int(v)) => {
@@ -478,14 +469,14 @@ fn set(objective: &mut MapObjective, path: &Path, value: Value) {
             (
                 BuildCount { block, .. } | DestroyBlock { block, .. } | DestroyBlocks { block, .. },
                 Path::Block,
-                Value::Content(v),
-            ) => *block = v.id,
+                Value::Content(ContentValue::Block(reference)),
+            ) => *block = reference,
             (
                 BuildCount { count, .. } | UnitCount { count, .. } | DestroyUnits { count },
                 Path::Count,
                 Value::Int(v),
             ) => *count = v,
-            (UnitCount { unit, .. }, Path::Unit, Value::Content(v)) => *unit = v.id,
+            (UnitCount { unit, .. }, Path::Unit, Value::Content(ContentValue::Other(v))) => *unit = v.id,
             (Timer { text, .. } | Flag { text, .. }, Path::Text, Value::Text(v)) => *text = Some(v),
             (Timer { duration, .. }, Path::Duration, Value::Float(v)) => *duration = v,
             (Flag { flag, .. }, Path::Flag, Value::Text(v)) => *flag = v,
@@ -708,7 +699,7 @@ impl MapObjectiveFieldEditor {
         self.scroll = self.scroll.clamp(0.0, maximum);
         self.rebuild = false;
     }
-    fn contents(&self, choice: ContentChoice, context: &DatabaseContext<'_>) -> Vec<ContentKey> {
+    fn contents(&self, choice: ContentChoice, context: &DatabaseContext<'_>) -> Vec<ContentValue> {
         let types: &[ContentType] = match choice {
             ContentChoice::Researchable => &[
                 ContentType::Block,
@@ -738,6 +729,7 @@ impl MapObjectiveFieldEditor {
                         _ => true,
                     }
             })
+            .map(|key| context.bind(key))
             .collect()
     }
     fn selection_bounds(&self, index: usize, columns: usize, cell: [f32; 2]) -> Bounds {
@@ -1422,12 +1414,12 @@ impl MapObjectiveFieldEditor {
         &self,
         list: &mut DrawList,
         bounds: Bounds,
-        key: ContentKey,
+        value: &ContentValue,
         context: &DatabaseContext<'_>,
         assets: &impl MenuAssetSource,
     ) {
         list.color = WHITE;
-        if key.content_type == ContentType::Block && key.id == 0 {
+        if matches!(value, ContentValue::Block(reference) if reference == &context.logic.world.block_ref(0)) {
             // The content selector wraps Icon.none.getRegion(), not the
             // natural Fonts.getGlyph drawable, in a 32-unit Scaling.fit Image.
             let size = 32.0 * self.frame.scale;
@@ -1442,7 +1434,7 @@ impl MapObjectiveFieldEditor {
                 ],
             );
         } else {
-            let icon = context.content(key).ui_icon.as_ref().unwrap();
+            let icon = context.content_value(value).ui_icon.as_ref().unwrap();
             let size = 32.0 * self.frame.scale;
             let ratio = (size / icon.width).min(size / icon.height);
             let _ = assets;
@@ -1758,7 +1750,7 @@ impl MapObjectiveFieldEditor {
                             self.content_icon(
                                 list,
                                 Bounds::new(control.x, control.y, 40.0 * s, control.height),
-                                *key,
+                                key,
                                 context,
                                 assets,
                             );
@@ -1851,11 +1843,11 @@ impl MapObjectiveFieldEditor {
                 list.push_clip(clip.rect());
                 for (i, key) in self.contents(*choice, context).into_iter().enumerate() {
                     let b = self.selection_bounds(i, 10, [38.0, 38.0]);
-                    self.content_icon(list, b, key, context, assets);
+                    self.content_icon(list, b, &key, context, assets);
                     if b.contains(self.frame.pointer[0], self.frame.pointer[1]) {
                         Self::label(
                             list,
-                            &context.content(key).localized_name,
+                            &context.content_value(&key).localized_name,
                             Bounds::new(
                                 20.0 * s,
                                 self.frame.height - 90.0 * s,

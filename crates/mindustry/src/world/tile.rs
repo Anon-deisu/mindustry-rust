@@ -22,7 +22,7 @@ impl TileRef {
 impl PartialEq for TileRef { fn eq(&self, other: &Self) -> bool { self.ptr_eq(other) } }
 impl Eq for TileRef {}
 impl Hash for TileRef { fn hash<H: Hasher>(&self, state: &mut H) { self.object_id().hash(state); } }
-use crate::{ContentId, EntityId, TilePosition};
+use crate::{ctype::ContentRef, EntityId, TilePosition};
 
 /// The actual Tile/EditorTile runtime class, independent of current game rules.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,9 +39,9 @@ pub struct Tile {
     pub changing: bool,
     pub x: i16,
     pub y: i16,
-    pub block: ContentId,
-    pub floor: ContentId,
-    pub overlay: ContentId,
+    pub block: ContentRef,
+    pub floor: ContentRef,
+    pub overlay: ContentRef,
     pub build: Option<BuildingRef>,
     pub data: i8,
     pub floor_data: i8,
@@ -53,9 +53,9 @@ impl crate::core::World {
     /// Flammability includes the shared inventory of the center building.
     pub fn tile_flammability(&self, position: TilePosition) -> f32 {
         let tile = self.tile_at(position).unwrap();
-        let block = self.block(tile.block);
+        let block = self.resolve_block(&tile.block);
         if block.is_air() {
-            return self.floors[&tile.floor]
+            return self.floor(&tile.floor).unwrap()
                 .liquid_drop
                 .map_or(0.0, |liquid| self.liquids[liquid as usize].flammability);
         }
@@ -97,19 +97,19 @@ impl Tile {
 
     /// DataPatcher's original Tile.updateBlockReference: only the Tile's block
     /// reference changes. This is not placement and does not reinitialize build.
-    pub(crate) fn update_block_reference(&mut self, block: ContentId) {
+    pub(crate) fn update_block_reference(&mut self, block: ContentRef) {
         self.block = block;
     }
 
-    pub fn new(x: i32, y: i32) -> Self {
-        Self::with_blocks(x, y, 0, 0, 0)
+    pub fn new(x: i32, y: i32, air: ContentRef) -> Self {
+        Self::with_blocks(x, y, air.clone(), air.clone(), air)
     }
     pub fn with_blocks(
         x: i32,
         y: i32,
-        floor: ContentId,
-        overlay: ContentId,
-        block: ContentId,
+        floor: ContentRef,
+        overlay: ContentRef,
+        block: ContentRef,
     ) -> Self {
         Self {
             reference: TileRef::new(x as i16, y as i16),
@@ -130,9 +130,9 @@ impl Tile {
     pub fn with_editor_blocks(
         x: i32,
         y: i32,
-        floor: ContentId,
-        overlay: ContentId,
-        block: ContentId,
+        floor: ContentRef,
+        overlay: ContentRef,
+        block: ContentRef,
     ) -> Self {
         Self {
             kind: TileKind::Editor,
@@ -207,7 +207,7 @@ impl Tile {
         self.relative_to(other.x as i32, other.y as i32) != -1
     }
     pub fn passable(&self, block: &Block, floor: &Block) -> bool {
-        !((floor.solid && (self.block == 0 || block.solidifes))
+        !((floor.solid && (block.is_air() || block.solidifes))
             || (block.solid && !block.destructible && !block.update))
     }
     pub fn solid(&self, block: &Block, floor: &Block, building_solid: bool) -> bool {
@@ -224,7 +224,7 @@ impl Tile {
         }
     }
     pub fn leg_solid(&self, block: &Block, floor: &Block) -> bool {
-        self.static_darkness(block) >= 2 || (floor.solid && self.block == 0)
+        self.static_darkness(block) >= 2 || (floor.solid && block.is_air())
     }
     pub fn get_packed_data(&self) -> i64 {
         (self.extra_data as u32 as i64)

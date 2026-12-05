@@ -71,11 +71,16 @@ impl RadarInstruction {
                     self.output.borrow_mut().setobj(None);
                     return;
                 };
-                let block = world.block(building.block);
-                let range = match runtime.definitions.get(&building.block) {
-                    Some(LogicDefinition::Processor(definition)) => Some(definition.range),
-                    _ => world.defense.range(building, &combat.bullet_types),
-                };
+                let block = world.resolve_block(&building.block);
+                let processor_range = runtime
+                    .definitions
+                    .get(&building.block.object_id())
+                    .and_then(|definition| match &*definition.borrow() {
+                        LogicDefinition::Processor(config) => Some(config.range),
+                        _ => None,
+                    });
+                let range = processor_range
+                    .or_else(|| world.defense.range(building, &combat.bullet_types));
                 range
                     .filter(|_| {
                         (access.privileged || building.team == access.team)

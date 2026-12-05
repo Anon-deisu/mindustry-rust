@@ -83,10 +83,10 @@ impl UnitType {
         if self.mine_tier >= 1 {
             stats.add_percent(Stat::MINE_SPEED, self.mine_speed);
             let mut blocks = Vec::new();
-            for block in &world.blocks {
+            for block in world.blocks.active() {
                 if let Some(item) = block.item_drop {
                     let material = if block.is_floor() {
-                        let floor = &world.floors[&block.id];
+                        let floor = world.floor(&block.reference()).unwrap();
                         (floor.wall_ore && self.mine_walls) || (!floor.wall_ore && self.mine_floor)
                     } else {
                         self.mine_walls
@@ -95,7 +95,7 @@ impl UnitType {
                         && world.items[item as usize].hardness <= self.mine_tier
                         && (!block.player_unmineable || settings.get_bool("doubletapmine"))
                     {
-                        blocks.push(block.id);
+                        blocks.push(block.reference());
                     }
                 }
             }

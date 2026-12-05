@@ -31,27 +31,32 @@ use crate::{
 };
 
 impl UnitDefinition {
-    fn region(&self, suffix: &str, regions: &impl RegionSource) -> TextureRegion {
-        let origin = match &self.block().minfo.origin {
+    fn region(&self, block: &Block, suffix: &str, regions: &impl RegionSource) -> TextureRegion {
+        let origin = match &block.minfo.origin {
             Some(ModOrigin::Mod { name, .. }) => Some(name.as_str()),
             _ => None,
         };
-        self.payload_block().factory_region(suffix, origin, regions)
+        self.payload_block()
+            .factory_region(block, suffix, origin, regions)
     }
-    pub fn generated_icons(&self, regions: &impl RegionSource) -> Vec<TextureRegion> {
-        let mut icons = vec![regions.region(&self.block().name)];
+    pub fn generated_icons(
+        &self,
+        block: &Block,
+        regions: &impl RegionSource,
+    ) -> Vec<TextureRegion> {
+        let mut icons = vec![regions.region(&block.name)];
         match self {
-            Self::Factory(_) => icons.push(self.region("-out", regions)),
+            Self::Factory(_) => icons.push(self.region(block, "-out", regions)),
             Self::Reconstructor(_) => {
-                icons.push(self.region("-in", regions));
-                icons.push(self.region("-out", regions));
+                icons.push(self.region(block, "-in", regions));
+                icons.push(self.region(block, "-out", regions));
             }
             Self::Assembler(_) => {
-                icons.push(regions.region(&format!("{}-side1", self.block().name)));
+                icons.push(regions.region(&format!("{}-side1", block.name)));
             }
             Self::AssemblerModule(_) => {}
         }
-        icons.push(self.region("-top", regions));
+        icons.push(self.region(block, "-top", regions));
         icons
     }
     pub fn draw_plan(
@@ -60,10 +65,11 @@ impl UnitDefinition {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
+        let block = context.block;
         let rotation = context.rotation as f32 * 90.0;
         sprite(
             draw,
-            &regions.region(&self.block().name),
+            &regions.region(&block.name),
             context.x,
             context.y,
             0.0,
@@ -73,7 +79,7 @@ impl UnitDefinition {
                 if matches!(self, Self::Reconstructor(_)) {
                     sprite(
                         draw,
-                        &self.region("-in", regions),
+                        &self.region(block, "-in", regions),
                         context.x,
                         context.y,
                         rotation,
@@ -81,7 +87,7 @@ impl UnitDefinition {
                 }
                 sprite(
                     draw,
-                    &self.region("-out", regions),
+                    &self.region(block, "-out", regions),
                     context.x,
                     context.y,
                     rotation,
@@ -89,15 +95,15 @@ impl UnitDefinition {
             }
             Self::Assembler(_) => sprite(
                 draw,
-                &side_region(self.block(), context.rotation, regions),
+                &side_region(block, context.rotation, regions),
                 context.x,
                 context.y,
                 rotation,
             ),
             Self::AssemblerModule(_) => draw_side_region(
                 draw,
-                self.block(),
-                &side_region(self.block(), context.rotation, regions),
+                block,
+                &side_region(block, context.rotation, regions),
                 context.x,
                 context.y,
                 context.rotation,
@@ -105,7 +111,7 @@ impl UnitDefinition {
         }
         sprite(
             draw,
-            &self.region("-top", regions),
+            &self.region(block, "-top", regions),
             context.x,
             context.y,
             0.0,
@@ -122,11 +128,12 @@ impl UnitDefinition {
         draw: &mut DrawList,
         payload_draw: &mut impl PayloadDraw,
     ) {
+        let block = world.resolve_block(&building.block);
         let (x, y, rotation) = (building.x, building.y, building.rotation as f32 * 90.0);
-        sprite(draw, &regions.region(&self.block().name), x, y, 0.0);
+        sprite(draw, &regions.region(&block.name), x, y, 0.0);
         let draw_payload = match (self, &mut *state) {
             (Self::Factory(config), UnitState::Factory(state)) => {
-                sprite(draw, &self.region("-out", regions), x, y, rotation);
+                sprite(draw, &self.region(block, "-out", regions), x, y, rotation);
                 if state.current_plan != -1 {
                     let plan = &config.plans[state.current_plan as usize];
                     draw.z = Layer::BLOCK_OVER;
@@ -139,7 +146,7 @@ impl UnitDefinition {
                         state.unit.progress / plan.time,
                         state.unit.speed_scale,
                         state.unit.time,
-                        self.block().size as f32 * TILE_SIZE - 4.0,
+                        block.size as f32 * TILE_SIZE - 4.0,
                     );
                 }
                 state.unit.payload.pay_rotation = rotation;
@@ -148,12 +155,10 @@ impl UnitDefinition {
             (Self::Reconstructor(config), UnitState::Reconstructor(state)) => {
                 let mut connected = false;
                 for direction in 0..4 {
-                    if blends(world, building, self.block(), direction)
-                        && direction != building.rotation
-                    {
+                    if blends(world, building, block, direction) && direction != building.rotation {
                         sprite(
                             draw,
-                            &self.region("-in", regions),
+                            &self.region(block, "-in", regions),
                             x,
                             y,
                             (direction * 90 - 180) as f32,
@@ -162,9 +167,9 @@ impl UnitDefinition {
                     }
                 }
                 if !connected {
-                    sprite(draw, &self.region("-in", regions), x, y, rotation);
+                    sprite(draw, &self.region(block, "-in", regions), x, y, rotation);
                 }
-                sprite(draw, &self.region("-out", regions), x, y, rotation);
+                sprite(draw, &self.region(block, "-out", regions), x, y, rotation);
                 if state.is_constructing(config, building.team, units, game)
                     && state.unit.payload.has_arrived()
                 {
@@ -191,7 +196,7 @@ impl UnitDefinition {
                         state.unit.progress / config.construct_time,
                         state.unit.speed_scale,
                         state.unit.time,
-                        self.block().size as f32 * TILE_SIZE - 4.0,
+                        block.size as f32 * TILE_SIZE - 4.0,
                     );
                     false
                 } else {
@@ -214,13 +219,11 @@ impl UnitDefinition {
             }
             (Self::AssemblerModule(_), UnitState::AssemblerModule(state)) => {
                 for direction in 0..4 {
-                    if blends(world, building, self.block(), direction)
-                        && direction != building.rotation
-                    {
+                    if blends(world, building, block, direction) && direction != building.rotation {
                         draw_side_region(
                             draw,
-                            self.block(),
-                            &self.region("-in", regions),
+                            block,
+                            &self.region(block, "-in", regions),
                             x,
                             y,
                             direction - 2,
@@ -229,8 +232,8 @@ impl UnitDefinition {
                 }
                 draw_side_region(
                     draw,
-                    self.block(),
-                    &side_region(self.block(), building.rotation, regions),
+                    block,
+                    &side_region(block, building.rotation, regions),
                     x,
                     y,
                     building.rotation,
@@ -245,7 +248,7 @@ impl UnitDefinition {
             draw_block_payload(building, state.base_mut(), draw, payload_draw);
         }
         draw.z = Layer::BLOCK_OVER + 0.1;
-        sprite(draw, &self.region("-top", regions), x, y, 0.0);
+        sprite(draw, &self.region(block, "-top", regions), x, y, 0.0);
     }
 }
 
@@ -261,12 +264,12 @@ fn draw_assembler(
     payload_draw: &mut impl PayloadDraw,
 ) {
     let (x, y, rotation) = (building.x, building.y, building.rotation as f32 * 90.0);
-    let block = &config.payload.block;
+    let block = world.resolve_block(&building.block);
     for direction in 0..4 {
         if blends(world, building, block, direction) && direction != building.rotation {
             sprite(
                 draw,
-                &definition.region("-in", regions),
+                &definition.region(block, "-in", regions),
                 x,
                 y,
                 (direction * 90 - 180) as f32,
@@ -284,7 +287,7 @@ fn draw_assembler(
     state.payload.pay_rotation = rotation;
     draw_block_payload(building, &mut state.payload, draw, payload_draw);
     draw.z = Layer::BLOCK_OVER + 0.1;
-    sprite(draw, &definition.region("-top", regions), x, y, 0.0);
+    sprite(draw, &definition.region(block, "-top", regions), x, y, 0.0);
     if state.payload.carried {
         return;
     }
@@ -303,7 +306,7 @@ fn draw_assembler(
             14.0,
         );
     }
-    let spawn = config.spawn_position(building);
+    let spawn = config.spawn_position(block, building);
     let plan = state.plan(config);
     let unit_type = units.unit_type(plan.unit);
     let icon = payload_draw.unit_full_icon(plan.unit);

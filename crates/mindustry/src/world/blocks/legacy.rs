@@ -5,9 +5,9 @@
 //! Compatibility definitions. Their buildings inherit ordinary Building state;
 //! the obsolete subclass fields are consumed only while loading older maps.
 use crate::{
-    ContentId,
     content::Blocks,
     core::{World, runtime_context::UnitFrameContext},
+    ctype::ContentRef,
     entities::{CombatWorld, UnitCombatAccess},
     game::team::DERELICT,
     io::data::Reads,
@@ -15,11 +15,11 @@ use crate::{
 };
 use std::io::{self, Read, Write};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum LegacyDefinition {
     Block,
     MechPad,
-    UnitFactory { replacement: Option<ContentId> },
+    UnitFactory { replacement: Option<ContentRef> },
     CommandCenter,
 }
 
@@ -29,7 +29,7 @@ impl LegacyDefinition {
         block.in_editor = false;
         block.generate_icons = false;
         block.subclass = Some(
-            match self {
+            match &self {
                 Self::Block => "LegacyBlock",
                 Self::MechPad => {
                     block.update = true;
@@ -54,7 +54,7 @@ impl LegacyDefinition {
     }
 
     /// Called after Building.read/readBase, with the original subclass revision.
-    pub fn read_saved<R: Read>(self, input: &mut Reads<R>, revision: u8) -> io::Result<()> {
+    pub fn read_saved<R: Read>(&self, input: &mut Reads<R>, revision: u8) -> io::Result<()> {
         match self {
             Self::Block => {}
             Self::MechPad => {
@@ -77,7 +77,7 @@ impl LegacyDefinition {
 
     /// MechPad and UnitFactory do not override Java write; do not synthesize
     /// obsolete fields to make their historical read layout symmetrical.
-    pub fn write_saved<W: Write + ?Sized>(self, output: &mut W) -> io::Result<()> {
+    pub fn write_saved<W: Write + ?Sized>(&self, output: &mut W) -> io::Result<()> {
         if matches!(self, Self::CommandCenter) {
             output.write_all(&[0])?;
         }
@@ -107,7 +107,7 @@ impl LegacyDefinition {
                 };
                 (replacement.unwrap(), team, rotation)
             }
-            _ => (Blocks::AIR, DERELICT, 0),
+            _ => (world.block_ref(Blocks::AIR), DERELICT, 0),
         };
         world.set_block_on_tile(
             tile,

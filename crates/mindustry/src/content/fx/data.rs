@@ -31,8 +31,8 @@ fn payload_deposit(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRende
     position.lerp(data.target, e.finpow());
     d.scale = [Interp::POW3_OUT.apply(e.fout()) * 1.05; 2];
     let (region, rotation) = match &data.item {
-        PayloadEffectContent::Block(id) => {
-            let block = e.world.block(*id);
+        PayloadEffectContent::Block(reference) => {
+            let block = e.world.resolve_block(reference);
             Drawf::square_shadow(
                 d,
                 position.x,

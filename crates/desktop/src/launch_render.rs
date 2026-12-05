@@ -123,11 +123,12 @@ impl NativeLaunchState {
         launch_renderer::core_begin_launch(world,units,combat,source,false);
         let config=launch_renderer::core_definition(world,units,source);
         if let Some(audio)=audio { audio.play_at(audio.sound_id(&config.land_sound),camera.x,camera.y,1.0,config.land_sound_volume); }
+        drop(config);
         self.overlays.push(LaunchOverlay::landing());
         world.timers.run(duration,mindustry::entities::simulation_timers::SimulationTask::CoreLanding(mindustry::world::blocks::storage::core_lifecycle::CoreLandingTask{source:source.clone()}));
         let config=launch_renderer::core_definition(world,units,source);
         let building=world.resolve_building_ref(units,source,None);
-        let (position,scale)=launch_renderer::core_zoom(config,building,self.renderer.land_time_in(),ui_scale);
+        let (position,scale)=launch_renderer::core_zoom(&config,building,self.renderer.land_time_in(),ui_scale);
         camera.x=position.x;camera.y=position.y;camera.scale=scale;
     }
 
@@ -167,17 +168,20 @@ impl super::Application {
         let world = &self.logic.world;
         let block = world
             .resolve_building_ref(&self.logic.units, &source, None)
-            .block;
-        let duration = match &world.logistics.definitions[&block] {
-            LogisticsBlock::Core(config) => config.land_duration,
-            LogisticsBlock::Accelerator(config) => config.launch_duration(),
-            _ => unreachable!("LaunchAnimator must be CoreBuild or AcceleratorBuild"),
+            .block.clone();
+        let duration = {
+            let config = world.logistics.definitions[&block.object_id()].borrow();
+            match &*config {
+                LogisticsBlock::Core(config) => config.land_duration,
+                LogisticsBlock::Accelerator(config) => config.launch_duration(),
+                _ => unreachable!("LaunchAnimator must be CoreBuild or AcceleratorBuild"),
+            }
         };
         self.native_launch
             .renderer
             .show(source.clone(), duration, launching);
-        match &self.logic.world.logistics.definitions[&block] {
-            LogisticsBlock::Core(_) => {
+        let is_core = matches!(&*self.logic.world.logistics.definitions[&block.object_id()].borrow(), LogisticsBlock::Core(_));
+        if is_core {
                 launch_renderer::core_begin_launch(
                     &mut self.logic.world,
                     &mut self.logic.units,
@@ -206,6 +210,7 @@ impl super::Application {
                         volume,
                     );
                 }
+                drop(config);
                 if !launching {
                     self.logic.world.timers.run(
                         duration,
@@ -216,8 +221,7 @@ impl super::Application {
                         ),
                     );
                 }
-            }
-            LogisticsBlock::Accelerator(_) => {
+        } else {
                 if let Some(overlay) = accelerator_runtime::begin_launch(
                     &mut self.logic.world,
                     &mut self.logic.combat,
@@ -237,8 +241,6 @@ impl super::Application {
                         &source,
                     );
                 }
-            }
-            _ => unreachable!(),
         }
         Ok(())
     }
@@ -255,9 +257,9 @@ impl super::Application {
                     .logic
                     .world
                     .resolve_building_ref(&self.logic.units, source, None)
-                    .block;
+                    .block.clone();
                 if matches!(
-                    self.logic.world.logistics.definitions[&block],
+                    &*self.logic.world.logistics.definitions[&block.object_id()].borrow(),
                     LogisticsBlock::Core(_)
                 ) {
                     launch_renderer::core_update_launch(
@@ -312,9 +314,9 @@ impl super::Application {
                 .logic
                 .world
                 .resolve_building_ref(&self.logic.units, &source, None)
-                .block;
+                .block.clone();
             if matches!(
-                self.logic.world.logistics.definitions[&block],
+                &*self.logic.world.logistics.definitions[&block.object_id()].borrow(),
                 LogisticsBlock::Accelerator(_)
             ) {
                 accelerator_runtime::end_launch(
@@ -354,7 +356,8 @@ impl super::Application {
                 .as_deref()
                 .unwrap()
         });
-        let (position, scale) = match &world.logistics.definitions[&building.block] {
+        let definition = world.logistics.definitions[&building.block.object_id()].borrow();
+        let (position, scale) = match &*definition {
             LogisticsBlock::Core(config) => {
                 launch_renderer::core_zoom(config, building, fin, self.ui_scale)
             }
@@ -415,12 +418,13 @@ impl super::Application {
                 .as_deref()
                 .unwrap()
         });
-        let block = &world.blocks[building.block as usize];
+        let block = world.blocks.resolve(&building.block);
         self.draw_list.z = Layer::SPACE;
         let clouds = |draw: &mut DrawList, cloud: AcceleratorCloud| {
             draw_cloud(draw, cloud, &native.renderer)
         };
-        match &world.logistics.definitions[&building.block] {
+        let definition = world.logistics.definitions[&building.block.object_id()].borrow();
+        match &*definition {
             LogisticsBlock::Core(config) => {
                 let regions = CoreRegions::load(block, building.team, &native.renderer);
                 let LogisticsState::Core(state) = state else {
@@ -444,14 +448,14 @@ impl super::Application {
                 let LogisticsState::Accelerator(state) = state else {
                     unreachable!()
                 };
-                let launch_block = &world.blocks[config.launch_block as usize];
-                let LogisticsBlock::Core(core) = &world.logistics.definitions[&config.launch_block]
-                else {
+                let launch_block = world.blocks.resolve(&config.launch_block);
+                let core_definition = world.logistics.definitions[&config.launch_block.object_id()].borrow();
+                let LogisticsBlock::Core(core) = &*core_definition else {
                     unreachable!()
                 };
                 let regions = CoreRegions::load(launch_block, building.team, &native.renderer);
                 if renderer.land_time > 0. {
-                    state.draw_launch(
+                    if let Some(cloud) = state.draw_launch(
                         config,
                         building,
                         launch_block,
@@ -461,8 +465,10 @@ impl super::Application {
                         frame,
                         &mut self.draw_list,
                         &mut world.rng,
-                        clouds,
-                    );
+                    ) {
+                        clouds(&mut self.draw_list, cloud);
+                        self.draw_list.reset();
+                    }
                 }
                 self.draw_list.z = Layer::SPACE;
                 state.draw_launch_global_z(

@@ -7,7 +7,7 @@ use crate::{
         tech_tree::{TechNodeId, TechTree},
     },
     core::{Logic, World},
-    ctype::{ContentKey, ContentType, RuntimeUnlockContext, UnlockableContent},
+    ctype::{ContentType, ContentValue, RuntimeUnlockContext, UnlockableContent},
     entities::UnitWorld,
     game::{
         ObjectiveContext,
@@ -41,10 +41,13 @@ pub fn campaign_content<'a>(
     weathers: &'a [crate::type_::Weather],
     planets: &'a Planets,
     presets: &'a SectorPresets,
-    key: ContentKey,
+    content: &ContentValue,
 ) -> &'a UnlockableContent {
+    let key = match content {
+        ContentValue::Block(reference) => return &world.resolve_block(reference).content,
+        ContentValue::Other(key) => key,
+    };
     match key.content_type {
-        ContentType::Block => &world.blocks[key.id as usize].content,
         ContentType::Item => &world.items[key.id as usize].unlockable,
         ContentType::Liquid => &world.liquids[key.id as usize].unlockable,
         ContentType::Unit => &units.unit_types[&key.id].unlockable,
@@ -56,21 +59,21 @@ pub fn campaign_content<'a>(
     }
 }
 impl CampaignView<'_> {
-    pub fn content(&self, key: ContentKey) -> &UnlockableContent {
+    pub fn content(&self, content: &ContentValue) -> &UnlockableContent {
         campaign_content(
             &self.logic.world,
             &self.logic.units,
             &self.logic.weather.definitions,
             self.planets,
             self.presets,
-            key,
+            content,
         )
     }
     pub fn sector(&self, key: SectorId) -> &Sector {
         &self.planets.all[key.planet as usize].sectors[key.id as usize]
     }
-    pub fn unlocked(&self, key: ContentKey) -> bool {
-        self.content(key).unlocked_now_host_rules(
+    pub fn unlocked(&self, content: &ContentValue) -> bool {
+        self.content(content).unlocked_now_host_rules(
             true,
             self.logic.network_client,
             &self.logic.state.rules.researched,
@@ -128,7 +131,7 @@ impl CampaignView<'_> {
     }
     pub fn node_selectable(&self, node: TechNodeId) -> bool {
         let node = self.tree.get(node);
-        self.unlocked(node.content)
+        self.unlocked(&node.content)
             || node
                 .objectives
                 .iter()
@@ -136,19 +139,19 @@ impl CampaignView<'_> {
     }
 }
 impl ObjectiveContext for CampaignView<'_> {
-    fn unlocked_host(&self, content: ContentKey) -> bool {
+    fn unlocked_host(&self, content: &ContentValue) -> bool {
         self.unlocked(content)
     }
-    fn research_parent(&self, content: ContentKey) -> Option<ContentKey> {
+    fn research_parent(&self, content: &ContentValue) -> Option<ContentValue> {
         self.content(content)
             .tech_node
             .and_then(|node| self.tree.get(node).parent)
-            .map(|parent| self.tree.get(parent).content)
+            .map(|parent| self.tree.get(parent).content.clone())
     }
-    fn content_display(&self, content: ContentKey) -> String {
+    fn content_display(&self, content: &ContentValue) -> String {
         self.content(content).localized_name.clone()
     }
-    fn content_name(&self, content: ContentKey) -> &str {
+    fn content_name(&self, content: &ContentValue) -> &str {
         &self.content(content).name
     }
     fn sector_has_save(&self, preset: ContentId) -> bool {
@@ -190,7 +193,7 @@ impl ObjectiveContext for CampaignView<'_> {
 pub enum ResearchCommand {
     Spend(TechNodeId),
     Database,
-    ContentInfo(ContentKey),
+    ContentInfo(ContentValue),
     Closed,
 }
 pub struct ResearchOutcome {
@@ -220,7 +223,7 @@ pub fn spend(
     };
     if logic.network_client
         || !view.node_selectable(node_id)
-        || view.unlocked(tree.get(node_id).content)
+        || view.unlocked(&tree.get(node_id).content)
     {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -294,9 +297,14 @@ pub fn spend(
                 let live = core_reference
                     .as_ref()
                     .map(|reference| {
-                        logic
-                            .world
-                            .resolve_building_ref_mut(&mut logic.units, reference, None)
+                        crate::world::building_ref::BuildingRefPartsMut {
+                            buildings: &mut logic.world.buildings,
+                            retired_buildings: &mut logic.world.retired_buildings,
+                            payloads: &mut logic.world.payloads.states,
+                            units: &mut logic.units.units,
+                            block_units: &mut logic.units.block_units,
+                            retired_units: &mut logic.units.retired_units,
+                        }.resolve(reference, None)
                     })
                     .and_then(|core| core.items.as_mut())
                     .map(|items| (items, core_capacity.unwrap()));
@@ -309,6 +317,7 @@ pub fn spend(
                     &planet.unlockable.mappable.name,
                     settings,
                     registry,
+                    &logic.world.blocks,
                 )?;
                 inventory.remove(requirement.item, take);
                 remaining -= take;
@@ -318,14 +327,14 @@ pub fn spend(
         total.remove(requirement.item, used);
         used_items[requirement.item as usize] = used > 0;
     }
-    let content_key = tree.get(node_id).content;
+    let content_value = tree.get(node_id).content.clone();
     let content_name = campaign_content(
         &logic.world,
         &logic.units,
         &logic.weather.definitions,
         planets,
         presets,
-        content_key,
+        &content_value,
     )
     .name
     .clone();
@@ -354,7 +363,7 @@ pub fn spend(
                 &logic.weather.definitions,
                 planets,
                 presets,
-                tree.get(id).content,
+                &tree.get(id).content,
             );
             content.unlock(&mut RuntimeUnlockContext {
                 state: &logic.state,
@@ -368,7 +377,7 @@ pub fn spend(
     Ok(ResearchOutcome {
         unlocks,
         research: complete.then_some(ResearchEvent {
-            content: content_key,
+            content: content_value,
         }),
         used_items,
     })
@@ -488,7 +497,7 @@ impl ResearchDialog {
                     view,
                     child,
                     Some(layout_id),
-                    visible && view.unlocked(view.tree.get(id).content),
+                    visible && view.unlocked(&view.tree.get(id).content),
                 );
             }
             layout_id
@@ -577,7 +586,7 @@ impl ResearchDialog {
             .copied()
             .filter(|id| {
                 let root = view.tree.get(*id);
-                !root.requires_unlock || view.unlocked(root.content) || Some(*id) == self.last_node
+                !root.requires_unlock || view.unlocked(&root.content) || Some(*id) == self.last_node
             })
             .collect()
     }
@@ -729,7 +738,7 @@ impl ResearchDialog {
                             self.refresh(view, None);
                         }
                         Some(Hit::Info(id)) => {
-                            return Some(ResearchCommand::ContentInfo(view.tree.get(id).content));
+                            return Some(ResearchCommand::ContentInfo(view.tree.get(id).content.clone()));
                         }
                         Some(Hit::Node(id)) if self.mobile => {
                             self.hover_node = Some(id);
@@ -741,7 +750,7 @@ impl ResearchDialog {
                         }
                         Some(Hit::Node(id) | Hit::Research(id))
                             if !view.logic.network_client
-                                && !view.unlocked(view.tree.get(id).content)
+                                && !view.unlocked(&view.tree.get(id).content)
                                 && view.node_selectable(id) =>
                         {
                             return Some(ResearchCommand::Spend(id));
@@ -770,7 +779,7 @@ impl ResearchDialog {
             return;
         }
         self.measured_description = self.hover_node.and_then(|id| {
-            let content = view.content(view.tree.get(id).content);
+            let content = view.content(&view.tree.get(id).content);
             (content.inline_description && view.node_selectable(id))
                 .then_some(content.description.as_deref())
                 .flatten()
@@ -805,8 +814,8 @@ impl ResearchDialog {
             {
                 let to = self.node_bounds(child);
                 let b = [to.x + to.width / 2.0, to.y + to.height / 2.0];
-                list.color = if view.unlocked(view.tree.get(node.id).content)
-                    && view.unlocked(view.tree.get(child.id).content)
+                list.color = if view.unlocked(&view.tree.get(node.id).content)
+                    && view.unlocked(&view.tree.get(child.id).content)
                 {
                     rgba(0xffd37fff)
                 } else {
@@ -829,9 +838,9 @@ impl ResearchDialog {
                 continue;
             }
             let tech = view.tree.get(node.id);
-            let content = view.content(tech.content);
+            let content = view.content(&tech.content);
             let bounds = self.node_bounds(node);
-            let unlocked = view.unlocked(tech.content);
+            let unlocked = view.unlocked(&tech.content);
             let selectable = view.node_selectable(node.id);
             list.color = WHITE;
             list.nine_patch(
@@ -946,12 +955,12 @@ impl ResearchDialog {
             let b = self.info_bounds(view, id);
             let node = view.tree.get(id);
             let selectable = view.node_selectable(id);
-            let unlocked = view.unlocked(node.content);
+            let unlocked = view.unlocked(&node.content);
             list.color = WHITE;
             list.nine_patch("button", b.rect(), self.scale);
             list.text(
                 if selectable {
-                    &view.content(node.content).localized_name
+                    &view.content(&node.content).localized_name
                 } else {
                     "[accent]???"
                 },
@@ -1034,7 +1043,7 @@ impl ResearchDialog {
             if let Some((_, height)) = self.measured_description.filter(|(node, _)| *node == id) {
                 list.color = rgba(0xbfbfbfff);
                 list.text_wrapped(
-                    view.content(node.content).description.as_deref().unwrap(),
+                    view.content(&node.content).description.as_deref().unwrap(),
                     [
                         b.x + 12.0 * self.scale,
                         b.y + height + if self.mobile { 44.0 * self.scale } else { 0.0 }

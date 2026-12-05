@@ -43,7 +43,7 @@ impl LogicRuntime {
             bottom_y = bottom_y.min(building.tile_y());
             for neighbor in &building.proximity {
                 let other = world.resolve_building_ref(units, neighbor, None);
-                if matches!(self.definitions.get(&other.block), Some(super::runtime::LogicDefinition::TileableDisplay(_)))
+                if matches!(self.definitions.get(&other.block.object_id()).map(|definition| definition.borrow()).as_deref(), Some(super::runtime::LogicDefinition::TileableDisplay(_)))
                     && processed.insert(other.id)
                 {
                     queue.push(neighbor.clone());

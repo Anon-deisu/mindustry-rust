@@ -21,9 +21,10 @@ use super::super::{
 use crate::{
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, UnitCombatAccess},
-    world::{Building, BuildingRef, blocks::defense::block_unit_world},
+    world::{Building, BuildingRef, Definition, blocks::defense::block_unit_world},
 };
-use std::io;
+use std::{cell::Ref, io};
+use super::LogisticsBlock;
 
 /// Shared update statements in the two source routing duct classes.
 fn routing_fields(state: &mut LogisticsState) -> (&mut Option<crate::ContentId>, &mut f32) {
@@ -127,10 +128,15 @@ pub fn stack_router(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
-    config: &super::super::StackRouter,
+    definition: &Definition<LogisticsBlock>,
 ) -> io::Result<()> {
+    let config = || Ref::map(definition.borrow(), |value| match value {
+            LogisticsBlock::StackRouter(config) => config,
+            _ => unreachable!("Original logistics definition matches its building subtype"),
+        });
+
     let capacity = world
-        .block(building(world, access, source).block)
+        .resolve_block(&building(world, access, source).block)
         .item_capacity;
     let unloading =
         state_refs::with_build_state(world, access, source, None, None, |body, state| {
@@ -138,11 +144,11 @@ pub fn stack_router(
                 unreachable!()
             };
             let efficiency = if body.enabled {
-                body.efficiency + config.base_efficiency
+                body.efficiency + config().base_efficiency
             } else {
                 0.0
             };
-            let cap = config.router.speed;
+            let cap = config().router.speed;
             if !state.unloading
                 && state.router.current.is_some()
                 && body.items.as_ref().unwrap().total() >= capacity
@@ -246,11 +252,15 @@ pub fn routing_duct(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
-    speed: f32,
-    overflow: Option<bool>,
+    definition: &Definition<LogisticsBlock>,
     delta: f32,
 ) -> io::Result<()> {
-    let increment = building(world, access, source).edelta(delta) / speed * 2.0;
+    let fields = || match &*definition.borrow() {
+        LogisticsBlock::DuctRouter(config) => (config.speed, None),
+        LogisticsBlock::OverflowDuct(config) => (config.speed, Some(config.invert)),
+        _ => unreachable!(),
+    };
+    let increment = building(world, access, source).edelta(delta) / fields().0 * 2.0;
     let item = {
         let state = state_refs::state_mut(world, access, source, None, None).unwrap();
         let (current, progress) = routing_fields(state);
@@ -258,14 +268,14 @@ pub fn routing_duct(
         if current.is_none() {
             *progress = 0.0;
             None
-        } else if *progress >= 1.0 - 1.0 / speed {
+        } else if *progress >= 1.0 - 1.0 / fields().0 {
             *current
         } else {
             None
         }
     };
     if let Some(item) = item {
-        let target = match overflow {
+        let target = match fields().1 {
             Some(invert) => overflow_target(world, access, frame, source, item, invert),
             None => duct_router_target(world, access, frame, source, item),
         };
@@ -278,12 +288,12 @@ pub fn routing_duct(
             )?;
             state_refs::with_build_state(world, access, source, None, None, |body, state| {
                 let (current, progress) = routing_fields(state.unwrap());
-                if overflow.is_some() {
+                if fields().1.is_some() {
                     body.cdump = if body.cdump == 0 { 2 } else { 0 };
                 }
                 body.items.as_mut().unwrap().remove(current.unwrap(), 1);
                 *current = None;
-                *progress %= 1.0 - 1.0 / speed;
+                *progress %= 1.0 - 1.0 / fields().0;
             });
         }
     }
@@ -310,9 +320,14 @@ pub fn conveyor(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
-    config: &super::super::Conveyor,
+    definition: &Definition<LogisticsBlock>,
     delta: f32,
 ) -> io::Result<()> {
+    let config = || Ref::map(definition.borrow(), |value| match value {
+            LogisticsBlock::Conveyor(config) | LogisticsBlock::ArmoredConveyor(config) => config,
+            _ => unreachable!("Original logistics definition matches its building subtype"),
+        });
+
     use super::super::conveyor::ITEM_SPACE;
     let sleeping =
         state_refs::with_build_state(world, access, source, None, None, |body, state| {
@@ -349,7 +364,7 @@ pub fn conveyor(
     } else {
         1.0
     };
-    let moved = config.speed * building(world, access, source).edelta(delta);
+    let moved = config().speed * building(world, access, source).edelta(delta);
     for i in (0..initial_len).rev() {
         let (past_end, item, next) = {
             let LogisticsState::Conveyor(state) =
@@ -543,7 +558,7 @@ fn router_target(
                 ((state.cycles[item as usize] as usize + 1) % count) as i8;
         }
         if from == Some(building(world, access, &other).tile)
-            && building(world, access, &other).block == crate::content::Blocks::OVERFLOW_GATE
+            && building(world, access, &other).block == world.block_ref(crate::content::Blocks::OVERFLOW_GATE)
         {
             continue;
         }
@@ -560,9 +575,14 @@ pub fn router(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
-    config: &Router,
+    definition: &Definition<LogisticsBlock>,
     delta: f32,
 ) -> io::Result<()> {
+    let config = || Ref::map(definition.borrow(), |value| match value {
+            LogisticsBlock::Router(config) => config,
+            _ => unreachable!("Original logistics definition matches its building subtype"),
+        });
+
     let item = state_refs::with_build_state(world, access, source, None, None, |body, state| {
         let LogisticsState::Router(state) = state.unwrap() else {
             unreachable!()
@@ -571,7 +591,7 @@ pub fn router(
             state.last_item = body.items.as_ref().unwrap().first();
         }
         if state.last_item.is_some() {
-            state.time += 1.0 / config.speed * body.delta(delta);
+            state.time += 1.0 / config().speed * body.delta(delta);
         }
         state.last_item
     });
@@ -586,7 +606,7 @@ pub fn router(
             if state.time >= 1.0
                 || !(view.kind(view.capture(&target)) == TransportKind::Router
                     || world
-                        .block(building(world, access, &target).block)
+                        .resolve_block(&building(world, access, &target).block)
                         .instant_transfer)
             {
                 router_target(world, access, frame, source, item, true);
@@ -646,9 +666,14 @@ pub fn stack_conveyor(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
-    config: &super::super::StackConveyor,
+    definition: &Definition<LogisticsBlock>,
     delta: f32,
 ) -> io::Result<()> {
+    let config = || Ref::map(definition.borrow(), |value| match value {
+            LogisticsBlock::StackConveyor(config) => config,
+            _ => unreachable!("Original logistics definition matches its building subtype"),
+        });
+
     use super::super::stack_conveyor::StackConveyorState;
     use crate::arc::{graphics::Color, math::Mathf};
     state_refs::with_build_state(world, access, source, None, None, |body, state| {
@@ -656,15 +681,15 @@ pub fn stack_conveyor(
             unreachable!()
         };
         let efficiency = if body.enabled {
-            body.efficiency + config.base_efficiency
+            body.efficiency + config().base_efficiency
         } else {
             1.0
         };
         if state.cooldown > 0.0 {
             state.cooldown = Mathf::clamp_range(
-                state.cooldown - config.speed * efficiency * body.delta(delta),
+                state.cooldown - config().speed * efficiency * body.delta(delta),
                 0.0,
-                config.recharge,
+                config().recharge,
             );
         }
         if state.link != -1 && !(state.cooldown > 0.0) {
@@ -681,7 +706,7 @@ pub fn stack_conveyor(
     if state.state == StackConveyorState::Unload {
         loop {
             let item = stack_state(world, access, source).last_item;
-            let moved = if let Some(item) = item.filter(|_| !config.output_router) {
+            let moved = if let Some(item) = item.filter(|_| !config().output_router) {
                 let destination = nearby(
                     world,
                     access,
@@ -719,7 +744,7 @@ pub fn stack_conveyor(
             }
             // The source reads lastItem again after the virtual handleItem call.
             let item = stack_state(world, access, source).last_item.unwrap();
-            if !config.output_router {
+            if !config().output_router {
                 block_unit_world::resolve_building_mut(world, access, source, None, None)
                     .items
                     .as_mut()
@@ -733,9 +758,10 @@ pub fn stack_conveyor(
                 .has(item)
             {
                 let body = building(world, access, source);
+                let unload_effect = config().unload_effect.clone();
                 frame.emit_position_effect(
                     world,
-                    &config.unload_effect,
+                    &unload_effect,
                     body.x,
                     body.y,
                     0.0,
@@ -750,7 +776,7 @@ pub fn stack_conveyor(
     } else {
         let body = building(world, access, source);
         if stack_state(world, access, source).state != StackConveyorState::Load
-            || body.items.as_ref().unwrap().total() >= world.block(body.block).item_capacity
+            || body.items.as_ref().unwrap().total() >= world.resolve_block(&body.block).item_capacity
         {
             let destination = nearby(world, access, source, body.rotation);
             if let Some(destination) = destination.filter(|other| {
@@ -766,7 +792,7 @@ pub fn stack_conveyor(
                 next.link = position;
                 stack_state_mut(world, access, source).link = -1;
                 block_unit_world::resolve_building_mut(world, access, source, None, None).items.as_mut().unwrap().clear();
-                stack_state_mut(world, access, source).cooldown = config.recharge;
+                stack_state_mut(world, access, source).cooldown = config().recharge;
                 stack_state_mut(world, access, &destination).cooldown = 1.0;
             }
         }
@@ -815,10 +841,21 @@ pub fn item_bridge(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
-    config: &super::super::ItemBridge,
-    buffered: Option<&super::super::BufferedItemBridge>,
+    definition: &Definition<LogisticsBlock>,
     delta: f32,
 ) -> io::Result<()> {
+    let config = || Ref::map(definition.borrow(), |value| match value {
+            LogisticsBlock::ItemBridge(config) => config,
+            LogisticsBlock::LiquidBridge(config) => &config.bridge,
+            LogisticsBlock::BufferedItemBridge(config) => &config.bridge,
+            _ => unreachable!("Original logistics definition matches its building subtype"),
+        });
+    let buffered = matches!(&*definition.borrow(), LogisticsBlock::BufferedItemBridge(_));
+    let buffered_config = || Ref::map(definition.borrow(), |value| match value {
+        LogisticsBlock::BufferedItemBridge(config) => config,
+        _ => unreachable!("Buffered bridge keeps its original definition"),
+    });
+
     use crate::arc::math::Mathf;
     let time = world.time;
     if block_unit_world::resolve_building_mut(world, access, source, None, None).timer(
@@ -846,7 +883,7 @@ pub fn item_bridge(
         let incoming = bridge_state(world, access, source).incoming[index];
         let valid = {
             let view = transfer_refs::TransferView::new(world, access, None, None);
-            config.link_valid_view(&view, view.capture(source), incoming, false)
+            config().link_valid_view(&view, view.capture(source), incoming, false)
                 && super::super::item_bridge::ItemBridge::state(world, incoming)
                     .unwrap()
                     .link
@@ -863,7 +900,7 @@ pub fn item_bridge(
     let link = bridge_state(world, access, source).link;
     let valid = {
         let view = transfer_refs::TransferView::new(world, access, None, None);
-        config.link_valid_view(&view, view.capture(source), link, true)
+        config().link_valid_view(&view, view.capture(source), link, true)
     };
     bridge_state_mut(world, access, source).had_valid_link = valid;
     if !valid {
@@ -875,7 +912,7 @@ pub fn item_bridge(
             crate::world::blocks::liquid::transfer_refs::dump_liquid_ref(
                 world, combat, access, frame, source, liquid, 1.0, -1, None, None,
             )?;
-        } else if buffered.is_some() {
+        } else if buffered {
             transfer_refs::dump_item_ref(world, combat, access, frame, source, None, None, None)?;
         } else {
             transfer_refs::dump_accumulate_ref(
@@ -909,7 +946,7 @@ pub fn item_bridge(
             )?;
             bridge_state_mut(world, access, source).moved = moved | (amount > 0.05);
         }
-    } else if let Some(config) = buffered {
+    } else if buffered {
         if buffered_state_mut(world, access, source).buffer.accepts()
             && building(world, access, source)
                 .items
@@ -931,7 +968,7 @@ pub fn item_bridge(
         let scale = building(world, access, source).time_scale;
         let item = buffered_state_mut(world, access, source)
             .buffer
-            .poll(config.speed / scale, time);
+            .poll(buffered_config().speed / scale, time);
         if block_unit_world::resolve_building_mut(world, access, source, None, None).timer(
             super::super::BufferedItemBridgeBuild::TIMER_ACCEPT,
             4.0 / scale,
@@ -950,7 +987,7 @@ pub fn item_bridge(
     } else {
         let amount = building(world, access, source).edelta(delta);
         bridge_state_mut(world, access, source).transport_counter += amount;
-        while bridge_state(world, access, source).transport_counter >= config.transport_time {
+        while bridge_state(world, access, source).transport_counter >= config().transport_time {
             let item = block_unit_world::resolve_building_mut(world, access, source, None, None)
                 .items
                 .as_mut()
@@ -974,7 +1011,7 @@ pub fn item_bridge(
                     items.undo_flow(item);
                 }
             }
-            bridge_state_mut(world, access, source).transport_counter -= config.transport_time;
+            bridge_state_mut(world, access, source).transport_counter -= config().transport_time;
         }
     }
     Ok(())
@@ -1010,11 +1047,15 @@ pub fn duct_bridge(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
-    config: &super::super::DuctBridge,
+    definition: &Definition<LogisticsBlock>,
     delta: f32,
 ) -> io::Result<()> {
-    let link = config
-        .bridge
+    let config = || Ref::map(definition.borrow(), |value| match value {
+            LogisticsBlock::DuctBridge(config) => config,
+            _ => unreachable!("Original logistics definition matches its building subtype"),
+        });
+
+    let link = config().bridge
         .find_link_building(world, building(world, access, source))
         .map(|tile| world.build_at(tile).unwrap().object_ref());
     duct_bridge_state_mut(world, access, source)
@@ -1030,11 +1071,11 @@ pub fn duct_bridge(
             .as_ref()
             .unwrap()
             .any()
-            && target.items.as_ref().unwrap().total() < world.block(target.block).item_capacity
+            && target.items.as_ref().unwrap().total() < world.resolve_block(&target.block).item_capacity
         {
             let amount = building(world, access, source).edelta(delta);
             duct_bridge_state_mut(world, access, source).progress += amount;
-            while duct_bridge_state(world, access, source).progress > config.speed {
+            while duct_bridge_state(world, access, source).progress > config().speed {
                 let item =
                     block_unit_world::resolve_building_mut(world, access, source, None, None)
                         .items
@@ -1044,14 +1085,14 @@ pub fn duct_bridge(
                 if let Some(item) = item {
                     let target = building(world, access, other);
                     if target.items.as_ref().unwrap().total()
-                        < world.block(target.block).item_capacity
+                        < world.resolve_block(&target.block).item_capacity
                     {
                         transfer_refs::handle_item_ref(
                             world, combat, access, frame, other, source, item, None, None,
                         )?;
                     }
                 }
-                duct_bridge_state_mut(world, access, source).progress -= config.speed;
+                duct_bridge_state_mut(world, access, source).progress -= config().speed;
             }
         }
     } else if building(world, access, source)
@@ -1116,13 +1157,18 @@ pub fn directional_unloader(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
-    config: &super::super::DirectionalUnloader,
+    definition: &Definition<LogisticsBlock>,
     delta: f32,
 ) -> io::Result<()> {
+    let config = || Ref::map(definition.borrow(), |value| match value {
+            LogisticsBlock::DirectionalUnloader(config) => config,
+            _ => unreachable!("Original logistics definition matches its building subtype"),
+        });
+
     use super::super::stack_refs;
     let amount = building(world, access, source).edelta(delta);
     directional_state_mut(world, access, source).unload_timer += amount;
-    if directional_state(world, access, source).unload_timer < config.speed {
+    if directional_state(world, access, source).unload_timer < config().speed {
         return Ok(());
     }
     let body = building(world, access, source);
@@ -1134,7 +1180,7 @@ pub fn directional_unloader(
             && building(world, access, &front).team == team
             && building(world, access, &back).team == team
             && stack_refs::can_unload_ref(world, access, frame, &back, None, None)
-            && (config.allow_core_unload
+            && (config().allow_core_unload
                 || !matches!(
                     state_refs::state(world, access, &back, None, None),
                     Some(
@@ -1187,7 +1233,7 @@ pub fn directional_unloader(
             }
         }
     }
-    directional_state_mut(world, access, source).unload_timer %= config.speed;
+    directional_state_mut(world, access, source).unload_timer %= config().speed;
     Ok(())
 }
 
@@ -1275,13 +1321,18 @@ pub fn unloader(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
-    config: &crate::world::blocks::storage::Unloader,
+    definition: &Definition<LogisticsBlock>,
     delta: f32,
 ) -> io::Result<()> {
+    let config = || Ref::map(definition.borrow(), |value| match value {
+            LogisticsBlock::Unloader(config) => config,
+            _ => unreachable!("Original logistics definition matches its building subtype"),
+        });
+
     let amount = building(world, access, source).delta(delta);
     let state = unloader_state_mut(world, access, source);
     state.unload_timer += amount;
-    if state.unload_timer < config.speed || state.possible_blocks.len() < 2 {
+    if state.unload_timer < config().speed || state.possible_blocks.len() < 2 {
         return Ok(());
     }
     let selected = state.sort_item;
@@ -1302,7 +1353,7 @@ pub fn unloader(
     };
     let Some(item) = item else {
         let state = unloader_state_mut(world, access, source);
-        state.unload_timer = crate::arc::math::Mathf::min(state.unload_timer, config.speed);
+        state.unload_timer = crate::arc::math::Mathf::min(state.unload_timer, config().speed);
         return Ok(());
     };
     unloader_state_mut(world, access, source).rotations = item as i32;
@@ -1327,7 +1378,7 @@ pub fn unloader(
                 .then_with(|| b.last_used.cmp(&a.last_used))
         });
     let mut any = false;
-    while unloader_state(world, access, source).unload_timer >= config.speed {
+    while unloader_state(world, access, source).unload_timer >= config().speed {
         let to = (0..count).find(|&i| {
             let candidate = &unloader_state(world, access, source).possible_blocks[i];
             candidate.can_load
@@ -1378,7 +1429,7 @@ pub fn unloader(
             let state = unloader_state_mut(world, access, source);
             state.possible_blocks[to].last_used = 0;
             state.possible_blocks[from].last_used = 0;
-            state.unload_timer -= config.speed;
+            state.unload_timer -= config().speed;
             any = true;
         } else {
             break;
@@ -1386,7 +1437,7 @@ pub fn unloader(
     }
     if !any {
         let state = unloader_state_mut(world, access, source);
-        state.unload_timer = crate::arc::math::Mathf::min(state.unload_timer, config.speed);
+        state.unload_timer = crate::arc::math::Mathf::min(state.unload_timer, config().speed);
     }
     Ok(())
 }
@@ -1415,10 +1466,15 @@ pub fn duct_junction(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
-    config: &super::super::DuctJunction,
+    definition: &Definition<LogisticsBlock>,
     delta: f32,
 ) -> io::Result<()> {
-    let increment = building(world, access, source).edelta(delta) / config.speed * 2.0;
+    let config = || Ref::map(definition.borrow(), |value| match value {
+            LogisticsBlock::DuctJunction(config) => config,
+            _ => unreachable!("Original logistics definition matches its building subtype"),
+        });
+
+    let increment = building(world, access, source).edelta(delta) / config().speed * 2.0;
     for direction in 0..4 {
         let pending = {
             let LogisticsState::DuctJunction(state) =
@@ -1428,7 +1484,7 @@ pub fn duct_junction(
             };
             if let Some(item) = state.item_data[direction] {
                 state.times[direction] += increment;
-                (state.times[direction] >= 1.0 - 1.0 / config.speed).then_some(item)
+                (state.times[direction] >= 1.0 - 1.0 / config().speed).then_some(item)
             } else {
                 state.times[direction] = 0.0;
                 None
@@ -1472,7 +1528,7 @@ pub fn duct_junction(
                             };
                             state.item_data[direction] = None;
                             body.items.as_mut().unwrap().remove(item, 1);
-                            state.times[direction] %= 1.0 - 1.0 / config.speed;
+                            state.times[direction] %= 1.0 - 1.0 / config().speed;
                         },
                     );
                 }
@@ -1488,9 +1544,14 @@ pub fn duct(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
-    config: &Duct,
+    definition: &Definition<LogisticsBlock>,
     delta: f32,
 ) -> io::Result<()> {
+    let config = || Ref::map(definition.borrow(), |value| match value {
+            LogisticsBlock::Duct(config) => config,
+            _ => unreachable!("Original logistics definition matches its building subtype"),
+        });
+
     let edelta = building(world, access, source).edelta(delta);
     let (current, has_next, progress) = {
         let LogisticsState::Duct(state) =
@@ -1498,11 +1559,11 @@ pub fn duct(
         else {
             unreachable!()
         };
-        state.progress += edelta / config.speed * 2.0;
+        state.progress += edelta / config().speed * 2.0;
         (state.current, state.next.is_some(), state.progress)
     };
     if let (Some(item), true) = (current, has_next) {
-        if progress >= 1.0 - 1.0 / config.speed
+        if progress >= 1.0 - 1.0 / config().speed
             && let Some(destination) = nearby(
                 world,
                 access,
@@ -1541,7 +1602,7 @@ pub fn duct(
                     .unwrap()
                     .remove(state.current.unwrap(), 1);
                 state.current = None;
-                state.progress %= 1.0 - 1.0 / config.speed;
+                state.progress %= 1.0 - 1.0 / config().speed;
             });
         }
     } else {
@@ -1569,8 +1630,13 @@ pub fn junction(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
-    config: &Junction,
+    definition: &Definition<LogisticsBlock>,
 ) -> io::Result<()> {
+    let config = || Ref::map(definition.borrow(), |value| match value {
+            LogisticsBlock::Junction(config) => config,
+            _ => unreachable!("Original logistics definition matches its building subtype"),
+        });
+
     for direction in 0..4 {
         let time = world.time;
         let time_scale = building(world, access, source).time_scale;
@@ -1583,12 +1649,12 @@ pub fn junction(
             if state.buffer.indexes[direction] <= 0 {
                 continue;
             }
-            if state.buffer.indexes[direction] > config.capacity as i32 {
-                state.buffer.indexes[direction] = config.capacity as i32;
+            if state.buffer.indexes[direction] > config().capacity as i32 {
+                state.buffer.indexes[direction] = config().capacity as i32;
             }
             state
                 .buffer
-                .poll(direction, config.speed / time_scale, time)
+                .poll(direction, config().speed / time_scale, time)
         };
         if let Some(item) = item {
             if item == -1 {

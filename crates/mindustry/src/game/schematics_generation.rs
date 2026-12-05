@@ -1,13 +1,14 @@
 // Source: core/src/mindustry/game/Schematics.java
 use super::{Schematic, SchematicHandle, Schematics};
 use crate::{
-    ContentId, EntityId, TeamId,
+    EntityId, TeamId,
     arc::math::geom::Point2,
     content::Blocks,
+    ctype::ContentRef,
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, UnitCombatAccess, units::build_plan::BuildPlan},
     io::type_io::Object,
-    world::{Block, TILE_SIZE, build::Build, meta::BlockFlag},
+    world::{BlockStore, TILE_SIZE, build::Build, meta::BlockFlag},
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -15,8 +16,8 @@ impl Schematics {
     pub fn rotate(
         input: &SchematicHandle,
         times: i32,
-        blocks: &[Block],
-        mut block_transform: impl FnMut(ContentId, &Object, &mut dyn FnMut(&mut Point2)) -> Object,
+        blocks: &BlockStore,
+        mut block_transform: impl FnMut(&ContentRef, &Object, &mut dyn FnMut(&mut Point2)) -> Object,
     ) -> SchematicHandle {
         let result = Self::rotate_fallible(input, times, blocks, |block, config, transform| {
             Ok::<Object, std::convert::Infallible>(block_transform(block, config, transform))
@@ -30,9 +31,9 @@ impl Schematics {
     pub fn rotate_fallible<E>(
         input: &SchematicHandle,
         times: i32,
-        blocks: &[Block],
+        blocks: &BlockStore,
         mut block_transform: impl FnMut(
-            ContentId,
+            &ContentRef,
             &Object,
             &mut dyn FnMut(&mut Point2),
         ) -> Result<Object, E>,
@@ -50,7 +51,7 @@ impl Schematics {
             );
             for tile in &mut output.tiles {
                 let mut plan = BuildPlan {
-                    block: Some(tile.block),
+                    block: Some(tile.block.clone()),
                     config: Some(Rc::new(tile.config.clone())),
                     ..BuildPlan::default()
                 };
@@ -66,7 +67,7 @@ impl Schematics {
                     &mut block_transform,
                 )?;
                 tile.config = plan.config.unwrap().as_ref().clone();
-                let block = &blocks[tile.block as usize];
+                let block = blocks.resolve(&tile.block);
                 let (wx, wy) = (
                     (tile.x as i32 - ox) as f32 * TILE_SIZE + block.offset,
                     (tile.y as i32 - oy) as f32 * TILE_SIZE + block.offset,
@@ -110,7 +111,7 @@ impl Schematics {
                 || (!overwrite
                     && !Build::valid_place(
                         &environment.context(world, access.world),
-                        tile.block,
+                        &tile.block,
                         team,
                         x,
                         y,
@@ -121,10 +122,10 @@ impl Schematics {
             {
                 continue;
             }
-            let building = world.set_block(
+            let building = world.set_block_ref(
                 x,
                 y,
-                tile.block,
+                tile.block.clone(),
                 team,
                 tile.rotation as i32,
                 combat,
@@ -160,7 +161,7 @@ impl Schematics {
             .tiles
             .iter()
             .find(|tile| {
-                world.blocks[tile.block as usize]
+                world.resolve_block(&tile.block)
                     .flags
                     .contains(&BlockFlag::Core)
             })
@@ -168,7 +169,7 @@ impl Schematics {
         let (ox, oy) = (x - core.x as i32, y - core.y as i32);
         let mut tiles: Vec<_> = schematic.tiles.iter().collect();
         tiles.sort_by_key(|tile| {
-            world.blocks[tile.block as usize]
+            world.resolve_block(&tile.block)
                 .schematic_priority
                 .wrapping_neg()
         });
@@ -177,7 +178,7 @@ impl Schematics {
             if world.tile(x, y).is_none() {
                 continue;
             }
-            let block = &world.blocks[tile.block as usize];
+            let block = world.resolve_block(&tile.block);
             if check && !block.flags.contains(&BlockFlag::Core) {
                 let (size, offset) = (block.size, block.size_offset);
                 for dx in 0..size {
@@ -185,17 +186,17 @@ impl Schematics {
                         let (wx, wy) = (x + dx + offset, y + dy + offset);
                         if world
                             .tile(wx, wy)
-                            .is_some_and(|tile| tile.block != Blocks::AIR)
+                            .is_some_and(|tile| tile.block != world.block_ref(Blocks::AIR))
                         {
                             world.set_block(wx, wy, Blocks::AIR, 0, 0, combat, access, frame)?;
                         }
                     }
                 }
             }
-            if let Some(building) = world.set_block(
+            if let Some(building) = world.set_block_ref(
                 x,
                 y,
-                tile.block,
+                tile.block.clone(),
                 team,
                 tile.rotation as i32,
                 combat,

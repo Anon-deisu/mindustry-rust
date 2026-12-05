@@ -64,7 +64,7 @@ impl CommandTarget {
                     detached.as_slice(),
                     &[],
                 );
-                let block = context.world.block(building.block);
+                let block = context.world.resolve_block(&building.block);
                 WeaponTarget {
                     id: WeaponTargetId::Building(building.id),
                     team: building.team,
@@ -72,7 +72,7 @@ impl CommandTarget {
                     delta: Vec2::ZERO,
                     hit_size: context
                         .world
-                        .block(context.world.resolve_tile(building.tile_ref()).block)
+                        .resolve_block(&context.world.resolve_tile(building.tile_ref()).block)
                         .size as f32
                         * 8.0,
                     priority: block.priority,

@@ -106,7 +106,7 @@ impl BlockInventoryFragment {
     }
     fn rebuild(&mut self, world: &World, units: &UnitWorld, actions: bool) {
         let build = world.resolve_building_ref(units, self.target_ref.as_ref().unwrap(), None);
-        let block = &world.blocks[build.block as usize];
+        let block = world.resolve_block(&build.block);
         self.shrink_hold_times = vec![0.0; world.items.len()];
         self.hold_time = 0.0;
         self.empty_time = 0.0;
@@ -207,7 +207,7 @@ impl BlockInventoryFragment {
         world_to_screen: &impl Fn(f32, f32) -> [f32; 2],
     ) {
         let build = world.resolve_building_ref(units, self.target_ref.as_ref().unwrap(), None);
-        let block = &world.blocks[build.block as usize];
+        let block = world.resolve_block(&build.block);
         let position = world_to_screen(
             build.x + block.size as f32 * TILE_SIZE / 2.0,
             build.y + block.size as f32 * TILE_SIZE / 2.0,
@@ -289,7 +289,7 @@ impl BlockInventoryFragment {
         }
         self.update_position(world, units, scale, margins, &world_to_screen);
         let build = world.resolve_building_ref(units, self.target_ref.as_ref().unwrap(), None);
-        if world.blocks[build.block as usize].has_items {
+        if world.resolve_block(&build.block).has_items {
             if self.shrink_hold_times.len() != world.items.len() {
                 self.shrink_hold_times = vec![0.0; world.items.len()];
             }

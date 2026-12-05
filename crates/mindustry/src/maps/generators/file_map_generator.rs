@@ -95,8 +95,9 @@ impl FileMapGenerator {
                         .world
                         .resolve_building_ref(&logic.units, core, None)
                         .block
+                        .clone()
                 }
-                None => resources.planets[sector.unwrap().planet as usize].default_core,
+                None => resources.planets[sector.unwrap().planet as usize].default_core.clone(),
             };
             let allow_loadout = sector.is_some_and(|key| {
                 let planet = &resources.planets[key.planet as usize];
@@ -134,7 +135,7 @@ impl FileMapGenerator {
                     let mut any_cores = false;
                     for index in 0..world.tiles.array.len() {
                         let tile = world.tiles.geti(index).object_ref();
-                        if world.resolve_tile(&tile).overlay == Blocks::SPAWN {
+                        if world.resolve_tile(&tile).overlay == world.block_ref(Blocks::SPAWN) {
                             // Preserve the captured tile, not the source circle callback coordinates.
                             for x in (tile.x() as i32 - 10).max(0)
                                 ..=(tile.x() as i32 + 10).min(world.width() - 1)
@@ -145,8 +146,8 @@ impl FileMapGenerator {
                                     if (x - tile.x() as i32).pow(2) + (y - tile.y() as i32).pow(2)
                                         <= 100
                                     {
-                                        let current_overlay = world.resolve_tile(&tile).overlay;
-                                        if world.blocks[current_overlay as usize]
+                                        let current_overlay = &world.resolve_tile(&tile).overlay;
+                                        if world.resolve_block(current_overlay)
                                             .item_drop
                                             .is_some()
                                         {
@@ -172,10 +173,10 @@ impl FileMapGenerator {
                                         &mut frame,
                                     )?;
                                 } else {
-                                    world.set_block(
+                                    world.set_block_ref(
                                         tile.x() as i32,
                                         tile.y() as i32,
-                                        core_type,
+                                        core_type.clone(),
                                         default_team,
                                         0,
                                         combat,
@@ -198,7 +199,7 @@ impl FileMapGenerator {
                                 }
                             } else if let Some(id) = world.resolve_tile(&tile).build_id() {
                                 let building = &world.buildings[&id];
-                                if world.blocks[building.block as usize]
+                                if world.resolve_block(&building.block)
                                     .flags
                                     .contains(&BlockFlag::Core)
                                     && building.team == default_team
@@ -219,7 +220,7 @@ impl FileMapGenerator {
                         } else if let Some(id) = world.resolve_tile(&tile).build_id() {
                             let building = &world.buildings[&id];
                             if building.tile == tile.pos()
-                                && world.blocks[world.resolve_tile(&tile).block as usize]
+                                && world.resolve_block(&world.resolve_tile(&tile).block)
                                     .flags
                                     .contains(&BlockFlag::Core)
                                 && building.team == default_team

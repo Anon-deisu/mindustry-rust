@@ -1,25 +1,57 @@
-use std::collections::BTreeMap;
-use crate::{ContentId, world::{Block, BlockKind, blocks::environment::Floor}};
 use super::FilterContent;
+use crate::{
+    ContentId,
+    ctype::ContentRef,
+    world::{BlockKind, BlockStore, blocks::environment::EnvironmentRuntime},
+};
 
-/// Borrowed view of the actual world content tables, allowing disjoint mutable
-/// access to World.tiles while a generation filter reads block definitions.
+/// A borrowed view of the canonical base and environment owners. The world
+/// tiles can be mutated independently without copying any definition body.
 pub struct FilterContentView<'a> {
-    pub blocks: &'a [Block],
-    pub floors: &'a BTreeMap<ContentId, Floor>,
-    pub air: ContentId,
-    pub spawn: ContentId,
+    pub blocks: &'a BlockStore,
+    pub environment: &'a EnvironmentRuntime,
+    pub air: ContentRef,
+    pub spawn: ContentRef,
 }
 
 impl FilterContent for FilterContentView<'_> {
-    fn air(&self) -> ContentId { self.air }
-    fn spawn(&self) -> ContentId { self.spawn }
-    fn is_floor(&self, block: ContentId) -> bool { self.blocks[block as usize].is_floor() }
-    fn is_overlay(&self, block: ContentId) -> bool { self.blocks[block as usize].is_overlay() }
-    fn is_ore(&self, block: ContentId) -> bool { self.blocks[block as usize].kind == BlockKind::OreBlock }
-    fn is_static(&self, block: ContentId) -> bool { self.blocks[block as usize].is_static() }
-    fn synthetic(&self, block: ContentId) -> bool { self.blocks[block as usize].synthetic() }
-    fn solid(&self, block: ContentId) -> bool { self.blocks[block as usize].solid }
-    fn has_surface(&self, floor: ContentId) -> bool { self.floors[&floor].has_surface() }
-    fn needs_surface(&self, overlay: ContentId) -> bool { self.floors[&overlay].needs_surface }
+    fn air(&self) -> ContentRef {
+        self.air.clone()
+    }
+    fn spawn(&self) -> ContentRef {
+        self.spawn.clone()
+    }
+    fn current_ref(&self, id: ContentId) -> ContentRef {
+        self.blocks.current_ref(id)
+    }
+    fn block_id(&self, block: &ContentRef) -> ContentId {
+        self.blocks.resolve(block).id
+    }
+    fn is_floor(&self, block: &ContentRef) -> bool {
+        self.blocks.resolve(block).is_floor()
+    }
+    fn is_overlay(&self, block: &ContentRef) -> bool {
+        self.blocks.resolve(block).is_overlay()
+    }
+    fn is_ore(&self, block: &ContentRef) -> bool {
+        self.blocks.resolve(block).kind == BlockKind::OreBlock
+    }
+    fn is_static(&self, block: &ContentRef) -> bool {
+        self.blocks.resolve(block).is_static()
+    }
+    fn synthetic(&self, block: &ContentRef) -> bool {
+        self.blocks.resolve(block).synthetic()
+    }
+    fn solid(&self, block: &ContentRef) -> bool {
+        self.blocks.resolve(block).solid
+    }
+    fn has_surface(&self, floor: &ContentRef) -> bool {
+        self.environment
+            .floor(floor)
+            .unwrap()
+            .has_surface(self.blocks.resolve(floor))
+    }
+    fn needs_surface(&self, overlay: &ContentRef) -> bool {
+        self.environment.floor(overlay).unwrap().needs_surface
+    }
 }

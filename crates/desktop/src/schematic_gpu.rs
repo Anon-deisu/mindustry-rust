@@ -89,6 +89,7 @@ impl Framebuffer {
                     width: size[0],
                     height: size[1],
                     fixed_linear: Some(true),
+                    disposed: false,
                 },
             })
         }

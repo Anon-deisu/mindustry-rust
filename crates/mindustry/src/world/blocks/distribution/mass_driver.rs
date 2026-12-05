@@ -105,7 +105,7 @@ impl MassDriver {
             return;
         };
         let distance = ((selected.x - x).powi(2) + (selected.y - y).powi(2)).sqrt();
-        if selected.block != block.id || !(distance <= self.range) {
+        if selected.block != block.reference() || !(distance <= self.range) {
             return;
         }
         let sin = Mathf::absin(time, 6.0, 1.0);
@@ -175,7 +175,7 @@ impl Default for MassDriverBuild {
 pub struct DriverShot {
     pub data: DriverBulletData,
     pub team: TeamId,
-    pub block: ContentId,
+    pub block: crate::ctype::ContentRef,
     pub source_x: f32,
     pub source_y: f32,
     pub x: f32,
@@ -193,7 +193,7 @@ pub trait MassDriverFireContext {
     fn building_position(&self, world: &World, reference: &DriverBuildingRef) -> [f32; 2];
     /// Create the real MassDriverBolt with its DriverBulletData, then emit shoot
     /// effect, smoke, shake and the randomized sound in that source order.
-    fn fire(&mut self, world: &mut World, config: &MassDriver, shot: DriverShot) -> io::Result<()>;
+    fn fire(&mut self, world: &mut World, shot: DriverShot) -> io::Result<()>;
     /// Schedule on the canonical Time.run queue, independent of building ticks.
     fn schedule_release(&mut self, world: &mut World, delay: f32, release: DriverRelease);
 }
@@ -334,12 +334,12 @@ impl MassDriverBuild {
         world: &World,
         building: &Building,
     ) -> bool {
-        building.items.as_ref().unwrap().total() < world.block(building.block).item_capacity
+        building.items.as_ref().unwrap().total() < world.resolve_block(&building.block).item_capacity
             && self.link_valid_building(config, world, building)
     }
     pub fn fire(
         &mut self,
-        config: &MassDriver,
+        definition: &crate::world::Definition<super::runtime::LogisticsBlock>,
         world: &mut World,
         position: TilePosition,
         context: &mut impl MassDriverFireContext,
@@ -349,7 +349,7 @@ impl MassDriverBuild {
         let to = target.reference.clone();
         let (target_x, target_y) = (target.x, target.y);
         let building = world.build_at(position).unwrap();
-        let capacity = world.block(building.block).item_capacity;
+        let capacity = world.resolve_block(&building.block).item_capacity;
         let item_count = world.item_count;
         let building = world.build_at_mut(position).unwrap();
         let mut data = DriverBulletData {
@@ -367,10 +367,12 @@ impl MassDriverBuild {
         }
         // Tile.getX/getY use drawx/drawy, including the multiblock offset.
         let angle = Angles::angle_between(building.x, building.y, target_x, target_y);
+        let configuration = definition.borrow();
+        let super::runtime::LogisticsBlock::MassDriver(config) = &*configuration else { unreachable!() };
         let shot = DriverShot {
             data,
             team: building.team,
-            block: building.block,
+            block: building.block.clone(),
             source_x: building.x,
             source_y: building.y,
             x: building.x + Angles::trnsx(angle, config.translation),
@@ -380,7 +382,8 @@ impl MassDriverBuild {
             velocity_scale: config.bullet_speed * building.time_scale,
             lifetime_scale: config.bullet_lifetime / building.time_scale,
         };
-        context.fire(world, config, shot)
+        drop(configuration);
+        context.fire(world, shot)
     }
     /// The receive adapter invokes Bullet.remove immediately after this returns;
     /// the mutable cargo is the Bullet's original data, not a copied manifest.
@@ -485,7 +488,7 @@ impl MassDriverBuild {
         time: f32,
         draw: &mut DrawList,
     ) {
-        let size = world.block(building.block).size;
+        let size = world.resolve_block(&building.block).size;
         let sin = Mathf::absin(time, 6.0, 1.0);
         let radius = (size as f32 / 2.0 + 1.0) * crate::world::TILE_SIZE + sin - 2.0;
         Drawf::circles(draw, building.x, building.y, radius, Pal::ACCENT);

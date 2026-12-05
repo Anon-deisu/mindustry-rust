@@ -149,7 +149,10 @@ pub fn generate_preview(
     world: &World,
     registry: &ContentRegistry,
 ) -> io::Result<crate::graphics::unit_icons::RgbaImage> {
-    use crate::graphics::{minimap_renderer::{block_minimap_color, map_color_for}, unit_icons::RgbaImage};
+    use crate::graphics::{
+        minimap_renderer::{block_minimap_color, map_color_for},
+        unit_icons::RgbaImage,
+    };
     let document = save_io::read_file(&map.file)?;
     let (header, stored) = map_content(&document, world, registry, None)?;
     let mut floors = RgbaImage::new(map.width as u32, map.height as u32);
@@ -160,30 +163,51 @@ pub fn generate_preview(
     map.teams.clear();
     for tile in &stored.tiles {
         let floor = resolve_block(&header, registry, tile.floor);
-        let floor = if floor == crate::content::Blocks::AIR { crate::content::Blocks::STONE } else { floor };
+        let floor = if floor == crate::content::Blocks::AIR {
+            crate::content::Blocks::STONE
+        } else {
+            floor
+        };
         let overlay = resolve_block(&header, registry, tile.overlay);
         floor_ids.push(floor);
         overlays.push(overlay != crate::content::Blocks::AIR);
-        if overlay == crate::content::Blocks::SPAWN { map.spawns += 1; }
-        floors.set_raw(tile.x as u32, floors.height - 1 - tile.y as u32,
-            map_color_for(world, crate::content::Blocks::AIR, floor, overlay, crate::game::team::DERELICT).to_be_bytes());
+        if overlay == crate::content::Blocks::SPAWN {
+            map.spawns += 1;
+        }
+        floors.set_raw(
+            tile.x as u32,
+            floors.height - 1 - tile.y as u32,
+            map_color_for(
+                world,
+                &world.block_ref(crate::content::Blocks::AIR),
+                &world.block_ref(floor),
+                &world.block_ref(overlay),
+                crate::game::team::DERELICT,
+            )
+            .to_be_bytes(),
+        );
     }
     // Original CachedTile is reused; only coordinates, block and present data
     // fields are changed while reading. Its floor remains the constructor air.
-    let mut cached = crate::world::Tile::with_blocks(0, 0, crate::content::Blocks::AIR, crate::content::Blocks::AIR, crate::content::Blocks::AIR);
+    let air = world.block_ref(crate::content::Blocks::AIR);
+    let mut cached = crate::world::Tile::with_blocks(0, 0, air.clone(), air.clone(), air.clone());
     let mut team = crate::game::team::DERELICT;
     for (index, tile) in stored.tiles.array.iter().enumerate() {
-        cached.x = tile.x;
-        cached.y = tile.y;
+        cached.set_coordinates(tile.x as i32, tile.y as i32);
         let block = resolve_block(&header, registry, tile.block);
         let x = tile.x as i32;
         let y = floors.height as i32 - 1 - tile.y as i32;
         if !stored.linked_building_tiles.contains(&index) {
-            cached.block = block;
-            let color = map_color_for(world, block, crate::content::Blocks::AIR, crate::content::Blocks::AIR, team);
+            cached.block = world.block_ref(block);
+            let color = map_color_for(world, &cached.block, &air, &air, team);
             if color != 255 {
                 preview_set(&mut walls, x, y, color);
-                preview_set(&mut floors, x, y + 1, crate::arc::graphics::Color::new(0.0, 0.0, 0.0, 0.5).rgba());
+                preview_set(
+                    &mut floors,
+                    x,
+                    y + 1,
+                    crate::arc::graphics::Color::new(0.0, 0.0, 0.0, 0.5).rgba(),
+                );
             }
         }
         if stored.data_tiles.contains(&index) {
@@ -191,12 +215,16 @@ pub fn generate_preview(
             cached.floor_data = tile.floor_data;
             cached.overlay_data = tile.overlay_data;
             cached.extra_data = tile.extra_data;
-            if !world.block(cached.block).synthetic() && cached.block != crate::content::Blocks::AIR {
-                let color = block_minimap_color(world, &cached, cached.block);
-                if color != 0 { preview_set(&mut walls, x, y, color); }
-            } else if !overlays[index] && cached.block == crate::content::Blocks::AIR {
-                let color = block_minimap_color(world, &cached, floor_ids[index]);
-                if color != 0 { preview_set(&mut floors, x, y, color); }
+            if !world.resolve_block(&cached.block).synthetic() && cached.block != air {
+                let color = block_minimap_color(world, &cached, &cached.block);
+                if color != 0 {
+                    preview_set(&mut walls, x, y, color);
+                }
+            } else if !overlays[index] && cached.block == air {
+                let color = block_minimap_color(world, &cached, &world.block_ref(floor_ids[index]));
+                if color != 0 {
+                    preview_set(&mut floors, x, y, color);
+                }
             }
         }
         if let Some(building) = stored.buildings.get(&index) {
@@ -205,17 +233,27 @@ pub fn generate_preview(
                 team = if document.version <= 3 {
                     input.read_u16()?;
                     let packed = input.read_u8()?;
-                    if packed >> 4 == 8 { input.read_u8()? } else { packed >> 4 }
+                    if packed >> 4 == 8 {
+                        input.read_u8()?
+                    } else {
+                        packed >> 4
+                    }
                 } else {
-                    input.read_f32()?; input.read_u8()?; input.read_u8()?
+                    input.read_f32()?;
+                    input.read_u8()?;
+                    input.read_u8()?
                 };
                 let color = crate::game::Team::get(team as i32).color.rgba();
                 let size = world.block(block).size;
                 let offset = -(size - 1) / 2;
                 for dx in 0..size {
-                    for dy in 0..size { preview_set(&mut walls, x + dx + offset, y - dy - offset, color); }
+                    for dy in 0..size {
+                        preview_set(&mut walls, x + dx + offset, y - dy - offset, color);
+                    }
                 }
-                if world.block(block).flags.contains(&BlockFlag::Core) { map.teams.insert(team as i32); }
+                if world.block(block).flags.contains(&BlockFlag::Core) {
+                    map.teams.insert(team as i32);
+                }
             }
         }
     }
@@ -224,6 +262,38 @@ pub fn generate_preview(
 }
 
 /// Pixmap.set clips at the image edge; setRaw is used only for known floor cells.
+/// MapIO.generatePreview(Tiles): the live editor grid, without minimap fog,
+/// darkness or entity overlays. Tile and Building definitions remain original.
+pub fn generate_preview_tiles(
+    world: &World,
+    units: &crate::entities::unit_world::UnitWorld,
+) -> crate::graphics::unit_icons::RgbaImage {
+    use crate::graphics::minimap_renderer::{block_minimap_color, map_color_for};
+    let mut image = crate::graphics::unit_icons::RgbaImage::new(
+        world.width() as u32, world.height() as u32,
+    );
+    let air = world.block_ref(crate::content::Blocks::AIR);
+    for x in 0..world.width() {
+        for y in 0..world.height() {
+            let tile = world.tiles.getn(x, y);
+            let mut color = 0;
+            if !world.resolve_block(&tile.block).synthetic() && tile.block != air {
+                color = block_minimap_color(world, tile, &tile.block);
+            } else if tile.overlay == air && tile.block == air {
+                color = block_minimap_color(world, tile, &tile.floor);
+            }
+            if color == 0 {
+                let team = tile.build.as_ref().map_or(crate::game::team::DERELICT, |reference| {
+                    world.resolve_building_ref(units, reference, None).team
+                });
+                color = map_color_for(world, &tile.block, &tile.floor, &tile.overlay, team);
+            }
+            image.set_raw(x as u32, image.height - 1 - y as u32, color.to_be_bytes());
+        }
+    }
+    image
+}
+
 fn preview_set(image: &mut crate::graphics::unit_icons::RgbaImage, x: i32, y: i32, rgba: u32) {
     if x >= 0 && y >= 0 && x < image.width as i32 && y < image.height as i32 {
         image.set_raw(x as u32, y as u32, rgba.to_be_bytes());
@@ -368,6 +438,7 @@ pub fn apply_document_patches(
         editor: false,
         planet: context.planet,
         world_lifecycle: None,
+        content_array_fix: context.state.content_array_fix.clone(),
     };
     let mut runtime = context.runtime;
     let report = match runtime.as_mut() {
@@ -533,7 +604,7 @@ pub fn install_stored_map(
             // Legacy air entries do not overwrite cells already occupied by a multiblock.
             if version <= 3
                 && world.tiles.geti(index).build.is_some()
-                && (block == 0 || world.tiles.geti(index).block == block)
+                && (block == 0 || world.tiles.geti(index).block == world.block_ref(block))
             {
                 continue;
             }

@@ -14,6 +14,7 @@ use crate::{
     ContentId, EntityId, TeamId, TilePosition,
     arc::math::{Angles, Mathf, Vec2},
     core::{World, runtime_context::UnitFrameContext},
+    ctype::ContentRef,
     world::Building,
 };
 use std::collections::BTreeMap;
@@ -105,7 +106,7 @@ pub enum CombatEvent {
         y: f32,
         rotation: f32,
         color: crate::arc::graphics::Color,
-        block: ContentId,
+        block: ContentRef,
     },
     EffectItem {
         name: String,

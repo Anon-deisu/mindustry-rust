@@ -28,6 +28,10 @@ impl LogisticsStateStore {
         self.tiles.insert(tile, reference.object_id());
         self.objects.insert(reference.object_id(), state)
     }
+    /// Restore the original receiver's state without publishing a coordinate alias.
+    pub(crate) fn restore_ref(&mut self, reference: &BuildingRef, state: LogisticsState) -> Option<LogisticsState> {
+        self.objects.insert(reference.object_id(), state)
+    }
     /// Tile.build publication selects a live alias without creating subclass state.
     pub fn bind_tile(&mut self, reference: &BuildingRef, tile: TilePosition) {
         if self.objects.contains_key(&reference.object_id()) {

@@ -5,7 +5,7 @@ use crate::{
     arc::{math::geom::Point2, settings::Settings},
     content::{ContentRegistry, Loadouts},
     core::{World, runtime_context::UnitFrameContext},
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentKey, ContentType, ContentRef, ContentValue},
     entities::{CombatWorld, UnitCombatAccess, UnitWorld},
     game::{GameState, Schematics, Universe},
     io::{
@@ -149,15 +149,15 @@ impl SectorLoader {
             .iter()
             .filter_map(|(&id, definition)| {
                 matches!(
-                    definition,
+                    &*definition.borrow(),
                     crate::world::blocks::logic::runtime::LogicDefinition::Processor(_)
                 )
                 .then_some(id)
             })
             .collect();
         let mut point_config =
-            |block: ContentId, config: &Object, transform: &mut dyn FnMut(&mut Point2)| {
-                if processor_ids.contains(&block) {
+            |block: &ContentRef, config: &Object, transform: &mut dyn FnMut(&mut Point2)| {
+                if processor_ids.contains(&block.object_id()) {
                     LogicBlock::point_config(config, transform).map_err(io::Error::other)
                 } else {
                     Ok(config.clone())
@@ -399,13 +399,13 @@ impl SectorLoader {
             {
                 continue;
             }
-            let static_block = world.blocks[tile.block as usize].is_static();
-            let floor = &world.floors[&tile.floor];
-            let overlay = &world.floors[&tile.overlay];
+            let static_block = world.resolve_block(&tile.block).is_static();
+            let floor = world.floor(&tile.floor).unwrap();
+            let overlay = world.floor(&tile.overlay).unwrap();
             if !static_block {
                 for item in [
-                    world.blocks[tile.floor as usize].item_drop,
-                    world.blocks[tile.overlay as usize].item_drop,
+                    world.resolve_block(&tile.floor).item_drop,
+                    world.resolve_block(&tile.overlay).item_drop,
                 ]
                 .into_iter()
                 .flatten()
@@ -422,11 +422,11 @@ impl SectorLoader {
                     });
                 }
             }
-            let block = &world.blocks[tile.block as usize];
+            let block = world.resolve_block(&tile.block);
             if block.solid {
                 let item = block.item_drop.or_else(|| {
                     (overlay.wall_ore && !block.synthetic())
-                        .then_some(overlay.block.item_drop)
+                        .then_some(world.resolve_block(&tile.overlay).item_drop)
                         .flatten()
                 });
                 if let Some(item) = item {
@@ -466,13 +466,13 @@ impl SectorLoader {
         }
         let planet_name = planet.name.clone();
         let sector = &mut planets[key.planet as usize].sectors[key.id as usize];
-        sector.info.resources = resources.into_iter().collect();
+        sector.info.resources = resources.into_iter().map(ContentValue::Other).collect();
         sector
             .info
             .resources
-            .sort_by_key(|content| (content.content_type as u8, content.id));
+            .sort_by_key(|content| (content.key().content_type as u8, content.key().id));
         if save_info {
-            sector.save_info(&planet_name, settings, registry)?;
+            sector.save_info(&planet_name, settings, registry, &world.blocks)?;
         }
         Ok(())
     }

@@ -1,9 +1,9 @@
 // Source: core/src/mindustry/mod/ContentParser.java (Block deferred field reads)
 use super::patch_fields::{Field, string};
 use crate::{
-    ContentId,
     content::ContentRegistry,
     core::World,
+    ctype::{ContentRef, ContentType, ContentValue},
     io::json_reader::Jval,
     type_::Category,
     world::meta::{BlockFlag, BlockGroup, BuildVisibility},
@@ -11,14 +11,14 @@ use crate::{
 
 pub(crate) fn read_fields(
     world: &mut World,
-    id: ContentId,
+    reference: &ContentRef,
     fields: &[(String, Jval)],
     registry: &ContentRegistry,
 ) -> Result<Vec<String>, String> {
     let mut warnings = Vec::new();
     if let Some((_, value @ Jval::Object(_))) = fields.iter().find(|(name, _)| name == "consumes") {
         warnings.extend(super::patch_consumers::read_declared(
-            &mut world.blocks[id as usize],
+            world.resolve_block_mut(reference),
             value,
             registry,
         )?);
@@ -31,7 +31,7 @@ pub(crate) fn read_fields(
             continue;
         }
         let name = raw_name.replace(' ', "_");
-        let block = &mut world.blocks[id as usize];
+        let block = world.resolve_block_mut(reference);
         match name.as_str() {
             // A non-object consumes property is not consumed by the special
             // parser. There is no reflected Block field named consumes.
@@ -101,7 +101,12 @@ pub(crate) fn read_fields(
                 let values = set_values(add.unwrap_or(value))?;
                 let mut read = std::collections::HashSet::new();
                 for value in values {
-                    read.insert(super::patch_fields::unlockable(&string(value)?, registry)?);
+                    let key = super::patch_fields::unlockable(&string(value)?, registry)?;
+                    read.insert(if key.content_type == ContentType::Block {
+                        ContentValue::Block(registry.block_reference(key.id))
+                    } else {
+                        ContentValue::Other(key)
+                    });
                 }
                 if add.is_some() {
                     block.content.database_tabs.extend(read);
@@ -110,10 +115,12 @@ pub(crate) fn read_fields(
                 }
             }
             _ => {
-                let known = known_field(world, id, &name);
-                let block_name = world.blocks[id as usize].content.name.clone();
-                let field = match Field::BlockObject(world, id).child(&name, registry) {
-                    Ok(field) => field,
+                let known = known_field(world, reference, &name);
+                let block_name = world.resolve_block(reference).content.name.clone();
+                match super::patch_blocks::with_field(world, reference, &name, |field| {
+                    assign_declared(field, value, registry, &mut warnings)
+                }) {
+                    Ok(()) => {},
                     Err(error)
                         if !known
                             && error
@@ -126,12 +133,11 @@ pub(crate) fn read_fields(
                         continue;
                     }
                     Err(error) => return Err(error),
-                };
-                assign_declared(field, value, registry, &mut warnings)?;
+                }
             }
         }
     }
-    let block = &mut world.blocks[id as usize];
+    let block = world.resolve_block_mut(reference);
     // Vars.maxBlockSize in the pinned source.
     if block.size > 16 {
         return Err("Blocks cannot be larger than 16".into());
@@ -313,35 +319,34 @@ fn flag(name: &str) -> Result<BlockFlag, String> {
     })
 }
 
-fn known_field(world: &World, id: ContentId, name: &str) -> bool {
+fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
     use crate::world::blocks::distribution::runtime::LogisticsBlock;
     if BASE_FIELDS.contains(&name) {
         return true;
     }
     if name == "replacement" && matches!(
-        world.blocks[id as usize].legacy,
+        world.resolve_block(reference).legacy,
         Some(crate::world::blocks::legacy::LegacyDefinition::UnitFactory { .. })
     ) {
         return true;
     }
-    match world.logistics.definitions.get(&id) {
-        Some(LogisticsBlock::Router(_)) => name == "speed",
-        Some(LogisticsBlock::Junction(_)) => {
-            ["speed", "capacity", "displayedSpeed"].contains(&name)
+    let object_id = reference.object_id();
+    if let Some(definition) = world.logistics.definitions.get(&object_id) {
+        match &*definition.borrow() {
+            LogisticsBlock::Router(_) => name == "speed",
+            LogisticsBlock::Junction(_) => ["speed", "capacity", "displayedSpeed"].contains(&name),
+            LogisticsBlock::Sorter(_) => ["cross", "invert"].contains(&name),
+            LogisticsBlock::OverflowGate(_) => ["speed", "invert"].contains(&name),
+            // Other concrete readers keep their own explicit field errors.
+            _ => true,
         }
-        Some(LogisticsBlock::Sorter(_)) => ["cross", "invert"].contains(&name),
-        Some(LogisticsBlock::OverflowGate(_)) => ["speed", "invert"].contains(&name),
-        // Unknown-field metadata is only established for the first real class
-        // family. Other existing subtype readers keep their own explicit errors.
-        Some(_) => true,
-        None => {
-            world.floors.contains_key(&id)
-                || world.production.blocks.contains_key(&id)
-                || world.defense.blocks.contains_key(&id)
-                || world.defense.turrets.blocks.contains_key(&id)
-                || world.defense.turrets.point_blocks.contains_key(&id)
-                || world.defense.turrets.tractor_blocks.contains_key(&id)
-        }
+    } else {
+        world.environment.floor(reference).is_some()
+            || world.production.blocks.contains_key(&object_id)
+            || world.defense.blocks.contains_key(&object_id)
+            || world.defense.turrets.blocks.contains_key(&object_id)
+            || world.defense.turrets.point_blocks.contains_key(&object_id)
+            || world.defense.turrets.tractor_blocks.contains_key(&object_id)
     }
 }
 

@@ -87,7 +87,7 @@ impl MissileAI {
             if definition.target_ground
                 && building.team != unit.team
                 && (self.base.target == Some(WeaponTargetId::Building(building.id))
-                    || !context.world.block(building.block).under_bullets)
+                    || !context.world.resolve_block(&building.block).under_bullets)
             {
                 unit.has_target = true;
                 unit.kill(definition);
@@ -132,7 +132,7 @@ impl AITargeting for MissileTargeting {
             },
             |building| {
                 ground
-                    && (!context.world.block(building.block).under_bullets
+                    && (!context.world.resolve_block(&building.block).under_bullets
                         || Some(building.id) == aimed_building)
             },
         )

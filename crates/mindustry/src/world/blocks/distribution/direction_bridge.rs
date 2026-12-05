@@ -59,13 +59,14 @@ impl DirectionBridge {
             _ => None,
         }
     }
-    pub fn definition(world: &World, position: TilePosition) -> Option<&Self> {
+    pub fn definition(world: &World, position: TilePosition) -> Option<std::cell::Ref<'_, Self>> {
         let b = world.build_at(position)?;
-        match world.logistics.definitions.get(&b.block)? {
+        let definition = world.logistics.definition(&b.block)?;
+        std::cell::Ref::filter_map(definition, |definition| match definition {
             LogisticsBlock::DuctBridge(config) => Some(&config.bridge),
             LogisticsBlock::DirectionLiquidBridge(config) => Some(&config.bridge),
             _ => None,
-        }
+        }).ok()
     }
     pub fn find_link(&self, world: &World, position: TilePosition) -> Option<TilePosition> {
         self.find_link_building(world, world.build_at(position).unwrap())

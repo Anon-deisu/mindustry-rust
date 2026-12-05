@@ -31,8 +31,9 @@ impl WorldPathAdapter<'_> {
         Some(self.tile_properties_for(tile, detached))
     }
     fn tile_properties_for(&self, tile: &Tile, detached: Option<&Building>) -> PathTileProperties {
-        let block = self.world.block(tile.block);
-        let floor = &self.world.floors[&tile.floor];
+        let block = self.world.resolve_block(&tile.block);
+        let floor = self.world.floor(&tile.floor).unwrap();
+        let floor_block = self.world.resolve_block(&tile.floor);
         let building = tile.build.as_ref().map(|reference| {
             if let Some(building) = detached.filter(|building| building.reference == *reference) {
                 building
@@ -44,12 +45,12 @@ impl WorldPathAdapter<'_> {
         PathTileProperties {
             solid: tile.solid(
                 block,
-                &floor.block,
+                floor_block,
                 building.is_some_and(self.building_solid),
             ),
             block_solid: block.solid,
             floor_liquid: floor.is_liquid,
-            leg_solid: tile.leg_solid(block, &floor.block),
+            leg_solid: tile.leg_solid(block, floor_block),
             deep: block.is_air() && floor.is_deep(),
             damages: floor.damages(self.status_damage),
             team_passable: block.team_passable,
@@ -60,8 +61,8 @@ impl WorldPathAdapter<'_> {
     }
     pub fn dangerous(&self, x: i32, y: i32) -> bool {
         let tile = self.world.tiles.getn(x, y);
-        let block = self.world.block(tile.block);
-        let floor = &self.world.floors[&tile.floor];
+        let block = self.world.resolve_block(&tile.block);
+        let floor = self.world.floor(&tile.floor).unwrap();
         !block.solid && (floor.is_deep() || floor.damages(self.status_damage))
     }
 
@@ -72,7 +73,7 @@ impl WorldPathAdapter<'_> {
                 && (building.team != 0 || self.rules.core_capture)
                 && self
                     .world
-                    .block(building.block)
+                    .resolve_block(&building.block)
                     .flags
                     .contains(&BlockFlag::Core)
             {
@@ -101,7 +102,7 @@ impl WorldPathAdapter<'_> {
                         position: building.tile_x() + building.tile_y() * self.world.tiles.width,
                         items_any: building.items.as_ref().is_some_and(|items| items.any()),
                         no_input: no_input(building),
-                        targetable: self.world.block(building.block).targetable,
+                        targetable: self.world.resolve_block(&building.block).targetable,
                     }
                 })
                 .collect()
@@ -286,7 +287,7 @@ impl WorldPathfinder {
             return;
         }
         let tile = adapter.world.resolve_tile(tile.reference());
-        if adapter.world.block(tile.block).is_multiblock() {
+        if adapter.world.resolve_block(&tile.block).is_multiblock() {
             let packed = DetachedPathWorld { adapter, detached };
             self.update_tile_packed(adapter, tile, &packed, control, false);
         } else {
@@ -306,7 +307,7 @@ impl WorldPathfinder {
         if network_client {
             return;
         }
-        let block = adapter.world.block(tile.block);
+        let block = adapter.world.resolve_block(&tile.block);
         let linked: Vec<_> = if block.is_multiblock() {
             (0..block.size)
                 .flat_map(|dx| {

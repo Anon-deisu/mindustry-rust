@@ -12,7 +12,7 @@ use crate::{
 };
 use image::ImageEncoder;
 use mindustry::{
-    ctype::{ContentKey, ContentType},
+    ctype::ContentType,
     graphics::{
         draw::{RegionSource, TextureRegion},
         unit_icons::RgbaImage,
@@ -20,6 +20,7 @@ use mindustry::{
     modding::{
         data::{Asset, ImageAsset},
         data_asset_cache::DataAssetCache,
+        data_patcher::PatchTarget,
     },
 };
 use std::{
@@ -130,12 +131,16 @@ impl Application {
     /// The load phase for the currently supported data-content constructors.
     /// Their block layers resolve directly from the renderer at draw/generation
     /// time; no unrelated base atlas generation or global drawer load is run.
-    pub(super) fn load_editor_content_regions(&mut self, keys: &[ContentKey]) -> io::Result<()> {
+    pub(super) fn load_editor_content_regions(&mut self, keys: &[PatchTarget]) -> io::Result<()> {
         let renderer = &self.native.as_ref().unwrap().renderer;
-        for key in keys {
+        for target in keys {
+            if let PatchTarget::Block(reference) = target {
+                self.logic.world.resolve_block_mut(reference).load_icon(renderer);
+                continue;
+            }
+            let key = target.key();
             match key.content_type {
                 ContentType::Item => self.logic.world.items[key.id as usize].load_icon(renderer),
-                ContentType::Block => self.logic.world.blocks[key.id as usize].load_icon(renderer),
                 ContentType::Liquid => self.logic.world.liquids[key.id as usize].load_icon(renderer),
                 ContentType::Status => self.logic.units.status_effects[key.id as usize].load_icon(renderer),
                 other => return Err(io::Error::new(
@@ -160,26 +165,28 @@ impl Application {
         let mut content_to_pack = Vec::new();
         {
             let data = owner.borrow();
-            for key in all_content {
-                let path = match key.content_type {
+            for target in all_content {
+                let key = target.key();
+                let path = if let PatchTarget::Block(reference) = &target {
+                    self.logic.world.resolve_block(reference).minfo.asset.as_deref()
+                } else { match key.content_type {
                     ContentType::Item => self.logic.world.items[key.id as usize].minfo.asset.as_deref(),
-                    ContentType::Block => self.logic.world.blocks[key.id as usize].minfo.asset.as_deref(),
                     ContentType::Liquid => self.logic.world.liquids[key.id as usize].minfo.asset.as_deref(),
                     ContentType::Status => self.logic.units.status_effects[key.id as usize].minfo.asset.as_deref(),
                     other => return Err(io::Error::new(
                         io::ErrorKind::Unsupported,
                         format!("Editor sprite generation for {} is not implemented", other.name()),
                     )),
-                };
+                }};
                 let Some(path) = path else { continue };
                 let asset = data.assets.iter().find_map(|asset| match asset {
                     Asset::Content(asset)
                         if asset.base.path == path
                             && asset.content_type == key.content_type
-                            && asset.content == Some(key.id) => Some(asset),
+                            && asset.content.as_ref() == Some(&target) => Some(asset),
                     _ => None,
                 }).unwrap();
-                content_to_pack.push((key, asset.hash_data()));
+                content_to_pack.push((target, asset.hash_data()));
             }
         }
 
@@ -218,11 +225,13 @@ impl Application {
                 packed: 0,
             };
             let mut outlined = HashSet::new();
-            for (key, hash) in &content_to_pack {
+            for (target, hash) in &content_to_pack {
+                let key = target.key();
                 saver.current_hash.clone_from(hash);
-                let result = match key.content_type {
+                let result = if let PatchTarget::Block(reference) = target {
+                    create_block_icons(&mut self.logic.world, reference, &mut saver, linear)
+                } else { match key.content_type {
                     ContentType::Item => create_item_icons(&self.logic.world.items[key.id as usize], &mut saver),
-                    ContentType::Block => create_block_icons(&mut self.logic.world, key.id, &mut saver, linear),
                     ContentType::Liquid => Ok(()), // Liquid inherits empty UnlockableContent.createIcons.
                     ContentType::Status => {
                         let status = &self.logic.units.status_effects[key.id as usize];
@@ -238,7 +247,7 @@ impl Application {
                         }
                     }
                     _ => unreachable!("content_to_pack contains declared supported content"),
-                };
+                }};
                 if let Err(error) = result {
                     eprintln!("Failed to create icons for {} {}: {error}", key.content_type.name(), key.id);
                 }

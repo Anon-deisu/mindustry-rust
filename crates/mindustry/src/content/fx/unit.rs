@@ -42,7 +42,7 @@ fn unit_control(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer
             .resolve_building_ref(e.units, proxy.tile.as_ref().unwrap(), None);
         (
             e.world
-                .block(tile.block)
+                .resolve_block(&tile.block)
                 .content
                 .full_icon
                 .as_ref()

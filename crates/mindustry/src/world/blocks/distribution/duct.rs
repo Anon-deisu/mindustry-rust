@@ -12,8 +12,8 @@ use std::io::{self, Read, Write};
 pub struct Duct {
     pub speed: f32,
     pub armored: bool,
-    pub bridge_replacement: Option<ContentId>,
-    pub junction_replacement: Option<ContentId>,
+    pub bridge_replacement: Option<crate::ctype::ContentRef>,
+    pub junction_replacement: Option<crate::ctype::ContentRef>,
 }
 impl Default for Duct {
     fn default() -> Self {
@@ -70,7 +70,7 @@ impl DuctBuild {
     ) -> bool {
         let build = world.building(position);
         let from = world.building(source);
-        let block = world.block(from.block);
+        let block = world.block(&from.block);
         let facing = world.facing_direction(source, position);
         self.current.is_none()
             && build.items.as_ref().unwrap().total() == 0

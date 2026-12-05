@@ -4,11 +4,12 @@ use crate::{
     ContentId, EntityId, TeamId,
     arc::{graphics::Color, math::Mathf},
     core::World,
+    ctype::ContentRef,
     entities::damage_laser::LineQueryContext,
 };
 use std::io;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct EmpBuilding {
     pub target: BulletTarget,
     pub has_power: bool,
@@ -16,16 +17,16 @@ pub struct EmpBuilding {
     pub time_scale: f32,
     pub max_health: f32,
     pub size: i32,
-    pub block: ContentId,
+    pub block: ContentRef,
     /// None means Building.power == null; Some is graph.lastPowerProduced.
     pub power_produced: Option<f32>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum EmpEffectData {
     None,
     Target(EntityId),
-    Block(ContentId),
+    Block(ContentRef),
 }
 
 pub trait EmpContext: LineQueryContext {

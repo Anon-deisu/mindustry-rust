@@ -105,7 +105,7 @@ impl<'a, 'units> TransferView<'a, 'units> {
     }
     pub fn nearby_key(&self, key: RefKey, direction: i32) -> Option<RefKey> {
         let building = self.building(key);
-        let size = self.world.block(building.block).size;
+        let size = self.world.resolve_block(&building.block).size;
         let (dx, dy) = match direction.rem_euclid(4) {
             0 => (size / 2 + 1, 0),
             1 => (0, size / 2 + 1),
@@ -119,7 +119,7 @@ impl<'a, 'units> TransferView<'a, 'units> {
     pub fn relative_direction(&self, source: RefKey, destination: RefKey) -> i32 {
         let source = self.building(source);
         let destination = self.building(destination);
-        let offset = if self.world.block(source.block).size % 2 == 1 {
+        let offset = if self.world.resolve_block(&source.block).size % 2 == 1 {
             0.0
         } else {
             0.5
@@ -132,13 +132,13 @@ impl<'a, 'units> TransferView<'a, 'units> {
         ) as i32
     }
     pub fn source_is_unloader(&self, source: RefKey) -> bool {
-        matches!(
-            self.world
-                .payloads
-                .definitions
-                .get(&self.building(source).block),
-            Some(PayloadDefinition::Unloader(_))
-        )
+        self.world
+            .payloads
+            .definitions
+            .get(&self.building(source).block.object_id())
+            .is_some_and(|definition| {
+                matches!(&*definition.borrow(), PayloadDefinition::Unloader(_))
+            })
     }
 }
 
@@ -152,8 +152,8 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
             self.detached_building,
         )
     }
-    fn block(&self, id: ContentId) -> &Block {
-        self.world.block(id)
+    fn block(&self, reference: &crate::ctype::ContentRef) -> &Block {
+        self.world.resolve_block(reference)
     }
     fn kind(&self, key: RefKey) -> TransportKind {
         match self.state(key) {
@@ -185,7 +185,7 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
         let destination = self.building(destination);
         edges::get_facing_edge(
             &self.world.tiles,
-            self.world.block(source.block).size,
+            self.world.resolve_block(&source.block).size,
             source.tile_x(),
             source.tile_y(),
             destination.tile_x(),
@@ -203,32 +203,53 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
         context: ItemContext<'_>,
     ) -> bool {
         let building = self.building(destination);
-        if let Some(accepted) = self.world.cargo.accept_item(building) {
+        if let Some(accepted) = self
+            .world
+            .cargo
+            .accept_item(self.world.resolve_block(&building.block), building)
+        {
             return accepted;
         }
-        match self.world.defense.turrets.blocks.get(&building.block) {
-            Some(TurretDefinition::Item(config)) => {
-                let state = if let Some(payload) = self.payload(destination) {
-                    payload.defense.as_ref().unwrap().turret.as_ref().unwrap()
-                } else {
-                    &self.world.defense.turrets.states[&building.id]
-                };
-                return config.accept_item(state, item);
+        if let Some(definition) = self
+            .world
+            .defense
+            .turrets
+            .blocks
+            .get(&building.block.object_id())
+        {
+            match &*definition.borrow() {
+                TurretDefinition::Item(config) => {
+                    let state = if let Some(payload) = self.payload(destination) {
+                        payload.defense.as_ref().unwrap().turret.as_ref().unwrap()
+                    } else {
+                        &self.world.defense.turrets.states[&building.id]
+                    };
+                    return config.accept_item(state, item);
+                }
+                TurretDefinition::Liquid(_) | TurretDefinition::ContinuousLiquid(_) => {
+                    return false;
+                }
+                _ => {}
             }
-            Some(TurretDefinition::Liquid(_) | TurretDefinition::ContinuousLiquid(_)) => {
-                return false;
-            }
-            _ => {}
         }
         if let Some(state) = self.production_state(destination) {
             if let Some(result) = self.world.production.accept_item_state(building, state) {
                 return result;
             }
         }
-        if let Some(definition) = self.world.payloads.definitions.get(&building.block) {
-            match definition {
+        if let Some(definition) = self
+            .world
+            .payloads
+            .definitions
+            .get(&building.block.object_id())
+        {
+            match &*definition.borrow() {
                 PayloadDefinition::Loader(config) => {
-                    return config.accept_item(building, self.source_is_unloader(source));
+                    return config.accept_item(
+                        self.world.resolve_block(&building.block),
+                        building,
+                        self.source_is_unloader(source),
+                    );
                 }
                 PayloadDefinition::Unloader(config) => return config.accept_item(),
                 PayloadDefinition::Constructor(_)
@@ -249,33 +270,34 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
             Some(LogisticsState::ItemSource(_)) => false,
             Some(LogisticsState::ItemVoid(state)) => state.accept_item(building),
             Some(LogisticsState::MassDriver(state)) => {
-                let LogisticsBlock::MassDriver(config) =
-                    &self.world.logistics.definitions[&building.block]
-                else {
+                let definition_body = self.world.logistics.definition(&building.block).unwrap();
+                let LogisticsBlock::MassDriver(config) = &*definition_body else {
                     unreachable!()
                 };
                 state.accept_item_building(config, self.world, building)
             }
             Some(LogisticsState::StackConveyor(state)) => {
-                let LogisticsBlock::StackConveyor(config) =
-                    &self.world.logistics.definitions[&building.block]
-                else {
+                let definition_body = self.world.logistics.definition(&building.block).unwrap();
+                let LogisticsBlock::StackConveyor(config) = &*definition_body else {
                     unreachable!()
                 };
                 state.accept_item(config, self, destination, source, item, context)
             }
             Some(LogisticsState::LaunchPad(state)) => {
-                let LogisticsBlock::LaunchPad(config) =
-                    &self.world.logistics.definitions[&building.block]
-                else {
+                let definition_body = self.world.logistics.definition(&building.block).unwrap();
+                let LogisticsBlock::LaunchPad(config) = &*definition_body else {
                     unreachable!()
                 };
-                state.accept_item(config, self.world.block(building.block), building, item)
+                state.accept_item(
+                    config,
+                    self.world.resolve_block(&building.block),
+                    building,
+                    item,
+                )
             }
             Some(LogisticsState::DuctBridge(state)) => {
-                let LogisticsBlock::DuctBridge(config) =
-                    &self.world.logistics.definitions[&building.block]
-                else {
+                let definition_body = self.world.logistics.definition(&building.block).unwrap();
+                let LogisticsBlock::DuctBridge(config) = &*definition_body else {
                     unreachable!()
                 };
                 state.accept_item_buildings(config, self.world, building, self.building(source))
@@ -288,14 +310,14 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
                 })
                 | LogisticsState::LiquidBridge(state),
             ) => state.accept_item(
-                self.bridge_definition(destination).unwrap(),
+                &self.bridge_definition(destination).unwrap(),
                 self,
                 destination,
                 source,
             ),
             Some(LogisticsState::Conveyor(state)) => {
                 if matches!(
-                    self.world.logistics.definitions.get(&building.block),
+                    self.world.logistics.definition(&building.block).as_deref(),
                     Some(LogisticsBlock::ArmoredConveyor(_))
                 ) {
                     super::armored_conveyor::accept_item(state, self, destination, source)
@@ -306,9 +328,8 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
             Some(LogisticsState::Router(state)) => state.accept_item(self, destination, source),
             Some(LogisticsState::Junction(state)) => state.accept_item(self, destination, source),
             Some(LogisticsState::Duct(state)) => {
-                let LogisticsBlock::Duct(config) =
-                    &self.world.logistics.definitions[&building.block]
-                else {
+                let definition_body = self.world.logistics.definition(&building.block).unwrap();
+                let LogisticsBlock::Duct(config) = &*definition_body else {
                     unreachable!()
                 };
                 state.accept_item(config, self, destination, source)
@@ -324,9 +345,8 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
                 state.accept_item(self, destination, source)
             }
             Some(LogisticsState::OverflowGate) => {
-                let LogisticsBlock::OverflowGate(config) =
-                    &self.world.logistics.definitions[&building.block]
-                else {
+                let definition_body = self.world.logistics.definition(&building.block).unwrap();
+                let LogisticsBlock::OverflowGate(config) = &*definition_body else {
                     unreachable!()
                 };
                 super::OverflowGateBuild::accept_item(
@@ -339,9 +359,8 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
                 )
             }
             Some(LogisticsState::Sorter(state)) => {
-                let LogisticsBlock::Sorter(config) =
-                    &self.world.logistics.definitions[&building.block]
-                else {
+                let definition_body = self.world.logistics.definition(&building.block).unwrap();
+                let LogisticsBlock::Sorter(config) = &*definition_body else {
                     unreachable!()
                 };
                 state.accept_item(config, self, destination, source, item, context)
@@ -351,7 +370,7 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
             }) => self.accept_item(self.capture(core), source, item, context),
             Some(LogisticsState::Storage { linked_core: None }) => {
                 building.items.as_ref().unwrap().get(item)
-                    < self.world.block(building.block).item_capacity
+                    < self.world.resolve_block(&building.block).item_capacity
             }
             Some(LogisticsState::Core(state)) => state.accept_item(
                 building.items.as_ref().unwrap().get(item),
@@ -359,7 +378,7 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
             ),
             _ => {
                 building.items.is_some()
-                    && building.accept_item(self.world.block(building.block), item)
+                    && building.accept_item(self.world.resolve_block(&building.block), item)
             }
         }
     }
@@ -404,16 +423,35 @@ pub fn handle_item_ref(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    let (id, block, x, y) = (building.id, building.block, building.x, building.y);
-    if matches!(world.logistics.definitions.get(&block), Some(LogisticsBlock::ItemVoid(_))) {
-        let LogisticsState::ItemVoid(state) = super::state_refs::state_mut(world, access, destination, detached_unit.as_deref_mut(), detached_building.as_deref_mut()).unwrap() else { unreachable!() };
+    let (id, block, x, y) = (building.id, building.block.clone(), building.x, building.y);
+    if matches!(
+        world.logistics.definition(&block).as_deref(),
+        Some(LogisticsBlock::ItemVoid(_))
+    ) {
+        let LogisticsState::ItemVoid(state) = super::state_refs::state_mut(
+            world,
+            access,
+            destination,
+            detached_unit.as_deref_mut(),
+            detached_building.as_deref_mut(),
+        )
+        .unwrap() else {
+            unreachable!()
+        };
         state.handle_item(item);
         return Ok(());
     }
-    if matches!(
-        world.defense.turrets.blocks.get(&block),
-        Some(TurretDefinition::Item(_))
-    ) {
+    // Capture the original definition handle before the actual event callbacks.
+    let turret_definition = world
+        .defense
+        .turrets
+        .blocks
+        .get(&block.object_id())
+        .cloned();
+    if turret_definition
+        .as_ref()
+        .is_some_and(|definition| matches!(&*definition.borrow(), TurretDefinition::Item(_)))
+    {
         if item == crate::content::Items::PYRATITE {
             frame.fire_trigger_with_detached(
                 world,
@@ -441,7 +479,9 @@ pub fn handle_item_ref(
                 detached_building.as_deref_mut(),
             )?;
         }
-        let TurretDefinition::Item(config) = world.defense.turrets.blocks[&block].clone() else {
+        let definition = turret_definition.unwrap();
+        let configuration = definition.borrow();
+        let TurretDefinition::Item(config) = &*configuration else {
             unreachable!()
         };
         config.handle_item_ammo(
@@ -458,22 +498,34 @@ pub fn handle_item_ref(
     }
     if world
         .production
-        .handle_incineration_at(&mut world.rng, block, id, x, y, false)
+        .handle_incineration_at(&mut world.rng, &block, id, x, y, false)
     {
         return Ok(());
     }
-    let state = super::state_refs::state(
+    enum ItemHandler {
+        LinkedCore(BuildingRef),
+        Core,
+        Routing,
+        State,
+        Plain,
+    }
+    let handler = match super::state_refs::state(
         world,
         access,
         destination,
         detached_unit.as_deref(),
         detached_building.as_deref(),
-    )
-    .cloned();
-    match state {
+    ) {
         Some(LogisticsState::Storage {
             linked_core: Some(core),
-        }) => {
+        }) => ItemHandler::LinkedCore(core.clone()),
+        Some(LogisticsState::Core(_)) => ItemHandler::Core,
+        Some(LogisticsState::OverflowGate | LogisticsState::Sorter(_)) => ItemHandler::Routing,
+        Some(_) => ItemHandler::State,
+        None => ItemHandler::Plain,
+    };
+    match handler {
+        ItemHandler::LinkedCore(core) => {
             let LogisticsState::Core(core_state) = super::state_refs::state(
                 world,
                 access,
@@ -529,7 +581,7 @@ pub fn handle_item_ref(
                 detached_building.as_deref_mut(),
             )?;
         }
-        Some(LogisticsState::Core(_)) => {
+        ItemHandler::Core => {
             super::state_refs::handle_core_item(
                 world,
                 access,
@@ -541,7 +593,7 @@ pub fn handle_item_ref(
                 detached_building.as_deref_mut(),
             );
         }
-        Some(LogisticsState::OverflowGate) | Some(LogisticsState::Sorter(_)) => {
+        ItemHandler::Routing => {
             let target = {
                 let view = TransferView::new(
                     world,
@@ -554,9 +606,8 @@ pub fn handle_item_ref(
                 let mut rotation = view.building(key).rotation;
                 let target = match view.state(key).unwrap() {
                     LogisticsState::OverflowGate => {
-                        let LogisticsBlock::OverflowGate(config) =
-                            &world.logistics.definitions[&block]
-                        else {
+                        let definition_body = world.logistics.definition(&block).unwrap();
+                        let LogisticsBlock::OverflowGate(config) = &*definition_body else {
                             unreachable!()
                         };
                         super::OverflowGateBuild::tile_target(
@@ -573,8 +624,8 @@ pub fn handle_item_ref(
                         )
                     }
                     LogisticsState::Sorter(state) => {
-                        let LogisticsBlock::Sorter(config) = &world.logistics.definitions[&block]
-                        else {
+                        let definition_body = world.logistics.definition(&block).unwrap();
+                        let LogisticsBlock::Sorter(config) = &*definition_body else {
                             unreachable!()
                         };
                         Some(
@@ -621,7 +672,7 @@ pub fn handle_item_ref(
                 )?;
             }
         }
-        Some(mut state) => {
+        ItemHandler::State => {
             let (facing, source_tile) = {
                 let view = TransferView::new(
                     world,
@@ -636,44 +687,48 @@ pub fn handle_item_ref(
                 )
             };
             let time = world.time;
-            let building = resolve_building_mut(
+            // Mutate the original Building and its original subclass slot together.
+            // None of these per-item operations invokes a synchronous callback.
+            let stack_effect = super::state_refs::with_build_state(
                 world,
                 access,
                 destination,
                 detached_unit.as_deref_mut(),
                 detached_building.as_deref_mut(),
+                |building, state| {
+                    match state.unwrap() {
+                        LogisticsState::StackConveyor(state) => {
+                            return state.handle_item(building, item);
+                        }
+                        LogisticsState::Conveyor(state) => {
+                            state.handle_item_building(building, facing, item)
+                        }
+                        LogisticsState::Router(state) => {
+                            state.handle_item_building(building, source_tile, item)
+                        }
+                        LogisticsState::Duct(state) => {
+                            state.handle_item_building(building, facing, item)
+                        }
+                        LogisticsState::DuctRouter(state) => {
+                            state.handle_item_building(building, item)
+                        }
+                        LogisticsState::StackRouter(state) => {
+                            state.router.handle_item_building(building, item)
+                        }
+                        LogisticsState::DuctJunction(state) => {
+                            state.handle_item_building(building, facing, item)
+                        }
+                        LogisticsState::OverflowDuct(state) => {
+                            state.handle_item_building(building, item)
+                        }
+                        LogisticsState::Junction(state) => {
+                            state.handle_item_direction(facing, item, time)
+                        }
+                        _ => building.handle_item(item),
+                    }
+                    false
+                },
             );
-            let mut stack_effect = false;
-            match &mut state {
-                LogisticsState::StackConveyor(state) => {
-                    stack_effect = state.handle_item(building, item)
-                }
-                LogisticsState::Conveyor(state) => {
-                    state.handle_item_building(building, facing, item)
-                }
-                LogisticsState::Router(state) => {
-                    state.handle_item_building(building, source_tile, item)
-                }
-                LogisticsState::Duct(state) => state.handle_item_building(building, facing, item),
-                LogisticsState::DuctRouter(state) => state.handle_item_building(building, item),
-                LogisticsState::StackRouter(state) => {
-                    state.router.handle_item_building(building, item)
-                }
-                LogisticsState::DuctJunction(state) => {
-                    state.handle_item_building(building, facing, item)
-                }
-                LogisticsState::OverflowDuct(state) => state.handle_item_building(building, item),
-                LogisticsState::Junction(state) => state.handle_item_direction(facing, item, time),
-                _ => building.handle_item(item),
-            }
-            *super::state_refs::state_mut(
-                world,
-                access,
-                destination,
-                detached_unit.as_deref_mut(),
-                detached_building.as_deref_mut(),
-            )
-            .unwrap() = state;
             if stack_effect {
                 super::state_refs::stack_load_effect(
                     world,
@@ -684,7 +739,7 @@ pub fn handle_item_ref(
                 );
             }
         }
-        None => resolve_building_mut(
+        ItemHandler::Plain => resolve_building_mut(
             world,
             access,
             destination,
@@ -724,10 +779,15 @@ pub(crate) fn can_dump(
     item: ContentId,
 ) -> bool {
     let building = view.building(source);
-    if let Some(ProductionBlock::Separator(config)) =
-        view.world.production.blocks.get(&building.block)
+    if let Some(definition) = view
+        .world
+        .production
+        .blocks
+        .get(&building.block.object_id())
     {
-        return !config.consumes_item(item);
+        if let ProductionBlock::Separator(config) = &*definition.borrow() {
+            return !config.consumes_item(item);
+        }
     }
     match view.state(source) {
         Some(
@@ -738,7 +798,7 @@ pub(crate) fn can_dump(
             })
             | LogisticsState::LiquidBridge(state),
         ) => state.check_dump(
-            view.bridge_definition(source).unwrap(),
+            &view.bridge_definition(source).unwrap(),
             view,
             source,
             destination,
@@ -764,7 +824,7 @@ pub fn dump_item_ref(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    if !world.block(building.block).has_items
+    if !world.resolve_block(&building.block).has_items
         || building.items.as_ref().unwrap().total() == 0
         || building.proximity.is_empty()
         || item.is_some_and(|item| !building.items.as_ref().unwrap().has(item))
@@ -907,18 +967,15 @@ pub fn dump_accumulate_ref(
 }
 
 impl BridgeWorldView<RefKey> for TransferView<'_, '_> {
-    fn bridge_definition(&self, key: RefKey) -> Option<&super::ItemBridge> {
-        match self
-            .world
-            .logistics
-            .definitions
-            .get(&self.building(key).block)?
-        {
+    fn bridge_definition(&self, key: RefKey) -> Option<std::cell::Ref<'_, super::ItemBridge>> {
+        let definition = self.world.logistics.definition(&self.building(key).block)?;
+        std::cell::Ref::filter_map(definition, |definition| match definition {
             LogisticsBlock::ItemBridge(config) => Some(config),
             LogisticsBlock::BufferedItemBridge(config) => Some(&config.bridge),
             LogisticsBlock::LiquidBridge(config) => Some(&config.bridge),
             _ => None,
-        }
+        })
+        .ok()
     }
     fn bridge_state(&self, key: RefKey) -> Option<&super::ItemBridgeBuild> {
         match self.state(key)? {

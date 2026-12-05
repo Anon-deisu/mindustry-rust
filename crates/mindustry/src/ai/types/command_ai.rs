@@ -638,7 +638,7 @@ impl CommandAI {
                         context
                             .ai()
                             .world
-                            .block(context.ai().world.buildings[&building].block)
+                            .resolve_block(&context.ai().world.buildings[&building].block)
                             .build_visibility,
                         BuildVisibility::Hidden
                     ) && context.can_pickup_building(unit, definition, building)?
@@ -729,7 +729,7 @@ impl CommandAI {
                 if let Some(id) = self.target_build {
                     let ai = context.ai();
                     let building = &ai.world.buildings[&id];
-                    let block = ai.world.block(building.block);
+                    let block = ai.world.resolve_block(&building.block);
                     if ai.world.solid(building.tile_x(), building.tile_y())
                         && block.accepts_unit_payloads
                     {
@@ -755,7 +755,7 @@ impl CommandAI {
                     && unit.within(
                         building.x,
                         building.y,
-                        ai.world.block(building.block).size as f32 * 4.0 * 0.9,
+                        ai.world.resolve_block(&building.block).size as f32 * 4.0 * 0.9,
                     )
             });
             let patrol_stop = self.stances.get(UnitStance::PATROL)
@@ -1016,7 +1016,7 @@ impl CommandAI {
                 let ai = context.ai();
                 ai.world
                     .build_world(position.x, position.y)
-                    .is_some_and(|building| ai.world.block(building.block).accepts_unit_payloads)
+                    .is_some_and(|building| ai.world.resolve_block(&building.block).accepts_unit_payloads)
             })
         {
             return Ok(());
@@ -1197,7 +1197,7 @@ impl AITargeting for CommandTargeting<'_> {
 }
 
 fn closest_edge(world: &World, building: &Building, unit: &Unit) -> Option<Vec2> {
-    edges::get_edges(world.block(building.block).size)
+    edges::get_edges(world.resolve_block(&building.block).size)
         .iter()
         .filter_map(|offset| world.tile(building.tile_x() + offset.x, building.tile_y() + offset.y))
         .filter(|tile| !world.solid(tile.x as i32, tile.y as i32))

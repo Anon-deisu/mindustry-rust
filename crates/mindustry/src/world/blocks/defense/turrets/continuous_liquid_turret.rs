@@ -8,7 +8,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ContinuousLiquidTurret {
     pub continuous: ContinuousTurret,
     pub ammo_types: Vec<(ContentId, ContentId)>,
@@ -27,9 +27,9 @@ impl std::ops::DerefMut for ContinuousLiquidTurret {
     }
 }
 impl ContinuousLiquidTurret {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut continuous = ContinuousTurret::new(id, name);
-        continuous.block.has_liquids = true;
+    pub fn new(block: &mut crate::world::Block) -> Self {
+        let mut continuous = ContinuousTurret::new(block);
+        block.has_liquids = true;
         continuous.loop_sound = "loopMineBeam".into();
         continuous.shoot_sound = "none".into();
         continuous.smoke_effect = Some("none".into());
@@ -50,17 +50,17 @@ impl ContinuousLiquidTurret {
             .find(|entry| entry.0 == liquid)
             .map(|entry| entry.1)
     }
-    pub fn init(&mut self, bullets: &[BulletDefinition]) {
+    pub fn init(&mut self, block: &mut crate::world::Block, bullets: &[BulletDefinition]) {
         for &(liquid, bullet) in &self.ammo_types {
             self.ammo_multipliers
                 .insert(liquid, bullets[bullet as usize].ammo_multiplier);
             if self.target_ground {
-                self.continuous.block.place_overlap_range = self.block.place_overlap_range.max(
+                block.place_overlap_range = block.place_overlap_range.max(
                     self.range + bullets[bullet as usize].range_change + self.place_overlap_margin,
                 );
             }
         }
-        self.continuous.init(bullets);
+        self.continuous.init(block, bullets);
     }
     fn consumed_liquid(&self, building: &Building, liquids: &[Liquid]) -> Option<ContentId> {
         let module = building.liquids.as_ref().unwrap();
@@ -119,8 +119,8 @@ impl ContinuousLiquidTurret {
                     .get(&current)
                     .is_none_or(|multiplier| module.get(current) <= 1.0 / multiplier + 0.001))
     }
-    pub fn ammo_fraction(&self, building: &Building) -> f32 {
-        building.liquids.as_ref().unwrap().current_amount() / self.block.liquid_capacity
+    pub fn ammo_fraction(&self, block: &crate::world::Block, building: &Building) -> f32 {
+        building.liquids.as_ref().unwrap().current_amount() / block.liquid_capacity
     }
 }
 
@@ -130,9 +130,9 @@ pub struct ContinuousLiquidState {
     pub activated: bool,
 }
 impl ContinuousLiquidState {
-    pub fn new(config: &ContinuousLiquidTurret) -> Self {
+    pub fn new(block: &crate::world::Block) -> Self {
         Self {
-            continuous: ContinuousState::new(&config.continuous),
+            continuous: ContinuousState::new(block),
             activated: false,
         }
     }

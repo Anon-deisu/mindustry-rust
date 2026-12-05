@@ -2,23 +2,24 @@
 use super::{ItemSeq, ItemStack, PayloadStack, UnitType};
 use crate::{
     ContentId,
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentKey, ContentRef, ContentType, ContentValue},
+    world::consumers::RequirementArray,
 };
 use std::cell::Ref;
 
-/// A borrowed plan from the authoritative block definitions, selected in source block order.
-pub enum UnitProductionRecipe<'a> {
+/// Recipe values read from the original definitions in source block order.
+pub enum UnitProductionRecipe {
     Reconstructor {
         previous: ContentId,
-        requirements: &'a [ItemStack],
+        requirements: Vec<ItemStack>,
         time: f32,
     },
     Factory {
-        requirements: &'a [ItemStack],
+        requirements: RequirementArray<ItemStack>,
         time: f32,
     },
     Assembler {
-        requirements: &'a [PayloadStack],
+        requirements: RequirementArray<PayloadStack>,
         time: f32,
     },
 }
@@ -26,11 +27,11 @@ pub enum UnitProductionRecipe<'a> {
 /// The factory owner supplies exact subtype/recipe selection; content remains in its canonical stores.
 pub trait UnitRequirementSource {
     fn unit_type(&self, unit: ContentId) -> &UnitType;
-    fn block_requirements(&self, block: ContentId) -> &[ItemStack];
+    fn block_requirements(&self, block: &ContentRef) -> &[ItemStack];
     fn item_count(&self) -> usize;
     fn item_cost(&self, item: ContentId) -> f32;
-    fn production_recipe(&self, unit: ContentId) -> Option<UnitProductionRecipe<'_>>;
-    fn reconstructor_dependencies(&self, unit: ContentId) -> Vec<ContentId>;
+    fn production_recipe(&self, unit: ContentId) -> Option<UnitProductionRecipe>;
+    fn reconstructor_dependencies(&self, unit: ContentId) -> Vec<ContentRef>;
 }
 
 pub struct UnitRequirements {
@@ -47,40 +48,53 @@ impl UnitType {
                 requirements,
                 time,
             } => Some(UnitRequirements {
-                items: requirements.to_vec(),
+                items: requirements,
                 previous: Some(previous),
                 time,
             }),
             UnitProductionRecipe::Factory { requirements, time } => Some(UnitRequirements {
-                items: requirements.to_vec(),
+                // This public material-calculation API still returns owned values;
+                // recipe transport and the real consumer retain the original array.
+                items: requirements.borrow().iter().map(|stack| *stack.borrow()).collect(),
                 previous: None,
                 time,
             }),
             UnitProductionRecipe::Assembler { requirements, time } => {
                 let mut items = ItemSeq::new(source.item_count());
-                for stack in requirements {
-                    match stack.item.content_type {
-                        ContentType::Block => {
-                            for requirement in source.block_requirements(stack.item.id) {
-                                items.add(
-                                    requirement.item,
-                                    requirement.amount.wrapping_mul(stack.amount),
-                                );
-                            }
+                let mut index = 0;
+                while index < requirements.len() {
+                    let stack_ref = requirements.borrow()[index].clone();
+                    index += 1;
+                    let (content, amount) = {
+                        let stack = stack_ref.borrow();
+                        (stack.item.clone(), stack.amount)
+                    };
+                    // Release array/stack borrows before the recursive source calls.
+                    // UnitType.getRequirements only expands Block and UnitType
+                    // payload entries. Other UnlockableContent contributes no
+                    // material entries, matching the source's two instanceof arms.
+                    if let crate::world::blocks::payloads::PayloadContent::Block(reference) =
+                        &content
+                    {
+                        for requirement in source.block_requirements(reference) {
+                            items.add(
+                                requirement.item,
+                                requirement.amount.wrapping_mul(amount),
+                            );
                         }
-                        ContentType::Unit => {
-                            for requirement in source
-                                .unit_type(stack.item.id)
-                                .get_total_requirements(source)
-                                .iter()
-                            {
-                                items.add(
-                                    requirement.item,
-                                    requirement.amount.wrapping_mul(stack.amount),
-                                );
-                            }
+                    } else if let crate::world::blocks::payloads::PayloadContent::Unit(id) =
+                        &content
+                    {
+                        for requirement in source
+                            .unit_type(*id)
+                            .get_total_requirements(source)
+                            .iter()
+                        {
+                            items.add(
+                                requirement.item,
+                                requirement.amount.wrapping_mul(amount),
+                            );
                         }
-                        _ => {} // Source only expands Block and UnitType payload requirements.
                     }
                 }
                 Some(UnitRequirements {
@@ -161,22 +175,19 @@ impl UnitType {
             requirements.as_deref().unwrap_or(&[])
         })
     }
-    pub fn get_dependencies(&self, source: &dyn UnitRequirementSource) -> Vec<ContentKey> {
+    pub fn get_dependencies(&self, source: &dyn UnitRequirementSource) -> Vec<ContentValue> {
         let mut result = source
             .reconstructor_dependencies(self.id)
             .into_iter()
-            .map(|id| ContentKey {
-                content_type: ContentType::Block,
-                id,
-            })
+            .map(ContentValue::Block)
             .collect::<Vec<_>>();
         result.extend(
             self.research_requirements(source)
                 .iter()
-                .map(|stack| ContentKey {
+                .map(|stack| ContentValue::Other(ContentKey {
                     content_type: ContentType::Item,
                     id: stack.item,
-                }),
+                })),
         );
         result
     }

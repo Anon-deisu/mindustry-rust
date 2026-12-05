@@ -651,10 +651,10 @@ impl Block {
         !self
             .build_visibility
             .visible(visibility, advanced_launch_pad_unlocked)
-            && !rules.revealed_blocks.contains(&self.id)
+            && !rules.revealed_blocks.contains(&self.reference())
     }
     pub fn is_banned(&self, rules: &crate::game::Rules) -> bool {
-        rules.is_block_banned(self.id)
+        rules.is_block_banned(&self.reference())
     }
     pub fn is_visible(
         &self,
@@ -688,7 +688,7 @@ impl Block {
         if rules.editor || crate::game::Team::get(team as i32).is_ai(rules, campaign) {
             return false;
         }
-        let limit = rules.block_limits.get(&self.id).copied().unwrap_or(0);
+        let limit = rules.block_limits.get(&self.reference()).copied().unwrap_or(0);
         limit > 0 && placed_count >= limit as usize
     }
     pub fn can_replace(&self, other: &Self) -> bool {
@@ -698,10 +698,11 @@ impl Block {
         if other.privileged {
             return false;
         }
+        let same = other.reference() == self.reference();
         other.replaceable
-            && (other.id != self.id || (self.rotate && self.quick_rotate))
+            && (!same || (self.rotate && self.quick_rotate))
             && ((self.group != BlockGroup::None && self.group == other.group)
-                || self.id == other.id)
+                || same)
             && (self.size == other.size
                 || (self.size >= other.size
                     && ((self.subclass.is_some() && self.subclass == other.subclass)

@@ -17,18 +17,23 @@ impl ProductionRuntime {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) -> bool {
-        let Some(id) = plan.block else {
+        let Some(reference) = plan.block.as_ref() else {
             return false;
         };
-        let drill = match self.blocks.get(&id) {
-            Some(ProductionBlock::Drill(config)) => config,
-            Some(ProductionBlock::BurstDrill(config)) => &config.drill,
+        let Some(handle) = self.blocks.get(&reference.object_id()) else {
+            return false;
+        };
+        let definition = handle.borrow();
+        let drill = match &*definition {
+            ProductionBlock::Drill(config) => config,
+            ProductionBlock::BurstDrill(config) => &config.drill,
             _ => return false,
         };
+        let block = world.resolve_block(reference);
         if !plan.world_context || world.tile(plan.x, plan.y).is_none() {
             return true;
         }
-        let size = drill.block.size;
+        let size = block.size;
         let offset = -(size - 1) / 2;
         let samples = (0..size)
             .flat_map(|dx| {
@@ -37,26 +42,26 @@ impl ProductionRuntime {
             })
             .filter_map(|tile| {
                 let item = world
-                    .block(tile.overlay)
+                    .resolve_block(&tile.overlay)
                     .item_drop
-                    .or(world.block(tile.floor).item_drop)?;
+                    .or(world.resolve_block(&tile.floor).item_drop)?;
                 let content = &world.items[item as usize];
                 Some(super::OreSample {
                     item,
                     hardness: content.hardness,
                     low_priority: content.low_priority,
-                    static_block: world.block(tile.block).is_static(),
+                    static_block: world.resolve_block(&tile.block).is_static(),
                 })
             });
         if let Some((ore, _)) = drill.count_ore(samples).filter(|_| drill.draw_mine_item) {
             let alpha = draw.color.a;
             draw.color = world.items[ore.item as usize].color;
             draw.color.a *= alpha;
-            let item = format!("{}-item", drill.block.name);
+            let item = format!("{}-item", block.name);
             let region = if regions.has_region(&item) {
                 regions.region(&item)
             } else {
-                regions.region(&format!("drill-item-{}", drill.block.size))
+                regions.region(&format!("drill-item-{}", block.size))
             };
             sprite(draw, &region, plan.draw_x(world), plan.draw_y(world), 0.0);
             draw.color = crate::arc::graphics::Color::WHITE;
@@ -72,13 +77,14 @@ impl ProductionRuntime {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) -> bool {
-        let Some(id) = plan.block else {
+        let Some(reference) = plan.block.as_ref() else {
             return false;
         };
-        let Some(definition) = self.blocks.get(&id) else {
+        let Some(handle) = self.blocks.get(&reference.object_id()) else {
             return false;
         };
-        let block = world.block(id);
+        let definition = handle.borrow();
+        let block = world.resolve_block(reference);
         let mut context = PlanContext {
             world,
             block,
@@ -95,7 +101,7 @@ impl ProductionRuntime {
             crafter.drawer.draw_plan(&context, regions, draw);
             return true;
         }
-        match definition {
+        match &*definition {
             ProductionBlock::Separator(config) => config.drawer.draw_plan(&context, regions, draw),
             ProductionBlock::HeatConductor(config) => {
                 config.drawer.draw_plan(&context, regions, draw)

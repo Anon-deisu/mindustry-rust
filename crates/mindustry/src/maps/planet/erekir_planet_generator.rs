@@ -245,11 +245,11 @@ impl ErekirPlanetGenerator {
         world: &World,
         parameters: &ErekirParameters,
     ) {
-        tile.floor = self.get_block_with(position, parameters);
-        if tile.floor == Blocks::RHYOLITE && self.base.rand.chance(0.01) {
-            tile.floor = Blocks::RHYOLITE_CRATER;
+        tile.floor = world.block_ref(self.get_block_with(position, parameters));
+        if tile.floor == world.block_ref(Blocks::RHYOLITE) && self.base.rand.chance(0.01) {
+            tile.floor = world.block_ref(Blocks::RHYOLITE_CRATER);
         }
-        tile.block = world.floors[&tile.floor].wall;
+        tile.block = world.floor(&tile.floor).unwrap().wall.clone().unwrap();
         if Ridged::noise3d(
             self.base.seed.wrapping_add(1),
             position.x as f64,
@@ -259,7 +259,7 @@ impl ErekirPlanetGenerator {
             parameters.air_scl,
         ) > parameters.air_thresh
         {
-            tile.block = Blocks::AIR;
+            tile.block = world.block_ref(Blocks::AIR);
         }
         if (Ridged::noise3d(
             self.base.seed.wrapping_add(2),
@@ -272,7 +272,7 @@ impl ErekirPlanetGenerator {
             > 0.6
         {
             // The existing wall intentionally remains from the previous floor.
-            tile.floor = Blocks::CARBON_STONE;
+            tile.floor = world.block_ref(Blocks::CARBON_STONE);
         }
     }
 
@@ -297,6 +297,43 @@ impl ErekirPlanetGenerator {
             &mut UnitFrameContext<'_, '_>,
         ) -> io::Result<()>,
     ) -> io::Result<()> {
+        // Bind the generator's original built-in choices before any tile callbacks.
+        let air = world.block_ref(Blocks::AIR);
+        let arkycite_floor = world.block_ref(Blocks::ARKYCITE_FLOOR);
+        let arkyic_stone = world.block_ref(Blocks::ARKYIC_STONE);
+        let arkyic_vent = world.block_ref(Blocks::ARKYIC_VENT);
+        let arkyic_wall = world.block_ref(Blocks::ARKYIC_WALL);
+        let beryllic_stone = world.block_ref(Blocks::BERYLLIC_STONE);
+        let carbon_stone = world.block_ref(Blocks::CARBON_STONE);
+        let carbon_vent = world.block_ref(Blocks::CARBON_VENT);
+        let carbon_wall = world.block_ref(Blocks::CARBON_WALL);
+        let crystalline_stone = world.block_ref(Blocks::CRYSTALLINE_STONE);
+        let crystal_blocks = world.block_ref(Blocks::CRYSTAL_BLOCKS);
+        let crystal_cluster = world.block_ref(Blocks::CRYSTAL_CLUSTER);
+        let crystal_floor = world.block_ref(Blocks::CRYSTAL_FLOOR);
+        let crystal_orbs = world.block_ref(Blocks::CRYSTAL_ORBS);
+        let dense_red_stone = world.block_ref(Blocks::DENSE_RED_STONE);
+        let graphitic_wall = world.block_ref(Blocks::GRAPHITIC_WALL);
+        let ore_crystal_thorium = world.block_ref(Blocks::ORE_CRYSTAL_THORIUM);
+        let ore_tungsten = world.block_ref(Blocks::ORE_TUNGSTEN);
+        let red_ice = world.block_ref(Blocks::RED_ICE);
+        let red_stone = world.block_ref(Blocks::RED_STONE);
+        let red_stone_vent = world.block_ref(Blocks::RED_STONE_VENT);
+        let red_stone_wall = world.block_ref(Blocks::RED_STONE_WALL);
+        let regolith = world.block_ref(Blocks::REGOLITH);
+        let regolith_wall = world.block_ref(Blocks::REGOLITH_WALL);
+        let rhyolite = world.block_ref(Blocks::RHYOLITE);
+        let rhyolite_crater = world.block_ref(Blocks::RHYOLITE_CRATER);
+        let rhyolite_vent = world.block_ref(Blocks::RHYOLITE_VENT);
+        let rough_rhyolite = world.block_ref(Blocks::ROUGH_RHYOLITE);
+        let slag = world.block_ref(Blocks::SLAG);
+        let spawn = world.block_ref(Blocks::SPAWN);
+        let vibrant_crystal_cluster = world.block_ref(Blocks::VIBRANT_CRYSTAL_CLUSTER);
+        let wall_ore_beryllium = world.block_ref(Blocks::WALL_ORE_BERYLLIUM);
+        let yellow_stone = world.block_ref(Blocks::YELLOW_STONE);
+        let yellow_stone_plates = world.block_ref(Blocks::YELLOW_STONE_PLATES);
+        let yellow_stone_vent = world.block_ref(Blocks::YELLOW_STONE_VENT);
+        let yellow_stone_wall = world.block_ref(Blocks::YELLOW_STONE_WALL);
         let sector = &frame.services.planets[key.planet as usize].sectors[key.id as usize];
         self.base.prepare(sector, params);
         let parameters = *parameters().read().unwrap();
@@ -305,7 +342,7 @@ impl ErekirPlanetGenerator {
         let sector_position = sector.tile.v;
         for y in 0..height {
             for x in 0..width {
-                let mut generated = TileGen::default();
+                let mut generated = TileGen::new(&world.blocks);
                 let position = rect.project(x as f32 / width as f32, y as f32 / height as f32);
                 self.gen_tile_with(position, &mut generated, world, &parameters);
                 world.tiles.set(
@@ -327,19 +364,19 @@ impl ErekirPlanetGenerator {
                 frame,
                 &mut self.base.rand,
                 |_, _, x, y, tile| {
-                    if tile.floor != Blocks::RED_ICE {
+                    if tile.floor != red_ice {
                         let value =
                             noise((x + 782) as f32, y as f32, 7.0, 0.8f32 as f64, 280.0, 1.0);
                         if value > 0.62 {
                             tile.floor = if value > 0.635 {
-                                Blocks::SLAG
+                                slag.clone()
                             } else {
-                                Blocks::YELLOW_STONE
+                                yellow_stone.clone()
                             };
-                            tile.overlay = Blocks::AIR;
+                            tile.overlay = air.clone();
                         }
-                        if value > 0.55 && tile.floor == Blocks::BERYLLIC_STONE {
-                            tile.floor = Blocks::YELLOW_STONE;
+                        if value > 0.55 && tile.floor == beryllic_stone {
+                            tile.floor = yellow_stone.clone();
                         }
                     }
                 },
@@ -353,10 +390,10 @@ impl ErekirPlanetGenerator {
             frame,
             &mut self.base.rand,
             |_, _, x, y, tile| {
-                if tile.floor == Blocks::REGOLITH
+                if tile.floor == regolith
                     && noise(x as f32, y as f32, 3.0, 0.4f32 as f64, 13.0, 1.0) > 0.59
                 {
-                    tile.block = Blocks::REGOLITH_WALL;
+                    tile.block = regolith_wall.clone();
                 }
             },
         )?;
@@ -379,7 +416,7 @@ impl ErekirPlanetGenerator {
             (spawn_x, spawn_y),
             (end_x, end_y),
             |tile| {
-                let block = world.block(tile.block);
+                let block = world.resolve_block(&tile.block);
                 let solid = world.solid(tile.x as i32, tile.y as i32);
                 // Tile implements Position through drawx/drawy, not tile coordinates.
                 (if solid { 300.0 } else { 0.0 }) + max_distance
@@ -403,13 +440,13 @@ impl ErekirPlanetGenerator {
             frame,
             &mut self.base.rand,
             |world, _, x, y, tile| {
-                if tile.floor != Blocks::BERYLLIC_STONE {
+                if tile.floor != beryllic_stone {
                     return;
                 }
                 if (noise(x as f32, y as f32 + 500.0, 5.0, 0.6f32 as f64, 40.0, 1.0) - 0.5).abs()
                     < 0.09
                 {
-                    tile.floor = Blocks::ARKYIC_STONE;
+                    tile.floor = arkyic_stone.clone();
                 }
                 if BasicGenerator::near_wall(world, x, y) {
                     return;
@@ -423,33 +460,17 @@ impl ErekirPlanetGenerator {
                     1.0,
                 ) > liquid_threshold
                 {
-                    tile.floor = Blocks::ARKYCITE_FLOOR;
+                    tile.floor = arkycite_floor.clone();
                 }
             },
         )?;
-        BasicGenerator::median(
-            world,
-            combat,
-            access,
-            frame,
-            2,
-            0.6,
-            Some(Blocks::ARKYCITE_FLOOR),
-        )?;
-        BasicGenerator::blend(world, Blocks::ARKYCITE_FLOOR, Blocks::ARKYIC_STONE, 4.0);
-        BasicGenerator::blend(world, Blocks::SLAG, Blocks::YELLOW_STONE_PLATES, 4.0);
+        BasicGenerator::median(world, combat, access, frame, 2, 0.6, Some(&arkycite_floor))?;
+        BasicGenerator::blend(world, &arkycite_floor, &arkyic_stone, 4.0);
+        BasicGenerator::blend(world, &slag, &yellow_stone_plates, 4.0);
         BasicGenerator::distort(world, combat, access, frame, 10.0, 12.0, &noise)?;
         BasicGenerator::distort(world, combat, access, frame, 5.0, 7.0, &noise)?;
-        BasicGenerator::median(
-            world,
-            combat,
-            access,
-            frame,
-            2,
-            0.6,
-            Some(Blocks::ARKYCITE_FLOOR),
-        )?;
-        BasicGenerator::median(world, combat, access, frame, 3, 0.6, Some(Blocks::SLAG))?;
+        BasicGenerator::median(world, combat, access, frame, 2, 0.6, Some(&arkycite_floor))?;
+        BasicGenerator::median(world, combat, access, frame, 3, 0.6, Some(&slag))?;
 
         BasicGenerator::pass(
             world,
@@ -466,11 +487,11 @@ impl ErekirPlanetGenerator {
                     60.0,
                     1.0,
                 ) < 0.41
-                    && tile.floor == Blocks::RHYOLITE
+                    && tile.floor == rhyolite
                 {
-                    tile.floor = Blocks::ROUGH_RHYOLITE;
+                    tile.floor = rough_rhyolite.clone();
                 }
-                if tile.floor == Blocks::SLAG
+                if tile.floor == slag
                     && Mathf::within(
                         x as f32,
                         y as f32,
@@ -479,29 +500,29 @@ impl ErekirPlanetGenerator {
                         30.0 + noise(x as f32, y as f32, 2.0, 0.8f32 as f64, 9.0, 15.0),
                     )
                 {
-                    tile.floor = Blocks::YELLOW_STONE_PLATES;
+                    tile.floor = yellow_stone_plates.clone();
                 }
-                if matches!(tile.floor, Blocks::ARKYCITE_FLOOR | Blocks::ARKYIC_STONE)
-                    && world.block(tile.block).is_static()
+                if (tile.floor == arkycite_floor || tile.floor == arkyic_stone)
+                    && world.resolve_block(&tile.block).is_static()
                 {
-                    tile.block = Blocks::ARKYIC_WALL;
+                    tile.block = arkyic_wall.clone();
                 }
                 let mut maximum = 0.0f32;
                 for point in Geometry::D8 {
                     maximum = maximum.max(darkness(world, x + point.x, y + point.y));
                 }
                 if maximum > 0.0 {
-                    tile.block = world.floors[&tile.floor].wall;
-                    if tile.block == Blocks::AIR {
-                        tile.block = Blocks::YELLOW_STONE_WALL;
+                    tile.block = world.floor(&tile.floor).unwrap().wall.clone().unwrap();
+                    if tile.block == air {
+                        tile.block = yellow_stone_wall.clone();
                     }
                 }
-                if tile.floor == Blocks::YELLOW_STONE_PLATES
+                if tile.floor == yellow_stone_plates
                     && noise((x + 78 + y) as f32, y as f32, 3.0, 0.8f32 as f64, 6.0, 1.0) > 0.44
                 {
-                    tile.floor = Blocks::YELLOW_STONE;
+                    tile.floor = yellow_stone.clone();
                 }
-                if tile.floor == Blocks::RED_STONE
+                if tile.floor == red_stone
                     && noise(
                         (x + 78 - y) as f32,
                         y as f32,
@@ -511,14 +532,14 @@ impl ErekirPlanetGenerator {
                         1.0,
                     ) > 0.63
                 {
-                    tile.floor = Blocks::DENSE_RED_STONE;
+                    tile.floor = dense_red_stone.clone();
                 }
             },
         )?;
         BasicGenerator::inverse_flood_fill(world, combat, access, frame, (spawn_x, spawn_y))?;
-        BasicGenerator::blend(world, Blocks::RED_STONE_WALL, Blocks::DENSE_RED_STONE, 4.0);
+        BasicGenerator::blend(world, &red_stone_wall, &dense_red_stone, 4.0);
         BasicGenerator::erase(world, combat, access, frame, end_x, end_y, 6)?;
-        world.set_overlay(end_x, end_y, Blocks::SPAWN);
+        world.set_overlay_ref(end_x, end_y, spawn.clone());
 
         BasicGenerator::pass(
             world,
@@ -527,18 +548,18 @@ impl ErekirPlanetGenerator {
             frame,
             &mut self.base.rand,
             |world, random, x, y, tile| {
-                if tile.block != Blocks::AIR {
+                if tile.block != air {
                     if BasicGenerator::near_air(world, x, y) {
-                        if tile.block == Blocks::CARBON_WALL
+                        if tile.block == carbon_wall
                             && noise((x + 78) as f32, y as f32, 4.0, 0.7f32 as f64, 33.0, 1.0)
                                 > 0.52
                         {
-                            tile.block = Blocks::GRAPHITIC_WALL;
-                        } else if tile.block != Blocks::CARBON_WALL
+                            tile.block = graphitic_wall.clone();
+                        } else if tile.block != carbon_wall
                             && noise((x + 782) as f32, y as f32, 4.0, 0.8f32 as f64, 38.0, 1.0)
                                 > 0.665
                         {
-                            tile.overlay = Blocks::WALL_ORE_BERYLLIUM;
+                            tile.overlay = wall_ore_beryllium.clone();
                         }
                     }
                 } else if !BasicGenerator::near_wall(world, x, y) {
@@ -551,7 +572,7 @@ impl ErekirPlanetGenerator {
                         1.0,
                     ) > 0.76
                     {
-                        tile.overlay = Blocks::ORE_TUNGSTEN;
+                        tile.overlay = ore_tungsten.clone();
                     }
                     if noise(
                         (x + 999) as f32,
@@ -561,9 +582,9 @@ impl ErekirPlanetGenerator {
                         45.0,
                         1.0,
                     ) < 0.27
-                        && tile.floor == Blocks::CRYSTALLINE_STONE
+                        && tile.floor == crystalline_stone
                     {
-                        tile.overlay = Blocks::ORE_CRYSTAL_THORIUM;
+                        tile.overlay = ore_crystal_thorium.clone();
                     }
                 }
                 if noise(
@@ -574,42 +595,39 @@ impl ErekirPlanetGenerator {
                     45.0,
                     1.0,
                 ) < 0.44
-                    && tile.floor == Blocks::CRYSTALLINE_STONE
+                    && tile.floor == crystalline_stone
                 {
-                    tile.floor = Blocks::CRYSTAL_FLOOR;
+                    tile.floor = crystal_floor.clone();
                 }
-                if tile.block == Blocks::AIR
-                    && matches!(
-                        tile.floor,
-                        Blocks::CRYSTALLINE_STONE | Blocks::CRYSTAL_FLOOR
-                    )
+                if tile.block == air
+                    && (tile.floor == crystalline_stone || tile.floor == crystal_floor)
                     && random.chance(0.09)
                     && BasicGenerator::near_wall(world, x, y)
-                    && !BasicGenerator::near(world, x, y, 4, Blocks::CRYSTAL_CLUSTER)
-                    && !BasicGenerator::near(world, x, y, 4, Blocks::VIBRANT_CRYSTAL_CLUSTER)
+                    && !BasicGenerator::near(world, x, y, 4, &crystal_cluster)
+                    && !BasicGenerator::near(world, x, y, 4, &vibrant_crystal_cluster)
                 {
-                    tile.block = if tile.floor == Blocks::CRYSTAL_FLOOR {
-                        Blocks::VIBRANT_CRYSTAL_CLUSTER
+                    tile.block = if tile.floor == crystal_floor {
+                        vibrant_crystal_cluster.clone()
                     } else {
-                        Blocks::CRYSTAL_CLUSTER
+                        crystal_cluster.clone()
                     };
-                    tile.overlay = Blocks::AIR;
+                    tile.overlay = air.clone();
                 }
-                if tile.block == Blocks::ARKYIC_WALL
+                if tile.block == arkyic_wall
                     && random.chance(0.23)
                     && BasicGenerator::near_air(world, x, y)
-                    && !BasicGenerator::near(world, x, y, 3, Blocks::CRYSTAL_ORBS)
+                    && !BasicGenerator::near(world, x, y, 3, &crystal_orbs)
                 {
-                    tile.block = Blocks::CRYSTAL_ORBS;
-                    tile.overlay = Blocks::AIR;
+                    tile.block = crystal_orbs.clone();
+                    tile.overlay = air.clone();
                 }
-                if tile.block == Blocks::REGOLITH_WALL
+                if tile.block == regolith_wall
                     && random.chance(0.3)
                     && BasicGenerator::near_air(world, x, y)
-                    && !BasicGenerator::near(world, x, y, 3, Blocks::CRYSTAL_BLOCKS)
+                    && !BasicGenerator::near(world, x, y, 3, &crystal_blocks)
                 {
-                    tile.block = Blocks::CRYSTAL_BLOCKS;
-                    tile.overlay = Blocks::AIR;
+                    tile.block = crystal_blocks.clone();
+                    tile.overlay = air.clone();
                 }
             },
         )?;
@@ -620,9 +638,9 @@ impl ErekirPlanetGenerator {
             frame,
             &mut self.base.rand,
             |world, _, x, y, tile, combat, access, frame| {
-                if world.floors[&tile.overlay].wall_ore
-                    || world.block(tile.block).item_drop.is_some()
-                    || (tile.block == Blocks::AIR && tile.overlay != Blocks::AIR)
+                if world.floor(&tile.overlay).unwrap().wall_ore
+                    || world.resolve_block(&tile.block).item_drop.is_some()
+                    || (tile.block == air && tile.overlay != air)
                 {
                     BasicGenerator::remove_wall(world, combat, access, frame, x, y, 3, |block| {
                         block.subclass.as_deref() == Some("TallBlock")
@@ -637,17 +655,15 @@ impl ErekirPlanetGenerator {
         let mut vent_count = 0;
         'natural_vents: for index in 0..world.tiles.array.len() {
             let tile = world.tiles.geti(index);
-            let (x, y, floor) = (tile.x as i32, tile.y as i32, tile.floor);
-            if matches!(floor, Blocks::RHYOLITE | Blocks::ROUGH_RHYOLITE)
-                && self.base.rand.chance(0.002)
-            {
+            let (x, y, floor) = (tile.x as i32, tile.y as i32, tile.floor.clone());
+            if (floor == rhyolite || floor == rough_rhyolite) && self.base.rand.chance(0.002) {
                 for dx in -2..=2 {
                     for dy in -2..=2 {
                         let Some(other) = world.tile(x + dx, y + dy) else {
                             continue 'natural_vents;
                         };
-                        if !matches!(other.floor, Blocks::RHYOLITE | Blocks::ROUGH_RHYOLITE)
-                            || world.block(other.block).solid
+                        if other.floor != rhyolite && other.floor != rough_rhyolite
+                            || world.resolve_block(&other.block).solid
                         {
                             continue 'natural_vents;
                         }
@@ -655,7 +671,7 @@ impl ErekirPlanetGenerator {
                 }
                 vent_count += 1;
                 for (dx, dy) in SteamVent::OFFSETS {
-                    world.set_floor(x + dx + 1, y + dy + 1, Blocks::RHYOLITE_VENT);
+                    world.set_floor_ref(x + dx + 1, y + dy + 1, rhyolite_vent.clone());
                 }
             }
         }
@@ -669,10 +685,7 @@ impl ErekirPlanetGenerator {
                 if self.base.rand.chance(0.00018 * (1 + iterations) as f64)
                     && !Mathf::within(x as f32, y as f32, spawn_x as f32, spawn_y as f32, 5.0)
                 {
-                    if matches!(
-                        tile.floor,
-                        Blocks::CRYSTALLINE_STONE | Blocks::CRYSTAL_FLOOR
-                    ) {
+                    if (tile.floor == crystalline_stone || tile.floor == crystal_floor) {
                         continue;
                     }
                     for dx in -1..=1 {
@@ -680,53 +693,36 @@ impl ErekirPlanetGenerator {
                             let Some(other) = world.tile(x + dx, y + dy) else {
                                 continue 'additional_vents;
                             };
-                            if world.block(other.block).solid
-                                || world.floors[&other.floor]
-                                    .block
+                            if world.resolve_block(&other.block).solid
+                                || world
+                                    .resolve_block(&other.floor)
                                     .attributes
                                     .get(Attribute::STEAM)
                                     != 0.0
-                                || matches!(other.floor, Blocks::SLAG | Blocks::ARKYCITE_FLOOR)
+                                || (other.floor == slag || other.floor == arkycite_floor)
                             {
                                 continue 'additional_vents;
                             }
                         }
                     }
-                    let (floor, second_floor, vent, x_direction) = match tile.floor {
-                        Blocks::BERYLLIC_STONE | Blocks::ARKYIC_STONE => (
-                            Blocks::ARKYIC_STONE,
-                            Blocks::ARKYIC_STONE,
-                            Blocks::ARKYIC_VENT,
-                            1,
-                        ),
-                        Blocks::YELLOW_STONE | Blocks::YELLOW_STONE_PLATES | Blocks::REGOLITH => (
-                            Blocks::YELLOW_STONE,
-                            Blocks::YELLOW_STONE_PLATES,
-                            Blocks::YELLOW_STONE_VENT,
-                            1,
-                        ),
-                        Blocks::RED_STONE | Blocks::DENSE_RED_STONE => (
-                            Blocks::DENSE_RED_STONE,
-                            Blocks::RED_STONE,
-                            Blocks::RED_STONE_VENT,
-                            -1,
-                        ),
-                        Blocks::CARBON_STONE => (
-                            Blocks::CARBON_STONE,
-                            Blocks::CARBON_STONE,
-                            Blocks::CARBON_VENT,
-                            1,
-                        ),
-                        _ => (
-                            Blocks::RHYOLITE,
-                            Blocks::RHYOLITE_CRATER,
-                            Blocks::RHYOLITE_VENT,
-                            1,
-                        ),
-                    };
+                    let (floor, second_floor, vent, x_direction) =
+                        if tile.floor == beryllic_stone || tile.floor == arkyic_stone {
+                            (&arkyic_stone, &arkyic_stone, &arkyic_vent, 1)
+                        } else if tile.floor == yellow_stone
+                            || tile.floor == yellow_stone_plates
+                            || tile.floor == regolith
+                        {
+                            (&yellow_stone, &yellow_stone_plates, &yellow_stone_vent, 1)
+                        } else if tile.floor == red_stone || tile.floor == dense_red_stone {
+                            (&dense_red_stone, &red_stone, &red_stone_vent, -1)
+                        } else if tile.floor == carbon_stone {
+                            (&carbon_stone, &carbon_stone, &carbon_vent, 1)
+                        } else {
+                            (&rhyolite, &rhyolite_crater, &rhyolite_vent, 1)
+                        };
                     vent_count += 1;
                     for (dx, dy) in SteamVent::OFFSETS {
-                        world.set_floor(x + dx + 1, y + dy + 1, vent);
+                        world.set_floor_ref(x + dx + 1, y + dy + 1, vent.clone());
                     }
                     let radius = self.base.rand.random_int(6, 14);
                     let radius_squared = radius * radius;
@@ -746,32 +742,29 @@ impl ErekirPlanetGenerator {
                                     )
                             {
                                 if let Some(destination) = world.tile(rx, ry) {
-                                    if world.floors[&destination.floor]
-                                        .block
+                                    if world
+                                        .resolve_block(&destination.floor)
                                         .attributes
                                         .get(Attribute::STEAM)
                                         == 0.0
-                                        && !matches!(
-                                            destination.floor,
-                                            Blocks::ROUGH_RHYOLITE
-                                                | Blocks::ARKYCITE_FLOOR
-                                                | Blocks::SLAG
-                                        )
+                                        && destination.floor != rough_rhyolite
+                                        && destination.floor != arkycite_floor
+                                        && destination.floor != slag
                                     {
                                         let target = if self.base.rand.chance(0.08) {
                                             second_floor
                                         } else {
                                             floor
                                         };
-                                        world.set_floor(rx, ry, target);
-                                        if world.block(world.tiles.getn(rx, ry).block).is_static() {
+                                        world.set_floor_ref(rx, ry, target.clone());
+                                        if world
+                                            .resolve_block(&world.tiles.getn(rx, ry).block)
+                                            .is_static()
+                                        {
+                                            let wall =
+                                                world.floor(floor).unwrap().wall.clone().unwrap();
                                             world.set_block_static(
-                                                rx,
-                                                ry,
-                                                world.floors[&floor].wall,
-                                                combat,
-                                                access,
-                                                frame,
+                                                rx, ry, wall, combat, access, frame,
                                             )?;
                                         }
                                     }
@@ -784,10 +777,14 @@ impl ErekirPlanetGenerator {
         }
         for index in 0..world.tiles.array.len() {
             let tile = world.tiles.geti(index);
-            if world.floors[&tile.overlay].needs_surface && !world.floors[&tile.floor].has_surface()
+            if world.floor(&tile.overlay).unwrap().needs_surface
+                && !world
+                    .floor(&tile.floor)
+                    .unwrap()
+                    .has_surface(world.resolve_block(&tile.floor))
             {
                 let (x, y) = (tile.x as i32, tile.y as i32);
-                world.set_overlay(x, y, Blocks::AIR);
+                world.set_overlay_ref(x, y, air.clone());
             }
         }
         BasicGenerator::decoration(world, combat, access, frame, &mut self.base.rand, 0.017)?;

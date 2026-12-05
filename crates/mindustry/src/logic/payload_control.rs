@@ -89,7 +89,7 @@ pub(super) fn take_building(
         if current.is_some_and(|payload| carrier.can_pickup_payload(definition, payload, world)) {
             false
         } else {
-            let block = world.block(building.block);
+            let block = world.resolve_block(&building.block);
             if matches!(block.build_visibility, BuildVisibility::Hidden)
                 || !world.building_can_pickup(building.id)?
                 || carrier.payload_used(&world.blocks) + (block.size * block.size * 64) as f32

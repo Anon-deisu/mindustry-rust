@@ -1,0 +1,283 @@
+--- a/crates/mindustry/src/editor/map_assets_dialog.rs
++++ b/crates/mindustry/src/editor/map_assets_dialog.rs
+@@ -1277,13 +1277,11 @@
+                 align::LEFT,
+                 FontKind::Default,
+             );
+-            list.text(
+-                icon_code("zoom").unwrap().to_string(),
++            crate::ui::icon_draw::centered_font(
++                list,
++                icon_code("zoom").unwrap(),
++                crate::ui::fonts::icon_font("zoom"),
+                 [28.0 * s, self.frame.height - 102.0 * s],
+-                s,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+         } else if matches!(self.page, Page::Text { .. }) {
+             self.frame.background(list, bundle, styles, "");
+@@ -1323,16 +1321,14 @@
+                         1.0,
+                     );
+                     list.color = WHITE;
+-                    list.text(
+-                        icon_code(icon).unwrap().to_string(),
++                    crate::ui::icon_draw::centered_font(
++                        list,
++                        icon_code(icon).unwrap(),
++                        crate::ui::fonts::icon_font(icon),
+                         [
+                             control.bounds.x + control.bounds.width / 2.0,
+                             control.bounds.y + control.bounds.height / 2.0,
+                         ],
+-                        s,
+-                        0.0,
+-                        align::CENTER,
+-                        FontKind::Icon,
+                     );
+                 } else {
+                     self.frame.icon_button(
+@@ -1647,13 +1643,11 @@
+             if let Some((kind, id)) = row.content {
+                 if last_type != Some(kind) {
+                     list.color = Pal::LIGHTISH_GRAY;
+-                    list.text(
+-                        icon_code(content_icon(kind)).unwrap().to_string(),
++                    crate::ui::icon_draw::centered_font(
++                        list,
++                        icon_code(content_icon(kind)).unwrap(),
++                        crate::ui::fonts::icon_font(content_icon(kind)),
+                         [b.x + 20.0 * s, b.y + 76.0 * s],
+-                        s * 0.8,
+-                        0.0,
+-                        align::CENTER,
+-                        FontKind::Icon,
+                     );
+                     list.text(
+                         bundle.resolve(&format!("@content.{}", kind.name())),
+--- a/crates/mindustry/src/editor/map_info_dialog.rs
++++ b/crates/mindustry/src/editor/map_info_dialog.rs
+@@ -444,16 +444,14 @@
+             let text = bundle.resolve(label);
+             let text_width = metrics.width(text, FontKind::Default, s);
+             let center_x = bounds.x + bounds.width / 2.0;
+-            list.text(
+-                icon_code(icon).unwrap().to_string(),
++            crate::ui::icon_draw::centered_font(
++                list,
++                icon_code(icon).unwrap(),
++                crate::ui::fonts::icon_font(icon),
+                 [
+                     center_x - text_width / 2.0 - 8.0 * s,
+                     bounds.y + bounds.height / 2.0,
+                 ],
+-                s,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+             list.text(
+                 text,
+--- a/crates/mindustry/src/editor/map_objective_fields.rs
++++ b/crates/mindustry/src/editor/map_objective_fields.rs
+@@ -1368,13 +1368,11 @@
+                 "imageUpColor"
+             })
+             .unwrap();
+-        list.text(
+-            crate::ui::fonts::icon_code(icon).unwrap().to_string(),
++        crate::ui::icon_draw::centered_font(
++            list,
++            crate::ui::fonts::icon_code(icon).unwrap(),
++            crate::ui::fonts::icon_font(icon),
+             [b.x + b.width / 2.0, b.y + b.height / 2.0],
+-            self.frame.scale,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+     }
+     fn button_background(&self, list: &mut DrawList, styles: &Styles, b: Bounds, pressed: bool) {
+@@ -1422,16 +1420,18 @@
+     ) {
+         list.color = WHITE;
+         if matches!(value, ContentValue::Block(reference) if reference == &context.logic.world.block_ref(0)) {
+-            list.text(
+-                crate::ui::fonts::icon_code("none").unwrap().to_string(),
++            // The content selector wraps Icon.none.getRegion(), not the
++            // natural Fonts.getGlyph drawable, in a 32-unit Scaling.fit Image.
++            let size = 32.0 * self.frame.scale;
++            list.glyph_region_fit(
++                crate::ui::fonts::icon_code("none").unwrap(),
++                crate::ui::fonts::icon_font("none"),
+                 [
+-                    bounds.x + bounds.width / 2.0,
+-                    bounds.y + bounds.height / 2.0,
++                    bounds.x + (bounds.width - size) / 2.0,
++                    bounds.y + (bounds.height - size) / 2.0,
++                    size,
++                    size,
+                 ],
+-                self.frame.scale,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+         } else {
+             let icon = context.content_value(value).ui_icon.as_ref().unwrap();
+@@ -1811,13 +1811,11 @@
+                                 self.pressed == Some(Hit::Field(i)),
+                             );
+                             list.color = WHITE;
+-                            list.text(
+-                                crate::ui::fonts::icon_code("pencil").unwrap().to_string(),
++                            crate::ui::icon_draw::centered_font(
++                                list,
++                                crate::ui::fonts::icon_code("pencil").unwrap(),
++                                crate::ui::fonts::icon_font("pencil"),
+                                 [b.x + b.width / 2.0, b.y + b.height / 2.0],
+-                                s,
+-                                0.0,
+-                                align::CENTER,
+-                                FontKind::Icon,
+                             );
+                         }
+                         (Widget::Text(_) | Widget::Int | Widget::Float(_), _) => {
+--- a/crates/mindustry/src/editor/map_objectives_canvas.rs
++++ b/crates/mindustry/src/editor/map_objectives_canvas.rs
+@@ -797,16 +797,14 @@
+                 .unwrap()
+                 .draw(list, bounds, self.scale, 1.0);
+             list.color = WHITE;
+-            list.text(
+-                icon_code(name).unwrap().to_string(),
++            crate::ui::icon_draw::centered_font(
++                list,
++                icon_code(name).unwrap(),
++                crate::ui::fonts::icon_font(name),
+                 [
+                     bounds.x + bounds.width / 2.0,
+                     bounds.y + bounds.height / 2.0,
+                 ],
+-                self.scale,
+-                0.0,
+-                align::CENTER,
+-                icon_font(name),
+             );
+         }
+         for find_parent in [true, false] {
+--- a/crates/mindustry/src/editor/sector_generate_dialog.rs
++++ b/crates/mindustry/src/editor/sector_generate_dialog.rs
+@@ -201,8 +201,12 @@
+         let left = bounds.x + (bounds.width - width - 40.0 * s) / 2.0;
+         let center_y = bounds.y + bounds.height / 2.0;
+         list.color = WHITE;
+-        list.text(icon_code(icon).unwrap().to_string(), [left + 16.0 * s, center_y],
+-            s, 0.0, align::CENTER, icon_font(icon));
++        crate::ui::icon_draw::centered_font(
++            list,
++            icon_code(icon).unwrap(),
++            crate::ui::fonts::icon_font(icon),
++            [left + 16.0 * s, center_y],
++        );
+         list.text(text, [left + 40.0 * s, center_y], s, 0.0, align::LEFT, FontKind::Default);
+     }
+ 
+--- a/crates/mindustry/src/ui/dialogs/editor_maps_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/editor_maps_dialog.rs
+@@ -509,13 +509,11 @@
+         let center_x = bounds.x + bounds.width / 2.0;
+         let center_y = bounds.y + bounds.height / 2.0;
+         list.color = if enabled { WHITE } else { rgba(0x808080ff) };
+-        list.text(
+-            icon_code(icon).unwrap().to_string(),
++        crate::ui::icon_draw::centered_font(
++            list,
++            icon_code(icon).unwrap(),
++            crate::ui::fonts::icon_font(icon),
+             [center_x - text_width / 2.0 - 16.0 * s, center_y],
+-            s,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+         list.text(
+             label,
+--- a/crates/mindustry/src/ui/dialogs/map_generate_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/map_generate_dialog.rs
+@@ -788,13 +788,11 @@
+                         Hit::Add => "add",
+                         _ => unreachable!(),
+                     };
+-                    list.text(
+-                        icon_code(icon).unwrap().to_string(),
++                    crate::ui::icon_draw::centered_font(
++                        list,
++                        icon_code(icon).unwrap(),
++                        crate::ui::fonts::icon_font(icon),
+                         [bounds.x + 24.0 * self.scale, bounds.y + bounds.height / 2.0],
+-                        self.scale,
+-                        0.0,
+-                        align::CENTER,
+-                        FontKind::Icon,
+                     );
+                     list.text(
+                         bundle.resolve(&label),
+@@ -974,13 +972,11 @@
+             } else {
+                 crate::arc::graphics::Color::GRAY
+             };
+-            list.text(
+-                icon_code(icon).unwrap().to_string(),
++            crate::ui::icon_draw::centered_font(
++                list,
++                icon_code(icon).unwrap(),
++                crate::ui::fonts::icon_font(icon),
+                 [bounds.x + 28.0 * s, bounds.y + bounds.height / 2.0],
+-                s,
+-                0.0,
+-                align::CENTER,
+-                FontKind::Icon,
+             );
+             list.text(
+                 bundle.resolve(label),
+--- a/crates/mindustry/src/ui/dialogs/mod_browser_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/mod_browser_dialog.rs
+@@ -670,13 +670,11 @@
+         let width = metrics.width(label, FontKind::Default, s);
+         let left = bounds.x + (bounds.width - width - 36.0 * s) / 2.0;
+         list.color = WHITE;
+-        list.text(
+-            icon_code(icon).unwrap().to_string(),
++        crate::ui::icon_draw::centered_font(
++            list,
++            icon_code(icon).unwrap(),
++            crate::ui::fonts::icon_font(icon),
+             [left + 14.0 * s, bounds.y + bounds.height / 2.0],
+-            s,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+         list.text(
+             label,
+@@ -1310,13 +1308,11 @@
+         self.search.draw(list, metrics, 1.0);
+         let field = self.search_bounds();
+         list.color = WHITE;
+-        list.text(
+-            icon_code("zoom").unwrap().to_string(),
++        crate::ui::icon_draw::centered_font(
++            list,
++            icon_code("zoom").unwrap(),
++            crate::ui::fonts::icon_font("zoom"),
+             [field.x - 20.0 * s, field.y + field.height / 2.0],
+-            s,
+-            0.0,
+-            align::CENTER,
+-            FontKind::Icon,
+         );
+         self.frame.icon_button(
+             list,

@@ -10,7 +10,7 @@ use crate::ui::{
 use crate::{
     ContentId,
     core::Logic,
-    ctype::UnlockContext,
+    ctype::{ContentRef, UnlockContext},
     graphics::draw::{DrawList, FontKind, align},
     input::{Binding, InputState, Key, KeyBindings},
     type_::Category,
@@ -69,22 +69,24 @@ const BLOCK_SELECT: [Binding; 14] = [
     Binding::BlockSelectDown,
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Hit {
-    Block(ContentId),
+    Block(ContentRef),
     Category(Category),
     Info,
     Toolbar(usize),
+    Consumption(crate::ctype::ContentValue),
 }
 
 pub struct PlacementFragment {
     pub current_category: Category,
-    pub menu_hover_block: Option<ContentId>,
+    pub menu_hover_block: Option<ContentRef>,
     pub flow: super::placement_flow::PlacementFlow,
     hovered_building: Option<crate::world::BuildingRef>,
     hovered_bounds: Option<Bounds>,
     building_bars: super::building_bars::BuildingBars,
-    selected_blocks: [Option<ContentId>; 10],
+    building_consumption: super::building_consumption::BuildingConsumption,
+    selected_blocks: [Option<ContentRef>; 10],
     scroll_positions: [f32; 10],
     category_empty: [bool; 10],
     block_select_end: bool,
@@ -105,7 +107,8 @@ impl Default for PlacementFragment {
             hovered_building: None,
             hovered_bounds: None,
             building_bars: super::building_bars::BuildingBars::default(),
-            selected_blocks: [None; 10],
+            building_consumption: super::building_consumption::BuildingConsumption::default(),
+            selected_blocks: std::array::from_fn(|_| None),
             scroll_positions: [0.0; 10],
             category_empty: [false; 10],
             block_select_end: false,
@@ -125,22 +128,23 @@ impl PlacementFragment {
         self.height = height;
         self.scale = scale;
     }
-    pub fn world_loaded(&mut self, selected: &mut Option<ContentId>) {
+    pub fn world_loaded(&mut self, selected: &mut Option<ContentRef>) {
         self.current_category = Category::Distribution;
         *selected = None;
         self.menu_hover_block = None;
         self.hovered_building = None;
         self.hovered_bounds = None;
         self.building_bars.clear();
+        self.building_consumption.clear();
     }
     pub fn reset(&mut self) {
-        self.selected_blocks = [None; 10];
+        self.selected_blocks = std::array::from_fn(|_| None);
     }
     pub fn by_category<U: UnlockContext>(
         &self,
         category: Category,
         context: &PlacementContext<'_, U>,
-    ) -> Vec<ContentId> {
+    ) -> Vec<ContentRef> {
         context
             .logic
             .world
@@ -151,14 +155,14 @@ impl PlacementFragment {
                     && context.visible(block)
                     && context.environment_buildable(block)
             })
-            .map(|block| block.id)
+            .map(|block| block.reference())
             .collect()
     }
     pub fn unlocked_by_category<U: UnlockContext>(
         &self,
         category: Category,
         context: &PlacementContext<'_, U>,
-    ) -> Vec<ContentId> {
+    ) -> Vec<ContentRef> {
         let mut result: Vec<_> = context
             .logic
             .world
@@ -167,27 +171,27 @@ impl PlacementFragment {
             .filter(|block| {
                 block.category == category && context.visible(block) && context.unlocked(block)
             })
-            .map(|block| block.id)
+            .map(|block| block.reference())
             .collect();
-        result.sort_by_key(|id| !context.placeable(&context.logic.world.blocks[*id as usize]));
+        result.sort_by_key(|reference| !context.placeable(context.logic.world.resolve_block(reference)));
         result
     }
     fn selected_block<U: UnlockContext>(
         &mut self,
         category: Category,
         context: &PlacementContext<'_, U>,
-    ) -> Option<ContentId> {
+    ) -> Option<ContentRef> {
         // Arc ObjectMap.get(key, supplier) invokes the supplier for a stored null value too.
         if self.selected_blocks[category as usize].is_none() {
             self.selected_blocks[category as usize] = self
                 .by_category(category, context)
                 .into_iter()
-                .find(|id| context.unlocked(&context.logic.world.blocks[*id as usize]));
+                .find(|reference| context.unlocked(context.logic.world.resolve_block(reference)));
         }
-        self.selected_blocks[category as usize]
+        self.selected_blocks[category as usize].clone()
     }
-    fn remember(&mut self, selected: Option<ContentId>) {
-        self.selected_blocks[self.current_category as usize] = selected;
+    fn remember(&mut self, selected: Option<&ContentRef>) {
+        self.selected_blocks[self.current_category as usize] = selected.cloned();
     }
     pub fn rebuild<U: UnlockContext>(&mut self, context: &PlacementContext<'_, U>) {
         for category in Category::ALL {
@@ -215,7 +219,7 @@ impl PlacementFragment {
         bindings: &KeyBindings,
         time_millis: i64,
         keyboard_captured: bool,
-        selected: &mut Option<ContentId>,
+        selected: &mut Option<ContentRef>,
         context: &PlacementContext<'_, U>,
     ) -> bool {
         if keyboard_captured {
@@ -228,7 +232,7 @@ impl PlacementFragment {
             if index > 9 {
                 let blocks = self.unlocked_by_category(self.current_category, context);
                 let current = self.selected_block(self.current_category, context);
-                if let Some(mut position) = blocks.iter().position(|id| Some(*id) == current) {
+                if let Some(mut position) = blocks.iter().position(|reference| Some(reference) == current.as_ref()) {
                     match index {
                         10 => position = (position + blocks.len() - 1) % blocks.len(),
                         11 => position = (position + 1) % blocks.len(),
@@ -251,8 +255,8 @@ impl PlacementFragment {
                         }
                         _ => unreachable!(),
                     }
-                    *selected = Some(blocks[position]);
-                    self.remember(*selected);
+                    *selected = Some(blocks[position].clone());
+                    self.remember(selected.as_ref());
                 }
             } else if self.block_select_end
                 || time_millis.wrapping_sub(self.block_select_seq_millis) > 400
@@ -279,13 +283,13 @@ impl PlacementFragment {
                 let blocks = self.by_category(self.current_category, context);
                 if block_index >= blocks.len() as i32
                     || !context.unlocked(
-                        &context.logic.world.blocks[blocks[block_index as usize] as usize],
+                        context.logic.world.resolve_block(&blocks[block_index as usize]),
                     )
                 {
                     return true;
                 }
-                *selected = Some(blocks[block_index as usize]);
-                self.remember(*selected);
+                *selected = Some(blocks[block_index as usize].clone());
+                self.remember(selected.as_ref());
                 self.block_select_seq_millis = time_millis;
             }
             return true;
@@ -315,10 +319,10 @@ impl PlacementFragment {
     }
     pub fn picked<U: UnlockContext>(
         &mut self,
-        block: ContentId,
+        block: &ContentRef,
         context: &PlacementContext<'_, U>,
     ) {
-        let block = &context.logic.world.blocks[block as usize];
+        let block = context.logic.world.resolve_block(block);
         if context.visible(block) {
             self.current_category = block.category;
         }
@@ -366,11 +370,11 @@ impl PlacementFragment {
     }
     fn info_bounds<U: UnlockContext>(
         &self,
-        selected: Option<ContentId>,
+        selected: Option<&ContentRef>,
         context: &PlacementContext<'_, U>,
     ) -> Option<Bounds> {
-        let id = self.menu_hover_block.or(selected)?;
-        let block = &context.logic.world.blocks[id as usize];
+        let id = self.menu_hover_block.as_ref().or(selected)?;
+        let block = context.logic.world.resolve_block(&id);
         let extra = if self.unplaceable_reason(block, context).is_some() {
             46.0
         } else {
@@ -388,7 +392,7 @@ impl PlacementFragment {
     /// building just as the original hovered() assignment does.
     pub fn update_building_hover(
         &mut self, logic: &Logic, player_id: crate::EntityId, cursor: [f32; 2],
-        scene_has_mouse: bool, selected: Option<ContentId>,
+        scene_has_mouse: bool, selected: Option<&ContentRef>,
     ) {
         self.hovered_building = None;
         let blocked = scene_has_mouse || self.frame().contains(self.pointer[0],self.pointer[1]) || self.hovered_bounds.is_some_and(|b| b.contains(self.pointer[0], self.pointer[1]));
@@ -412,8 +416,9 @@ impl PlacementFragment {
                             let in_area = !rules.limit_map_area || crate::arc::math::Rect::new(
                                 rules.limit_x as f32*8.0,rules.limit_y as f32*8.0,rules.limit_width as f32*8.0,rules.limit_height as f32*8.0,
                             ).contains(build.x,build.y);
-                            let block = logic.world.block(build.block);
-                            let displayable = match logic.world.processors.definitions.get(&build.block) {
+                            let block = logic.world.resolve_block(&build.block);
+                            let definition = logic.world.processors.definitions.get(&build.block.object_id()).map(|handle| handle.borrow());
+                            let displayable = match definition.as_deref() {
                                 Some(crate::world::blocks::logic::runtime::LogicDefinition::Processor(_)) => crate::world::blocks::logic::LogicBlock::accessible(block,rules),
                                 Some(crate::world::blocks::logic::runtime::LogicDefinition::Memory(_)) => crate::world::blocks::logic::MemoryBlock::accessible(block,rules),
                                 _ => true,
@@ -427,27 +432,30 @@ impl PlacementFragment {
                 }
             }
         }
-        if self.menu_hover_block.or(selected).is_some() || self.hovered_building.is_none() { self.hovered_bounds = None; }
+        if self.menu_hover_block.as_ref().or(selected).is_some() || self.hovered_building.is_none() { self.hovered_bounds = None; }
     }
 
     pub fn draw_building_hover(
-        &mut self, list: &mut DrawList, selected: Option<ContentId>, logic: &Logic,
+        &mut self, list: &mut DrawList, selected: Option<&ContentRef>, logic: &Logic,
         player_team: crate::TeamId, network_active: bool, bundle: &Bundle, styles: &Styles, metrics: &dyn crate::ui::element::TextMetrics,
         bar_top_width: f32,
+        planets: &crate::content::Planets,
+        presets: &crate::content::SectorPresets,
     ) {
-        if self.menu_hover_block.or(selected).is_some() { self.hovered_bounds = None; self.building_bars.clear(); return; }
-        let Some(reference) = self.hovered_building.as_ref() else { self.hovered_bounds = None; self.building_bars.clear(); return; };
+        if self.menu_hover_block.as_ref().or(selected).is_some() { self.hovered_bounds = None; self.building_bars.clear(); self.building_consumption.clear(); return; }
+        let Some(reference) = self.hovered_building.as_ref() else { self.hovered_bounds = None; self.building_bars.clear(); self.building_consumption.clear(); return; };
         self.building_bars.prepare(logic,reference,player_team,bundle);
-        let height = super::building_flow_view::height(&logic.world,&logic.units,reference,player_team,network_active,&self.building_bars,self.scale,bundle,metrics);
+        self.building_consumption.prepare(logic,reference,player_team,planets,presets);
+        let height = super::building_flow_view::height(&logic.world,&logic.units,reference,player_team,network_active,&self.building_bars,&self.building_consumption,self.scale,bundle,metrics);
         let bounds = Bounds::new(self.frame().x,254.0*self.scale,302.0*self.scale,height);
         self.hovered_bounds = Some(bounds);
-        super::building_flow_view::draw(list,&logic.world,&logic.units,reference,player_team,network_active,&mut self.building_bars,bounds,self.scale,bundle,styles,metrics,logic.time.delta,bar_top_width,&logic.state.env_attrs);
+        super::building_flow_view::draw(list,&logic.world,&logic.units,reference,player_team,network_active,&mut self.building_bars,&mut self.building_consumption,bounds,self.scale,bundle,styles,metrics,logic.time.delta,bar_top_width,&logic.state.env_attrs);
     }
 
     pub fn has_mouse<U: UnlockContext>(
         &self,
         point: [f32; 2],
-        selected: Option<ContentId>,
+        selected: Option<&ContentRef>,
         context: &PlacementContext<'_, U>,
     ) -> bool {
         self.frame().contains(point[0], point[1])
@@ -458,7 +466,7 @@ impl PlacementFragment {
     }
     fn hit<U: UnlockContext>(
         &self,
-        selected: Option<ContentId>,
+        selected: Option<&ContentRef>,
         context: &PlacementContext<'_, U>,
     ) -> Option<Hit> {
         self.hit_at(self.pointer, selected, context)
@@ -466,9 +474,14 @@ impl PlacementFragment {
     fn hit_at<U: UnlockContext>(
         &self,
         point: [f32; 2],
-        selected: Option<ContentId>,
+        selected: Option<&ContentRef>,
         context: &PlacementContext<'_, U>,
     ) -> Option<Hit> {
+        if self.hovered_bounds.is_some_and(|bounds| bounds.contains(point[0], point[1])) {
+            if let Some(content) = self.building_consumption.content_at(point) {
+                return Some(Hit::Consumption(content));
+            }
+        }
         for (index, category) in self.categories().into_iter().enumerate() {
             if !self.category_empty[category as usize]
                 && self
@@ -528,7 +541,7 @@ impl PlacementFragment {
         &self,
         left_button: bool,
         point: [f32; 2],
-        selected: Option<ContentId>,
+        selected: Option<&ContentRef>,
         context: &PlacementContext<'_, U>,
     ) -> bool {
         self.grid().contains(point[0], point[1])
@@ -538,14 +551,14 @@ impl PlacementFragment {
         &mut self,
         event: UiInput,
         input: &InputState,
-        selected: &mut Option<ContentId>,
+        selected: &mut Option<ContentRef>,
         context: &PlacementContext<'_, U>,
-        content_emoji: impl Fn(ContentId) -> Option<char>,
+        content_emoji: impl Fn(&str) -> Option<char>,
     ) -> Vec<UiAction> {
         match event {
             UiInput::PointerMoved { x, y } => {
                 self.pointer = [x, y];
-                self.menu_hover_block = match self.hit(*selected, context) {
+                self.menu_hover_block = match self.hit(selected.as_ref(), context) {
                     Some(Hit::Block(id)) => Some(id),
                     _ => None,
                 };
@@ -564,25 +577,25 @@ impl PlacementFragment {
                 *scroll = (*scroll + amount * 40.0 * self.scale)
                     .clamp(0.0, (content_height - 194.0 * self.scale).max(0.0));
             }
-            UiInput::PointerDown => self.pressed = self.hit(*selected, context),
+            UiInput::PointerDown => self.pressed = self.hit(selected.as_ref(), context),
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
-                if pressed == self.hit(*selected, context) {
+                if pressed == self.hit(selected.as_ref(), context) {
                     match pressed {
                         Some(Hit::Block(id)) => {
                             if (input.pressed(Key::ShiftLeft) || input.pressed(Key::ControlLeft))
-                                && content_emoji(id).is_some()
+                                && content_emoji(&context.logic.world.resolve_block(&id).name).is_some()
                             {
                                 return vec![UiAction::CopyToClipboard(
-                                    content_emoji(id).unwrap().to_string(),
+                                    content_emoji(&context.logic.world.resolve_block(&id).name).unwrap().to_string(),
                                 )];
                             }
-                            *selected = if *selected == Some(id) {
+                            *selected = if selected.as_ref() == Some(&id) {
                                 None
                             } else {
                                 Some(id)
                             };
-                            self.remember(*selected);
+                            self.remember(selected.as_ref());
                         }
                         Some(Hit::Category(category)) => {
                             self.current_category = category;
@@ -591,8 +604,8 @@ impl PlacementFragment {
                             }
                         }
                         Some(Hit::Info) => {
-                            if let Some(id) = self.menu_hover_block.or(*selected) {
-                                return vec![UiAction::ShowBlockInfo(id)];
+                            if let Some(id) = self.menu_hover_block.as_ref().or(selected.as_ref()) {
+                                return vec![UiAction::ShowBlockInfo(id.clone())];
                             }
                         }
                         Some(Hit::Toolbar(index)) => {
@@ -607,6 +620,9 @@ impl PlacementFragment {
                                 ),
                                 _ => unreachable!(),
                             }];
+                        }
+                        Some(Hit::Consumption(content)) => {
+                            return vec![UiAction::ShowContentInfo(content)];
                         }
                         None => {}
                     }
@@ -637,21 +653,21 @@ impl PlacementFragment {
         let count = state
             .teams
             .get(context.logic.player_team)
-            .map_or(0, |team| team.get_count(block.id));
+            .map_or(0, |team| team.get_count(&block.reference()));
         if block.is_over_placement_limit(
             context.logic.player_team,
             &state.rules,
             state.is_campaign(),
             count,
         ) {
-            return Some(PlacementReason::Limit(state.rules.block_limits[&block.id]));
+            return Some(PlacementReason::Limit(state.rules.block_limits[&block.reference()]));
         }
         None
     }
     pub fn draw<U: UnlockContext>(
         &self,
         list: &mut DrawList,
-        selected: Option<ContentId>,
+        selected: Option<&ContentRef>,
         context: &PlacementContext<'_, U>,
         bundle: &Bundle,
         styles: &Styles,
@@ -685,11 +701,11 @@ impl PlacementFragment {
             .into_iter()
             .enumerate()
         {
-            let block = &context.logic.world.blocks[id as usize];
+            let block = context.logic.world.resolve_block(&id);
             let bounds = self.block_bounds(index);
             styles
                 .get("selecti")
-                .drawable(if selected == Some(id) {
+                .drawable(if selected == Some(&id) {
                     "checked"
                 } else {
                     "up"
@@ -784,10 +800,10 @@ impl PlacementFragment {
             );
         }
         if let (Some(id), Some(bounds)) = (
-            self.menu_hover_block.or(selected),
+            self.menu_hover_block.as_ref().or(selected),
             self.info_bounds(selected, context),
         ) {
-            let block = &context.logic.world.blocks[id as usize];
+            let block = context.logic.world.resolve_block(&id);
             list.color = WHITE;
             list.nine_patch("button-edge-2", bounds.rect(), self.scale);
             let icon = block.ui_icon.as_ref().unwrap();

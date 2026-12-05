@@ -11,6 +11,7 @@
 use super::{ProductionBlock, ProductionRuntime};
 use crate::{
     core::World,
+    ctype::ContentRef,
     world::{
         consumers::{Consumer, ConsumerContext},
         meta::{stat_values, Stat, StatUnit, StatValue, Stats},
@@ -22,33 +23,38 @@ use std::collections::BTreeMap;
 
 impl ProductionRuntime {
     pub fn compute_stats(
-        &self,
-        world: &World,
-        id: ContentId,
+        world: &mut World,
+        reference: &ContentRef,
         is_menu: bool,
         mut localize: impl FnMut(&str) -> String,
     ) -> Option<Stats> {
-        let definition = self.blocks.get(&id)?;
-        let mut block = definition.block().clone();
-        if let Some(crafter) = definition.crafter() {
-            block.stats.time_period = crafter.craft_time;
-        }
-        match definition {
-            ProductionBlock::Separator(separator) => block.stats.time_period = separator.craft_time,
-            ProductionBlock::Fracker(fracker) => block.stats.time_period = fracker.item_use_time,
-            ProductionBlock::WallCrafter(crafter) if crafter.item_consumer.is_some() => {
-                block.stats.time_period = crafter.boost_item_use_time
+        let handle = world.production.blocks.get(&reference.object_id())?.clone();
+        let definition = handle.borrow();
+        let mut stats = {
+            let block = world.blocks.resolve_mut(reference);
+            if let Some(crafter) = definition.crafter() {
+                block.stats.time_period = crafter.craft_time;
             }
-            _ => {}
-        }
-        block.set_stats(
-            &mut localize,
-            ConsumerContext {
-                items: &world.items,
-                liquids: &world.liquids,
-            },
-        );
-        let mut stats = block.stats.clone();
+            match &*definition {
+                ProductionBlock::Separator(separator) => block.stats.time_period = separator.craft_time,
+                ProductionBlock::Fracker(fracker) => block.stats.time_period = fracker.item_use_time,
+                ProductionBlock::WallCrafter(crafter) if crafter.item_consumer.is_some() => {
+                    block.stats.time_period = crafter.boost_item_use_time
+                }
+                _ => {}
+            }
+            block.set_stats(
+                &mut localize,
+                ConsumerContext {
+                    items: &world.items,
+                    liquids: &world.liquids,
+                },
+            );
+            // Move the original Stats value while subclass methods use World.
+            // The Block body remains in its canonical owner throughout.
+            std::mem::take(&mut block.stats)
+        };
+        let block = world.resolve_block(reference);
         if let Some(crafter) = definition.crafter() {
             if (block.has_items && block.item_capacity > 0) || crafter.output_items.is_some() {
                 stats.add_number(
@@ -71,7 +77,7 @@ impl ProductionRuntime {
                 stats.add(Stat::OUTPUT, stat_values::liquids(1.0, true, outputs));
             }
         }
-        match definition {
+        match &*definition {
             ProductionBlock::Drill(drill) => {
                 append_drillables(
                     &mut stats,
@@ -165,9 +171,9 @@ impl ProductionRuntime {
                 60.0 * pump.pump_amount * (block.size * block.size) as f32,
                 StatUnit::LIQUID_SECOND,
             ),
-            ProductionBlock::SolidPump(pump) => append_solid_pump(&mut stats, pump),
+            ProductionBlock::SolidPump(pump) => append_solid_pump(&mut stats, block, pump),
             ProductionBlock::Fracker(fracker) => {
-                append_solid_pump(&mut stats, &fracker.pump);
+                append_solid_pump(&mut stats, block, &fracker.pump);
                 stats.add_number(
                     Stat::PRODUCTION_TIME,
                     fracker.item_use_time / 60.0,
@@ -235,10 +241,11 @@ impl ProductionRuntime {
             }
             _ => {}
         }
-        Some(stats)
+        world.blocks.resolve_mut(reference).stats = stats;
+        Some(world.resolve_block(reference).stats.clone())
     }
 }
-fn append_solid_pump(stats: &mut Stats, pump: &super::SolidPump) {
+fn append_solid_pump(stats: &mut Stats, block: &Block, pump: &super::SolidPump) {
     stats.remove(&Stat::OUTPUT);
     stats.add_liquid(
         Stat::OUTPUT,
@@ -254,7 +261,7 @@ fn append_solid_pump(stats: &mut Stats, pump: &super::SolidPump) {
                 Stat::TILES
             },
             attribute,
-            pump.pump.block.floating,
+            block.floating,
             1.0,
             pump.base_efficiency <= 0.001,
         );
@@ -274,7 +281,7 @@ fn append_drillables(
     is_menu: bool,
 ) {
     let mut blocks = Vec::new();
-    for block in &world.blocks {
+    for block in world.blocks.active() {
         let Some(item) = block.item_drop else {
             continue;
         };
@@ -282,24 +289,19 @@ fn append_drillables(
             continue;
         }
         if walls {
-            if world
-                .floors
-                .get(&block.id)
-                .is_some_and(|floor| floor.wall_ore)
+            if world.floor(&block.reference()).is_some_and(|floor| floor.wall_ore)
                 || block.is_static()
             {
-                blocks.push(block.id);
+                blocks.push(block.reference());
             }
-        } else if world
-            .floors
-            .get(&block.id)
-            .is_some_and(|floor| !floor.wall_ore)
+        } else if world.floor(&block.reference()).is_some_and(|floor| !floor.wall_ore)
             && (is_menu
                 || world.tiles.iter().any(|tile| {
-                    tile.floor == block.id || tile.overlay == block.id || tile.block == block.id
+                    let reference = block.reference();
+                    tile.floor == reference || tile.overlay == reference || tile.block == reference
                 }))
         {
-            blocks.push(block.id);
+            blocks.push(block.reference());
         }
     }
     stats.add(

@@ -357,6 +357,7 @@ impl LaunchPayload {
         planets: &mut [Planet],
         settings: &mut Settings,
         registry: &ContentRegistry,
+        blocks: &crate::world::BlockStore,
         mut fire: impl FnMut(LaunchItemEvent),
     ) -> io::Result<()> {
         if !state.is_campaign() || network_client {
@@ -395,6 +396,7 @@ impl LaunchPayload {
                 &name,
                 settings,
                 registry,
+                blocks,
             )?;
         }
         Ok(())

@@ -60,7 +60,7 @@ impl LogisticsRuntime {
         mut state: ConsumptionState,
     ) -> ConsumptionState {
         state.should_consume = self.should_consume(building);
-        let generator = match self.states.get_mut(&building.tile) {
+        let generator = match self.states.get_ref_mut(&building.reference) {
             Some(LogisticsState::ConsumeGenerator(generator)) => Some(generator),
             Some(LogisticsState::HeaterGenerator(generator)) => Some(&mut generator.consumer),
             _ => None,
@@ -101,7 +101,7 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
     fn building_mut(&mut self, reference: &BuildingRef) -> &mut Building {
         crate::world::blocks::defense::block_unit_world::resolve_building_mut(self.world, self.access, reference, self.detached_unit.as_deref_mut(), self.detached_building.as_deref_mut())
     }
-    fn block(&self, id: crate::ContentId) -> &Block { self.world.block(id) }
+    fn block(&self, reference: &crate::ctype::ContentRef) -> &Block { self.world.resolve_block(reference) }
     fn power_production(&self, reference: &BuildingRef) -> f32 {
         let building = self.building(reference);
         let parts = crate::world::blocks::defense::block_unit_world::building_ref_parts(self.world, self.access);
@@ -112,15 +112,16 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
             if let Some(value) = self.world.payloads.payload_power_production(building, state) { return value; }
         }
         let state = crate::world::blocks::distribution::state_refs::state(self.world, self.access, reference, self.detached_unit.as_deref(), self.detached_building.as_deref());
-        if let (Some(state), Some(config)) = (state, self.world.logistics.definitions.get(&building.block)) {
-            if let Some(value) = state.generated_power(config, building) { return value; }
+        if let (Some(state), Some(config)) = (state, self.world.logistics.definitions.get(&building.block.object_id())) {
+            if let Some(value) = state.generated_power(&config.borrow(), building) { return value; }
         }
         // BuildingComp.getPowerProduction, for subclasses without an override.
         0.0
     }
     fn requested_power(&self, reference: &BuildingRef) -> f32 {
         let building = self.building(reference);
-        if matches!(self.world.defense.blocks.get(&building.block), Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(_))) {
+        if self.world.defense.blocks.get(&building.block.object_id()).is_some_and(|definition|
+            matches!(&*definition.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(_))) {
             let parts = crate::world::blocks::defense::block_unit_world::building_ref_parts(self.world, self.access);
             let payload = self.detached_unit.as_deref()
                 .and_then(|unit| crate::world::building_ref::find_in_unit(unit, reference))
@@ -128,14 +129,15 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
             let state = payload.and_then(|p| p.defense.as_ref()).and_then(|p| p.defense.as_ref())
                 .or_else(|| self.world.defense.states.get(&building.id)).unwrap();
             let crate::world::blocks::defense::runtime::DefenseState::RepairTurret(state) = state else { unreachable!() };
-            return if state.target.is_some() { self.world.block(building.block).cons_power.as_ref().unwrap().usage } else { 0.0 };
+            return if state.target.is_some() { self.world.resolve_block(&building.block).cons_power.as_ref().unwrap().usage } else { 0.0 };
         }
-        if self.world.cargo.definitions.contains_key(&building.block) {
+        if self.world.cargo.definitions.contains_key(&building.block.object_id()) {
             let body = self.world.cargo.state_ref(reference);
-            return self.world.block(building.block).cons_power.as_ref().unwrap()
+            return self.world.resolve_block(&building.block).cons_power.as_ref().unwrap()
                 .requested_power(building, body.borrow().should_consume(building));
         }
-        if matches!(self.world.defense.blocks.get(&building.block), Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(_))) {
+        if self.world.defense.blocks.get(&building.block.object_id()).is_some_and(|definition|
+            matches!(&*definition.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(_))) {
             let parts = crate::world::blocks::defense::block_unit_world::building_ref_parts(self.world, self.access);
             let payload = self.detached_unit.as_deref()
                 .and_then(|unit| crate::world::building_ref::find_in_unit(unit, reference))
@@ -143,7 +145,7 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
             let state = payload.and_then(|p| p.defense.as_ref()).and_then(|p| p.defense.as_ref())
                 .or_else(|| self.world.defense.states.get(&building.id)).unwrap();
             let crate::world::blocks::defense::runtime::DefenseState::RepairTower(state) = state else { unreachable!() };
-            return self.world.block(building.block).cons_power.as_ref().unwrap()
+            return self.world.resolve_block(&building.block).cons_power.as_ref().unwrap()
                 .requested_power(building, state.should_consume());
         }
         let parts = crate::world::blocks::defense::block_unit_world::building_ref_parts(self.world, self.access);
@@ -154,12 +156,13 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
             if let Some(value) = self.world.payloads.payload_requested_power(building, state, &self.world.blocks) { return value; }
         }
         let state = crate::world::blocks::distribution::state_refs::state(self.world, self.access, reference, self.detached_unit.as_deref(), self.detached_building.as_deref());
-        let should_consume = match (self.world.logistics.definitions.get(&building.block), state) {
+        let definition = self.world.logistics.definition(&building.block);
+        let should_consume = match (definition.as_deref(), state) {
             (Some(crate::world::blocks::distribution::runtime::LogisticsBlock::LaunchPad(config)), Some(LogisticsState::LaunchPad(state))) => state.should_consume(config),
             (_, Some(state)) => state.should_consume(building),
             _ => building.should_consume(),
         };
-        self.world.block(building.block).cons_power.as_ref().unwrap().requested_power(building, should_consume)
+        self.world.resolve_block(&building.block).cons_power.as_ref().unwrap().requested_power(building, should_consume)
     }
     fn cheating(&self, reference: &BuildingRef) -> bool {
         self.world.logistics.cheating_teams.contains(&self.building(reference).team)
@@ -167,11 +170,11 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
     fn power_connections(&self, reference: &BuildingRef) -> Vec<BuildingRef> {
         let building = self.building(reference);
         let Some(power) = &building.power else { return Vec::new(); };
-        let block = self.world.block(building.block);
+        let block = self.world.resolve_block(&building.block);
         let mut result = Vec::new();
         for other_ref in &building.proximity {
             let other = self.building(other_ref);
-            let other_block = self.world.block(other.block);
+            let other_block = self.world.resolve_block(&other.block);
             if other.power.is_some() && other.team == building.team
                 && !(block.consumes_power && other_block.consumes_power && !block.outputs_power && !other_block.outputs_power && !block.conductive_power && !other_block.conductive_power)
                 && !block.insulated && !other_block.insulated && !power.links.contains(&other.pos()) {
@@ -194,7 +197,7 @@ impl ReferencePowerWorld<'_, '_> {
         let Some(other) = other else { return false; };
         let building = self.building(receiver);
         let other = self.building(other);
-        let config = self.world.logistics.definitions[&building.block].power_node().unwrap();
+        let config = PowerNode::definition_ref(self.world, &building.block).unwrap();
         config.link_valid_buildings(self.world, building, other, true)
     }
 
@@ -234,7 +237,7 @@ impl ReferencePowerWorld<'_, '_> {
             true
         } else if self.node_link_valid(receiver, other.as_ref()) && valid && {
             let building = self.building(receiver);
-            let config = self.world.logistics.definitions[&building.block].power_node().unwrap();
+            let config = PowerNode::definition_ref(self.world, &building.block).unwrap();
             (building.power.as_ref().unwrap().links.len() as i32) < config.max_nodes
         } {
             let other = other.as_ref().unwrap();
@@ -397,7 +400,6 @@ impl World {
         }
     }
     pub fn configure_power_link(&mut self, position: TilePosition, target: TilePosition) -> bool {
-        let config = PowerNode::definition(self, position).unwrap().clone();
         let contains = self
             .build_at(position)
             .unwrap()
@@ -426,18 +428,12 @@ impl World {
             }
             self.reflow_power_branches(&[position, target]);
             true
-        } else if valid
-            && config.link_valid(self, position, target, true)
-            && self
-                .build_at(position)
-                .unwrap()
-                .power
-                .as_ref()
-                .unwrap()
-                .links
-                .len()
-                < config.max_nodes as usize
-        {
+        } else if valid && {
+            let config = PowerNode::definition(self, position).unwrap();
+            config.link_valid(self, position, target, true)
+                && self.build_at(position).unwrap().power.as_ref().unwrap().links.len()
+                    < config.max_nodes as usize
+        } {
             let other_position = self.build_at(target).unwrap().pos();
             let links = &mut self.build_at_mut(position).unwrap().power.as_mut().unwrap().links;
             if !links.contains(&other_position) { links.push(other_position); }
@@ -574,7 +570,9 @@ impl World {
         context.update_power_graph(receiver);
     }
     pub fn auto_link_power(&mut self, position: TilePosition) {
-        if let Some(config) = PowerNode::definition(self, position).cloned() {
+        let potential_links = PowerNode::definition(self, position)
+            .map(|config| config.potential_links(self, position));
+        if let Some(potential_links) = potential_links {
             if !self
                 .build_at(position)
                 .unwrap()
@@ -586,19 +584,19 @@ impl World {
             {
                 return;
             }
-            for other in config.potential_links(self, position) {
+            for other in potential_links {
                 self.configure_power_link(position, other);
             }
         } else {
             let b = self.build_at(position).unwrap();
-            let block = self.block(b.block);
+            let block = self.resolve_block(&b.block);
             if !block.connected_power {
                 return;
             }
             let mut graphs = BTreeSet::from([b.power.as_ref().unwrap().graph]);
             for neighbor in &b.proximity {
                 let other = super::super::distribution::runtime::world_power_building(self, neighbor);
-                let other_block = self.block(other.block);
+                let other_block = self.resolve_block(&other.block);
                 if let Some(power) = &other.power {
                     if !(block.consumes_power
                         && other_block.consumes_power
@@ -650,7 +648,7 @@ impl World {
     }
     pub fn power_attribute_sum(&self, position: TilePosition, attribute: usize) -> f32 {
         let b = self.build_at(position).unwrap();
-        let block = self.block(b.block);
+        let block = self.resolve_block(&b.block);
         let offset = -(block.size - 1) / 2;
         let mut sum = 0.0;
         for dx in 0..block.size {
@@ -658,12 +656,10 @@ impl World {
                 let tile = self
                     .tiles
                     .getn(b.tile_x() + offset + dx, b.tile_y() + offset + dy);
-                let deep = self
-                    .floors
-                    .get(&tile.floor)
+                let deep = self.floor(&tile.floor)
                     .is_some_and(|floor| floor.is_deep());
                 if !(!block.floating && !block.placeable_liquid && deep) {
-                    sum += self.block(tile.floor).attributes.get(attribute);
+                    sum += self.resolve_block(&tile.floor).attributes.get(attribute);
                 }
             }
         }
@@ -682,59 +678,51 @@ impl World {
             distribution::{runtime::LogisticsBlock, state_refs},
             liquid::transfer_refs::dump_liquid_ref,
         };
-        let block = resolve_building(self, access, receiver, None, None).block;
-        let LogisticsBlock::ThermalGenerator(config) = &self.logistics.definitions[&block] else {
-            unreachable!()
+        let block = resolve_building(self, access, receiver, None, None).block.clone();
+        let definition = self.logistics.definitions[&block.object_id()].clone();
+        let environment = {
+            let config = definition.borrow();
+            let LogisticsBlock::ThermalGenerator(config) = &*config else { unreachable!() };
+            self.logistics.power_environment.attributes.get(config.attribute)
         };
-        let environment = self.logistics.power_environment.attributes.get(config.attribute);
         let LogisticsState::ThermalGenerator(state) =
             state_refs::state_mut(self, access, receiver, None, None).unwrap()
-        else {
-            unreachable!()
-        };
+        else { unreachable!() };
         state.generator.production_efficiency = state.sum + environment;
         let production_efficiency = state.generator.production_efficiency;
-        let LogisticsBlock::ThermalGenerator(config) = &self.logistics.definitions[&block] else {
-            unreachable!()
+        let emit = {
+            let config = definition.borrow();
+            let LogisticsBlock::ThermalGenerator(config) = &*config else { unreachable!() };
+            production_efficiency > 0.1
+                && crate::arc::math::Mathf::chance_delta(&mut self.rng, config.effect_chance as f64, delta)
         };
-        if production_efficiency > 0.1
-            && crate::arc::math::Mathf::chance_delta(
-                &mut self.rng,
-                config.effect_chance as f64,
-                delta,
-            )
-        {
+        if emit {
             let building = resolve_building(self, access, receiver, None, None);
             let (x, y) = (building.x, building.y);
             let x = x + self.rng.range(3.0);
             let y = y + self.rng.range(3.0);
-            let LogisticsBlock::ThermalGenerator(config) = &self.logistics.definitions[&block] else {
-                unreachable!()
+            let effect = {
+                let config = definition.borrow();
+                let LogisticsBlock::ThermalGenerator(config) = &*config else { unreachable!() };
+                config.generate_effect.clone()
             };
-            frame.emit_position_effect(
-                self,
-                &config.generate_effect,
-                x,
-                y,
-                0.0,
-                crate::arc::graphics::Color::WHITE,
-            );
+            frame.emit_position_effect(self, &effect, x, y, 0.0, crate::arc::graphics::Color::WHITE);
         }
-        let LogisticsBlock::ThermalGenerator(config) = &self.logistics.definitions[&block] else {
-            unreachable!()
+        let output = {
+            let config = definition.borrow();
+            let LogisticsBlock::ThermalGenerator(config) = &*config else { unreachable!() };
+            config.output_liquid
         };
-        if let Some(output) = &config.output_liquid {
-            if self.block(block).has_liquids {
+        if let Some(output) = output {
+            if self.resolve_block(&block).has_liquids {
                 let building = resolve_building(self, access, receiver, None, None);
                 let LogisticsState::ThermalGenerator(state) =
                     state_refs::state(self, access, receiver, None, None).unwrap()
-                else {
-                    unreachable!()
-                };
+                else { unreachable!() };
                 let liquid = output.liquid;
                 let amount = crate::arc::math::Mathf::min(
                     state.generator.production_efficiency * building.delta(delta) * output.amount,
-                    self.block(block).liquid_capacity
+                    self.resolve_block(&block).liquid_capacity
                         - building.liquids.as_ref().unwrap().get(liquid),
                 );
                 resolve_building_mut(self, access, receiver, None, None)

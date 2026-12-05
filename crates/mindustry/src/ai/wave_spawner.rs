@@ -4,6 +4,7 @@ use crate::{
     ContentId, EntityId, TeamId, TilePosition,
     arc::math::{Angles, Mathf, Vec2},
     core::World,
+    ctype::ContentRef,
     entities::{UnitWorld, simulation_timers::SimulationTask},
     game::GameState,
     world::{Building, TILE_SIZE, Tile, command_building::CommandPositionRef},
@@ -95,11 +96,11 @@ impl WaveSpawner {
         self.spawning && !network_client
     }
 
-    pub fn reset(&mut self, world: &World, spawn_overlay: ContentId) {
+    pub fn reset(&mut self, world: &World, spawn_overlay: &ContentRef) {
         self.spawning = false;
         self.spawns.clear();
         for tile in world.tiles.iter() {
-            if tile.overlay == spawn_overlay {
+            if &tile.overlay == spawn_overlay {
                 self.spawns.push(tile.pos());
             }
         }
@@ -108,9 +109,9 @@ impl WaveSpawner {
     pub fn overlay_changed(
         &mut self,
         position: TilePosition,
-        previous: ContentId,
-        overlay: ContentId,
-        spawn_overlay: ContentId,
+        previous: &ContentRef,
+        overlay: &ContentRef,
+        spawn_overlay: &ContentRef,
     ) {
         if previous == spawn_overlay {
             if let Some(index) = self.spawns.iter().position(|&spawn| spawn == position) {
@@ -199,7 +200,7 @@ impl WaveSpawner {
                     let mut vector = Vec2::new(first.x - core.x, first.y - core.y);
                     vector.limit(
                         TILE_SIZE * 2.0
-                            + world.block(core.block).size as f32 * TILE_SIZE / 2.0
+                            + world.resolve_block(&core.block).size as f32 * TILE_SIZE / 2.0
                                 * std::f32::consts::SQRT_2,
                     );
                     let mut valid = false;

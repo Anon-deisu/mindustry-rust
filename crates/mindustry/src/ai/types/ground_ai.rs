@@ -41,7 +41,7 @@ impl GroundAI {
         let core = context.closest_enemy_core(unit);
         let mut moved = false;
         if let Some(core) = core {
-            let block = context.world.block(core.block);
+            let block = context.world.resolve_block(&core.block);
             if unit.within(
                 core.x,
                 core.y,

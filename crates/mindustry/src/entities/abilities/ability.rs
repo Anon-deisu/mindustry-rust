@@ -85,7 +85,7 @@ pub struct ShieldBullet {
 pub enum ShieldEffectData {
     Unit(UnitRef),
     Target(AbilityHealthRef),
-    Block(ContentId),
+    Block(crate::ctype::ContentRef),
     ForceField { sides: i32, rotation: f32 },
     Integer(i32),
 }

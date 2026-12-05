@@ -111,10 +111,10 @@ impl EffectsDialog {
         self.frame.resize(width, height, scale);
         self.rebuild_pending = true;
     }
-    fn data(kind: Option<EffectDataType>) -> Option<EffectData> {
+    fn data(kind: Option<EffectDataType>, world: &World) -> Option<EffectData> {
         match kind {
             Some(EffectDataType::Block) => Some(Rc::new(BlockEffectData {
-                block: Blocks::ROUTER,
+                block: world.block_ref(Blocks::ROUTER),
             })),
             _ => None,
         }
@@ -137,7 +137,7 @@ impl EffectsDialog {
             return stored;
         }
         let id = entry.borrow().effect;
-        let data = Self::data(entry.borrow().data);
+        let data = Self::data(entry.borrow().data, world);
         // Java explicitly catches invalid effect-preview data in calculateSize.
         // The renderer API is infallible; this is its corresponding local boundary.
         let measured = catch_unwind(AssertUnwindSafe(|| -> io::Result<f32> {
@@ -217,7 +217,7 @@ impl EffectsDialog {
                 id: 1,
                 time: 0.0,
                 lifetime: effects.definitions[&e.effect].lifetime,
-                data: Self::data(e.data),
+                data: Self::data(e.data, world),
             });
         }
         self.rebuild_pending = false;

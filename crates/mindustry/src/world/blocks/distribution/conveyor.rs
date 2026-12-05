@@ -8,13 +8,13 @@ use std::io::{self, Read, Write};
 pub const ITEM_SPACE: f32 = 0.4;
 pub const CAPACITY: usize = 3;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Conveyor {
     pub speed: f32,
     pub displayed_speed: f32,
     pub push_units: bool,
-    pub junction_replacement: Option<ContentId>,
-    pub bridge_replacement: Option<ContentId>,
+    pub junction_replacement: Option<crate::ctype::ContentRef>,
+    pub bridge_replacement: Option<crate::ctype::ContentRef>,
 }
 
 impl Default for Conveyor {
@@ -136,7 +136,7 @@ impl ConveyorBuild {
         let direction = (facing - world.building(position).rotation).abs();
         ((direction == 0 && self.min_item >= ITEM_SPACE)
             || (direction % 2 == 1 && self.min_item > 0.7))
-            && !(world.block(world.building(source).block).rotate
+            && !(world.block(&world.building(source).block).rotate
                 && self.next.as_ref().is_some_and(|next| world.building(source).reference == *next))
     }
 

@@ -25,6 +25,13 @@ use crate::{
 };
 use std::io;
 
+enum InventoryOverwrite {
+    Conveyor,
+    StackConveyor,
+    Storage,
+    Battery,
+}
+
 /// Runs the original virtual callback at constructFinish, while the previous
 /// objects are still retained by the ConstructBuild's reference list.
 pub fn overwrote(
@@ -38,9 +45,25 @@ pub fn overwrote(
 ) -> io::Result<()> {
     let block =
         block_unit_world::resolve_building(world, access, receiver, detached.as_deref(), None)
-            .block;
-    match world.logistics.definitions.get(&block) {
-        Some(LogisticsBlock::Conveyor(_) | LogisticsBlock::ArmoredConveyor(_)) => {
+            .block
+            .clone();
+    let logistics_kind = world
+        .logistics
+        .definitions
+        .get(&block.object_id())
+        .and_then(|definition| match &*definition.borrow() {
+            LogisticsBlock::Conveyor(_) | LogisticsBlock::ArmoredConveyor(_) => {
+                Some(InventoryOverwrite::Conveyor)
+            }
+            LogisticsBlock::StackConveyor(_) => Some(InventoryOverwrite::StackConveyor),
+            LogisticsBlock::Storage(_) | LogisticsBlock::Core(_) => {
+                Some(InventoryOverwrite::Storage)
+            }
+            LogisticsBlock::Battery(_) => Some(InventoryOverwrite::Battery),
+            _ => None,
+        });
+    match logistics_kind {
+        Some(InventoryOverwrite::Conveyor) => {
             let first = &previous[0];
             if let Some(LogisticsState::Conveyor(old)) =
                 state_refs::state(world, access, first, detached.as_deref(), None)
@@ -90,7 +113,7 @@ pub fn overwrote(
                 );
             }
         }
-        Some(LogisticsBlock::StackConveyor(_)) => {
+        Some(InventoryOverwrite::StackConveyor) => {
             let first = &previous[0];
             if matches!(
                 state_refs::state(world, access, first, detached.as_deref(), None),
@@ -123,7 +146,7 @@ pub fn overwrote(
                 }
             }
         }
-        Some(LogisticsBlock::Storage(_) | LogisticsBlock::Core(_)) => {
+        Some(InventoryOverwrite::Storage) => {
             if !matches!(
                 state_refs::state(world, access, receiver, detached.as_deref(), None),
                 Some(LogisticsState::Storage {
@@ -162,14 +185,14 @@ pub fn overwrote(
                         }
                     }
                 }
-                let capacity = world.block(block).item_capacity;
+                let capacity = world.resolve_block(&block).item_capacity;
                 items.each(|item, amount| {
                     let mut shared = items.share();
                     shared.set(item, amount.min(capacity));
                 });
             }
         }
-        Some(LogisticsBlock::Battery(_)) => {
+        Some(InventoryOverwrite::Battery) => {
             for other in previous {
                 let build = block_unit_world::resolve_building(
                     world,
@@ -179,11 +202,16 @@ pub fn overwrote(
                     None,
                 );
                 if let (Some(power), Some(cons)) =
-                    (&build.power, &world.block(build.block).cons_power)
+                    (&build.power, &world.resolve_block(&build.block).cons_power)
                 {
                     if cons.buffered {
                         let amount = cons.capacity * power.status;
-                        let capacity = world.block(block).cons_power.as_ref().unwrap().capacity;
+                        let capacity = world
+                            .resolve_block(&block)
+                            .cons_power
+                            .as_ref()
+                            .unwrap()
+                            .capacity;
                         let target = block_unit_world::resolve_building_mut(
                             world,
                             access,
@@ -197,12 +225,14 @@ pub fn overwrote(
                 }
             }
         }
-        _ => {}
+        None => {}
     }
-    if matches!(
-        world.defense.blocks.get(&block),
-        Some(DefenseBlock::Force(_))
-    ) {
+    if world
+        .defense
+        .blocks
+        .get(&block.object_id())
+        .is_some_and(|definition| matches!(&*definition.borrow(), DefenseBlock::Force(_)))
+    {
         if let Some(first) = previous.first() {
             if block_unit_world::resolve_building(world, access, first, detached.as_deref(), None)
                 .block
@@ -228,10 +258,17 @@ pub fn overwrote(
             }
         }
     }
-    if matches!(
-        world.payloads.definitions.get(&block),
-        Some(PayloadDefinition::Units(UnitDefinition::Reconstructor(_)))
-    ) {
+    if world
+        .payloads
+        .definitions
+        .get(&block.object_id())
+        .is_some_and(|definition| {
+            matches!(
+                &*definition.borrow(),
+                PayloadDefinition::Units(UnitDefinition::Reconstructor(_))
+            )
+        })
+    {
         let first = block_unit_world::resolve_building(
             world,
             access,

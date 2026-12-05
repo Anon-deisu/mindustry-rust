@@ -79,7 +79,7 @@ pub fn read_client_snapshot(
         let selected_block = world
             .blocks
             .get(input.read_i16()? as usize)
-            .map(|block| block.id);
+            .map(|block| block.reference());
         let selected_rotation = input.read_i32()?;
         let plans = type_io::read_plans_queue_net(input, world, units, frame.services.registry)?;
         let view_x = input.read_f32()?;
@@ -183,15 +183,15 @@ pub fn read_client_snapshot(
                 if !request.breaking && request.block.is_none() {
                     continue;
                 }
-                if request.breaking && tile.block == 0 {
+                if request.breaking && tile.block == world.block_ref(crate::content::Blocks::AIR) {
                     continue;
                 }
                 let tile_build = tile.build_id().map(|id| &world.buildings[&id]);
                 let tile_team = tile_build.map_or(DERELICT, |building| building.team);
                 if !request.breaking
-                    && Some(tile.block) == request.block
+                    && Some(&tile.block) == request.block.as_ref()
                     && tile_team != DERELICT
-                    && (!world.block(request.block.unwrap()).rotate
+                    && (!world.resolve_block(request.block.as_ref().unwrap()).rotate
                         || tile_build.is_some_and(|building| building.rotation == request.rotation))
                 {
                     continue;
@@ -212,7 +212,7 @@ pub fn read_client_snapshot(
                         ActionType::PlaceBlock
                     },
                     tile: Some(tile.pos()),
-                    block: request.block,
+                    block: request.block.clone(),
                     rotation: request.rotation,
                     config: request.config.as_deref(),
                     item: None,
@@ -391,7 +391,10 @@ pub fn send_client_snapshot(
             output.write_bool(player.shooting)?;
             output.write_bool(chatting)?;
             output.write_bool(input.is_building)?;
-            type_io::write_content_id(output, player.selected_block)?;
+            type_io::write_content_id(
+                output,
+                player.selected_block.as_ref().map(|block| logic.world.resolve_block(block).id),
+            )?;
             output.write_i32(player.selected_rotation)?;
             type_io::write_plans_queue_net(
                 output,

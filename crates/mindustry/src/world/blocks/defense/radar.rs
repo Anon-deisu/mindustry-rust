@@ -13,9 +13,8 @@ use crate::{
 };
 use std::io::{Read, Write};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Radar {
-    pub block: Block,
     pub discovery_time: f32,
     pub rotate_speed: f32,
     pub glow_color: Color,
@@ -23,15 +22,13 @@ pub struct Radar {
     pub glow_mag: f32,
 }
 impl Radar {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.update = true;
         block.solid = true;
         block.flags = vec![BlockFlag::HasFogRadius];
         block.outline_icon = true;
         block.fog_radius = 10;
         Self {
-            block,
             discovery_time: 600.0,
             rotate_speed: 2.0,
             glow_color: Pal::TURRET_HEAT,
@@ -41,6 +38,7 @@ impl Radar {
     }
 }
 pub trait RadarContext {
+    fn block_fog_radius(&self, building: &Building) -> i32;
     fn force_fog_update(&mut self, building: &Building, radius: f32);
 }
 #[derive(Clone, Debug)]
@@ -61,13 +59,13 @@ impl Default for RadarBuild {
     }
 }
 impl RadarBuild {
-    pub fn fog_radius(&self, block: &Radar) -> f32 {
-        block.block.fog_radius as f32 * self.progress * self.smooth_efficiency
+    pub fn fog_radius(&self, block: &Block) -> f32 {
+        block.fog_radius as f32 * self.progress * self.smooth_efficiency
     }
     pub fn can_pickup(&self) -> bool {
         false
     }
-    pub fn draw_select(&self, building: &Building, block: &Radar, draw: &mut DrawList) {
+    pub fn draw_select(&self, building: &Building, block: &Block, draw: &mut DrawList) {
         Drawf::dash_circle(
             draw,
             building.x,
@@ -79,19 +77,19 @@ impl RadarBuild {
     pub fn update_tile(
         &mut self,
         building: &Building,
-        block: &Radar,
+        definition: &crate::world::Definition<super::runtime::DefenseBlock>,
         delta: f32,
         context: &mut impl RadarContext,
     ) {
         self.smooth_efficiency =
             lerp_delta(self.smooth_efficiency, building.efficiency, 0.05, delta);
-        let radius = self.fog_radius(block);
+        let radius = context.block_fog_radius(building) as f32 * self.progress * self.smooth_efficiency;
         if (radius - self.last_radius).abs() >= 0.5 {
             context.force_fog_update(building, radius);
             self.last_radius = radius;
         }
         self.progress =
-            (self.progress + building.edelta(delta) / block.discovery_time).clamp(0.0, 1.0);
+            (self.progress + building.edelta(delta) / definition.with_radar(|config| config.discovery_time)).clamp(0.0, 1.0);
         self.total_progress += building.efficiency * building.edelta(delta);
     }
     pub fn draw(

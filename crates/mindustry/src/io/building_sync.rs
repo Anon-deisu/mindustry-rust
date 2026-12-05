@@ -39,7 +39,7 @@ pub fn read_building_sync(
     let revision = building_revision(world, building)?;
     // Only Turret and its subclasses override readSync. PointDefenseTurret and
     // TractorBeamTurret have separate runtime families and keep readAll's values.
-    let old_turret = if world.defense.turrets.blocks.contains_key(&building.block) {
+    let old_turret = if world.defense.turrets.blocks.contains_key(&building.block.object_id()) {
         let turret = &world.defense.turrets.states[&id];
         Some((turret.rotation, turret.reload_counter))
     } else {

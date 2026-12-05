@@ -1,17 +1,14 @@
 // Source: core/src/mindustry/content/Blocks.java (unit production plans).
 // Source: core/src/mindustry/type/UnitType.java (requirements lookup).
-use super::{
-    AssemblerUnitPlan, Reconstructor, UnitAssembler, UnitAssemblerModule, UnitDefinition,
-    UnitFactory, UnitPlan,
-};
+use super::{AssemblerUnitPlan, UnitDefinition, UnitPlan};
 use crate::{
     ContentId,
     content::{Blocks, Items, UnitTypes},
-    ctype::{ContentKey, ContentType},
+    ctype::ContentRef,
     type_::{ItemStack, PayloadStack, UnitProductionRecipe},
     world::{
-        Block,
-        blocks::payloads::{PayloadDefinition, PayloadRuntime},
+        Block, BlockStore, Definition,
+        blocks::payloads::{PayloadContent, PayloadDefinition, PayloadRuntime},
         consumers::Consumer,
     },
 };
@@ -19,16 +16,28 @@ use std::collections::BTreeMap;
 
 /// Applies the official subtype data to the canonical content blocks before world installation.
 pub fn install(
-    blocks: &mut [Block],
+    blocks: &mut BlockStore,
     runtime: &mut PayloadRuntime,
     item_count: usize,
     mut initialize: impl FnMut(&mut Block),
 ) {
-    for block in blocks {
-        let mut definition = match block.name.as_str() {
+    let beryllium_wall = blocks.current_ref(Blocks::BERYLLIUM_WALL_LARGE);
+    let tungsten_wall = blocks.current_ref(Blocks::TUNGSTEN_WALL_LARGE);
+    let carbide_wall = blocks.current_ref(Blocks::CARBIDE_WALL_LARGE);
+    for reference in blocks.snapshot_membership() {
+        let Some(handle) = runtime.definitions.get(&reference.object_id()) else {
+            continue;
+        };
+        let mut stored = handle.borrow_mut();
+        let PayloadDefinition::Units(definition) = &mut *stored else {
+            continue;
+        };
+        let block = blocks.resolve_mut(&reference);
+        match block.name.as_str() {
             "ground-factory" => {
-                let mut config = UnitFactory::new(block.id, block.name.clone());
-                config.unit.payload.block = block.clone();
+                let UnitDefinition::Factory(config) = &mut *definition else {
+                    unreachable!("registered unit-production subclass")
+                };
                 config.plans = vec![
                     UnitPlan::new(
                         UnitTypes::DAGGER,
@@ -56,13 +65,13 @@ pub fn install(
                         ],
                     ),
                 ];
-                config.unit.payload.block.accepts_items = true;
-                config.init_capacities(item_count);
-                UnitDefinition::Factory(config)
+                block.accepts_items = true;
+                config.init_capacities(block, item_count);
             }
             "air-factory" => {
-                let mut config = UnitFactory::new(block.id, block.name.clone());
-                config.unit.payload.block = block.clone();
+                let UnitDefinition::Factory(config) = &mut *definition else {
+                    unreachable!("registered unit-production subclass")
+                };
                 config.plans = vec![
                     UnitPlan::new(
                         UnitTypes::FLARE,
@@ -78,13 +87,13 @@ pub fn install(
                         ],
                     ),
                 ];
-                config.unit.payload.block.accepts_items = true;
-                config.init_capacities(item_count);
-                UnitDefinition::Factory(config)
+                block.accepts_items = true;
+                config.init_capacities(block, item_count);
             }
             "naval-factory" => {
-                let mut config = UnitFactory::new(block.id, block.name.clone());
-                config.unit.payload.block = block.clone();
+                let UnitDefinition::Factory(config) = &mut *definition else {
+                    unreachable!("registered unit-production subclass")
+                };
                 config.plans = vec![
                     UnitPlan::new(
                         UnitTypes::RISSO,
@@ -103,13 +112,13 @@ pub fn install(
                         ],
                     ),
                 ];
-                config.unit.payload.block.accepts_items = true;
-                config.init_capacities(item_count);
-                UnitDefinition::Factory(config)
+                block.accepts_items = true;
+                config.init_capacities(block, item_count);
             }
             "additive-reconstructor" => {
-                let mut config = Reconstructor::new(block.id, block.name.clone());
-                config.unit.payload.block = block.clone();
+                let UnitDefinition::Reconstructor(config) = &mut *definition else {
+                    unreachable!("registered unit-production subclass")
+                };
                 config.construct_time = 600.0;
                 config.upgrades = vec![
                     [UnitTypes::NOVA, UnitTypes::PULSAR],
@@ -120,12 +129,12 @@ pub fn install(
                     [UnitTypes::RISSO, UnitTypes::MINKE],
                     [UnitTypes::RETUSA, UnitTypes::OXYNOE],
                 ];
-                config.init_capacities(item_count);
-                UnitDefinition::Reconstructor(config)
+                config.init_capacities(block, item_count);
             }
             "multiplicative-reconstructor" => {
-                let mut config = Reconstructor::new(block.id, block.name.clone());
-                config.unit.payload.block = block.clone();
+                let UnitDefinition::Reconstructor(config) = &mut *definition else {
+                    unreachable!("registered unit-production subclass")
+                };
                 config.construct_time = 1800.0;
                 config.upgrades = vec![
                     [UnitTypes::HORIZON, UnitTypes::ZENITH],
@@ -136,12 +145,12 @@ pub fn install(
                     [UnitTypes::ATRAX, UnitTypes::SPIROCT],
                     [UnitTypes::OXYNOE, UnitTypes::CYERCE],
                 ];
-                config.init_capacities(item_count);
-                UnitDefinition::Reconstructor(config)
+                config.init_capacities(block, item_count);
             }
             "exponential-reconstructor" => {
-                let mut config = Reconstructor::new(block.id, block.name.clone());
-                config.unit.payload.block = block.clone();
+                let UnitDefinition::Reconstructor(config) = &mut *definition else {
+                    unreachable!("registered unit-production subclass")
+                };
                 config.construct_time = 5400.0;
                 config.create_sound = "unitCreateBig".into();
                 config.upgrades = vec![
@@ -153,12 +162,12 @@ pub fn install(
                     [UnitTypes::QUASAR, UnitTypes::VELA],
                     [UnitTypes::CYERCE, UnitTypes::AEGIRES],
                 ];
-                config.init_capacities(item_count);
-                UnitDefinition::Reconstructor(config)
+                config.init_capacities(block, item_count);
             }
             "tetrative-reconstructor" => {
-                let mut config = Reconstructor::new(block.id, block.name.clone());
-                config.unit.payload.block = block.clone();
+                let UnitDefinition::Reconstructor(config) = &mut *definition else {
+                    unreachable!("registered unit-production subclass")
+                };
                 config.construct_time = 14400.0;
                 config.create_sound = "unitCreateBig".into();
                 config.upgrades = vec![
@@ -170,12 +179,12 @@ pub fn install(
                     [UnitTypes::VELA, UnitTypes::CORVUS],
                     [UnitTypes::AEGIRES, UnitTypes::NAVANAX],
                 ];
-                config.init_capacities(item_count);
-                UnitDefinition::Reconstructor(config)
+                config.init_capacities(block, item_count);
             }
             "tank-fabricator" => {
-                let mut config = UnitFactory::new(block.id, block.name.clone());
-                config.unit.payload.block = block.clone();
+                let UnitDefinition::Factory(config) = &mut *definition else {
+                    unreachable!("registered unit-production subclass")
+                };
                 config.unit.payload.region_suffix = "-dark".into();
                 config.plans = vec![UnitPlan::new(
                     UnitTypes::STELL,
@@ -185,13 +194,13 @@ pub fn install(
                         ItemStack::new(Items::SILICON, 50),
                     ],
                 )];
-                config.unit.payload.block.accepts_items = true;
-                config.init_capacities(item_count);
-                UnitDefinition::Factory(config)
+                block.accepts_items = true;
+                config.init_capacities(block, item_count);
             }
             "ship-fabricator" => {
-                let mut config = UnitFactory::new(block.id, block.name.clone());
-                config.unit.payload.block = block.clone();
+                let UnitDefinition::Factory(config) = &mut *definition else {
+                    unreachable!("registered unit-production subclass")
+                };
                 config.unit.payload.region_suffix = "-dark".into();
                 config.plans = vec![UnitPlan::new(
                     UnitTypes::ELUDE,
@@ -201,13 +210,13 @@ pub fn install(
                         ItemStack::new(Items::SILICON, 70),
                     ],
                 )];
-                config.unit.payload.block.accepts_items = true;
-                config.init_capacities(item_count);
-                UnitDefinition::Factory(config)
+                block.accepts_items = true;
+                config.init_capacities(block, item_count);
             }
             "mech-fabricator" => {
-                let mut config = UnitFactory::new(block.id, block.name.clone());
-                config.unit.payload.block = block.clone();
+                let UnitDefinition::Factory(config) = &mut *definition else {
+                    unreachable!("registered unit-production subclass")
+                };
                 config.unit.payload.region_suffix = "-dark".into();
                 config.plans = vec![UnitPlan::new(
                     UnitTypes::MERUI,
@@ -217,43 +226,43 @@ pub fn install(
                         ItemStack::new(Items::SILICON, 70),
                     ],
                 )];
-                config.unit.payload.block.accepts_items = true;
-                config.init_capacities(item_count);
-                UnitDefinition::Factory(config)
+                block.accepts_items = true;
+                config.init_capacities(block, item_count);
             }
             "tank-refabricator" => {
-                let mut config = Reconstructor::new(block.id, block.name.clone());
-                config.unit.payload.block = block.clone();
+                let UnitDefinition::Reconstructor(config) = &mut *definition else {
+                    unreachable!("registered unit-production subclass")
+                };
                 config.unit.payload.region_suffix = "-dark".into();
                 config.construct_time = 1800.0;
                 config.show_all_commands = false;
                 config.upgrades = vec![[UnitTypes::STELL, UnitTypes::LOCUS]];
-                config.init_capacities(item_count);
-                UnitDefinition::Reconstructor(config)
+                config.init_capacities(block, item_count);
             }
             "ship-refabricator" => {
-                let mut config = Reconstructor::new(block.id, block.name.clone());
-                config.unit.payload.block = block.clone();
+                let UnitDefinition::Reconstructor(config) = &mut *definition else {
+                    unreachable!("registered unit-production subclass")
+                };
                 config.unit.payload.region_suffix = "-dark".into();
                 config.construct_time = 3000.0;
                 config.show_all_commands = false;
                 config.upgrades = vec![[UnitTypes::ELUDE, UnitTypes::AVERT]];
-                config.init_capacities(item_count);
-                UnitDefinition::Reconstructor(config)
+                config.init_capacities(block, item_count);
             }
             "mech-refabricator" => {
-                let mut config = Reconstructor::new(block.id, block.name.clone());
-                config.unit.payload.block = block.clone();
+                let UnitDefinition::Reconstructor(config) = &mut *definition else {
+                    unreachable!("registered unit-production subclass")
+                };
                 config.unit.payload.region_suffix = "-dark".into();
                 config.construct_time = 2700.0;
                 config.show_all_commands = false;
                 config.upgrades = vec![[UnitTypes::MERUI, UnitTypes::CLEROI]];
-                config.init_capacities(item_count);
-                UnitDefinition::Reconstructor(config)
+                config.init_capacities(block, item_count);
             }
             "prime-refabricator" => {
-                let mut config = Reconstructor::new(block.id, block.name.clone());
-                config.unit.payload.block = block.clone();
+                let UnitDefinition::Reconstructor(config) = &mut *definition else {
+                    unreachable!("registered unit-production subclass")
+                };
                 config.unit.payload.region_suffix = "-dark".into();
                 config.construct_time = 3600.0;
                 config.show_all_commands = false;
@@ -262,226 +271,162 @@ pub fn install(
                     [UnitTypes::CLEROI, UnitTypes::ANTHICUS],
                     [UnitTypes::AVERT, UnitTypes::OBVIATE],
                 ];
-                config.init_capacities(item_count);
-                UnitDefinition::Reconstructor(config)
+                config.init_capacities(block, item_count);
             }
             "tank-assembler" => {
-                let mut config = UnitAssembler::new(block.id, block.name.clone());
-                config.payload.block = block.clone();
+                let UnitDefinition::Assembler(config) = &mut *definition else {
+                    unreachable!("registered unit-production subclass")
+                };
                 config.payload.region_suffix = "-dark".into();
                 config.plans = vec![
                     AssemblerUnitPlan::new(
                         UnitTypes::VANQUISH,
                         3000.0,
                         vec![
-                            PayloadStack::new(
-                                ContentKey {
-                                    content_type: ContentType::Unit,
-                                    id: UnitTypes::STELL,
-                                },
-                                4,
-                            ),
-                            PayloadStack::new(
-                                ContentKey {
-                                    content_type: ContentType::Block,
-                                    id: Blocks::TUNGSTEN_WALL_LARGE,
-                                },
-                                10,
-                            ),
+                            PayloadStack::new(PayloadContent::Unit(UnitTypes::STELL), 4),
+                            PayloadStack::new(PayloadContent::Block(tungsten_wall.clone()), 10),
                         ],
                     ),
                     AssemblerUnitPlan::new(
                         UnitTypes::CONQUER,
                         10800.0,
                         vec![
-                            PayloadStack::new(
-                                ContentKey {
-                                    content_type: ContentType::Unit,
-                                    id: UnitTypes::LOCUS,
-                                },
-                                6,
-                            ),
-                            PayloadStack::new(
-                                ContentKey {
-                                    content_type: ContentType::Block,
-                                    id: Blocks::CARBIDE_WALL_LARGE,
-                                },
-                                20,
-                            ),
+                            PayloadStack::new(PayloadContent::Unit(UnitTypes::LOCUS), 6),
+                            PayloadStack::new(PayloadContent::Block(carbide_wall.clone()), 20),
                         ],
                     ),
                 ];
                 config.area_size = 13;
-                config.payload.block.accepts_items = true;
-                config.prepare_init();
-                UnitDefinition::Assembler(config)
+                block.accepts_items = true;
+                config.prepare_init(block);
             }
             "ship-assembler" => {
-                let mut config = UnitAssembler::new(block.id, block.name.clone());
-                config.payload.block = block.clone();
+                let UnitDefinition::Assembler(config) = &mut *definition else {
+                    unreachable!("registered unit-production subclass")
+                };
                 config.payload.region_suffix = "-dark".into();
                 config.plans = vec![
                     AssemblerUnitPlan::new(
                         UnitTypes::QUELL,
                         3600.0,
                         vec![
-                            PayloadStack::new(
-                                ContentKey {
-                                    content_type: ContentType::Unit,
-                                    id: UnitTypes::ELUDE,
-                                },
-                                4,
-                            ),
-                            PayloadStack::new(
-                                ContentKey {
-                                    content_type: ContentType::Block,
-                                    id: Blocks::BERYLLIUM_WALL_LARGE,
-                                },
-                                12,
-                            ),
+                            PayloadStack::new(PayloadContent::Unit(UnitTypes::ELUDE), 4),
+                            PayloadStack::new(PayloadContent::Block(beryllium_wall.clone()), 12),
                         ],
                     ),
                     AssemblerUnitPlan::new(
                         UnitTypes::DISRUPT,
                         10800.0,
                         vec![
-                            PayloadStack::new(
-                                ContentKey {
-                                    content_type: ContentType::Unit,
-                                    id: UnitTypes::AVERT,
-                                },
-                                6,
-                            ),
-                            PayloadStack::new(
-                                ContentKey {
-                                    content_type: ContentType::Block,
-                                    id: Blocks::CARBIDE_WALL_LARGE,
-                                },
-                                20,
-                            ),
+                            PayloadStack::new(PayloadContent::Unit(UnitTypes::AVERT), 6),
+                            PayloadStack::new(PayloadContent::Block(carbide_wall.clone()), 20),
                         ],
                     ),
                 ];
                 config.area_size = 13;
-                config.payload.block.accepts_items = true;
-                config.prepare_init();
-                UnitDefinition::Assembler(config)
+                block.accepts_items = true;
+                config.prepare_init(block);
             }
             "mech-assembler" => {
-                let mut config = UnitAssembler::new(block.id, block.name.clone());
-                config.payload.block = block.clone();
+                let UnitDefinition::Assembler(config) = &mut *definition else {
+                    unreachable!("registered unit-production subclass")
+                };
                 config.payload.region_suffix = "-dark".into();
                 config.plans = vec![
                     AssemblerUnitPlan::new(
                         UnitTypes::TECTA,
                         4200.0,
                         vec![
-                            PayloadStack::new(
-                                ContentKey {
-                                    content_type: ContentType::Unit,
-                                    id: UnitTypes::MERUI,
-                                },
-                                5,
-                            ),
-                            PayloadStack::new(
-                                ContentKey {
-                                    content_type: ContentType::Block,
-                                    id: Blocks::TUNGSTEN_WALL_LARGE,
-                                },
-                                12,
-                            ),
+                            PayloadStack::new(PayloadContent::Unit(UnitTypes::MERUI), 5),
+                            PayloadStack::new(PayloadContent::Block(tungsten_wall.clone()), 12),
                         ],
                     ),
                     AssemblerUnitPlan::new(
                         UnitTypes::COLLARIS,
                         10800.0,
                         vec![
-                            PayloadStack::new(
-                                ContentKey {
-                                    content_type: ContentType::Unit,
-                                    id: UnitTypes::CLEROI,
-                                },
-                                6,
-                            ),
-                            PayloadStack::new(
-                                ContentKey {
-                                    content_type: ContentType::Block,
-                                    id: Blocks::CARBIDE_WALL_LARGE,
-                                },
-                                20,
-                            ),
+                            PayloadStack::new(PayloadContent::Unit(UnitTypes::CLEROI), 6),
+                            PayloadStack::new(PayloadContent::Block(carbide_wall.clone()), 20),
                         ],
                     ),
                 ];
                 config.area_size = 13;
-                config.payload.block.accepts_items = true;
-                config.prepare_init();
-                UnitDefinition::Assembler(config)
+                block.accepts_items = true;
+                config.prepare_init(block);
             }
             "basic-assembler-module" => {
-                let mut config = UnitAssemblerModule::new(block.id, block.name.clone());
-                config.payload.block = block.clone();
+                let UnitDefinition::AssemblerModule(config) = &mut *definition else {
+                    unreachable!("registered unit-production subclass")
+                };
                 config.payload.region_suffix = "-dark".into();
-                UnitDefinition::AssemblerModule(config)
             }
             _ => continue,
         };
-        initialize(definition.block_mut());
-        match &mut definition {
+        initialize(block);
+        match definition {
             UnitDefinition::Assembler(config) => {
-                config.init_capacities(item_count);
-                config.payload.block.has_consumers = true;
+                config.init_capacities(block, item_count);
+                block.has_consumers = true;
             }
-            UnitDefinition::Factory(config) => config.unit.payload.block.has_consumers = true,
+            UnitDefinition::Factory(_) => block.has_consumers = true,
             _ => {}
         }
-        *block = definition.block().clone();
-        runtime
-            .definitions
-            .insert(block.id, PayloadDefinition::Units(definition));
     }
 }
 
 pub fn production_recipe(
-    definitions: &BTreeMap<ContentId, PayloadDefinition>,
+    blocks: &BlockStore,
+    definitions: &BTreeMap<u64, Definition<PayloadDefinition>>,
     unit: ContentId,
-) -> Option<UnitProductionRecipe<'_>> {
-    for definition in definitions.values() {
-        if let PayloadDefinition::Units(UnitDefinition::Reconstructor(config)) = definition {
+) -> Option<UnitProductionRecipe> {
+    // UnitType searches the current content.blocks sequence, not retired
+    // definitions and not the configuration store's object-id ordering.
+    for block in blocks.active() {
+        let Some(definition) = definitions.get(&block.object_id()) else {
+            continue;
+        };
+        if let PayloadDefinition::Units(UnitDefinition::Reconstructor(config)) =
+            &*definition.borrow()
+        {
             if let Some(upgrade) = config.upgrades.iter().find(|pair| pair[1] == unit) {
-                if let Some(Consumer::Items(items)) = config
-                    .unit
-                    .payload
-                    .block
+                if let Some(Consumer::Items(items)) = block
                     .consumers
                     .iter()
                     .find(|consumer| matches!(consumer, Consumer::Items(_)))
                 {
                     return Some(UnitProductionRecipe::Reconstructor {
                         previous: upgrade[0],
-                        requirements: &items.items,
+                        requirements: items.items.clone(),
                         time: config.construct_time,
                     });
                 }
+                // The original find stops at the first matching reconstructor,
+                // even when it has no ConsumeItems; then it tries factories.
                 break;
             }
         }
     }
-    for definition in definitions.values() {
-        if let PayloadDefinition::Units(UnitDefinition::Factory(config)) = definition {
+    for block in blocks.active() {
+        let Some(definition) = definitions.get(&block.object_id()) else {
+            continue;
+        };
+        if let PayloadDefinition::Units(UnitDefinition::Factory(config)) = &*definition.borrow() {
             if let Some(plan) = config.plans.iter().find(|plan| plan.unit == unit) {
                 return Some(UnitProductionRecipe::Factory {
-                    requirements: &plan.requirements,
+                    requirements: plan.requirements.clone(),
                     time: plan.time,
                 });
             }
         }
     }
-    for definition in definitions.values() {
-        if let PayloadDefinition::Units(UnitDefinition::Assembler(config)) = definition {
+    for block in blocks.active() {
+        let Some(definition) = definitions.get(&block.object_id()) else {
+            continue;
+        };
+        if let PayloadDefinition::Units(UnitDefinition::Assembler(config)) = &*definition.borrow() {
             if let Some(plan) = config.plans.iter().find(|plan| plan.unit == unit) {
                 return Some(UnitProductionRecipe::Assembler {
-                    requirements: &plan.requirements,
+                    requirements: plan.requirements.clone(),
                     time: plan.time,
                 });
             }
@@ -489,20 +434,26 @@ pub fn production_recipe(
     }
     None
 }
+
 pub fn reconstructor_dependencies(
-    definitions: &BTreeMap<ContentId, PayloadDefinition>,
+    blocks: &BlockStore,
+    definitions: &BTreeMap<u64, Definition<PayloadDefinition>>,
     unit: ContentId,
-) -> Vec<ContentId> {
-    definitions
-        .iter()
-        .flat_map(|(&block, definition)| match definition {
-            PayloadDefinition::Units(UnitDefinition::Reconstructor(config)) => config
-                .upgrades
-                .iter()
-                .filter(move |pair| pair[1] == unit)
-                .map(move |_| block)
-                .collect::<Vec<_>>(),
-            _ => Vec::new(),
-        })
-        .collect()
+) -> Vec<ContentRef> {
+    let mut dependencies = Vec::new();
+    for block in blocks.active() {
+        let Some(definition) = definitions.get(&block.object_id()) else {
+            continue;
+        };
+        if let PayloadDefinition::Units(UnitDefinition::Reconstructor(config)) =
+            &*definition.borrow()
+        {
+            for upgrade in &config.upgrades {
+                if upgrade[1] == unit {
+                    dependencies.push(block.reference());
+                }
+            }
+        }
+    }
+    dependencies
 }

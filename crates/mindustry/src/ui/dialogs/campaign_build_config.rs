@@ -183,7 +183,7 @@ pub fn redirect_exports(
             && sector.info.destination != Some(destination)
         {
             sector.info.destination = Some(destination);
-            sector.save_info(&planet.unlockable.mappable.name, settings, registry)?;
+            sector.save_info(&planet.unlockable.mappable.name, settings, registry, &logic.world.blocks)?;
         }
     }
     refresh_imports(destination, logic, planets);

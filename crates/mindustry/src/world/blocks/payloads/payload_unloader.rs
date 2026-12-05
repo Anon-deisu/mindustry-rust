@@ -1,12 +1,12 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadUnloader.java
 use super::payload_loader::{PayloadLoader, PayloadLoaderState};
-use super::{Payload, PayloadBlock};
+use super::{Payload, PayloadDefinition};
 use crate::{
     ContentId,
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, Unit, UnitCombatAccess},
     world::{
-        Block, Building, BuildingRef,
+        Block, BlockStore, Building, BuildingRef, Definition,
         blocks::{
             defense::block_unit_world::resolve_building,
             distribution::transfer_refs::dump_accumulate_ref,
@@ -23,9 +23,8 @@ pub struct PayloadUnloader {
     pub max_power_unload: f32,
 }
 impl PayloadUnloader {
-    pub fn new(payload: PayloadBlock) -> Self {
-        let mut loader = PayloadLoader::new(payload);
-        let block = &mut loader.payload.block;
+    pub fn new(block: &mut Block) -> Self {
+        let mut loader = PayloadLoader::new(block);
         block.outputs_power = true;
         block.consumes_power = true;
         block.outputs_liquid = true;
@@ -54,18 +53,18 @@ impl PayloadUnloader {
     pub fn unload_contents(
         &self,
         building: &mut Building,
+        base: &Block,
         state: &mut PayloadUnloaderState,
-        blocks: &[Block],
+        blocks: &BlockStore,
         time: f32,
         delta: f32,
     ) {
-        let full = |building: &Building| {
-            building.items.as_ref().unwrap().total() >= self.loader.payload.block.item_capacity
-        };
+        let full =
+            |building: &Building| building.items.as_ref().unwrap().total() >= base.item_capacity;
         let Payload::Build(payload) = state.loader.base.payload.as_mut().unwrap() else {
             unreachable!("unloader accepts building payloads only")
         };
-        let block = &blocks[payload.build.block as usize];
+        let block = blocks.resolve(&payload.build.block);
         if block.has_items
             && !full(building)
             && building.efficiency > 0.01
@@ -96,8 +95,8 @@ impl PayloadUnloader {
                 || building.liquids.as_ref().unwrap().current_amount() <= 0.2)
         {
             let liquid = payload.build.liquids.as_ref().unwrap().current();
-            let remaining = self.loader.payload.block.liquid_capacity
-                - building.liquids.as_ref().unwrap().current_amount();
+            let remaining =
+                base.liquid_capacity - building.liquids.as_ref().unwrap().current_amount();
             let flow = (self.loader.liquids_loaded * building.edelta(delta))
                 .min(remaining)
                 .min(payload.build.liquids.as_ref().unwrap().current_amount());
@@ -116,7 +115,7 @@ impl PayloadUnloader {
     /// live, carried and retired receivers. Transfer callbacks resolve that
     /// same reference again before continuing the source operation.
     pub fn dump_contents(
-        &self,
+        definition: &Definition<PayloadDefinition>,
         world: &mut World,
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
@@ -142,7 +141,14 @@ impl PayloadUnloader {
             detached.as_deref_mut(),
             None,
         )?;
-        for _ in 0..self.offload_speed {
+        let mut index = 0;
+        while index < {
+            let guard = definition.borrow();
+            let PayloadDefinition::Unloader(config) = &*guard else {
+                unreachable!("unloader operation uses its original definition")
+            };
+            config.offload_speed
+        } {
             dump_accumulate_ref(
                 world,
                 combat,
@@ -154,6 +160,7 @@ impl PayloadUnloader {
                 detached.as_deref_mut(),
                 None,
             )?;
+            index += 1;
         }
         Ok(())
     }
@@ -164,14 +171,14 @@ pub struct PayloadUnloaderState {
     pub last_output_power: f32,
 }
 impl PayloadUnloaderState {
-    pub fn full(&self, building: &Building, block: &PayloadUnloader) -> bool {
-        building.items.as_ref().unwrap().total() >= block.loader.payload.block.item_capacity
+    pub fn full(&self, building: &Building, base: &Block) -> bool {
+        building.items.as_ref().unwrap().total() >= base.item_capacity
     }
-    pub fn should_export(&self, blocks: &[Block]) -> bool {
+    pub fn should_export(&self, blocks: &BlockStore) -> bool {
         let Some(Payload::Build(payload)) = &self.loader.base.payload else {
             return false;
         };
-        let block = &blocks[payload.build.block as usize];
+        let block = blocks.resolve(&payload.build.block);
         (!block.has_items || payload.build.items.as_ref().unwrap().total() == 0)
             && (!block.has_liquids
                 || payload.build.liquids.as_ref().unwrap().current_amount() <= 0.011)

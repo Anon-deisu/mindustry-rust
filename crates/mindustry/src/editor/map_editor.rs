@@ -4,9 +4,10 @@ use super::{
     WorldOperationTarget,
 };
 use crate::{
-    ContentId, TeamId, TilePosition,
+    TeamId, TilePosition,
     core::World,
     core::runtime_context::UnitFrameContext,
+    ctype::ContentRef,
     entities::{CombatWorld, UnitCombatAccess},
     maps::Map,
     world::Tile,
@@ -33,7 +34,7 @@ pub struct MapEditor {
     loading: bool,
     pub brush_size: f32,
     pub rotation: i32,
-    pub draw_block: ContentId,
+    pub draw_block: ContentRef,
     pub draw_team: TeamId,
     pub show_terrain: bool,
     pub show_floor: bool,
@@ -43,7 +44,7 @@ pub struct MapEditor {
 impl MapEditor {
     pub const BRUSH_SIZES: [f32; 9] = [1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 9.0, 15.0, 20.0];
 
-    pub fn new(stone: ContentId) -> Self {
+    pub fn new(stone: ContentRef) -> Self {
         Self {
             tags: HashMap::new(),
             invalidations: EditorInvalidations::default(),
@@ -64,15 +65,22 @@ impl MapEditor {
         self.loading
     }
 
-    pub fn begin_edit(&mut self, world: &mut World, width: i32, height: i32, stone: ContentId) {
+    pub fn begin_edit(&mut self, world: &mut World, width: i32, height: i32, stone: ContentRef) {
         self.clear_op();
         self.brush_size = 1.0;
-        self.draw_block = stone;
+        self.draw_block = stone.clone();
         self.tags.clear();
         self.loading = true;
         world.resize(width, height);
+        let air = world.block_ref(crate::content::Blocks::AIR);
         for tile in world.tiles.iter_mut() {
-            *tile = Tile::with_editor_blocks(tile.x as i32, tile.y as i32, stone, 0, 0);
+            *tile = Tile::with_editor_blocks(
+                tile.x as i32,
+                tile.y as i32,
+                stone.clone(),
+                air.clone(),
+                air.clone(),
+            );
         }
         self.invalidations.resized = Some((width, height));
         self.loading = false;
@@ -83,19 +91,26 @@ impl MapEditor {
         world: &mut World,
         registry: &crate::content::ContentRegistry,
         map: &Map,
-        stone: ContentId,
+        stone: ContentRef,
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
         self.clear_op();
         self.brush_size = 1.0;
-        self.draw_block = stone;
+        self.draw_block = stone.clone();
         self.tags = map.tags.clone();
         self.loading = true;
         world.resize(map.width, map.height);
+        let air = world.block_ref(crate::content::Blocks::AIR);
         for tile in world.tiles.iter_mut() {
-            *tile = Tile::with_editor_blocks(tile.x as i32, tile.y as i32, stone, 0, 0);
+            *tile = Tile::with_editor_blocks(
+                tile.x as i32,
+                tile.y as i32,
+                stone.clone(),
+                air.clone(),
+                air.clone(),
+            );
         }
         crate::io::map_io::load_map(&map.file, world, registry, combat, access, frame)?;
         self.invalidations.resized = Some((world.width(), world.height()));
@@ -118,7 +133,7 @@ impl MapEditor {
         use crate::content::Blocks;
         self.clear_op();
         self.brush_size = 1.0;
-        self.draw_block = Blocks::STONE;
+        self.draw_block = world.block_ref(Blocks::STONE);
         self.tags.clear();
         world.resize(width, height);
         for x in 0..width {
@@ -133,7 +148,7 @@ impl MapEditor {
             let x = index as i32 % width;
             let y = index as i32 / width;
             let block = world.color_mapper.get(pixel_rgba(x, height - 1 - y));
-            let definition = &world.blocks[block as usize];
+            let definition = world.resolve_block(&block);
             if definition.has_building() {
                 continue;
             }
@@ -144,16 +159,30 @@ impl MapEditor {
             } else {
                 // Both original setBlock overloads use Team.derelict and rotation zero.
                 EditorTile::set_block(
-                    self, world, x, y, block, crate::game::team::DERELICT, 0, false,
-                    combat, access, frame,
+                    self,
+                    world,
+                    x,
+                    y,
+                    block,
+                    crate::game::team::DERELICT,
+                    0,
+                    false,
+                    combat,
+                    access,
+                    frame,
                 )?;
             }
         }
         for index in 0..(width * height) as usize {
-            if world.tiles.geti(index).floor == Blocks::AIR {
+            if world.tiles.geti(index).floor == world.block_ref(Blocks::AIR) {
+                let stone = world.block_ref(Blocks::STONE);
                 EditorTile::set_floor(
-                    self, world, index as i32 % width, index as i32 / width,
-                    Blocks::STONE, false,
+                    self,
+                    world,
+                    index as i32 % width,
+                    index as i32 / width,
+                    stone,
+                    false,
                 );
             }
         }
@@ -161,7 +190,7 @@ impl MapEditor {
         if !frame.services.headless {
             // EditorRenderer.resize clears StaticWall darkness before recaching.
             for tile in world.tiles.iter_mut() {
-                if world.static_walls.contains_key(&tile.block) {
+                if world.environment.static_wall(&tile.block).is_some() {
                     tile.data = 0;
                 }
             }
@@ -185,8 +214,10 @@ impl MapEditor {
         frame: &mut UnitFrameContext<'_, '_>,
         size: super::map_resize_dialog::MapResizeValues,
     ) -> std::io::Result<()> {
-        use crate::{content::Blocks, entities::units::BuildPlan,
-            io::type_io::Object, world::building_configuration::configuration_for_reference};
+        use crate::{
+            content::Blocks, entities::units::BuildPlan, io::type_io::Object,
+            world::building_configuration::configuration_for_reference,
+        };
         use std::rc::Rc;
         self.clear_op();
         let (old_width, old_height) = (world.width(), world.height());
@@ -197,28 +228,45 @@ impl MapEditor {
         world.clear_buildings();
         world.tiles.replace_grid(size.width, size.height);
         world.logistics.states.clear_tile_bindings();
+        let stone = world.block_ref(Blocks::STONE);
+        let air = world.block_ref(Blocks::AIR);
         for x in 0..size.width {
             for y in 0..size.height {
                 let (px, py) = (offset_x + x, offset_y + y);
                 if px < 0 || py < 0 || px >= old_width || py >= old_height {
-                    world.tiles.set(x, y, Tile::with_editor_blocks(x, y, Blocks::STONE, Blocks::AIR, Blocks::AIR));
+                    world.tiles.set(
+                        x,
+                        y,
+                        Tile::with_editor_blocks(x, y, stone.clone(), air.clone(), air.clone()),
+                    );
                     continue;
                 }
                 let tile_ref = &previous[(py * old_width + px) as usize];
                 world.tiles.restore_grid_tile(tile_ref, x, y);
-                let center = world.resolve_tile(tile_ref).build.as_ref().filter(|reference| {
-                    world.resolve_building_ref(units, reference, None).tile_ref() == tile_ref
-                }).cloned();
-                let config = center.as_ref().map(|reference| {
-                    configuration_for_reference(world, units, reference).map(Rc::new)
-                }).transpose()?;
+                let center = world
+                    .resolve_tile(tile_ref)
+                    .build
+                    .as_ref()
+                    .filter(|reference| {
+                        world
+                            .resolve_building_ref(units, reference, None)
+                            .tile_ref()
+                            == tile_ref
+                    })
+                    .cloned();
+                let config = center
+                    .as_ref()
+                    .map(|reference| {
+                        configuration_for_reference(world, units, reference).map(Rc::new)
+                    })
+                    .transpose()?;
                 world.tiles.position_restored_tile(tile_ref, x, y);
                 if let Some(reference) = center {
-                    let block = world.resolve_tile(tile_ref).block;
-                    let offset = world.block(block).offset;
+                    let block = world.resolve_tile(tile_ref).block.clone();
+                    let offset = world.resolve_block(&block).offset;
                     let ignore_resize_config = {
                         let building = world.resolve_building_ref(units, &reference, None);
-                        world.block(building.block).ignore_resize_config
+                        world.resolve_block(&building.block).ignore_resize_config
                     };
                     {
                         let building = world.resolve_building_ref_mut(units, &reference, None);
@@ -229,17 +277,25 @@ impl MapEditor {
                     world.logistics.states.bind_tile(&reference, tile_ref.pos());
                     let config = config.unwrap();
                     if !matches!(config.as_ref(), Object::Null) {
-                        let transformed = BuildPlan::point_config_shared(world, block, &config, |point| {
-                            if !ignore_resize_config {
-                                point.x = point.x.wrapping_sub(offset_x);
-                                point.y = point.y.wrapping_sub(offset_y);
-                            }
-                        })?;
+                        let transformed =
+                            BuildPlan::point_config_shared(world, &block, &config, |point| {
+                                if !ignore_resize_config {
+                                    point.x = point.x.wrapping_sub(offset_x);
+                                    point.y = point.y.wrapping_sub(offset_y);
+                                }
+                            })?;
                         if !Rc::ptr_eq(&transformed, &config) {
                             let editor = frame.state.rules.editor;
                             frame.state.rules.editor = true;
-                            crate::net::input_calls::tile_config(frame, world, units, combat,
-                                None, Some(&reference), &transformed)?;
+                            crate::net::input_calls::tile_config(
+                                frame,
+                                world,
+                                units,
+                                combat,
+                                None,
+                                Some(&reference),
+                                &transformed,
+                            )?;
                             frame.state.rules.editor = editor;
                         }
                     }
@@ -249,18 +305,26 @@ impl MapEditor {
         // A cropped center may still be referenced by a retained multiblock
         // proxy. That same Building stays in the world owner, with membership
         // still removed; only objects with no current tile move to retirement.
-        let current_buildings: BTreeSet<_> = world.tiles.iter()
-            .filter_map(|tile| tile.build.as_ref().map(|reference| reference.object_id())).collect();
-        let cropped: Vec<_> = world.buildings.values()
+        let current_buildings: BTreeSet<_> = world
+            .tiles
+            .iter()
+            .filter_map(|tile| tile.build.as_ref().map(|reference| reference.object_id()))
+            .collect();
+        let cropped: Vec<_> = world
+            .buildings
+            .values()
             .filter(|building| !current_buildings.contains(&building.object_ref().object_id()))
-            .map(|building| building.id).collect();
+            .map(|building| building.id)
+            .collect();
         for id in cropped {
             let building = world.buildings.remove(&id).unwrap();
             world.finish_removed_building(building);
         }
         // EditorRenderer.resize clears darkness before its full recache.
         for tile in world.tiles.iter_mut() {
-            if world.static_walls.contains_key(&tile.block) { tile.data = 0; }
+            if world.environment.static_wall(&tile.block).is_some() {
+                tile.data = 0;
+            }
         }
         self.invalidations.resized = Some((size.width, size.height));
         self.loading = false;
@@ -327,14 +391,14 @@ impl MapEditor {
     }
 
     pub fn has_overlap(&self, world: &World, x: i32, y: i32) -> bool {
-        let block = &world.blocks[self.draw_block as usize];
+        let block = world.resolve_block(&self.draw_block);
         if let Some(tile) = world.tile(x, y) {
             let is_center = world
                 .build(x, y)
                 .is_none_or(|building| building.tile == tile.pos());
             if is_center
                 && tile.block != self.draw_block
-                && world.blocks[tile.block as usize].size == block.size
+                && world.resolve_block(&tile.block).size == block.size
             {
                 return false;
             }
@@ -344,7 +408,7 @@ impl MapEditor {
             for dy in 0..block.size {
                 if world
                     .tile(x + offset + dx, y + offset + dy)
-                    .is_some_and(|tile| world.blocks[tile.block as usize].is_multiblock())
+                    .is_some_and(|tile| world.resolve_block(&tile.block).is_multiblock())
                 {
                     return true;
                 }
@@ -362,12 +426,12 @@ impl MapEditor {
         mut y: i32,
         square: bool,
         force_overlay: bool,
-        mut tester: impl FnMut(&Tile) -> bool,
+        mut tester: impl FnMut(&World, &Tile) -> bool,
         mut place_ended: impl FnMut(
             &mut World,
             i32,
             i32,
-            ContentId,
+            &ContentRef,
             i32,
             &mut CombatWorld,
             &mut UnitCombatAccess<'_>,
@@ -377,21 +441,23 @@ impl MapEditor {
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
-        let block = world.blocks[self.draw_block as usize].clone();
+        let block = world.resolve_block(&self.draw_block);
         let team = self.draw_team;
         let rotation = self.rotation;
         if block.is_multiblock() {
             x = x.clamp((block.size - 1) / 2, world.width() - block.size / 2 - 1);
             y = y.clamp((block.size - 1) / 2, world.height() - block.size / 2 - 1);
             if !self.has_overlap(world, x, y) {
+                let reference = self.draw_block.clone();
                 EditorTile::set_block(
-                    self, world, x, y, block.id, team, rotation, false, combat, access, frame,
+                    self, world, x, y, reference, team, rotation, false, combat, access, frame,
                 )?;
                 self.add_tile_op(TileOp::get(x, y, OperationType::Team, team as i8 as i32));
             }
             return Ok(());
         }
-        let is_floor = block.is_floor() && block.id != 0;
+        let is_floor =
+            block.is_floor() && self.draw_block != world.block_ref(crate::content::Blocks::AIR);
         let radius = self.brush_size as i32;
         let distance = self.brush_size - 0.5 + 0.0001;
         for rx in -radius..=radius {
@@ -403,15 +469,15 @@ impl MapEditor {
                 let Some(tile) = world.tile(wx, wy) else {
                     continue;
                 };
-                if !tester(tile) {
+                if !tester(world, tile) {
                     continue;
                 }
                 let old_data = TileOpData::get(tile.data, tile.floor_data, tile.overlay_data);
                 let old_extra_data = tile.extra_data;
-                let record_data = block.save_data
-                    || world.blocks[tile.floor as usize].save_data
-                    || world.blocks[tile.overlay as usize].save_data
-                    || world.blocks[tile.block as usize].save_data;
+                let record_data = world.resolve_block(&self.draw_block).save_data
+                    || world.resolve_block(&tile.floor).save_data
+                    || world.resolve_block(&tile.overlay).save_data
+                    || world.resolve_block(&tile.block).save_data;
                 if record_data {
                     self.add_tile_op(TileOp::get(wx, wy, OperationType::Data, old_data));
                     self.add_tile_op(TileOp::get(
@@ -425,23 +491,30 @@ impl MapEditor {
                 let mut changed = false;
                 if is_floor {
                     if force_overlay {
-                        EditorTile::set_overlay(self, world, wx, wy, block.id, false);
+                        let reference = self.draw_block.clone();
+                        EditorTile::set_overlay(self, world, wx, wy, reference, false);
                         changed = true;
-                    } else if !(world.floors[&block.id].wall_ore
-                        && !world.blocks[world.tiles.getn(wx, wy).block as usize].solid)
+                    } else if !(world.floor(&self.draw_block).unwrap().wall_ore
+                        && !world.resolve_block(&world.tiles.getn(wx, wy).block).solid)
                     {
-                        EditorTile::set_floor(self, world, wx, wy, block.id, false);
-                        if !world.blocks[world.tiles.getn(wx, wy).overlay as usize].is_overlay()
-                            && !world.floors[&block.id].supports_overlay
+                        let reference = self.draw_block.clone();
+                        EditorTile::set_floor(self, world, wx, wy, reference, false);
+                        if !world
+                            .resolve_block(&world.tiles.getn(wx, wy).overlay)
+                            .is_overlay()
+                            && !world.floor(&self.draw_block).unwrap().supports_overlay
                         {
-                            EditorTile::set_overlay(self, world, wx, wy, 0, false);
+                            let air = world.block_ref(crate::content::Blocks::AIR);
+                            EditorTile::set_overlay(self, world, wx, wy, air, false);
                         }
                         changed = true;
                     }
-                } else if !(world.blocks[world.tiles.getn(wx, wy).block as usize].is_multiblock()
-                    && !block.is_multiblock())
+                } else if !(world
+                    .resolve_block(&world.tiles.getn(wx, wy).block)
+                    .is_multiblock()
+                    && !world.resolve_block(&self.draw_block).is_multiblock())
                 {
-                    if block.rotate
+                    if world.resolve_block(&self.draw_block).rotate
                         && world
                             .build(wx, wy)
                             .is_some_and(|building| building.rotation != rotation)
@@ -453,11 +526,13 @@ impl MapEditor {
                             rotation as i8 as i32,
                         ));
                     }
+                    let reference = self.draw_block.clone();
                     EditorTile::set_block(
-                        self, world, wx, wy, block.id, team, rotation, false, combat, access, frame,
+                        self, world, wx, wy, reference, team, rotation, false, combat, access,
+                        frame,
                     )?;
-                    changed = !block.synthetic();
-                    if block.synthetic() {
+                    changed = !world.resolve_block(&self.draw_block).synthetic();
+                    if world.resolve_block(&self.draw_block).synthetic() {
                         self.add_tile_op(TileOp::get(
                             wx,
                             wy,
@@ -466,8 +541,9 @@ impl MapEditor {
                         ));
                     }
                 }
-                if changed && block.save_config {
-                    place_ended(world, wx, wy, block.id, rotation, combat, access, frame)?;
+                if changed && world.resolve_block(&self.draw_block).save_config {
+                    let block = self.draw_block.clone();
+                    place_ended(world, wx, wy, &block, rotation, combat, access, frame)?;
                     self.invalidations
                         .static_tiles
                         .insert(world.tiles.getn(wx, wy).pos());
@@ -488,7 +564,7 @@ impl MapEditor {
     pub fn add_cliffs(
         &mut self,
         world: &mut World,
-        cliff: ContentId,
+        cliff: ContentRef,
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
@@ -505,7 +581,7 @@ impl MapEditor {
         ];
         for index in 0..world.tiles.array.len() {
             let tile = world.tiles.geti(index);
-            if !world.blocks[tile.block as usize].is_static() || tile.block == cliff {
+            if !world.resolve_block(&tile.block).is_static() || tile.block == cliff {
                 continue;
             }
             let (x, y) = (tile.x as i32, tile.y as i32);
@@ -513,23 +589,34 @@ impl MapEditor {
             for (bit, (dx, dy)) in D8.iter().copied().enumerate() {
                 if world
                     .tile(x + dx, y + dy)
-                    .is_some_and(|other| !world.blocks[other.block as usize].is_static())
+                    .is_some_and(|other| !world.resolve_block(&other.block).is_static())
                 {
                     rotation |= 1 << bit;
                 }
             }
             if rotation != 0 {
                 EditorTile::set_block(
-                    self, world, x, y, cliff, 0, 0, false, combat, access, frame,
+                    self,
+                    world,
+                    x,
+                    y,
+                    cliff.clone(),
+                    0,
+                    0,
+                    false,
+                    combat,
+                    access,
+                    frame,
                 )?;
             }
             world.tiles.geti_mut(index).data = rotation as i8;
         }
         for index in 0..world.tiles.array.len() {
             let tile = world.tiles.geti(index);
-            if tile.block != cliff && world.blocks[tile.block as usize].is_static() {
+            if tile.block != cliff && world.resolve_block(&tile.block).is_static() {
                 let (x, y) = (tile.x as i32, tile.y as i32);
-                EditorTile::set_block(self, world, x, y, 0, 0, 0, false, combat, access, frame)?;
+                let air = world.block_ref(crate::content::Blocks::AIR);
+                EditorTile::set_block(self, world, x, y, air, 0, 0, false, combat, access, frame)?;
             }
         }
         self.flush_op();

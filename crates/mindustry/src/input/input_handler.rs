@@ -3,6 +3,7 @@ use super::{placement::Placement, placement_hooks};
 use crate::{
     ContentId, EntityId, TilePosition,
     core::{World, runtime_context::UnitFrameContext},
+    ctype::ContentRef,
     entities::{
         CombatWorld, UnitCombatAccess, UnitWorld,
         comp::Player,
@@ -40,7 +41,7 @@ pub enum InputEvent {
 }
 
 pub struct InputHandler {
-    pub block: Option<ContentId>,
+    pub block: Option<ContentRef>,
     pub controlled_type: Option<ContentId>,
     pub control_groups: Vec<Option<Vec<i32>>>,
     pub logic_cutscene: bool,
@@ -236,10 +237,10 @@ impl InputHandler {
         }
         let tile = tile.unwrap();
         let item = unit.get_mine_result(Some(tile), definition, world).unwrap();
-        let overlay = world.block(tile.overlay);
+        let overlay = world.resolve_block(&tile.overlay);
         unit.accepts_item(item, definition)
             && !(!double_tap_mine
-                && world.block(tile.floor).player_unmineable
+                && world.resolve_block(&tile.floor).player_unmineable
                 && overlay.item_drop.is_none())
             && !(!double_tap_mine && overlay.player_unmineable && overlay.item_drop.is_some())
     }
@@ -399,7 +400,7 @@ impl InputHandler {
             > Self::ITEM_TRANSFER_RANGE.powi(2)
             || build.items.is_none()
             || player.dead(world, units)
-            || !(world.block(build.block).always_allow_deposit
+            || !(world.resolve_block(&build.block).always_allow_deposit
                 || !frame.state.rules.only_deposit_core)
         {
             return Ok(0);
@@ -512,7 +513,7 @@ impl InputHandler {
         world: &World,
         rules: &crate::game::Rules,
     ) -> bool {
-        let cooldown = world.block(building.block).deposit_cooldown;
+        let cooldown = world.resolve_block(&building.block).deposit_cooldown;
         if cooldown >= 0.0 {
             self.item_deposit_cooldown - rules.item_deposit_cooldown <= -cooldown
         } else {
@@ -561,12 +562,12 @@ impl InputHandler {
                     None,
                 ) > 0
                     && crate::game::Teams::can_interact(player.team, build.team)
-                    && world.block(build.block).has_items
+                    && world.resolve_block(&build.block).has_items
             });
         if valid {
             let id = building.unwrap();
             let build = &world.buildings[&id];
-            if (world.block(build.block).always_allow_deposit
+            if (world.resolve_block(&build.block).always_allow_deposit
                 || !frame.state.rules.only_deposit_core)
                 && self.can_deposit_item(build, world, &frame.state.rules)
             {
@@ -586,7 +587,7 @@ impl InputHandler {
     pub fn is_placing(&self) -> bool {
         self.block.is_some()
     }
-    pub fn select_block(&mut self, block: Option<ContentId>) {
+    pub fn select_block(&mut self, block: Option<ContentRef>) {
         self.block = block;
         self.line_plans.clear();
     }
@@ -594,7 +595,7 @@ impl InputHandler {
         let offset = if breaking {
             0.0
         } else {
-            self.block.map_or(0.0, |id| world.block(id).offset)
+            self.block.as_ref().map_or(0.0, |block| world.resolve_block(block).offset)
         };
         (World::to_tile(x - offset), World::to_tile(y - offset))
     }
@@ -604,7 +605,7 @@ impl InputHandler {
         player: &Player,
         x: i32,
         y: i32,
-        id: ContentId,
+        id: &ContentRef,
         rotation: i32,
         ignore_units: bool,
     ) -> bool {
@@ -616,7 +617,7 @@ impl InputHandler {
         if !valid {
             return false;
         }
-        let block = context.world.block(id);
+        let block = context.world.resolve_block(id);
         let bounds = Build::bounds(block, x, y);
         if let Some(unit) = player.unit(context.world, context.units) {
             if player.is_builder(context.world, context.units) {
@@ -625,7 +626,7 @@ impl InputHandler {
                     if plan.breaking {
                         continue;
                     }
-                    let replace = block.can_replace(context.world.block(plan.block.unwrap()))
+                    let replace = block.can_replace(context.world.resolve_block(plan.block.as_ref().unwrap()))
                         && plan.x == x
                         && plan.y == y;
                     if !replace && plan.bounds(context.world).overlaps(bounds) {
@@ -658,10 +659,10 @@ impl InputHandler {
             let Some(tile) = plan.tile(world) else {
                 return false;
             };
-            let block = world.block(if plan.breaking {
-                tile.block
+            let block = world.resolve_block(if plan.breaking {
+                &tile.block
             } else {
-                plan.block.unwrap()
+                plan.block.as_ref().unwrap()
             });
             Build::bounds(block, plan.x, plan.y).overlaps(bounds)
         };
@@ -693,7 +694,7 @@ impl InputHandler {
         };
         for index in order {
             let plan = plans[index].borrow();
-            let Some(id) = plan.block else { continue };
+            let Some(id) = &plan.block else { continue };
             if self.valid_place(
                 &environment.context(world, units),
                 player,
@@ -827,8 +828,8 @@ impl InputHandler {
         block_replace: bool,
     ) {
         self.line_plans.clear();
-        let Some(id) = self.block else { return };
-        let block = world.block(id);
+        let Some(id) = self.block.as_ref() else { return };
+        let block = world.resolve_block(id);
         let diagonal = diagonal != block.swap_diagonal_placement;
         let mut points = if diagonal && block.allow_diagonal {
             Placement::pathfind_line(
@@ -846,29 +847,33 @@ impl InputHandler {
         } else {
             Placement::normalize_line(x, y, x2, y2)
         };
-        if let Some(crate::world::blocks::distribution::runtime::LogisticsBlock::BeamNode(config)) = world.logistics.definitions.get(&id) {
-            let context = environment.context(world, units);
-            crate::world::blocks::power::beam_placement::change_placement_path(
-                &mut points, config.range, block.size, diagonal,
-                |point| Build::valid_place(&context, id, team, point.x, point.y, self.rotation, true, true),
-            );
+        if let Some(definition) = world.logistics.definitions.get(&id.object_id()) {
+            let definition = definition.borrow();
+            if let crate::world::blocks::distribution::runtime::LogisticsBlock::BeamNode(config) = &*definition {
+                let context = environment.context(world, units);
+                crate::world::blocks::power::beam_placement::change_placement_path(
+                    &mut points, config.range, block.size, diagonal,
+                    |point| Build::valid_place(&context, id, team, point.x, point.y, self.rotation, true, true),
+                );
+            }
+            if let Some(config) = definition.power_node() {
+                let context = environment.context(world, units);
+                config.change_placement_path(world, block, &mut points, |point| {
+                    Build::valid_place(&context, id, team, point.x, point.y, self.rotation, true, true)
+                });
+            }
         }
-        if let Some(config) = world.logistics.definitions.get(&id)
-            .and_then(crate::world::blocks::distribution::runtime::LogisticsBlock::power_node)
-        {
-            let context = environment.context(world, units);
-            config.change_placement_path(world, block, &mut points, |point| {
-                Build::valid_place(&context, id, team, point.x, point.y, self.rotation, true, true)
-            });
-        }
-        let bridge_range = match world.logistics.definitions.get(&id) {
-            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::ItemBridge(config)) => Some(config.range),
-            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::BufferedItemBridge(config)) => Some(config.bridge.range),
-            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::LiquidBridge(config)) => Some(config.bridge.range),
-            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::DuctBridge(config)) => Some(config.bridge.range),
-            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::DirectionLiquidBridge(config)) => Some(config.bridge.range),
-            _ => None,
-        };
+        let bridge_range = world.logistics.definitions.get(&id.object_id()).and_then(|definition| {
+            use crate::world::blocks::distribution::runtime::LogisticsBlock;
+            match &*definition.borrow() {
+                LogisticsBlock::ItemBridge(config) => Some(config.range),
+                LogisticsBlock::BufferedItemBridge(config) => Some(config.bridge.range),
+                LogisticsBlock::LiquidBridge(config) => Some(config.bridge.range),
+                LogisticsBlock::DuctBridge(config) => Some(config.bridge.range),
+                LogisticsBlock::DirectionLiquidBridge(config) => Some(config.bridge.range),
+                _ => None,
+            }
+        });
         if let Some(range) = bridge_range {
             let context = environment.context(world, units);
             Placement::calculate_nodes(
@@ -920,7 +925,7 @@ impl InputHandler {
             let context = environment.context(world, units);
             for plan in &self.line_plans {
                 let replacement = placement_hooks::get_replacement(&context, plan, &self.line_plans);
-                if world.block(replacement).unlocked_now_rules(
+                if world.resolve_block(&replacement).unlocked_now_rules(
                     environment.state.is_campaign(),
                     units.network_client,
                     &environment.state.rules.researched,

@@ -22,7 +22,7 @@ use crate::{
 };
 use std::io::{Read, Write};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TractorBeamTurret {
     pub base: BaseTurret,
     pub timer_target: i32,
@@ -54,13 +54,15 @@ impl std::ops::DerefMut for TractorBeamTurret {
     }
 }
 impl TractorBeamTurret {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut base = BaseTurret::new(id, name);
-        let timer_target = base.block.timers;
-        base.block.timers += 1;
+    pub fn visit_block_refs(&self, _visitor: &mut dyn FnMut(&crate::ctype::ContentRef)) {}
+
+    pub fn new(block: &mut crate::world::Block) -> Self {
+        let mut base = BaseTurret::new(block);
+        let timer_target = block.timers;
+        block.timers += 1;
         base.rotate_speed = 10.0;
         base.coolant_multiplier = 1.0;
-        base.block.env_enabled |= env::SPACE;
+        block.env_enabled |= env::SPACE;
         Self {
             base,
             timer_target,
@@ -81,30 +83,28 @@ impl TractorBeamTurret {
             shoot_sound_volume: 0.9,
         }
     }
-    pub fn init(&mut self, initialize_block: impl FnOnce(&mut crate::world::Block)) {
-        self.base.init();
-        initialize_block(&mut self.base.block);
-        self.base.block.clip_size = self
-            .block
+    pub fn init(&mut self, block: &mut crate::world::Block, initialize_block: impl FnOnce(&mut crate::world::Block)) {
+        self.base.init(block);
+        initialize_block(block);
+        block.clip_size = block
             .clip_size
-            .max(self.block.size as f32 * 8.0 + (self.range + 8.0) * 2.0);
+            .max(block.size as f32 * 8.0 + (self.range + 8.0) * 2.0);
     }
-    pub fn base_region(&self, regions: &dyn RegionSource) -> TextureRegion {
-        let name = format!("{}-base", self.block.name);
+    pub fn base_region(&self, block: &crate::world::Block, regions: &dyn RegionSource) -> TextureRegion {
+        let name = format!("{}-base", block.name);
         if regions.has_region(&name) {
             regions.region(&name)
         } else {
-            regions.region(&format!("block-{}", self.block.size))
+            regions.region(&format!("block-{}", block.size))
         }
     }
-    pub fn icons(&self, regions: &dyn RegionSource) -> Vec<TextureRegion> {
-        vec![self.base_region(regions), regions.region(&self.block.name)]
+    pub fn icons(&self, block: &crate::world::Block, regions: &dyn RegionSource) -> Vec<TextureRegion> {
+        vec![self.base_region(block, regions), regions.region(&block.name)]
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct TractorBeamBuild {
-    pub block: ContentId,
     pub base: BaseTurretBuild,
     pub target: Option<UnitRef>,
     pub last_x: f32,
@@ -116,7 +116,6 @@ pub struct TractorBeamBuild {
 impl Default for TractorBeamBuild {
     fn default() -> Self {
         Self {
-            block: -1,
             base: BaseTurretBuild::default(),
             target: None,
             last_x: 0.0,
@@ -139,12 +138,6 @@ impl std::ops::DerefMut for TractorBeamBuild {
     }
 }
 impl TractorBeamBuild {
-    pub fn new(config: &TractorBeamTurret) -> Self {
-        Self {
-            block: config.block.id,
-            ..Self::default()
-        }
-    }
     pub fn should_consume(&self, building: &Building) -> bool {
         building.enabled && self.target.is_some()
     }
@@ -206,7 +199,7 @@ impl TractorBeamBuild {
     }
     pub fn update_tile(
         &mut self,
-        config: &TractorBeamTurret,
+        definition: &crate::world::Definition<TractorBeamTurret>,
         building: &mut Building,
         world: &mut World,
         units: &mut UnitWorld,
@@ -220,6 +213,7 @@ impl TractorBeamBuild {
             self.activation_timer -= delta;
             return;
         }
+        let mut config = definition.borrow();
         // Source computes eff before refreshing the coolant multiplier for the next update.
         let eff = building.efficiency * self.coolant_multiplier;
         let edelta = eff * building.delta(delta);
@@ -228,7 +222,7 @@ impl TractorBeamBuild {
             config.retarget_time,
             world.time,
         ) {
-            self.target = self.find_target(config, building, world, units, rules, fog, campaign);
+            self.target = self.find_target(&config, building, world, units, rules, fog, campaign);
         }
         if self.target.is_some() {
             if let Some(coolant) = &config.coolant {
@@ -243,10 +237,11 @@ impl TractorBeamBuild {
                     .min(((1.0 / self.coolant_multiplier) / heat_capacity).max(0.0));
                 building.liquids.as_mut().unwrap().remove(liquid, used);
                 if Mathf::chance(&mut world.rng, (0.06 * used) as f64) {
+                    let size = world.resolve_block(&building.block).size;
                     events.push(TurretEvent::Effect {
                         name: config.cool_effect.clone(),
-                        x: building.x + world.rng.range(config.block.size as f32 * 4.0),
-                        y: building.y + world.rng.range(config.block.size as f32 * 4.0),
+                        x: building.x + world.rng.range(size as f32 * 4.0),
+                        y: building.y + world.rng.range(size as f32 * 4.0),
                         rotation: 0.0,
                         color: Color::WHITE,
                     });
@@ -285,30 +280,37 @@ impl TractorBeamBuild {
             if Angles::within(self.rotation, destination, config.shoot_cone) {
                 if config.damage > 0.0 {
                     let with_effect = target.hit_time <= -20.0 + HealthComp::HIT_DURATION;
+                    let damage = config.damage
+                        * eff
+                        * building.time_scale
+                        * rules.block_damage(building.team)
+                        * delta;
+                    drop(config);
                     let _damage = UnitCombatAccess::new(units).damage_ref_pierce(
                         world,
                         &reference,
-                        config.damage
-                            * eff
-                            * building.time_scale
-                            * rules.block_damage(building.team)
-                            * delta,
+                        damage,
                         with_effect,
                         rules,
                         None,
                     );
+                    config = definition.borrow();
                 }
                 if config.status != StatusEffects::NONE
                     && Mathf::chance(&mut world.rng, config.status_chance as f64)
                 {
+                    let status = config.status;
+                    let duration = config.status_duration;
+                    drop(config);
                     units.apply_status_ref(
                         world,
                         &reference,
-                        config.status,
-                        config.status_duration,
+                        status,
+                        duration,
                         rules.wave_team,
                         None,
                     );
+                    config = definition.borrow();
                 }
                 self.any = true;
                 let target = units.resolve_ref(world, &reference, None);
@@ -322,6 +324,7 @@ impl TractorBeamBuild {
                         * edelta,
                 );
                 let definition = units.unit_type_ref(target.type_id);
+                drop(config);
                 units.with_unit_ref_mut(world, &reference, |target, world| {
                     let remote = target.is_remote();
                     if let Some(movement) =
@@ -337,6 +340,7 @@ impl TractorBeamBuild {
     }
     pub fn draw(
         &self,
+        block: &crate::world::Block,
         config: &TractorBeamTurret,
         building: &Building,
         regions: &dyn RegionSource,
@@ -345,7 +349,7 @@ impl TractorBeamBuild {
         time: f32,
         is_payload: bool,
     ) {
-        let base = config.base_region(regions);
+        let base = config.base_region(block, regions);
         draw.sprite(
             &base.name,
             building.x,
@@ -354,12 +358,12 @@ impl TractorBeamBuild {
             base.height * base.scale,
             0.0,
         );
-        let region = regions.region(&config.block.name);
+        let region = regions.region(&block.name);
         Drawf::shadow_region(
             draw,
             &region,
-            building.x - config.block.size as f32 / 2.0,
-            building.y - config.block.size as f32 / 2.0,
+            building.x - block.size as f32 / 2.0,
+            building.y - block.size as f32 / 2.0,
             self.rotation - 90.0,
         );
         draw.sprite(
@@ -377,9 +381,9 @@ impl TractorBeamBuild {
                 a: Mathf::absin(time, 4.0, 0.6),
                 ..config.laser_color
             };
-            let laser = regions.region(&format!("{}-laser", config.block.name));
-            let end = regions.region(&format!("{}-laser-end", config.block.name));
-            let start_name = format!("{}-laser-start", config.block.name);
+            let laser = regions.region(&format!("{}-laser", block.name));
+            let end = regions.region(&format!("{}-laser-end", block.name));
+            let start_name = format!("{}-laser-start", block.name);
             let start = if regions.has_region(&start_name) {
                 regions.region(&start_name)
             } else {

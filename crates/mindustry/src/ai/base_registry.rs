@@ -4,7 +4,7 @@ use crate::{
     arc::math::{Mathf, Vec2},
     content::ContentRegistry,
     core::World,
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentKey, ContentRef, ContentType},
     game::{SchematicHandle, Schematics, schematics::SchematicBlockKind},
     io::type_io::Object,
     world::{BlockKind, TILE_SIZE, meta::BuildVisibility},
@@ -17,7 +17,7 @@ pub struct BasePart {
     pub center_x: i32,
     pub center_y: i32,
     pub required: Option<ContentKey>,
-    pub core: Option<ContentId>,
+    pub core: Option<ContentRef>,
     pub tier: f32,
 }
 
@@ -57,8 +57,8 @@ pub struct BaseRegistry {
     pub cores: Vec<Rc<BasePart>>,
     pub parts: Vec<Rc<BasePart>>,
     pub req_parts: HashMap<ContentKey, Vec<Rc<BasePart>>>,
-    pub ores: HashMap<ContentId, ContentId>,
-    pub ore_floors: HashMap<ContentId, ContentId>,
+    pub ores: HashMap<ContentId, ContentRef>,
+    pub ore_floors: HashMap<ContentId, ContentRef>,
 }
 
 impl BaseRegistry {
@@ -77,23 +77,23 @@ impl BaseRegistry {
         assets: &Path,
         world: &World,
         registry: &ContentRegistry,
-        schematic_kind: impl Fn(ContentId) -> SchematicBlockKind,
+        schematic_kind: impl Fn(&ContentRef) -> SchematicBlockKind,
     ) -> io::Result<()> {
         self.cores.clear();
         self.parts.clear();
         self.req_parts.clear();
 
         // The source intentionally retains ores and oreFloors across reloads.
-        for block in &world.blocks {
+        for block in world.blocks.active() {
             if block.kind == BlockKind::OreBlock
                 && block.item_drop.is_some()
-                && !world.floors[&block.id].wall_ore
+                && !world.floor(&block.reference()).unwrap().wall_ore
                 && !self.ores.contains_key(&block.item_drop.unwrap())
             {
-                self.ores.insert(block.item_drop.unwrap(), block.id);
+                self.ores.insert(block.item_drop.unwrap(), block.reference());
             } else if block.is_floor() {
-                if let Some(item) = world.floors[&block.id].block.item_drop {
-                    self.ore_floors.entry(item).or_insert(block.id);
+                if let Some(item) = block.item_drop {
+                    self.ore_floors.entry(item).or_insert_with(|| block.reference());
                 }
             }
         }
@@ -111,6 +111,7 @@ impl BaseRegistry {
             let schematic = Rc::new(RefCell::new(Schematics::read_file(
                 &assets.join("baseparts").join(name),
                 registry,
+                &world.blocks,
                 &schematic_kind,
             )?));
             let mut part = BasePart::new(Rc::clone(&schematic));
@@ -119,9 +120,9 @@ impl BaseRegistry {
             {
                 let mut schematic = schematic.borrow_mut();
                 for tile in &schematic.tiles {
-                    let block = &world.blocks[tile.block as usize];
+                    let block = world.resolve_block(&tile.block);
                     match block.subclass.as_deref() {
-                        Some("CoreBlock") => part.core = Some(block.id),
+                        Some("CoreBlock") => part.core = Some(tile.block.clone()),
                         Some("ItemSource") => {
                             if !matches!(tile.config, Object::Null) {
                                 part.required =
@@ -147,12 +148,12 @@ impl BaseRegistry {
                 }
                 schematic.tiles.retain(|tile| {
                     !matches!(
-                        world.blocks[tile.block as usize].build_visibility,
+                        world.resolve_block(&tile.block).build_visibility,
                         BuildVisibility::SandboxOnly
                     )
                 });
                 part.tier = schematic.tiles.iter().fold(0.0, |total, tile| {
-                    let block = &world.blocks[tile.block as usize];
+                    let block = world.resolve_block(&tile.block);
                     total + Mathf::pow(block.build_time / block.build_cost_multiplier, 1.4)
                 });
                 if drills > 0 {

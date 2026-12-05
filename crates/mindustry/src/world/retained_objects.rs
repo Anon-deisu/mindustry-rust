@@ -11,8 +11,10 @@ use crate::world::blocks::{
 };
 use crate::{
     core::World,
+    ctype::ContentRef,
     entities::{Unit, UnitRef, UnitWorld},
-    world::{Building, BuildingRef, Tile},
+    io::type_io::Object,
+    world::{Block, Building, BuildingRef, Definition, Tile},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -21,6 +23,7 @@ use std::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Node {
+    Block(u64),
     Building(u64),
     Unit(u64),
     Tile(u64),
@@ -74,6 +77,9 @@ impl Graph {
     pub(crate) fn building(&mut self, from: Node, target: &BuildingRef) {
         self.edge(from, Node::Building(target.object_id()));
     }
+    pub(crate) fn block(&mut self, from: Node, target: &ContentRef) {
+        self.edge(from, Node::Block(target.object_id()));
+    }
     fn reachable(&self) -> BTreeSet<Node> {
         let mut pending: Vec<Node> = self
             .nodes
@@ -90,9 +96,93 @@ impl Graph {
     }
 }
 
+// These allocation tags share the namespace used by retained_logic and cargo.
+const CONFIGURATION: u8 = 7;
+const DEFINITION: u8 = 8;
+const BUILD_PLAN: u8 = 9;
+
+pub(crate) fn scan_type_io_object(g: &mut Graph, owner: Node, object: &Object) {
+    match object {
+        Object::Block(reference) | Object::BlockTechNode(reference) => g.block(owner, reference),
+        Object::Objects(objects) => {
+            for object in objects {
+                scan_type_io_object(g, owner, object);
+            }
+        }
+        Object::Null
+        | Object::Integer(_)
+        | Object::Long(_)
+        | Object::Float(_)
+        | Object::String(_)
+        | Object::StringUtf16(_)
+        | Object::Content(..)
+        | Object::IntSeq(_)
+        | Object::Point2(_)
+        | Object::Point2Array(_)
+        | Object::TechNode(..)
+        | Object::Boolean(_)
+        | Object::Double(_)
+        | Object::Building(_)
+        | Object::LAccess(_)
+        | Object::Bytes(_)
+        | Object::Booleans(_)
+        | Object::Unit(_)
+        | Object::Vec2Array(_)
+        | Object::Vec2(_)
+        | Object::Team(_)
+        | Object::Ints(_)
+        | Object::UnitCommand(_) => {}
+    }
+}
+
+fn scan_config(g: &mut Graph, owner: Node, config: &Rc<Object>) {
+    let node = Node::Shared(CONFIGURATION, Rc::as_ptr(config) as usize);
+    if g.shared(owner, node, Rc::strong_count(config)) {
+        scan_type_io_object(g, node, config);
+    }
+}
+
+fn scan_block(g: &mut Graph, block: &Block) {
+    let node = Node::Block(block.object_id());
+    g.object(node, block.reference_count());
+    block.stats.visit_block_refs(&mut |reference| g.block(node, reference));
+    for content in &block.database_tabs {
+        if let crate::ctype::ContentValue::Block(reference) = content {
+            g.block(node, reference);
+        }
+    }
+    if let Some(config) = &block.last_config {
+        scan_config(g, node, config);
+    }
+    if let Some(crate::world::blocks::legacy::LegacyDefinition::UnitFactory {
+        replacement: Some(replacement),
+    }) = &block.legacy
+    {
+        g.block(node, replacement);
+    }
+}
+
+fn scan_definition<T>(
+    g: &mut Graph,
+    definition: &Definition<T>,
+    visit: impl FnOnce(&T, &mut Graph, Node),
+) {
+    let owner = Node::Block(definition.object_id());
+    let node = Node::Shared(DEFINITION, definition.allocation_id());
+    // The map owns one Rc handle. The allocation owns exactly one ContentRef,
+    // regardless of the number of outside handles to this original definition.
+    if g.shared(owner, node, definition.reference_count()) {
+        g.block(node, definition.content_ref());
+        visit(&definition.borrow(), g, node);
+    }
+}
+
 fn scan_tile(g: &mut Graph, tile: &Tile) {
     let node = Node::Tile(tile.object_id());
     g.object(node, tile.reference_count());
+    for block in [&tile.block, &tile.floor, &tile.overlay] {
+        g.block(node, block);
+    }
     if let Some(build) = &tile.build {
         g.building(node, build);
     }
@@ -100,6 +190,7 @@ fn scan_tile(g: &mut Graph, tile: &Tile) {
 fn scan_building(g: &mut Graph, build: &Building) {
     let node = Node::Building(build.object_id);
     g.object(node, build.reference.reference_count());
+    g.block(node, &build.block);
     if let Some(tile) = build.tile_ref_opt() {
         g.edge(node, Node::Tile(tile.object_id()));
     }
@@ -117,6 +208,12 @@ fn scan_unit(g: &mut Graph, unit: &Unit) {
         g.ownership(node, Node::PowerGraph(power.id()));
         scan_power_graph(g, power);
     }
+    for floor in unit.last_drown_floor.iter()
+        .chain(unit.crawl.iter().flat_map(|crawl| crawl.last_deep_floor.iter()))
+        .chain(unit.legs.iter().flat_map(|legs| legs.last_deep_floor.iter()))
+    {
+        g.block(node, floor);
+    }
     for build in [&unit.target_dummy_building, &unit.tether_building]
         .into_iter()
         .flatten()
@@ -125,6 +222,18 @@ fn scan_unit(g: &mut Graph, unit: &Unit) {
     }
     for payload in &unit.payloads {
         scan_payload(g, node, payload);
+    }
+    for plan in &unit.plans {
+        let shared = Node::Shared(BUILD_PLAN, plan.allocation_id());
+        if g.shared(node, shared, plan.reference_count()) {
+            let plan = plan.borrow();
+            if let Some(block) = &plan.block {
+                g.block(shared, block);
+            }
+            if let Some(config) = &plan.config {
+                scan_config(g, shared, config);
+            }
+        }
     }
 }
 fn scan_payload(g: &mut Graph, owner: Node, payload: &Payload) {
@@ -163,11 +272,26 @@ fn scan_build_payload(g: &mut Graph, payload: &BuildPayload) {
         scan_cargo(g, node, state);
     }
     if let Some(state) = &payload.construction {
+        for block in [&state.current, &state.previous] {
+            g.block(node, block);
+        }
+        if let Some(config) = &state.last_config {
+            scan_config(g, node, config);
+        }
         if let Some(builder) = &state.last_builder {
             g.unit(node, builder);
         }
         for build in &state.prev_build {
             g.building(node, build);
+        }
+    }
+    if let Some(state) = &payload.production {
+        if let crate::world::blocks::production::runtime::ProductionState::BeamDrill(state) =
+            &state.state
+        {
+            for target in state.facing.facing.iter().flatten() {
+                g.edge(node, Node::Tile(target.tile.object_id()));
+            }
         }
     }
     if let Some(state) = &payload.payloads {
@@ -200,11 +324,27 @@ fn scan_payload_state(g: &mut Graph, node: Node, state: &PayloadState) {
             }
         }
         PayloadState::Router(s) => {
+            if let Some(crate::world::blocks::payloads::PayloadContent::Block(reference)) =
+                &s.sorted
+            {
+                g.block(node, reference);
+            }
             if let Some(build) = &s.conveyor.next {
                 g.building(node, build);
             }
         }
+        PayloadState::Producer(s) => {
+            if let Some(reference) = &s.recipe {
+                g.block(node, reference);
+            }
+        }
+        PayloadState::Extra(PayloadExtraState::Source(s)) => {
+            if let Some(reference) = &s.config_block {
+                g.block(node, reference);
+            }
+        }
         PayloadState::Units(UnitState::Assembler(s)) => {
+            s.blocks.visit_block_refs(&mut |reference| g.block(node, reference));
             for unit in &s.units {
                 g.unit(node, unit);
             }
@@ -232,11 +372,10 @@ fn scan_payload_state(g: &mut Graph, node: Node, state: &PayloadState) {
         }
         PayloadState::Block(_)
         | PayloadState::Void(_)
-        | PayloadState::Producer(_)
         | PayloadState::Loader(_)
         | PayloadState::Unloader(_)
         | PayloadState::Units(UnitState::Factory(_) | UnitState::Reconstructor(_))
-        | PayloadState::Extra(PayloadExtraState::Deconstructor(_) | PayloadExtraState::Source(_)) =>
+        | PayloadState::Extra(PayloadExtraState::Deconstructor(_)) =>
             {}
     }
 }
@@ -288,6 +427,13 @@ fn scan_defense(
     if let Some(tractor) = &state.tractor {
         if let Some(unit) = &tractor.target {
             g.unit(node, unit);
+        }
+    }
+    if let Some(turret) = &state.turret {
+        if let crate::world::blocks::defense::turrets::turret::TurretSpecialState::PayloadAmmo(state) =
+            &turret.special
+        {
+            state.payloads.visit_block_refs(&mut |reference| g.block(node, reference));
         }
     }
 }
@@ -480,6 +626,72 @@ fn preserve_unit_power(world: &mut World, live: &BTreeSet<Node>, unit: &mut Unit
 /// Called after every detached simulation owner has returned to its canonical slot.
 pub(crate) fn collect(world: &mut World, units: &mut UnitWorld) {
     let mut graph = Graph::default();
+    for block in world.blocks.objects() {
+        scan_block(&mut graph, block);
+    }
+    for block in world.blocks.active() {
+        graph.root(Node::Block(block.object_id()));
+    }
+    for definition in world.logistics.definitions.values() {
+        scan_definition(&mut graph, definition, |definition, graph, owner| {
+            definition.visit_block_refs(&mut |reference| graph.block(owner, reference));
+            use crate::world::blocks::distribution::runtime::LogisticsBlock;
+            let last_build = match definition {
+                LogisticsBlock::ItemBridge(bridge) => bridge.last_build.as_ref(),
+                LogisticsBlock::BufferedItemBridge(bridge) => bridge.bridge.last_build.as_ref(),
+                LogisticsBlock::LiquidBridge(bridge) => bridge.bridge.last_build.as_ref(),
+                _ => None,
+            };
+            if let Some(building) = last_build {
+                graph.building(owner, building);
+            }
+        });
+    }
+    for definition in world.production.blocks.values() {
+        scan_definition(&mut graph, definition, |definition, graph, owner| {
+            definition.visit_block_refs(&mut |reference| graph.block(owner, reference));
+        });
+    }
+    for definition in world.defense.blocks.values() {
+        scan_definition(&mut graph, definition, |definition, graph, owner| {
+            definition.visit_block_refs(&mut |reference| graph.block(owner, reference));
+        });
+    }
+    for definition in world.defense.turrets.blocks.values() {
+        scan_definition(&mut graph, definition, |definition, graph, owner| {
+            definition.visit_block_refs(&mut |reference| graph.block(owner, reference));
+        });
+    }
+    for definition in world.defense.turrets.point_blocks.values() {
+        scan_definition(&mut graph, definition, |definition, graph, owner| {
+            definition.visit_block_refs(&mut |reference| graph.block(owner, reference));
+        });
+    }
+    for definition in world.defense.turrets.tractor_blocks.values() {
+        scan_definition(&mut graph, definition, |definition, graph, owner| {
+            definition.visit_block_refs(&mut |reference| graph.block(owner, reference));
+        });
+    }
+    for definition in world.payloads.definitions.values() {
+        scan_definition(&mut graph, definition, |definition, graph, owner| {
+            definition.visit_block_refs(&mut |reference| graph.block(owner, reference));
+        });
+    }
+    for definition in world.cargo.definitions.values() {
+        scan_definition(&mut graph, definition, |definition, graph, owner| {
+            definition.visit_block_refs(&mut |reference| graph.block(owner, reference));
+        });
+    }
+    for definition in world.processors.definitions.values() {
+        scan_definition(&mut graph, definition, |definition, graph, owner| {
+            definition.visit_block_refs(&mut |reference| graph.block(owner, reference));
+        });
+    }
+    for definition in world.environment.definitions.values() {
+        scan_definition(&mut graph, definition, |definition, graph, owner| {
+            definition.visit_block_refs(&mut |reference| graph.block(owner, reference));
+        });
+    }
     for power in world.logistics.graphs.values().chain(world.logistics.retired_graphs.values()) {
         scan_power_graph(&mut graph, power);
     }
@@ -554,6 +766,27 @@ pub(crate) fn collect(world: &mut World, units: &mut UnitWorld) {
         .state_refs
         .borrow_mut()
         .retain(|_, state| state.strong_count() != 0);
+    let live_blocks = live
+        .iter()
+        .filter_map(|node| match node {
+            Node::Block(object) => Some(*object),
+            _ => None,
+        })
+        .collect();
+    // The base and every subtype allocation retire as one original content
+    // object. Reused loader ordinals never select a body for this operation.
+    for object in world.blocks.sweep_retired(&live_blocks) {
+        world.logistics.definitions.remove(&object);
+        world.production.blocks.remove(&object);
+        world.defense.blocks.remove(&object);
+        world.defense.turrets.blocks.remove(&object);
+        world.defense.turrets.point_blocks.remove(&object);
+        world.defense.turrets.tractor_blocks.remove(&object);
+        world.payloads.definitions.remove(&object);
+        world.cargo.definitions.remove(&object);
+        world.processors.definitions.remove(&object);
+        world.environment.definitions.remove(&object);
+    }
 }
 
 fn preserve_children(

@@ -204,13 +204,14 @@ fn shield_break(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer
     d.color = e.color;
     d.stroke = 3.0 * e.fout();
     let projector = e.data::<BlockEffectData>().and_then(|data| {
-        match e.world.defense.blocks.get(&data.block) {
-            Some(DefenseBlock::Force(projector)) => Some(projector),
+        let definition = e.world.defense.blocks.get(&data.block.object_id())?;
+        match &*definition.borrow() {
+            DefenseBlock::Force(projector) => Some((projector.sides, projector.shield_rotation)),
             _ => None,
         }
     });
     let (sides, rotation) = if let Some(projector) = projector {
-        (projector.sides, projector.shield_rotation)
+        projector
     } else if let Some(ShieldEffectData::ForceField { sides, rotation }) =
         e.data::<ShieldEffectData>()
     {

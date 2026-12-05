@@ -29,15 +29,16 @@ impl LogisticsRuntime {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) -> bool {
-        let Some(config) = world.logistics.definitions.get(&build.block) else {
+        let Some(config) = world.logistics.definitions.get(&build.block.object_id()) else {
             return false;
         };
-        let state = &world.logistics.states[&build.tile];
+        let config = config.borrow();
+        let state = world.logistics.states.get_ref(&build.reference).unwrap();
         draw.z = Layer::BLOCK;
         Self::draw_liquid_state(
             world,
             build,
-            config,
+            &config,
             state,
             regions,
             draw,
@@ -53,7 +54,7 @@ impl LogisticsRuntime {
         draw: &mut DrawList,
         phase: crate::world::blocks::distribution::payload_render::PayloadDrawPhase,
     ) -> bool {
-        let block = world.block(build.block);
+        let block = world.resolve_block(&build.block);
         match (config, state) {
             (LogisticsBlock::LiquidBlock, LogisticsState::LiquidBlock) => {
                 if !phase.dynamic() {
@@ -231,7 +232,7 @@ impl crate::world::blocks::sandbox::LiquidSourceBuild {
     pub fn draw_item_selection(&self, world: &World, building: &Building, draw: &mut DrawList) {
         if let Some(source) = self.source {
             let icon = world.liquids[source as usize].unlockable.full_icon.as_ref().unwrap();
-            let half = world.block(building.block).size as f32 * TILE_SIZE / 2.0;
+            let half = world.resolve_block(&building.block).size as f32 * TILE_SIZE / 2.0;
             let x = building.x - half;
             let y = building.y + half;
             let height = 24.0 / 4.0;
@@ -266,7 +267,7 @@ fn conduit_at(
     slice: Option<bool>,
     under: bool,
 ) {
-    let block = world.block(build.block);
+    let block = world.resolve_block(&build.block);
     let angle = rotation as f32 * 90.0;
     if under {
         let name = format!("{}-bottom-{}", block.name, bits);

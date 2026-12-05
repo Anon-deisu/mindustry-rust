@@ -55,8 +55,8 @@ impl PowerWorld for CarriedPowerWorld<'_> {
             })
             .unwrap()
     }
-    fn block(&self, id: ContentId) -> &crate::world::Block {
-        self.world.block(id)
+    fn block(&self, reference: &crate::ctype::ContentRef) -> &crate::world::Block {
+        self.world.resolve_block(reference)
     }
     fn power_production(&self, reference: &BuildingRef) -> f32 {
         self.values[&reference.object_id()].produced.unwrap()
@@ -67,7 +67,7 @@ impl PowerWorld for CarriedPowerWorld<'_> {
             return requested;
         }
         let building = self.building(reference);
-        self.block(building.block)
+        self.block(&building.block)
             .cons_power
             .as_ref()
             .unwrap()
@@ -84,12 +84,12 @@ impl PowerWorld for CarriedPowerWorld<'_> {
 impl World {
     pub fn building_can_pickup(&self, id: EntityId) -> Result<bool, PayloadRuntimeError> {
         let building = &self.buildings[&id];
-        let block = self.block(building.block);
-        if let Some(definition) = self.processors.definitions.get(&building.block) {
+        let block = self.resolve_block(&building.block);
+        if let Some(definition) = self.processors.definitions.get(&building.block.object_id()) {
             use crate::world::blocks::logic::runtime::LogicDefinition;
             return Ok(block.allowed_in_payloads
                 && matches!(
-                    definition,
+                    &*definition.borrow(),
                     LogicDefinition::Display(_)
                         | LogicDefinition::Canvas(_)
                         | LogicDefinition::TileableDisplay(_)
@@ -165,7 +165,7 @@ impl Unit {
                 continue;
             }
             payload.initialize_transfer_state(world);
-            let block = world.block(payload.build.block);
+            let block = world.resolve_block(&payload.build.block);
             let should_consume = if block.cons_power.is_some() {
                 Some(payload.power_should_consume(world, units, game)?)
             } else {
@@ -186,8 +186,8 @@ impl Unit {
                             world
                                 .logistics
                                 .definitions
-                                .get(&payload.build.block)
-                                .and_then(|config| state.generated_power(config, &payload.build))
+                                .get(&payload.build.block.object_id())
+                                .and_then(|config| state.generated_power(&config.borrow(), &payload.build))
                         })
                         .or_else(|| {
                             payload.payloads.as_ref().and_then(|state| {
@@ -196,7 +196,7 @@ impl Unit {
                                     .payload_power_production(&payload.build, state)
                             })
                         })
-                        .ok_or(PayloadRuntimeError::RuntimeUnavailable(payload.build.block))?,
+                        .ok_or(PayloadRuntimeError::RuntimeUnavailable(payload.build.block.id()))?,
                 )
             } else {
                 None
@@ -404,10 +404,10 @@ impl UnitWorld {
         mut controller: Box<ControllerState>,
         game: &GameState,
     ) -> Result<Option<PayloadUnitIdTask>, (PayloadRuntimeError, Unit, Box<ControllerState>)> {
-        let block = world.buildings[&building].block;
+        let block = world.buildings[&building].block.clone();
         if unit.dead || unit.team != world.buildings[&building].team {
             return Err((
-                PayloadRuntimeError::InvalidPayloadKind(block),
+                PayloadRuntimeError::InvalidPayloadKind(block.id()),
                 unit,
                 controller,
             ));
@@ -423,16 +423,16 @@ impl UnitWorld {
                 Ok(true) => {}
                 Ok(false) => {
                     return Err((
-                        PayloadRuntimeError::InvalidPayloadKind(block),
+                        PayloadRuntimeError::InvalidPayloadKind(block.id()),
                         unit,
                         controller,
                     ));
                 }
                 Err(error) => return Err((error, unit, controller)),
             }
-        } else if !world.payloads.definitions.contains_key(&block) {
+        } else if !world.payloads.definitions.contains_key(&block.object_id()) {
             return Err((
-                PayloadRuntimeError::RuntimeUnavailable(block),
+                PayloadRuntimeError::RuntimeUnavailable(block.id()),
                 unit,
                 controller,
             ));
@@ -498,10 +498,10 @@ impl UnitWorld {
             (build.x, build.y)
         };
         let payload = if whole_building {
-            let block = world.buildings[&building].block;
+            let block = world.buildings[&building].block.clone();
             let mut access = crate::entities::UnitCombatAccess::new(self);
             Payload::Build(BuildPayload::capture(world, building, combat, &mut access, frame, Some(carrier))
-                .map_err(|error| PayloadRuntimeError::Event { block, error: error.to_string() })?)
+                .map_err(|error| PayloadRuntimeError::Event { block: block.id(), error: error.to_string() })?)
         } else {
             let Some(payload) = world.take_payload(building)? else {
                 return Ok(());
@@ -619,13 +619,13 @@ impl UnitWorld {
                 let visibility = crate::core::logic::frame_build_visibility(world, frame);
                 let environment =
                     crate::core::logic::frame_build_environment(world, frame, &visibility);
-                let block = world.block(payload.build.block);
+                let block = world.resolve_block(&payload.build.block);
                 let x = World::to_tile(carrier.x - block.offset);
                 let y = World::to_tile(carrier.y - block.offset);
                 if world.tile(x, y).is_none()
                     || !Build::valid_place(
                         &environment.context(world, self),
-                        payload.build.block,
+                        &payload.build.block,
                         payload.build.team,
                         x,
                         y,
@@ -675,7 +675,7 @@ impl UnitWorld {
                 );
                 let (building_x, building_y) = (building.x, building.y);
                 let on = world.tiles.getn(x, y);
-                let block = world.block(on.block);
+                let block = world.resolve_block(&on.block);
                 self.events.push(UnitEvent::Effect {
                     unit: id,
                     name: "unitDrop".into(),
@@ -718,7 +718,7 @@ impl UnitWorld {
             world.resolve_building_ref_with_detached(self, &building, &[], &[&unit], &[]);
         if unit.team != receiver.team {
             return Err(UnitPayloadEnterError::BeforeRemoval {
-                error: PayloadRuntimeError::InvalidPayloadKind(receiver.block),
+                error: PayloadRuntimeError::InvalidPayloadKind(receiver.block.id()),
                 unit,
                 controller,
             });

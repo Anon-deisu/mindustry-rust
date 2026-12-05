@@ -1,0 +1,50 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot107-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native107-startup-data",
+    "--hidden",
+    "--frames",
+    "5",
+    "--capture-loading",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native107-loading",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native107-startup-menu.png"
+  ],
+  "cwd": "D:\\MDT\\mindustryrust",
+  "exe_sha256": "e38404b99b696166018acb692438ce899a138dbb1261420e6054861df0969d34",
+  "source_snapshot": "snapshot107-src",
+  "source_manifest_sha256": "d4da7ed02d494613c1ca22c909a05f7410eabec072f177018badab49ae6b589a",
+  "build_evidence_sha256": "1c70595201a6175034d70d67bbe3e7f6b697c1c1d50844a4eed79519593868e1",
+  "build_exit_code": 0,
+  "build_exit_sha256": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+  "runner_sha256": "067a24825913af45863c3ed228cc5a425e2a765b46f0d8326b357a919760f0b0",
+  "profile_initial_files": [],
+  "start_utc": "2026-12-05T03:27:13.342169+00:00",
+  "termination": "natural_exit",
+  "pid": 28264,
+  "exit_code": 3221225725,
+  "end_utc": "2026-12-05T03:27:16.990116+00:00",
+  "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stderr_sha256": "63e25e841d3ed639e89b90fa1a364defa87dadd516b093543316e161f61c4946",
+  "captures": {},
+  "profile_files": {
+    "launchid.dat": "4fb922c1df9800fb971f22805e9fe239757f400ee6334db8ab8a502746c80c21"
+  },
+  "loading_files": {
+    "loading-00-settings.json": "af9a9481210869cb8df4a9bab3b7764bddafe1e429ac510e2e983dfef30e42c6",
+    "loading-00-settings.png": "ea0c9e8e109b2f1ab30387f3838db8eabaa600e245c395eb12fca04137a96cac",
+    "loading-02-tech.json": "ac42f28c9e0a9793117f0be9a5181da4191353d6ad8509ca92ffb01d1bcdd4c4",
+    "loading-02-tech.png": "1820d3a9daadd6cb1111983923d3062270eca1ebb29ad0e2c2d1fb1ebbe34f8e"
+  }
+}

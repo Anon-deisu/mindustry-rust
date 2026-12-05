@@ -2,18 +2,19 @@
 use super::Turret;
 use crate::{
     ContentId,
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentRef, ContentType},
+    world::blocks::payloads::PayloadContent,
     entities::bullet::BulletDefinition,
     io::data::{Reads, Writes},
     type_::PayloadSeq,
 };
 use std::io::{Read, Write};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PayloadAmmoTurret {
     pub turret: Turret,
-    pub ammo_types: Vec<(ContentKey, ContentId)>,
-    pub ammo_keys: Vec<ContentKey>,
+    pub ammo_types: Vec<(PayloadContent, ContentId)>,
+    pub ammo_keys: Vec<PayloadContent>,
 }
 impl std::ops::Deref for PayloadAmmoTurret {
     type Target = Turret;
@@ -27,33 +28,41 @@ impl std::ops::DerefMut for PayloadAmmoTurret {
     }
 }
 impl PayloadAmmoTurret {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut turret = Turret::new(id, name);
+    pub fn new(block: &mut crate::world::Block) -> Self {
+        let mut turret = Turret::new(block);
         turret.max_ammo = 3;
-        turret.block.accepts_payload = true;
+        block.accepts_payload = true;
         Self {
             turret,
             ammo_types: Vec::new(),
             ammo_keys: Vec::new(),
         }
     }
-    pub fn ammo(&mut self, ammo: impl IntoIterator<Item = (ContentKey, ContentId)>) {
+    pub fn ammo(&mut self, ammo: impl IntoIterator<Item = (PayloadContent, ContentId)>) {
         self.ammo_types = ammo.into_iter().collect();
     }
-    pub fn bullet(&self, content: ContentKey) -> Option<ContentId> {
+    pub fn bullet(&self, content: &PayloadContent) -> Option<ContentId> {
         self.ammo_types
             .iter()
-            .find(|entry| entry.0 == content)
+            .find(|entry| &entry.0 == content)
             .map(|entry| entry.1)
     }
-    pub fn init(&mut self, _bullets: &[BulletDefinition]) {
-        self.ammo_keys = self.ammo_types.iter().map(|entry| entry.0).collect();
-        self.turret.init();
+    pub fn init(&mut self, block: &mut crate::world::Block, _bullets: &[BulletDefinition]) {
+        self.ammo_keys = self.ammo_types.iter().map(|entry| entry.0.clone()).collect();
+        self.turret.init(block);
     }
     pub fn limit_range(&self, bullets: &mut [BulletDefinition], margin: f32) {
-        for &(_, id) in &self.ammo_types {
-            let bullet = &mut bullets[id as usize];
+        for (_, id) in &self.ammo_types {
+            let bullet = &mut bullets[*id as usize];
             bullet.lifetime = (self.range + margin) / bullet.speed;
+        }
+    }
+    pub fn visit_block_refs(&self, visitor: &mut dyn FnMut(&ContentRef)) {
+        for (content, _) in &self.ammo_types {
+            if let PayloadContent::Block(reference) = content { visitor(reference); }
+        }
+        for content in &self.ammo_keys {
+            if let PayloadContent::Block(reference) = content { visitor(reference); }
         }
     }
     pub fn ammo_fraction(&self, total_ammo: i32) -> f32 {
@@ -66,17 +75,17 @@ pub struct PayloadAmmoState {
     pub payloads: PayloadSeq,
 }
 impl PayloadAmmoState {
-    pub fn current_ammo(&self, config: &PayloadAmmoTurret) -> Option<ContentKey> {
+    pub fn current_ammo(&self, config: &PayloadAmmoTurret) -> Option<PayloadContent> {
         config
             .ammo_keys
             .iter()
-            .copied()
-            .find(|content| self.payloads.contains(*content))
+            .find(|content| self.payloads.contains(content))
+            .cloned()
     }
-    pub fn accept_payload(&self, config: &PayloadAmmoTurret, content: ContentKey) -> bool {
+    pub fn accept_payload(&self, config: &PayloadAmmoTurret, content: &PayloadContent) -> bool {
         self.payloads.total() < config.max_ammo && config.bullet(content).is_some()
     }
-    pub fn handle_payload(&mut self, content: ContentKey) {
+    pub fn handle_payload(&mut self, content: PayloadContent) {
         self.payloads.add_one(content);
     }
     pub fn has_ammo(&self) -> bool {
@@ -87,12 +96,12 @@ impl PayloadAmmoState {
     }
     pub fn peek_ammo(&self, config: &PayloadAmmoTurret) -> Option<ContentId> {
         self.current_ammo(config)
-            .and_then(|content| config.bullet(content))
+            .and_then(|content| config.bullet(&content))
     }
     pub fn use_ammo(&mut self, config: &PayloadAmmoTurret) -> Option<ContentId> {
         let content = self.current_ammo(config)?;
-        self.payloads.remove_one(content);
-        config.bullet(content)
+        self.payloads.remove_one(content.clone());
+        config.bullet(&content)
     }
     pub fn write_state(&self, write: &mut impl Write) -> std::io::Result<()> {
         self.payloads.write(&mut Writes::new(write))
@@ -101,7 +110,7 @@ impl PayloadAmmoState {
         &mut self,
         config: &PayloadAmmoTurret,
         read: &mut impl Read,
-        resolve: impl FnMut(ContentType, ContentId) -> Option<ContentKey>,
+        resolve: impl FnMut(ContentType, ContentId) -> Option<PayloadContent>,
     ) -> std::io::Result<()> {
         self.payloads.read(&mut Reads::new(read), resolve)?;
         self.payloads

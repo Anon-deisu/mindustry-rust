@@ -39,7 +39,7 @@ impl DefenderAI {
         let range = definition.max_range.max(400.0);
         let ally = context.closest_ally(unit, range, |other| {
             let other_type = context.units.unit_type(other.type_id);
-            let controllable = other_type.player_controllable && !matches!(other.controller, UnitControllerKind::Logic(Some(id)) if context.world.buildings.get(&id).is_some_and(|building| context.world.block(building.block).privileged));
+            let controllable = other_type.player_controllable && !matches!(other.controller, UnitControllerKind::Logic(Some(id)) if context.world.buildings.get(&id).is_some_and(|building| context.world.resolve_block(&building.block).privileged));
             other.type_id != unit.type_id && other.targetable(other_type, unit.team) && controllable
         }, |other| -other.max_health + Mathf::dst2(other.x, other.y, unit.x, unit.y) / 6400.0);
         if let Some(ally) = ally {

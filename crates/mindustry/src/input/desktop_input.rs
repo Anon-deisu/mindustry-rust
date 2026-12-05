@@ -7,7 +7,7 @@ use crate::{
     ContentId, EntityId, TilePosition,
     arc::math::{Angles, Vec2},
     core::{World, runtime_context::UnitFrameContext},
-    ctype::{ContentKey, RuntimeUnlockContext, UnlockContext},
+    ctype::{ContentValue, RuntimeUnlockContext, UnlockContext},
     entities::{CombatWorld, UnitWorld, comp::Player, entity_pool::EntityHandle, units::BuildPlanRef},
     game::{Schematic, Teams},
     ui::fragments::block_config_fragment::{BlockConfigFragment, BuildingConfigContext},
@@ -276,7 +276,7 @@ impl DesktopInput {
         advanced_launch_pad_unlocked: bool,
         sun_id: ContentId,
         config: &mut BlockConfigFragment,
-        unlocked_event: impl FnMut(ContentKey),
+        unlocked_event: impl FnMut(ContentValue),
     ) -> io::Result<Vec<DesktopInputEvent>> {
         // Gesture callbacks have already marked tappedOne before the original
         // key-release rectangle phase. They retain the original selection.
@@ -728,7 +728,7 @@ impl DesktopInput {
             if self.mode == PlaceMode::Placing && !input.down(bindings, Binding::Select) { self.mode = PlaceMode::None; }
         }
         if Self::release(input, bindings, Binding::Select) { player.shooting = false; }
-        player.selected_block = self.handler.block;
+        player.selected_block = self.handler.block.clone();
         player.selected_rotation = self.handler.rotation;
         if !player.dead(world, units) {
             let reference = player.unit.clone().unwrap();
@@ -815,7 +815,7 @@ impl DesktopInput {
             return false;
         };
         let building = &world.buildings[&id];
-        let block = world.block(building.block);
+        let block = world.resolve_block(&building.block);
         let interactable = Teams::can_interact(player.team, building.team);
         let mut consumed = false;
         if block.configurable && interactable {

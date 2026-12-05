@@ -1,15 +1,15 @@
 // Source: core/src/mindustry/world/blocks/environment/SpawnBlock.java
 use super::OverlayFloor;
-use crate::ContentId;
+use crate::{ctype::ContentRef, world::Block};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct SpawnBlock {
     pub overlay: OverlayFloor,
 }
 impl SpawnBlock {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut overlay = OverlayFloor::new(id, name);
-        overlay.floor.block.variants = 0;
+    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
+        let mut overlay = OverlayFloor::new(block, air);
+        block.variants = 0;
         overlay.floor.needs_surface = false;
         Self { overlay }
     }

@@ -120,7 +120,11 @@ impl super::Application {
                 // CustomRulesDialog temporarily removes the original spawn list
                 // during its clipboard serialization, then restores that list.
                 let spawns = std::mem::take(&mut self.logic.state.rules.spawns);
-                let text = mindustry::io::json_io::write(&self.logic.state.rules, &self.content)
+                let text = mindustry::io::json_io::write(
+                    &self.logic.state.rules,
+                    &self.content,
+                    &self.logic.world.blocks,
+                )
                     .map_err(io::Error::other)?;
                 self.copy_text(&text)
                     .map_err(|error| io::Error::other(error.to_string()))?;
@@ -159,7 +163,7 @@ impl super::Application {
             .ui
             .editor
             .info_generate
-            .input(event, &mut self.logic.world);
+            .input(event, &mut self.logic.world, &self.content);
         for command in commands {
             match command {
                 GenerateCommand::Store => {
@@ -170,7 +174,7 @@ impl super::Application {
                         .ui
                         .editor
                         .info_generate
-                        .copy_text(&self.content)
+                        .copy_text(&self.content, &self.logic.world.blocks)
                         .map_err(io::Error::other)?;
                     self.ui.editor.editor.tags.insert("genfilters".into(), text);
                     self.ui.editor.info_generate.shown = false;
@@ -188,7 +192,7 @@ impl super::Application {
                         .ui
                         .editor
                         .info_generate
-                        .copy_text(&self.content)
+                        .copy_text(&self.content, &self.logic.world.blocks)
                         .map_err(io::Error::other)?;
                     self.copy_text(&text)
                         .map_err(|error| io::Error::other(error.to_string()))?;

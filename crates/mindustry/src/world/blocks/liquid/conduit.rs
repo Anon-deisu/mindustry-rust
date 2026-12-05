@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/liquid/Conduit.java
 use super::LiquidWorldView;
 
-use crate::ContentId;
+use crate::{ContentId, ctype::ContentRef};
 
 pub const ROTATE_PAD: f32 = 6.0;
 // Block.timerDump is allocated first; Conduit.timerFlow is final and does not
@@ -10,14 +10,14 @@ pub const TIMER_FLOW: usize = 1;
 pub const ROTATE_OFFSETS: [[f32; 2]; 4] =
     [[0.75, 0.75], [-0.75, 0.75], [-0.75, -0.75], [0.75, -0.75]];
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Conduit {
     pub pad_corners: bool,
     pub leaks: bool,
     pub bottom_color: crate::arc::graphics::Color,
-    pub junction_replacement: Option<ContentId>,
-    pub bridge_replacement: Option<ContentId>,
-    pub rot_bridge_replacement: Option<ContentId>,
+    pub junction_replacement: Option<ContentRef>,
+    pub bridge_replacement: Option<ContentRef>,
+    pub rot_bridge_replacement: Option<ContentRef>,
 }
 impl Default for Conduit {
     fn default() -> Self {

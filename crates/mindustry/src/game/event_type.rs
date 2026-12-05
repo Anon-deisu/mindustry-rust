@@ -3,7 +3,7 @@ pub use super::game_state::StateChangeEvent;
 use crate::{
     ContentId, EntityId, TeamId, TilePosition,
     arc::math::Vec2,
-    ctype::ContentKey,
+    ctype::{ContentKey, ContentValue},
     entities::entity_pool::EntityHandle,
     io::type_io::Object,
     type_::{ItemStack, SectorId},
@@ -219,10 +219,10 @@ event!(BuildingCommandEvent {
 event!(GameOverEvent { winner: TeamId });
 event!(CoreChangeEvent { core: BuildingRef });
 event!(UnlockEvent {
-    content: ContentKey
+    content: ContentValue
 });
 event!(ResearchEvent {
-    content: ContentKey
+    content: ContentValue
 });
 event!(BlockBuildBeginEvent { tile: crate::world::TileRef, team: TeamId, unit: Option<crate::entities::unit_ref::UnitRef>, breaking: bool });
 event!(BlockBuildEndEvent { tile: crate::world::TileRef, team: TeamId, unit: Option<crate::entities::unit_ref::UnitRef>, breaking: bool, config: Object });

@@ -118,6 +118,23 @@ impl Default for Drawer {
     }
 }
 impl Drawer {
+    pub fn visit_block_refs(&self, visitor: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        match &self.kind {
+            DrawerKind::Multi(multi) => {
+                for drawer in &multi.drawers {
+                    drawer.visit_block_refs(visitor);
+                }
+            }
+            DrawerKind::Turret(turret) => {
+                for content in turret.ammo_parts.keys() {
+                    if let crate::ctype::ContentValue::Block(block) = content {
+                        visitor(block);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     pub fn new(kind: DrawerKind) -> Self {
         Self {
             kind,

@@ -71,6 +71,7 @@ impl super::Application {
         let viewport = self.camera.view(size.width, size.height);
         let (regions, minimap) = native.renderer.runtime_region_parts();
         let data = self.logic.state.data.clone();
+        let content_array_fix = data.borrow().content_array_fix.clone();
         let planet = self
             .content
             .name(ContentType::Planet, self.logic.state.rules.planet)
@@ -151,9 +152,10 @@ impl super::Application {
                     unit_physics: &mut *unit_physics,
                     services: &mut services,
                 };
+                let air = world.block_ref(Blocks::AIR);
                 world.set_block_on_tile(
                     tile,
-                    Blocks::AIR,
+                    air,
                     mindustry::game::team::DERELICT,
                     0,
                     combat,
@@ -173,6 +175,7 @@ impl super::Application {
             editor,
             planet: planet.as_deref(),
             world_lifecycle: Some(&mut lifecycle),
+            content_array_fix,
         };
         let result = action(&mut data.borrow_mut(), &mut context);
         result.map_err(io::Error::other)

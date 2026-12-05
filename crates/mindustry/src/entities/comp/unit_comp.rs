@@ -160,7 +160,7 @@ pub struct Unit {
     pub disarmed: bool,
     pub rule_health_multiplier: f32,
     pub drown_time: f32,
-    pub last_drown_floor: Option<ContentId>,
+    pub last_drown_floor: Option<crate::ctype::ContentRef>,
     pub splash_timer: f32,
     pub heal_time: f32,
     pub was_healed: bool,
@@ -711,15 +711,16 @@ impl Unit {
     }
     pub fn floor_speed_multiplier(&self, def: &UnitType, world: &crate::core::World) -> f32 {
         if self.entity_kind == crate::type_::UnitEntityKind::WaterCrawl {
-            let floor_id = if self.is_flying() {
-                0
+            let air = world.block_ref(crate::content::Blocks::AIR);
+            let floor = if self.is_flying() {
+                &air
             } else {
                 world
                     .tile_world(self.x, self.y)
-                    .filter(|tile| tile.block == 0)
-                    .map_or(0, |tile| tile.floor)
+                    .filter(|tile| tile.block == air)
+                    .map_or(&air, |tile| &tile.floor)
             };
-            return (if world.floors[&floor_id].shallow {
+            return (if world.floor(floor).unwrap().shallow {
                 1.0
             } else {
                 1.3
@@ -731,15 +732,16 @@ impl Unit {
         if let Some(crawl) = &self.crawl {
             return crawl.floor_speed_multiplier(self, def, world);
         }
-        let floor_id = if self.is_flying() || def.hovering {
-            0
+        let air = world.block_ref(crate::content::Blocks::AIR);
+        let floor_ref = if self.is_flying() || def.hovering {
+            &air
         } else {
             world
                 .tile_world(self.x, self.y)
-                .filter(|tile| tile.block == 0)
-                .map_or(0, |tile| tile.floor)
+                .filter(|tile| tile.block == air)
+                .map_or(&air, |tile| &tile.floor)
         };
-        let floor = &world.floors[&floor_id];
+        let floor = world.floor(floor_ref).unwrap();
         floor.speed_multiplier.powf(def.floor_multiplier) * self.speed_multiplier
     }
     pub fn speed(&self, def: &UnitType, floor_speed: f32) -> f32 {
@@ -820,7 +822,7 @@ impl Unit {
     pub fn on_solid(&self, _def: &UnitType, world: &crate::core::World) -> bool {
         if self.entity_kind == crate::type_::UnitEntityKind::WaterCrawl {
             return world.tile(self.tile_x(), self.tile_y()).is_none_or(|tile| {
-                world.solid(tile.x as i32, tile.y as i32) || !world.floors[&tile.floor].is_liquid
+                world.solid(tile.x as i32, tile.y as i32) || !world.floor(&tile.floor).unwrap().is_liquid
             });
         }
         if let Some(water) = &self.water_move {
@@ -864,7 +866,7 @@ impl Unit {
     pub fn has_payload(&self) -> bool {
         !self.payloads.is_empty()
     }
-    pub fn payload_used(&self, blocks: &[crate::world::Block]) -> f32 {
+    pub fn payload_used(&self, blocks: &crate::world::BlockStore) -> f32 {
         self.payloads.iter().map(|p| p.size(blocks).powi(2)).sum()
     }
     pub fn pickup_unit(&mut self, mut unit: Unit) {

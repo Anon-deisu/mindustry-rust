@@ -1299,6 +1299,8 @@ impl Default for KeyBindings {
 pub struct InputState {
     pub pointer: [f32; 2],
     pub scroll: f32,
+    /// Horizontal component of the current native scroll event, before scene dispatch.
+    pub scroll_event_x: f32,
     held: HashSet<Key>,
     tapped: HashSet<Key>,
     released: HashSet<Key>,
@@ -1347,6 +1349,7 @@ impl InputState {
         self.tapped.clear();
         self.released.clear();
         self.scroll = 0.0;
+        self.scroll_event_x = 0.0;
     }
     pub fn release_all(&mut self) {
         self.released.extend(self.held.drain());

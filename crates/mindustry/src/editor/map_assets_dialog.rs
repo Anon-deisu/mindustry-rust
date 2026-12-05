@@ -398,7 +398,7 @@ impl MapAssetsDialog {
                 continue;
             }
             let content = if let Asset::Content(content) = asset {
-                Some((content.content_type, content.content))
+                Some((content.content_type, content.content.as_ref().map(|target| target.key().id)))
             } else {
                 None
             };

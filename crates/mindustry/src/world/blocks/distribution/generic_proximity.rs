@@ -9,7 +9,7 @@ use crate::{
 };
 
 fn nearby(world: &World, building: &Building, rotation: i32) -> Option<BuildingRef> {
-    let distance = world.block(building.block).size / 2 + 1;
+    let distance = world.resolve_block(&building.block).size / 2 + 1;
     let [x, y] = autotiler::direction(rotation);
     let (dx, dy) = (x * distance, y * distance);
     world.tile(building.tile_x() + dx, building.tile_y() + dy)
@@ -25,7 +25,7 @@ pub fn on_proximity_update(
     frame: &mut UnitFrameContext<'_, '_>,
 ) -> bool {
     let building = resolve_building(world, access, receiver, None, None);
-    let kind = match world.logistics.definitions.get(&building.block) {
+    let kind = match world.logistics.definition(&building.block).as_deref() {
         Some(LogisticsBlock::Duct(_)) => 0,
         Some(LogisticsBlock::Conveyor(_) | LogisticsBlock::ArmoredConveyor(_)) => 1,
         Some(LogisticsBlock::Conduit(_) | LogisticsBlock::ArmoredConduit(_)) => 2,
@@ -40,9 +40,9 @@ pub fn on_proximity_update(
     let connected = |reference: &BuildingRef| {
         let other = resolve_building(world, access, reference, None, None);
         other.team == building.team && if kind == 2 {
-            world.block(other.block).has_liquids
+            world.resolve_block(&other.block).has_liquids
         } else {
-            world.block(other.block).has_items
+            world.resolve_block(&other.block).has_items
         }
     };
     let front_connected = next.as_ref().is_some_and(connected);

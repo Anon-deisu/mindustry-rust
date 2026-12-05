@@ -1,19 +1,24 @@
 // Source: core/src/mindustry/world/blocks/payloads/BlockProducer.java
 use super::PayloadBlock;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use crate::{
     ContentId,
+    ctype::ContentRef,
     game::Rules,
     type_::ItemStack,
-    world::{Block, Building},
+    world::{Block, Building, consumers::{RequirementArray, empty_item_requirements}},
 };
 #[derive(Clone, Debug)]
 pub struct BlockProducer {
     pub payload: PayloadBlock,
     pub build_speed: f32,
+    // The constructor's original ObjectMap<Block, ItemStack[]> belongs to this
+    // BlockProducer definition, not to each produced-building instance.
+    requirements_cache: Rc<RefCell<HashMap<ContentRef, RequirementArray<ItemStack>>>>,
 }
 impl BlockProducer {
-    pub fn new(mut payload: PayloadBlock) -> Self {
-        let block = &mut payload.block;
+    pub fn new(block: &mut Block) -> Self {
+        let payload = PayloadBlock::new(block);
         block.size = 3;
         block.update = true;
         block.outputs_payload = true;
@@ -27,21 +32,43 @@ impl BlockProducer {
         Self {
             payload,
             build_speed: 0.4,
+            requirements_cache: Rc::new(RefCell::new(HashMap::new())),
         }
     }
-    pub fn requirements(recipe: Option<&Block>, rules: &Rules) -> Vec<ItemStack> {
-        recipe.map_or_else(Vec::new, |block| {
-            block
-                .requirements
-                .iter()
-                .map(|stack| {
-                    ItemStack::new(
-                        stack.item,
-                        (stack.amount as f32 * rules.build_cost_multiplier).ceil() as i32,
-                    )
-                })
-                .collect()
-        })
+    pub fn requirements(&self, recipe: Option<&Block>, rules: &Rules) -> RequirementArray<ItemStack> {
+        let Some(block) = recipe else { return empty_item_requirements(); };
+        let array = {
+            let mut cache = self.requirements_cache.borrow_mut();
+            let array = cache.entry(block.reference()).or_insert_with(|| {
+                RequirementArray::new(block.requirements.clone())
+            });
+            if array.len() != block.requirements.len() {
+                *array = RequirementArray::new(block.requirements.clone());
+            }
+            array.clone()
+        };
+        // ItemStack.copy is intentional only on cache creation/length change.
+        // Later calls mutate the same stack objects retained by ReqImage closures.
+        for (target, source) in array.borrow().iter().zip(&block.requirements) {
+            let mut target = target.borrow_mut();
+            target.item = source.item;
+            target.amount = (source.amount as f32 * rules.build_cost_multiplier).ceil() as i32;
+        }
+        array
+    }
+    pub fn visit_block_refs(&self, visitor: &mut dyn FnMut(&ContentRef)) {
+        for reference in self.requirements_cache.borrow().keys() {
+            visitor(reference);
+        }
+    }
+    pub(crate) fn requirements_cache_allocation_id(&self) -> usize {
+        Rc::as_ptr(&self.requirements_cache) as usize
+    }
+    pub(crate) fn requirements_cache_reference_count(&self) -> usize {
+        Rc::strong_count(&self.requirements_cache)
+    }
+    pub(crate) fn requirements_cache(&self) -> std::cell::Ref<'_, HashMap<ContentRef, RequirementArray<ItemStack>>> {
+        self.requirements_cache.borrow()
     }
     pub fn get_maximum_accepted(recipe: Option<&Block>, item: ContentId) -> i32 {
         recipe
@@ -57,7 +84,7 @@ pub struct BlockProducerState {
     pub progress: f32,
     pub time: f32,
     pub heat: f32,
-    pub recipe: Option<ContentId>,
+    pub recipe: Option<ContentRef>,
 }
 impl Default for BlockProducerState {
     fn default() -> Self {

@@ -133,7 +133,12 @@ pub fn trace_block(
         content.id(ContentType::Block, requested),
     );
     for block in world.blocks.iter().filter(|block| block.name == requested) {
-        let definition = world.logistics.definitions.get(&block.id);
+        let definition_guard = world
+            .logistics
+            .definitions
+            .get(&block.object_id())
+            .map(|definition| definition.borrow());
+        let definition = definition_guard.as_deref();
         let flow_timer = match definition {
             Some(LogisticsBlock::Conduit(_) | LogisticsBlock::ArmoredConduit(_)) => {
                 Some(mindustry::world::blocks::liquid::conduit::TIMER_FLOW)

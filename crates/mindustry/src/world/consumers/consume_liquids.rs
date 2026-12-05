@@ -25,7 +25,10 @@ impl ConsumeLiquids {
         }
     }
     pub fn update(&self, build: &mut Building, delta: f32) {
-        let amount = build.edelta(delta) * self.base.multiplier.get(build);
+        self.update_with_multiplier(build, delta, self.base.multiplier.get(build));
+    }
+    pub fn update_with_multiplier(&self, build: &mut Building, delta: f32, multiplier: f32) {
+        let amount = build.edelta(delta) * multiplier;
         for stack in &self.liquids {
             build
                 .liquids
@@ -35,11 +38,13 @@ impl ConsumeLiquids {
         }
     }
     pub fn efficiency(&self, build: &Building, delta: f32, scale: f32) -> f32 {
+        self.efficiency_with_multiplier(build, delta, scale, self.base.multiplier.get(build))
+    }
+    pub fn efficiency_with_multiplier(&self, build: &Building, delta: f32, scale: f32, multiplier: f32) -> f32 {
         let ed = build.edelta(delta) * scale;
         if ed <= 0.00000001 {
             return 0.0;
         }
-        let multiplier = self.base.multiplier.get(build);
         self.liquids.iter().fold(1.0, |min, stack| {
             min.min(
                 build.liquids.as_ref().unwrap().get(stack.liquid)

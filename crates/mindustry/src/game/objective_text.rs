@@ -5,7 +5,7 @@ use crate::{
     ContentId, TeamId,
     content::ContentRegistry,
     core::{Logic, World},
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentKey, ContentRef, ContentType, ContentValue},
     entities::UnitWorld,
     ui::{Bundle, fonts::ContentIcons},
 };
@@ -94,27 +94,29 @@ impl<'context, 'extra: 'context, F: Fn(ContentKey) -> &'extra str> MapObjectiveC
     fn timer_multiplier(&self) -> f32 {
         self.state.rules.objective_timer_multiplier
     }
-    fn building_at(&self, x: i32, y: i32) -> Option<(TeamId, ContentId)> {
+    fn building_at(&self, x: i32, y: i32) -> Option<(TeamId, ContentRef)> {
         self.world
             .build(x, y)
-            .map(|building| (building.team, building.block))
+            .map(|building| (building.team, building.block.clone()))
     }
-    fn content_emoji(&self, content: ContentKey) -> &str {
-        self.icons.unicode_str(
-            self.registry
-                .name(content.content_type, content.id)
-                .unwrap(),
-        )
+    fn content_emoji(&self, content: &ContentValue) -> &str {
+        let name = match content {
+            ContentValue::Block(reference) => &self.world.resolve_block(reference).name,
+            ContentValue::Other(key) => self.registry.name(key.content_type, key.id).unwrap(),
+        };
+        self.icons.unicode_str(name)
     }
-    fn content_localized_name(&self, content: ContentKey) -> &str {
-        match content.content_type {
-            ContentType::Item => &self.world.items[content.id as usize].localized_name,
-            ContentType::Block => &self.world.block(content.id).localized_name,
-            ContentType::Liquid => &self.world.liquids[content.id as usize].localized_name,
-            ContentType::Status => &self.units.status_effects[content.id as usize].localized_name,
-            ContentType::Unit => &self.units.unit_type(content.id).localized_name,
-            ContentType::Weather => &self.weather[content.id as usize].localized_name,
-            _ => (self.extra_localized_name)(content),
+    fn content_localized_name(&self, content: &ContentValue) -> &str {
+        match content {
+            ContentValue::Block(reference) => &self.world.resolve_block(reference).localized_name,
+            ContentValue::Other(content) => match content.content_type {
+                ContentType::Item => &self.world.items[content.id as usize].localized_name,
+                ContentType::Liquid => &self.world.liquids[content.id as usize].localized_name,
+                ContentType::Status => &self.units.status_effects[content.id as usize].localized_name,
+                ContentType::Unit => &self.units.unit_type(content.id).localized_name,
+                ContentType::Weather => &self.weather[content.id as usize].localized_name,
+                _ => (self.extra_localized_name)(*content),
+            },
         }
     }
     fn map_locale(&self, key: &str) -> Option<&str> {

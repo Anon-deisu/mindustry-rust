@@ -7,7 +7,7 @@ use crate::{
         settings::{SettingValue, Settings},
     },
     content::ContentRegistry,
-    ctype::ContentType,
+    ctype::{ContentRef, ContentType},
     type_::{ItemSeq, Planet, Sector, SectorId, SectorPreset},
 };
 use std::{cell::RefCell, collections::HashMap, io, rc::Rc};
@@ -119,7 +119,7 @@ impl Universe {
     }
     pub fn update_loadout_core(
         &mut self,
-        core: ContentId,
+        core: ContentRef,
         core_size: i32,
         core_name: &str,
         settings: &mut Settings,
@@ -378,7 +378,7 @@ impl Universe {
                         }
                     }
                     sector.info.items.check_negative();
-                    save_info(sector, registry, settings)?;
+                    save_info(sector, registry, settings, &world.blocks)?;
                 }
                 if planets[planet_id].campaign_rules.sector_invasion
                     && planets[planet_id].sectors[index].info.minutes_captured
@@ -436,7 +436,7 @@ impl Universe {
                             sector.info.win_wave = wave_max;
                             sector.info.waves = true;
                             sector.info.attack = false;
-                            save_info(sector, registry, settings)?;
+                            save_info(sector, registry, settings, &world.blocks)?;
                         }
                         event(UniverseEvent::SectorInvasion(key), state);
                     }
@@ -476,17 +476,22 @@ fn add_sector_items(
     } else {
         None
     };
-    let core = reference.map(|reference| {
-        let capacity = super::sector_info::core_storage_capacity(world, units, reference);
-        (
-            world
-                .resolve_building_ref_mut(units, reference, None)
-                .items
-                .as_mut()
-                .unwrap(),
-            capacity,
-        )
-    });
+    let core = match reference {
+        Some(reference) => {
+            let capacity = super::sector_info::core_storage_capacity(world, units, reference);
+            let building = crate::world::building_ref::BuildingRefPartsMut {
+                buildings: &mut world.buildings,
+                retired_buildings: &mut world.retired_buildings,
+                payloads: &mut world.payloads.states,
+                units: &mut units.units,
+                block_units: &mut units.block_units,
+                retired_units: &mut units.retired_units,
+            }
+            .resolve(reference, None);
+            Some((building.items.as_mut().unwrap(), capacity))
+        }
+        None => None,
+    };
     let planet_name = registry
         .name(ContentType::Planet, sector.key.planet)
         .ok_or_else(|| io::Error::other("Sector planet is not registered"))?;
@@ -498,15 +503,17 @@ fn add_sector_items(
         planet_name,
         settings,
         registry,
+        &world.blocks,
     )
 }
 fn save_info(
     sector: &Sector,
     registry: &ContentRegistry,
     settings: &mut Settings,
+    blocks: &crate::world::BlockStore,
 ) -> io::Result<()> {
     let planet_name = registry
         .name(ContentType::Planet, sector.key.planet)
         .ok_or_else(|| io::Error::other("Sector planet is not registered"))?;
-    sector.save_info(planet_name, settings, registry)
+    sector.save_info(planet_name, settings, registry, blocks)
 }

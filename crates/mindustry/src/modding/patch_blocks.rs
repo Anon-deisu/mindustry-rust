@@ -1,8 +1,8 @@
-// Source: core/src/mindustry/mod/DataPatcher.java
-//! A Java Block has one inherited base. Runtime definitions borrow the canonical
-//! base for inherited fields rather than mutating their cached Block copies.
+﻿// Source: core/src/mindustry/mod/DataPatcher.java
+//! Borrow the original subclass only for a typed field operation. Guards end
+//! before callbacks can reenter the same original content object.
 use super::patch_fields::{Field, PatchObject};
-use crate::{ContentId, core::World, world::Block};
+use crate::{ctype::ContentRef, core::World, world::Block};
 
 pub(crate) trait BlockPatch {
     fn block_field<'a>(
@@ -12,65 +12,62 @@ pub(crate) trait BlockPatch {
     ) -> Result<Field<'a>, String>;
 }
 
-pub(crate) fn field<'a>(
-    world: &'a mut World,
-    id: ContentId,
+pub(crate) fn with_field<R>(
+    world: &mut World,
+    reference: &ContentRef,
     name: &str,
-) -> Result<Field<'a>, String> {
+    operation: impl FnOnce(Field<'_>) -> Result<R, String>,
+) -> Result<R, String> {
+    let object_id = reference.object_id();
     if name == "consumes" {
-        if world.defense.turrets.blocks.contains_key(&id)
-            || world.defense.turrets.point_blocks.contains_key(&id)
-            || world.defense.turrets.tractor_blocks.contains_key(&id)
+        if world.defense.turrets.blocks.contains_key(&object_id)
+            || world.defense.turrets.point_blocks.contains_key(&object_id)
+            || world.defense.turrets.tractor_blocks.contains_key(&object_id)
         {
-            return Err(
-                "Turret reinitializeConsumers coolant identity provider is not implemented".into(),
-            );
+            return Err("Turret reinitializeConsumers coolant identity provider is not implemented".into());
         }
-        return Ok(Field::Consumers(world, id));
+        return operation(Field::Consumers(world, reference.clone()));
     }
-    if name == "bullet"
-        && matches!(
-            world.logistics.definitions.get(&id),
-            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::MassDriver(_))
-        )
-    {
-        return Ok(Field::MassDriverBoltRef(
-            world
-                .logistics
-                .mass_driver_bullets
-                .get_mut(&id)
+    if name == "bullet" && world.logistics.definitions.get(&object_id).is_some_and(|definition| {
+        matches!(&*definition.borrow(), crate::world::blocks::distribution::runtime::LogisticsBlock::MassDriver(_))
+    }) {
+        return operation(Field::MassDriverBoltRef(
+            world.logistics.mass_driver_bullets.get_mut(&object_id)
                 .ok_or("MassDriver's canonical CombatWorld bullet has not been registered")?,
         ));
     }
-    if let Some(floor) = world.floors.get_mut(&id) {
-        return floor.field(name);
+    if let Some(definition) = world.environment.definitions.get(&object_id).cloned() {
+        let mut definition = definition.borrow_mut();
+        if let Some(floor) = definition.floor_mut() {
+            return operation(floor.block_field(world.blocks.resolve_mut(reference), name)?);
+        }
     }
-    let canonical = &mut world.blocks[id as usize];
+    let canonical = world.blocks.resolve_mut(reference);
     if name == "replacement" && canonical.legacy.is_some() {
         return match &mut canonical.legacy {
             Some(crate::world::blocks::legacy::LegacyDefinition::UnitFactory { replacement }) => {
-                Ok(Field::OptionalContent(replacement, crate::ctype::ContentType::Block))
+                operation(Field::OptionalBlock(replacement))
             }
             _ => Err(format!("Unknown or not-yet-mapped typed field '{name}'")),
         };
     }
-    if let Some(definition) = world.production.blocks.get_mut(&id) {
-        return definition.block_field(canonical, name);
+    if let Some(definition) = world.production.blocks.get(&object_id).cloned() {
+        return operation(definition.borrow_mut().block_field(canonical, name)?);
     }
-    if let Some(definition) = world.defense.turrets.blocks.get_mut(&id) {
-        return definition.block_field(canonical, name);
+    if let Some(definition) = world.defense.turrets.blocks.get(&object_id).cloned() {
+        return operation(definition.borrow_mut().block_field(canonical, name)?);
     }
-    if let Some(definition) = world.defense.turrets.point_blocks.get_mut(&id) {
-        return definition.block_field(canonical, name);
+    if let Some(definition) = world.defense.turrets.point_blocks.get(&object_id).cloned() {
+        return operation(definition.borrow_mut().block_field(canonical, name)?);
     }
-    if let Some(definition) = world.defense.turrets.tractor_blocks.get_mut(&id) {
-        return definition.block_field(canonical, name);
+    if let Some(definition) = world.defense.turrets.tractor_blocks.get(&object_id).cloned() {
+        return operation(definition.borrow_mut().block_field(canonical, name)?);
     }
-    if let Some(definition) = world.defense.blocks.get_mut(&id) {
-        return definition.block_field(canonical, name);
+    if let Some(definition) = world.defense.blocks.get(&object_id).cloned() {
+        return operation(definition.borrow_mut().block_field(canonical, name)?);
     }
-    if let Some(definition) = world.logistics.definitions.get_mut(&id) {
-        return definition.block_field(canonical, name);
+    if let Some(definition) = world.logistics.definitions.get(&object_id).cloned() {
+        return operation(definition.borrow_mut().block_field(canonical, name)?);
     }
-    canonical.field(name)
+    operation(canonical.field(name)?)
 }

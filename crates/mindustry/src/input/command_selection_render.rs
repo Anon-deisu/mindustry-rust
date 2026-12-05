@@ -128,12 +128,12 @@ fn draw_commanded_layer(
                                 if let Some(building) = world
                                     .build_world(destination.x, destination.y)
                                     .filter(|building| {
-                                        world.block(building.block).accepts_unit_payloads
+                                        world.resolve_block(&building.block).accepts_unit_payloads
                                             && building.team == unit.team
                                     })
                                 {
                                     let tile = world.resolve_tile(building.tile_ref());
-                                    let block = world.block(tile.block);
+                                    let block = world.resolve_block(&tile.block);
                                     Drawf::selected(
                                         draw,
                                         tile.x as i32,
@@ -384,7 +384,7 @@ fn draw_command_unit(
 
 fn building_hit_size(building: &Building, world: &World) -> f32 {
     world
-        .block(world.resolve_tile(building.tile_ref()).block)
+        .resolve_block(&world.resolve_tile(building.tile_ref()).block)
         .size as f32
         * TILE_SIZE
 }

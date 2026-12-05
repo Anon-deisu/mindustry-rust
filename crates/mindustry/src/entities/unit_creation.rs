@@ -245,6 +245,22 @@ impl UnitWorld {
         context: &mut UnitCreateContext<'_, '_, '_>,
     ) -> io::Result<EntityId> {
         self.spawn_internal(type_id, team, x, y, rotation, context, None)
+            .map(|(id, _)| id)
+    }
+
+    /// UnitType.spawn returns the constructed object, even when a callback has
+    /// changed the numeric lookup membership before returning to its caller.
+    pub fn spawn_ref(
+        &mut self,
+        type_id: ContentId,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        context: &mut UnitCreateContext<'_, '_, '_>,
+    ) -> io::Result<UnitRef> {
+        self.spawn_internal(type_id, team, x, y, rotation, context, None)
+            .map(|(_, reference)| reference)
     }
 
     pub fn spawn_with(
@@ -258,6 +274,7 @@ impl UnitWorld {
         consumer: &mut SpawnConsumer<'_>,
     ) -> io::Result<EntityId> {
         self.spawn_internal(type_id, team, x, y, rotation, context, Some(consumer))
+            .map(|(id, _)| id)
     }
 
     fn spawn_internal(
@@ -269,7 +286,7 @@ impl UnitWorld {
         rotation: f32,
         context: &mut UnitCreateContext<'_, '_, '_>,
         mut consumer: Option<&mut SpawnConsumer<'_>>,
-    ) -> io::Result<EntityId> {
+    ) -> io::Result<(EntityId, UnitRef)> {
         let definition = self.unit_type(type_id);
         let segmented =
             definition.segment_units > 1 && definition.constructor == UnitEntityKind::Segment;
@@ -292,6 +309,7 @@ impl UnitWorld {
         detached.unit.rotation = rotation;
         detached.unit.x = x + offset.x;
         detached.unit.y = y + offset.y;
+        let reference = detached.unit.unit_ref();
         let id = self.add_detached(detached, context)?;
         if let Some(consumer) = &mut consumer {
             consumer(self, id, context)?;
@@ -330,6 +348,6 @@ impl UnitWorld {
                 last = next_id;
             }
         }
-        Ok(id)
+        Ok((id, reference))
     }
 }

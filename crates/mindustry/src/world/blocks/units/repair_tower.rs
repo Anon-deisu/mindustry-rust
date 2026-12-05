@@ -11,9 +11,8 @@ use crate::{
     world::{Block, Building, meta::BlockFlag},
 };
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct RepairTower {
-    pub block: Block,
     pub range: f32,
     pub circle_color: Color,
     pub glow_color: Color,
@@ -27,8 +26,7 @@ pub struct RepairTower {
 }
 impl RepairTower {
     pub const REFRESH_INTERVAL: f32 = 6.0;
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.update = true;
         block.solid = true;
         block.suppressable = true;
@@ -36,7 +34,6 @@ impl RepairTower {
         let mut glow_color = Pal::HEAL;
         glow_color.a = 0.5;
         Self {
-            block,
             range: 80.0,
             circle_color: Pal::HEAL,
             glow_color,
@@ -86,12 +83,14 @@ impl RepairTowerBuild {
             if self.refresh >= RepairTower::REFRESH_INTERVAL {
                 self.targets.clear();
                 self.refresh = 0.0;
+                let definition = world.defense.blocks[&building.block.object_id()].borrow();
                 let crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(config) =
-                    &world.defense.blocks[&building.block]
+                    &*definition
                 else {
                     unreachable!()
                 };
                 let range = config.range;
+                drop(definition);
                 for target in units.units_in_rect(
                     world,
                     Some(building.team),
@@ -113,8 +112,8 @@ impl RepairTowerBuild {
             }
         }
         // Building.checkSuppression creates its effect at this original call point.
-        if building.is_heal_suppressed(world.block(building.block).suppressable, world.time) {
-            let margin = world.block(building.block).size as f32 * 8.0 / 2.0 - 1.0;
+        if building.is_heal_suppressed(world.resolve_block(&building.block).suppressable, world.time) {
+            let margin = world.resolve_block(&building.block).size as f32 * 8.0 / 2.0 - 1.0;
             if Mathf::chance_delta(&mut world.rng, 0.03, delta) {
                 let x = building.x + world.rng.range(margin);
                 let y = building.y + world.rng.range(margin);
@@ -133,12 +132,14 @@ impl RepairTowerBuild {
         let mut any = false;
         if building.efficiency > 0.0 {
             for target in &self.targets {
+                let definition = world.defense.blocks[&building.block.object_id()].borrow();
                 let crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(config) =
-                    &world.defense.blocks[&building.block]
+                    &*definition
                 else {
                     unreachable!()
                 };
                 let heal_amount = config.heal_amount;
+                drop(definition);
                 let unit = units.resolve_ref_mut(world, target, detached_unit.as_deref_mut());
                 if unit.health_comp.damaged() {
                     unit.heal(heal_amount * building.edelta(delta));
@@ -152,8 +153,9 @@ impl RepairTowerBuild {
             0.08,
             delta,
         );
+        let definition = world.defense.blocks[&building.block.object_id()].borrow();
         let crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(config) =
-            &world.defense.blocks[&building.block]
+            &*definition
         else {
             unreachable!()
         };

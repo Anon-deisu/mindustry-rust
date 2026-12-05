@@ -24,6 +24,8 @@ mod logic_gpu;
 mod schematic_gpu;
 #[path = "minimap_gpu.rs"]
 mod minimap_gpu;
+#[path = "map_preview_textures.rs"]
+mod map_preview_textures;
 #[path = "effect_assets.rs"]
 mod effect_assets;
 #[path = "effect_preview.rs"]
@@ -32,6 +34,8 @@ mod effect_preview;
 mod pixelator_gpu;
 #[path = "env_renderers_gpu.rs"]
 mod env_renderers_gpu;
+#[path = "nv_gpu_info.rs"]
+pub(crate) mod nv_gpu_info;
 use crate::font::{Fonts, font_size};
 use glow::HasContext;
 use mindustry::{
@@ -56,6 +60,13 @@ struct Texture {
     width: u32,
     height: u32,
     fixed_linear: Option<bool>,
+    // Arc GLTexture.dispose leaves the original Texture object with handle zero.
+    disposed: bool,
+}
+impl Texture {
+    fn binding(self) -> Option<glow::Texture> {
+        if self.disposed { None } else { Some(self.id) }
+    }
 }
 #[derive(Clone)]
 struct Region {
@@ -131,7 +142,7 @@ struct Glyph {
 }
 
 pub struct Renderer {
-    gl: glow::Context,
+    gl: std::rc::Rc<glow::Context>,
     program: glow::Program,
     vao: glow::VertexArray,
     buffer: glow::Buffer,
@@ -326,7 +337,8 @@ impl Renderer {
         self.fonts.set_content_icons(icons);
         Ok(())
     }
-    pub fn new(gl: glow::Context, assets: &Path, files: &mindustry::core::FileTree) -> Result<Self, Box<dyn Error>> {
+    pub fn new(gl: std::rc::Rc<glow::Context>, assets: &Path, files: &mindustry::core::FileTree) -> Result<Self, Box<dyn Error>> {
+        nv_gpu_info::log_startup(&gl);
         let fonts = Fonts::load(assets)?;
         let schematics = schematic_gpu::SchematicGpu::new(&gl, 64)?;
         let (regions, atlas_order) = load_regions(assets)?;
@@ -408,7 +420,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 white,
             )
         };
-        Ok(Self {
+        let mut renderer = Self {
             gl,
             program,
             vao,
@@ -447,7 +459,9 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             effect_fire_regions: None,
             effect_draw_scale: 1.0,
             planets,
-        })
+        };
+        renderer.load_map_preview_error_asset(assets)?;
+        Ok(renderer)
     }
 
     pub fn sync_planet_meshes(
@@ -1363,26 +1377,27 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         }
         let mut generated = Vec::new();
           let mut colors = Vec::new();
-        for block in &world.blocks {
+        for block in world.blocks.active() {
             if !block.generate_icons || matches!(block.minfo.origin, Some(mindustry::ctype::ModOrigin::Mod { .. })) {
                 continue;
             }
-            let icons = mindustry::graphics::BlockRenderer::generated_icons(world, block.id, self);
+            let icons = mindustry::graphics::BlockRenderer::generated_icons(world, &block.reference(), self);
             let outlines =
-                mindustry::graphics::BlockRenderer::outline_regions(world, block.id, self);
+                mindustry::graphics::BlockRenderer::outline_regions(world, &block.reference(), self);
+            let floor = world.floor(&block.reference());
             match mindustry::graphics::block_icons::generate(
                 block,
                 &icons,
                 &[],
                 &outlines,
-                  world.floors.get(&block.id),
+                  floor.as_deref(),
                   source_images.gens.get(&block.id),
                   self,
                 |name| self.source_images.get(name).cloned(),
             ) {
                   Ok(result) => {
                       generated.extend(result.images);
-                      if let Some(color)=result.map_color {colors.push((block.id,color.rgba()));}
+                      if let Some(color)=result.map_color {colors.push((block.reference(),color.rgba()));}
                   },
                 Err(error) => missing.push(error),
             }
@@ -1390,7 +1405,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         for (name, image) in generated {
             self.register_rgba(&name, image.width, image.height, &image.pixels)?;
         }
-          for (id,color) in colors { mindustry::core::ContentLoader::load_block_color(world,id,color); }
+          for (reference,color) in colors { mindustry::graphics::block_icons::load_color(world.resolve_block_mut(&reference),color); }
           }else if self.packed_atlas {
               let colors=image::open(assets.join("sprites/block_colors.png"))?.into_rgba8();
               for x in 0..colors.width() {
@@ -1400,12 +1415,11 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
               }
         }
         world.color_mapper.load(&world.blocks);
-        for block in &mut world.blocks {
-            if base_only && matches!(block.minfo.origin, Some(mindustry::ctype::ModOrigin::Mod { .. })) {
-                continue;
+        world.blocks.for_each_active_mut(|block| {
+            if !base_only || !matches!(block.minfo.origin, Some(mindustry::ctype::ModOrigin::Mod { .. })) {
+                block.load_icon(self);
             }
-            block.load_icon(self);
-        }
+        });
         // Original drawer load resolves newly packed outline/name regions.
         mindustry::world::blocks::production::runtime::ProductionRuntime::load(world, self);
         mindustry::world::blocks::defense::runtime::DefenseRuntime::load_drawers(
@@ -1428,7 +1442,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
     }
     fn filter(&self, texture: Texture) {
         unsafe {
-            self.gl.bind_texture(glow::TEXTURE_2D, Some(texture.id));
+            self.gl.bind_texture(glow::TEXTURE_2D, texture.binding());
             let filter = if texture.fixed_linear.unwrap_or(self.linear) {
                 glow::LINEAR
             } else {
@@ -1442,16 +1456,17 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
     }
 
     pub fn prepare_world(&mut self, world: &mindustry::core::World) -> Result<(), Box<dyn Error>> {
-        for floor in world.floors.values() {
-            let name = &floor.block.name;
+        for block in world.blocks.active() {
+            let Some(floor) = world.floor(&block.reference()) else { continue; };
+            let name = &block.name;
             let edge_name = format!("{name}-edge");
-            if floor.blend_group != floor.block.id
-                || !floor.block.generate_icons
+            if floor.blend_group != block.reference()
+                || !block.generate_icons
                 || self.regions.contains_key(&edge_name)
             {
                 continue;
             }
-            let icon = if floor.block.variants > 0 {
+            let icon = if block.variants > 0 {
                 format!("{name}1")
             } else {
                 name.clone()
@@ -2155,7 +2170,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
     fn submit(&self, vertices: &[f32], texture: Texture) {
         unsafe {
             self.gl.active_texture(glow::TEXTURE0);
-            self.gl.bind_texture(glow::TEXTURE_2D, Some(texture.id));
+            self.gl.bind_texture(glow::TEXTURE_2D, texture.binding());
             self.gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.buffer));
             let bytes = std::slice::from_raw_parts(
                 vertices.as_ptr().cast::<u8>(),
@@ -2217,7 +2232,9 @@ impl Drop for Renderer {
         self.logic_gpu.dispose(&self.gl);
         unsafe {
             for texture in self.textures.values() {
-                self.gl.delete_texture(texture.id);
+                if !texture.disposed {
+                    self.gl.delete_texture(texture.id);
+                }
             }
             for states in self.patch_regions.values() {
                 for state in states {
@@ -2294,7 +2311,7 @@ unsafe fn upload(
             glow::UNSIGNED_BYTE,
             glow::PixelUnpackData::Slice(Some(pixels)),
         );
-        Ok(Texture { id, width, height, fixed_linear: None })
+        Ok(Texture { id, width, height, fixed_linear: None, disposed: false })
     }
 }
 fn vertex(vertices: &mut Vec<f32>, point: [f32; 2], uv: [f32; 2], color: Color) {

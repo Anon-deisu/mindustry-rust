@@ -7,7 +7,7 @@ use crate::{
     ContentId,
     arc::{graphics::Color, math::Vec3, settings::Settings},
     content::Planets,
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentRef, ContentType, ContentValue},
     game::Saves,
     graphics::{
         draw::{DrawList, FontKind, align},
@@ -47,7 +47,7 @@ pub enum PlanetCommand {
     ConfigureLaunch {
         from: SectorId,
         to: SectorId,
-        core: ContentId,
+        core: ContentRef,
     },
     SectorSelected(SectorId),
     RenameSector {
@@ -57,7 +57,7 @@ pub enum PlanetCommand {
     SetSectorIcon {
         sector: SectorId,
         icon: Option<String>,
-        content: Option<ContentKey>,
+        content: Option<ContentValue>,
     },
     AbandonSector(SectorId),
 }
@@ -86,7 +86,7 @@ enum Hit {
 enum SectorIcon {
     None,
     Symbol(&'static str),
-    Content(ContentKey),
+    Content(ContentValue),
 }
 const ICONS: &[&str] = &[
     "effect",
@@ -349,7 +349,7 @@ impl PlanetDialog {
                 preset.planet == Some(self.state.planet)
                     && preset.require_unlock
                     && !preset.always_unlocked
-                    && view.unlocked(preset.key())
+                    && view.unlocked(&preset.content_value())
             })
             .filter_map(|preset| {
                 let key = preset.sector?;
@@ -489,11 +489,12 @@ impl PlanetDialog {
             return true;
         }
         if let Some(preset) = preset.filter(|preset| preset.require_unlock) {
-            return view.unlocked(preset.key())
+            return view.unlocked(&preset.content_value())
                 || preset.tech_node.is_none_or(|id| {
                     view.tree.get(id).parent.is_none_or(|parent| {
-                        let key = view.tree.get(parent).content;
-                        view.unlocked(key)
+                        let content = &view.tree.get(parent).content;
+                        let key = content.key();
+                        view.unlocked(content)
                             && (key.content_type != ContentType::Sector
                                 || view
                                     .sector(view.presets.all[key.id as usize].sector.unwrap())
@@ -547,7 +548,7 @@ impl PlanetDialog {
     pub fn is_locked(&self, sector: &Sector, view: &CampaignView<'_>) -> bool {
         sector.preset.is_some_and(|id| {
             let preset = &view.presets.all[id as usize];
-            !view.unlocked(preset.key())
+            !view.unlocked(&preset.content_value())
                 && !sector.has_base(&view.logic.state)
                 && preset.tech_node.is_some()
         })
@@ -695,7 +696,7 @@ impl PlanetDialog {
                 }
                 Some(color)
             } else if let Some(preset) = preset.filter(|preset| preset.require_unlock) {
-                Some(if view.unlocked(preset.key()) {
+                Some(if view.unlocked(&preset.content_value()) {
                     let mut color = rgba(0x4d4e58ff);
                     color.lerp(WHITE, (time / 10.0).sin().abs());
                     color
@@ -952,6 +953,7 @@ impl PlanetDialog {
             let preferred = sector
                 .info
                 .content_icon
+                .as_ref()
                 .and_then(|key| view.content(key).ui_icon.clone())
                 .or_else(|| sector.info.icon.as_deref().map(&large_icon));
             let attacked = sector.is_attacked(&view.logic.state, view.logic.network_client);
@@ -975,19 +977,19 @@ impl PlanetDialog {
             } else if !sector.has_base(&view.logic.state)
                 && preferred.is_none()
                 && preset.is_some_and(|preset| {
-                    (preset.require_unlock && view.unlocked(preset.key()))
+                    (preset.require_unlock && view.unlocked(&preset.content_value()))
                         || (preset.show_hidden && self.mode == PlanetMode::PlanetLaunch)
                 })
             {
                 preset.and_then(|preset| preset.ui_icon.clone())
             } else if preset.is_some_and(|preset| {
                 preset.require_unlock
-                    && !view.unlocked(preset.key())
+                    && !view.unlocked(&preset.content_value())
                     && preset.tech_node.is_some_and(|id| {
                         view.tree
                             .get(id)
                             .parent
-                            .is_none_or(|parent| view.unlocked(view.tree.get(parent).content))
+                            .is_none_or(|parent| view.unlocked(&view.tree.get(parent).content))
                     })
             }) {
                 Some(large_icon("lock"))
@@ -1257,33 +1259,33 @@ impl PlanetDialog {
         let mut icons = vec![SectorIcon::None];
         icons.extend(ICONS.iter().map(|name| SectorIcon::Symbol(name)));
         for item in &view.logic.world.items {
-            if !item.is_hidden() && view.unlocked(item.key()) {
-                icons.push(SectorIcon::Content(item.key()));
+            if !item.is_hidden() && view.unlocked(&item.content_value()) {
+                icons.push(SectorIcon::Content(item.content_value()));
             }
         }
         for liquid in &view.logic.world.liquids {
-            if !liquid.is_hidden() && view.unlocked(liquid.key()) {
-                icons.push(SectorIcon::Content(liquid.key()));
+            if !liquid.is_hidden() && view.unlocked(&liquid.content_value()) {
+                icons.push(SectorIcon::Content(liquid.content_value()));
             }
         }
-        for block in &view.logic.world.blocks {
+        for block in view.logic.world.blocks.active() {
             if !block.is_hidden(
                 &view.logic.state.rules,
                 Some(&view.logic.build_visibility()),
                 view.logic.advanced_launch_pad_unlocked(),
-            ) && view.unlocked(block.key())
+            ) && view.unlocked(&block.content_value())
             {
-                icons.push(SectorIcon::Content(block.key()));
+                icons.push(SectorIcon::Content(block.content_value()));
             }
         }
         for unit in view.logic.units.unit_types.values() {
-            if !unit.is_hidden() && view.unlocked(unit.key()) {
-                icons.push(SectorIcon::Content(unit.key()));
+            if !unit.is_hidden() && view.unlocked(&unit.content_value()) {
+                icons.push(SectorIcon::Content(unit.content_value()));
             }
         }
         for status in &view.logic.units.status_effects {
-            if !status.is_hidden() && view.unlocked(status.key()) {
-                icons.push(SectorIcon::Content(status.key()));
+            if !status.is_hidden() && view.unlocked(&status.content_value()) {
+                icons.push(SectorIcon::Content(status.content_value()));
             }
         }
         icons
@@ -1445,9 +1447,9 @@ impl PlanetDialog {
                     &view.planets.all[key.planet as usize],
                     sector.preset.map(|id| &view.presets.all[id as usize]),
                 ) {
-                    source.info.best_core_type
+                    source.info.best_core_type.clone()
                 } else {
-                    planet.default_core
+                    planet.default_core.clone()
                 };
                 return Some(PlanetCommand::ConfigureLaunch {
                     from,
@@ -1580,7 +1582,7 @@ impl PlanetDialog {
                                 SectorIcon::Content(content) => PlanetCommand::SetSectorIcon {
                                     sector,
                                     icon: None,
-                                    content: Some(*content),
+                                    content: Some(content.clone()),
                                 },
                             });
                         }
@@ -1865,6 +1867,7 @@ impl PlanetDialog {
             if let Some(icon) = sector
                 .info
                 .content_icon
+                .as_ref()
                 .and_then(|key| view.content(key).ui_icon.as_ref())
             {
                 list.sprite(
@@ -1912,7 +1915,7 @@ impl PlanetDialog {
                     FontKind::Default,
                 );
                 for (index, key) in sector.info.resources.iter().enumerate() {
-                    if let Some(icon) = &view.content(*key).ui_icon {
+                    if let Some(icon) = &view.content(key).ui_icon {
                         list.sprite(
                             &icon.name,
                             p.x + (130.0 + index as f32 * 27.0) * self.scale,
@@ -1987,7 +1990,7 @@ impl PlanetDialog {
                         );
                     }
                     SectorIcon::Content(key) => {
-                        if let Some(icon) = &view.content(*key).ui_icon {
+                        if let Some(icon) = &view.content(key).ui_icon {
                             list.sprite(
                                 &icon.name,
                                 b.x + b.width / 2.0,

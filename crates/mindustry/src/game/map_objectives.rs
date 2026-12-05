@@ -2,7 +2,7 @@
 use super::{GameStats, objective_markers::ObjectiveMarker};
 use crate::{
     ContentId, TeamId,
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentKey, ContentRef, ContentType, ContentValue},
 };
 use std::{
     cell::{Ref, RefCell, RefMut},
@@ -16,10 +16,10 @@ use std::{
 #[derive(Clone, Debug)]
 pub enum MapObjectiveKind {
     Research {
-        content: ContentKey,
+        content: ContentValue,
     },
     Produce {
-        content: ContentKey,
+        content: ContentValue,
     },
     Item {
         item: ContentId,
@@ -30,7 +30,7 @@ pub enum MapObjectiveKind {
         amount: i32,
     },
     BuildCount {
-        block: ContentId,
+        block: ContentRef,
         count: i32,
     },
     UnitCount {
@@ -49,12 +49,12 @@ pub enum MapObjectiveKind {
         x: i32,
         y: i32,
         team: TeamId,
-        block: ContentId,
+        block: ContentRef,
     },
     DestroyBlocks {
         positions: Vec<(i32, i32)>,
         team: TeamId,
-        block: ContentId,
+        block: ContentRef,
     },
     DestroyCore,
     CommandMode,
@@ -83,7 +83,7 @@ impl MapObjectiveKind {
     }
     pub fn update(&mut self, context: &impl MapObjectiveUpdateContext, delta: f32) -> bool {
         match self {
-            Self::Research { content } | Self::Produce { content } => context.unlocked(*content),
+            Self::Research { content } | Self::Produce { content } => context.unlocked(content),
             Self::Item { item, amount } => context.core_items(*item) >= *amount,
             Self::CoreItem { item, amount } => {
                 context
@@ -94,7 +94,7 @@ impl MapObjectiveKind {
                     .unwrap_or(0)
                     >= *amount
             }
-            Self::BuildCount { block, count } => context.stats().get_placed(*block) >= *count,
+            Self::BuildCount { block, count } => context.stats().get_placed(block) >= *count,
             Self::UnitCount { unit, count } => context.unit_count(*unit) >= *count,
             Self::DestroyUnits { count } => context.stats().enemy_units_destroyed >= *count,
             Self::Timer {
@@ -104,7 +104,7 @@ impl MapObjectiveKind {
                 *countup >= *duration * context.timer_multiplier()
             }
             Self::DestroyBlock { x, y, team, block } => {
-                context.building_at(*x, *y) != Some((*team, *block))
+                context.building_at(*x, *y) != Some((*team, block.clone()))
             }
             Self::DestroyBlocks {
                 positions,
@@ -112,7 +112,7 @@ impl MapObjectiveKind {
                 block,
             } => positions
                 .iter()
-                .all(|&(x, y)| context.building_at(x, y) != Some((*team, *block))),
+                .all(|&(x, y)| context.building_at(x, y) != Some((*team, block.clone()))),
             Self::DestroyCore => context.wave_core_count() == 0,
             Self::CommandMode => context.headless() || context.selected_commanded_unit(),
             Self::Flag { flag, .. } => context.flags().contains(flag),
@@ -124,29 +124,29 @@ impl MapObjectiveKind {
         }
     }
     pub fn text(&mut self, context: &impl MapObjectiveContext) -> Option<String> {
-        let format_content = |key: &str, content: ContentKey, prefix: Vec<String>| {
+        let format_content = |key: &str, content: &ContentValue, prefix: Vec<String>| {
             let mut args = prefix;
             args.push(format!("{} ", context.content_emoji(content)));
             args.push(context.content_localized_name(content).to_owned());
             context.format(key, &args)
         };
         Some(match self {
-            Self::Research { content } => format_content("objective.research", *content, vec![]),
-            Self::Produce { content } => format_content("objective.produce", *content, vec![]),
+            Self::Research { content } => format_content("objective.research", content, vec![]),
+            Self::Produce { content } => format_content("objective.produce", content, vec![]),
             Self::Item { item, amount } => format_content(
                 "objective.item",
-                ContentKey {
+                &ContentValue::Other(ContentKey {
                     content_type: ContentType::Item,
                     id: *item,
-                },
+                }),
                 vec![context.core_items(*item).to_string(), amount.to_string()],
             ),
             Self::CoreItem { item, amount } => format_content(
                 "objective.coreitem",
-                ContentKey {
+                &ContentValue::Other(ContentKey {
                     content_type: ContentType::Item,
                     id: *item,
-                },
+                }),
                 vec![
                     context
                         .stats()
@@ -160,22 +160,19 @@ impl MapObjectiveKind {
             ),
             Self::BuildCount { block, count } => format_content(
                 "objective.build",
-                ContentKey {
-                    content_type: ContentType::Block,
-                    id: *block,
-                },
+                &ContentValue::Block(block.clone()),
                 vec![
                     count
-                        .wrapping_sub(context.stats().get_placed(*block))
+                        .wrapping_sub(context.stats().get_placed(block))
                         .to_string(),
                 ],
             ),
             Self::UnitCount { unit, count } => format_content(
                 "objective.buildunit",
-                ContentKey {
+                &ContentValue::Other(ContentKey {
                     content_type: ContentType::Unit,
                     id: *unit,
-                },
+                }),
                 vec![count.wrapping_sub(context.unit_count(*unit)).to_string()],
             ),
             Self::DestroyUnits { count } => context.format(
@@ -223,10 +220,7 @@ impl MapObjectiveKind {
             }
             Self::DestroyBlock { block, .. } => format_content(
                 "objective.destroyblock",
-                ContentKey {
-                    content_type: ContentType::Block,
-                    id: *block,
-                },
+                &ContentValue::Block(block.clone()),
                 vec![],
             ),
             Self::DestroyBlocks {
@@ -236,14 +230,11 @@ impl MapObjectiveKind {
             } => {
                 let progress = positions
                     .iter()
-                    .filter(|&&(x, y)| context.building_at(x, y) != Some((*team, *block)))
+                    .filter(|&&(x, y)| context.building_at(x, y) != Some((*team, block.clone())))
                     .count();
                 format_content(
                     "objective.destroyblocks",
-                    ContentKey {
-                        content_type: ContentType::Block,
-                        id: *block,
-                    },
+                    &ContentValue::Block(block.clone()),
                     vec![progress.to_string(), positions.len().to_string()],
                 )
             }
@@ -592,12 +583,12 @@ impl MapObjectives {
 }
 
 pub trait MapObjectiveUpdateContext {
-    fn unlocked(&self, content: ContentKey) -> bool;
+    fn unlocked(&self, content: &ContentValue) -> bool;
     fn core_items(&self, item: ContentId) -> i32;
     fn stats(&self) -> &GameStats;
     fn unit_count(&self, unit: ContentId) -> i32;
     fn timer_multiplier(&self) -> f32;
-    fn building_at(&self, x: i32, y: i32) -> Option<(TeamId, ContentId)>;
+    fn building_at(&self, x: i32, y: i32) -> Option<(TeamId, ContentRef)>;
     fn wave_core_count(&self) -> usize;
     fn headless(&self) -> bool;
     fn selected_commanded_unit(&self) -> bool;
@@ -610,9 +601,9 @@ pub trait MapObjectiveContext {
     fn stats(&self) -> &GameStats;
     fn unit_count(&self, unit: ContentId) -> i32;
     fn timer_multiplier(&self) -> f32;
-    fn building_at(&self, x: i32, y: i32) -> Option<(TeamId, ContentId)>;
-    fn content_emoji(&self, content: ContentKey) -> &str;
-    fn content_localized_name(&self, content: ContentKey) -> &str;
+    fn building_at(&self, x: i32, y: i32) -> Option<(TeamId, ContentRef)>;
+    fn content_emoji(&self, content: &ContentValue) -> &str;
+    fn content_localized_name(&self, content: &ContentValue) -> &str;
     fn map_locale(&self, key: &str) -> Option<&str>;
     fn format(&self, key: &str, args: &[String]) -> String;
     fn format_raw(&self, template: &str, args: &[String]) -> Result<String, String>;

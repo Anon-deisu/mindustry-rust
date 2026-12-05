@@ -255,7 +255,7 @@ impl RtsAI {
                 .min_by(|a, b| {
                     let cost = |handle: &BuildingRef| {
                         let building = resolve_building(world, units, handle);
-                        if world.block(building.block).flags.contains(&BlockFlag::Core) {
+                        if world.resolve_block(&building.block).flags.contains(&BlockFlag::Core) {
                             -999999.0
                         } else {
                             Mathf::dst(building.x, building.y, x, y)
@@ -265,7 +265,7 @@ impl RtsAI {
                 })
                 .unwrap();
             let building = resolve_building(world, units, best);
-            let core = world.block(building.block).flags.contains(&BlockFlag::Core);
+            let core = world.resolve_block(&building.block).flags.contains(&BlockFlag::Core);
             if core
                 || squad.len() as i32 >= state.rules.teams.get(self.team).rts_min_squad
                 || !unflagged
@@ -304,7 +304,7 @@ impl RtsAI {
                         .defense
                         .turrets
                         .range(building, &combat.bullet_types)
-                        .ok_or(RtsError::RangedBlockUnavailable(building.block))?;
+                        .ok_or(RtsError::RangedBlockUnavailable(building.block.id()))?;
                     let d = Mathf::dst2(building.x, building.y, position.x, position.y);
                     if d < range * range && d < distance {
                         distance = d;
@@ -502,16 +502,19 @@ impl RtsAI {
             .enemy_flagged(self.team, BlockFlag::Turret, state)
         {
             let building = &world.buildings[&id];
-            if !is_turret(world.block(building.block).subclass.as_deref()) {
+            if !is_turret(world.resolve_block(&building.block).subclass.as_deref()) {
                 continue;
             }
             let config = world
                 .defense
                 .turrets
                 .blocks
-                .get(&building.block)
-                .ok_or(RtsError::TurretRuntimeUnavailable(building.block))?;
-            let targets = config.target_air && air || config.target_ground && !air;
+                .get(&building.block.object_id())
+                .ok_or(RtsError::TurretRuntimeUnavailable(building.block.id()))?;
+            let targets = {
+                let config = config.borrow();
+                config.target_air && air || config.target_ground && !air
+            };
             let range = world
                 .defense
                 .turrets

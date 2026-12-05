@@ -23,11 +23,15 @@ pub fn is_commandable_unit(unit: &Unit) -> bool {
 
 /// BuildingComp.isCommandable and the actual CoreBuild override.
 pub fn is_commandable_building(world: &World, building: &Building, rules: &Rules) -> bool {
-    let is_core = matches!(world.logistics.definitions.get(&building.block), Some(LogisticsBlock::Core(_)));
+    let is_core = world
+        .logistics
+        .definitions
+        .get(&building.block.object_id())
+        .is_some_and(|definition| matches!(&*definition.borrow(), LogisticsBlock::Core(_)));
     if is_core {
         CoreBuild::is_commandable(building.team, rules.default_team, rules.editor)
     } else {
-        world.block(building.block).commandable
+        world.resolve_block(&building.block).commandable
     }
 }
 

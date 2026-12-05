@@ -445,8 +445,8 @@ pub fn building_configure_detached(
     detached_unit: Option<&mut crate::entities::Unit>,
 ) -> io::Result<()> {
     let block = world.resolve_building_ref_with_detached(units, build, &[],
-        detached_unit.as_deref().as_slice(), &[]).block;
-    world.blocks[block as usize].last_config =
+        detached_unit.as_deref().as_slice(), &[]).block.clone();
+    world.resolve_block_mut(&block).last_config =
         (!matches!(value, Object::Null)).then(|| std::rc::Rc::new(value.clone()));
     let player = frame.services.local_player_id;
     tile_config_detached(frame, world, units, combat, player, Some(build), value, detached_unit)
@@ -1217,13 +1217,13 @@ fn rotate_block_body(
     )?;
     let building = world.resolve_building_ref_mut(units, build, None);
     building.no_sleep();
-    let (x, y, block) = (building.x, building.y, building.block);
+    let (x, y, block) = (building.x, building.y, building.block.clone());
     frame.emit_position_effect(
         world,
         "rotateBlock",
         x,
         y,
-        world.block(block).size as f32,
+        world.resolve_block(&block).size as f32,
         Color::WHITE,
     );
     if !frame.services.headless {

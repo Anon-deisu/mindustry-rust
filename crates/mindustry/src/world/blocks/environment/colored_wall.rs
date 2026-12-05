@@ -1,8 +1,13 @@
 // Source: core/src/mindustry/world/blocks/environment/ColoredWall.java
 use super::StaticWall;
-use crate::{arc::graphics::Color, io::type_io::Object, world::Tile, ContentId};
+use crate::{
+    arc::graphics::Color,
+    ctype::ContentRef,
+    io::type_io::Object,
+    world::{Block, Tile},
+};
 use std::rc::Rc;
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ColoredWall {
     pub wall: StaticWall,
     pub default_color: Color,
@@ -11,20 +16,20 @@ pub struct ColoredWall {
 impl ColoredWall {
     pub const FLAG_IGNORE_DIFFERENT_COLOR: i32 = 1;
     pub const FLAG_APPLY_DARKNESS: i32 = 2;
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut wall = StaticWall::new(id, name);
-        wall.prop.block.save_data = true;
-        wall.prop.block.editor_configurable = true;
-        wall.prop.block.save_config = true;
+    pub fn new(block: &mut Block) -> Self {
+        let wall = StaticWall::new(block);
+        block.save_data = true;
+        block.editor_configurable = true;
+        block.save_config = true;
         Self {
             wall,
             default_color: Color::WHITE,
             default_color_rgba: 0,
         }
     }
-    pub fn init(&mut self) {
+    pub fn init(&mut self, block: &mut Block) {
         self.default_color_rgba = self.default_color.rgba() as i32;
-        self.wall.prop.block.last_config = Some(Rc::new(Object::Integer(self.default_color_rgba)));
+        block.last_config = Some(Rc::new(Object::Integer(self.default_color_rgba)));
     }
     pub fn get_config(&self, tile: &Tile) -> i32 {
         tile.extra_data
@@ -39,15 +44,20 @@ impl ColoredWall {
             tile.extra_data = color;
         }
     }
-    pub fn editor_picked(&mut self, tile: &Tile) {
-        self.wall.prop.block.last_config = Some(Rc::new(Object::Integer(tile.extra_data)));
+    pub fn editor_picked(&mut self, block: &mut Block, tile: &Tile) {
+        block.last_config = Some(Rc::new(Object::Integer(tile.extra_data)));
     }
     pub fn minimap_color(&self, tile: &Tile) -> i32 {
         tile.extra_data | 0xff
     }
-    pub fn check_autotile_same(&self, tile: &Tile, other: Option<&Tile>) -> bool {
+    pub fn check_autotile_same(
+        &self,
+        reference: &ContentRef,
+        tile: &Tile,
+        other: Option<&Tile>,
+    ) -> bool {
         other.is_some_and(|other| {
-            other.block == self.wall.prop.block.id
+            &other.block == reference
                 && (tile.extra_data == Self::FLAG_IGNORE_DIFFERENT_COLOR
                     || tile.extra_data == other.extra_data)
         })

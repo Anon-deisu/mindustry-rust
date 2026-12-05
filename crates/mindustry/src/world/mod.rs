@@ -1,4 +1,7 @@
 pub mod block;
+pub mod block_class;
+pub mod block_definition;
+pub mod block_store;
 mod block_research;
 pub mod building;
 pub mod building_ref;
@@ -24,6 +27,9 @@ pub mod directional_item_buffer;
 pub mod item_buffer;
 
 pub use block::{Block, BlockKind};
+pub use block_class::BlockClass;
+pub use block_definition::Definition;
+pub use block_store::BlockStore;
 pub use building::Building;
 pub use tile::{Tile, TileKind, TileRef};
 pub use tiles::Tiles;

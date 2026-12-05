@@ -3,7 +3,7 @@
 use super::{database_context::DatabaseContext, network_widgets::DialogFrame};
 use crate::{
     arc::graphics::Color,
-    ctype::{ContentKey, ModOrigin},
+    ctype::{ContentKey, ContentValue, ModOrigin},
     graphics::draw::{DrawList, FontKind, align},
     modding::LoadedMod,
     ui::{
@@ -18,7 +18,7 @@ pub struct ModContentDialog {
     pub shown: bool,
     frame: DialogFrame,
     title: String,
-    contents: Vec<ContentKey>,
+    contents: Vec<ContentValue>,
     brightness: Vec<Color>,
     scroll: f32,
 }
@@ -48,6 +48,7 @@ impl ModContentDialog {
             .keys()
             .into_iter()
             .filter(|&key| Self::owner(context, key) == Some(loaded.name.as_str()))
+            .map(|key| context.bind(key))
             .collect();
         self.brightness = vec![Color::WHITE; self.contents.len()];
         self.scroll = 0.0;
@@ -135,7 +136,7 @@ impl ModContentDialog {
                         Some(0) => self.shown = false,
                         Some(id) => {
                             self.frame.pointer = [-1.0, -1.0];
-                            return vec![UiAction::ShowContentInfo(self.contents[id - 1])];
+                            return vec![UiAction::ShowContentInfo(self.contents[id - 1].clone())];
                         }
                         None => {}
                     }
@@ -178,7 +179,7 @@ impl ModContentDialog {
         let hovered = self.hit();
         let mut tooltip = None;
         list.push_clip(self.pane().rect());
-        for (index, &key) in self.contents.iter().enumerate() {
+        for (index, value) in self.contents.iter().enumerate() {
             let bounds = self.content_bounds(index);
             let over = hovered == Some(index + 1);
             let state = if self.frame.pressed == Some(index + 1) {
@@ -199,7 +200,7 @@ impl ModContentDialog {
                 0.4 * delta_ticks,
             );
             list.color = *brightness;
-            let content = context.content(key);
+            let content = context.content_value(value);
             let icon = content.ui_icon.as_ref().unwrap();
             // Vars.iconMed is 8 * 4; Image uses aspect-preserving fit in this cell.
             let fit = (32.0 * s / icon.width).min(32.0 * s / icon.height);

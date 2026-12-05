@@ -1,8 +1,7 @@
 // Source: core/src/mindustry/world/blocks/production/HeatCrafter.java
-use super::{CrafterModifiers, GenericCrafter, GenericCrafterBuild, ProductionContext};
-use crate::world::blocks::heat::HeatConsumer;
+use super::{CrafterModifiers, GenericCrafter, GenericCrafterBuild, ProductionBlock, ProductionContext};
+use crate::world::{Block, Definition, blocks::heat::HeatConsumer};
 
-#[derive(Clone)]
 pub struct HeatCrafter {
     pub crafter: GenericCrafter,
     pub heat_requirement: f32,
@@ -10,9 +9,9 @@ pub struct HeatCrafter {
     pub max_efficiency: f32,
 }
 impl HeatCrafter {
-    pub fn new(crafter: GenericCrafter) -> Self {
+    pub fn new(block: &mut Block) -> Self {
         Self {
-            crafter,
+            crafter: GenericCrafter::new(block),
             heat_requirement: 10.0,
             overheat_scale: 1.0,
             max_efficiency: 4.0,
@@ -43,15 +42,15 @@ impl HeatCrafterBuild {
             + over / block.heat_requirement * block.overheat_scale)
             .min(block.max_efficiency)
     }
-    pub fn should_consume(&self, block: &HeatCrafter) -> bool {
+    pub fn should_consume(&self, block: &HeatCrafter, definition: &Block) -> bool {
         (block.heat_requirement <= 0.0 || self.heat > 0.0)
             && self
                 .crafter
-                .should_consume(&block.crafter, CrafterModifiers::default())
+                .should_consume(&block.crafter, definition, CrafterModifiers::default())
     }
     pub fn update_tile(
         &mut self,
-        block: &HeatCrafter,
+        definition: &Definition<ProductionBlock>,
         delta: f32,
         heat: f32,
         side_heat: [f32; 4],
@@ -59,12 +58,16 @@ impl HeatCrafterBuild {
     ) -> std::io::Result<()> {
         self.heat = heat;
         self.side_heat = side_heat;
-        let modifiers = CrafterModifiers {
-            warmup_target: self.warmup_target(block),
-            ..CrafterModifiers::default()
+        let modifiers = {
+            let config = definition.borrow();
+            let ProductionBlock::HeatCrafter(block) = &*config else { unreachable!() };
+            CrafterModifiers {
+                warmup_target: self.warmup_target(block),
+                ..CrafterModifiers::default()
+            }
         };
         self.crafter
-            .update_tile(&block.crafter, delta, modifiers, context)?;
+            .update_tile(definition, delta, modifiers, context)?;
         Ok(())
     }
 }

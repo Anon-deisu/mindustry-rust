@@ -2,11 +2,12 @@
 use std::{collections::VecDeque, io};
 
 use crate::{
-    ContentId, EntityId,
+    EntityId,
     ai::Astar,
     arc::math::geom::Geometry,
     content::Blocks,
     core::{World, runtime_context::UnitFrameContext},
+    ctype::ContentRef,
     entities::{CombatWorld, UnitCombatAccess, effect::Effect},
     game::{building_events::add_plan, team::DERELICT},
     graphics::{TextureRegion, draw::RegionSource},
@@ -30,8 +31,9 @@ impl SectorDamage {
 
         // Every source tile is enqueued, including linked enemy-core tiles.
         for tile in &world.tiles {
-            if (is_core(world, tile.block) && tile_team(world, tile) == frame.state.rules.wave_team)
-                || tile.overlay == Blocks::SPAWN
+            if (is_core(world, &tile.block)
+                && tile_team(world, tile) == frame.state.rules.wave_team)
+                || tile.overlay == world.block_ref(Blocks::SPAWN)
             {
                 frontier.push_back((tile.x as i32, tile.y as i32));
                 values[tile.array(width)] = fraction * 24.0;
@@ -56,7 +58,7 @@ impl SectorDamage {
                         end,
                         |_, tile| Self::cost(world, tile),
                         |tile| {
-                            !(world.block(tile.block).is_static()
+                            !(world.resolve_block(&tile.block).is_static()
                                 && world.solid(tile.x as i32, tile.y as i32))
                         },
                     )
@@ -81,11 +83,11 @@ impl SectorDamage {
                                     && dx * dx + dy * dy <= radius * radius
                                 {
                                     let other = world.tiles.getn(wx, wy);
-                                    if !is_core(world, other.block) {
+                                    if !is_core(world, &other.block) {
                                         sum += if tile_team(world, other)
                                             == frame.state.rules.default_team
                                         {
-                                            let size = world.block(other.block).size;
+                                            let size = world.resolve_block(&other.block).size;
                                             world.buildings[&other.build_id().unwrap()].health
                                                 / (size * size) as f32
                                         } else {
@@ -117,7 +119,7 @@ impl SectorDamage {
                                 let other = world.tiles.getn(wx, wy);
                                 if let Some(id) = other.build_id() {
                                     if tile_team(world, other) == frame.state.rules.default_team
-                                        && !is_core(world, other.block)
+                                        && !is_core(world, &other.block)
                                     {
                                         rubble(world, frame, wx, wy, id);
                                         let building = &world.buildings[&id];
@@ -139,12 +141,22 @@ impl SectorDamage {
                     if world
                         .tiles
                         .getn(x, y)
-                        .build.as_ref()
+                        .build
+                        .as_ref()
                         .is_some_and(|occupant| *occupant == reference)
                     {
                         let id = building.id;
                         record_plan(world, frame, id)?;
-                        world.set_block(x, y, Blocks::AIR, DERELICT, 0, combat, access, frame)?;
+                        world.set_block_ref(
+                            x,
+                            y,
+                            world.block_ref(Blocks::AIR),
+                            DERELICT,
+                            0,
+                            combat,
+                            access,
+                            frame,
+                        )?;
                     }
                 }
             }
@@ -159,7 +171,16 @@ impl SectorDamage {
             for reference in cores {
                 let core = world.resolve_building_ref(access.world, &reference, None);
                 let (x, y) = (core.tile_x(), core.tile_y());
-                world.set_block(x, y, Blocks::AIR, DERELICT, 0, combat, access, frame)?;
+                world.set_block_ref(
+                    x,
+                    y,
+                    world.block_ref(Blocks::AIR),
+                    DERELICT,
+                    0,
+                    combat,
+                    access,
+                    frame,
+                )?;
             }
         }
 
@@ -180,7 +201,7 @@ impl SectorDamage {
                             && tile_team(world, other) == frame.state.rules.default_team
                         {
                             let id = other.build_id().unwrap();
-                            let core = is_core(world, other.block);
+                            let core = is_core(world, &other.block);
                             let building = world.buildings.get_mut(&id).unwrap();
                             result_damage -= building.health;
                             // SectorDamage intentionally bypasses combat damage/armor/death:
@@ -192,10 +213,10 @@ impl SectorDamage {
                             if building.health < 0.0 {
                                 rubble(world, frame, cx, cy, id);
                                 record_plan(world, frame, id)?;
-                                world.set_block(
+                                world.set_block_ref(
                                     cx,
                                     cy,
-                                    Blocks::AIR,
+                                    world.block_ref(Blocks::AIR),
                                     DERELICT,
                                     0,
                                     combat,
@@ -207,7 +228,9 @@ impl SectorDamage {
                                     .block_indexer
                                     .notify_health_changed(&world.buildings[&id]);
                             }
-                        } else if world.solid(cx, cy) && !world.block(other.block).synthetic() {
+                        } else if world.solid(cx, cy)
+                            && !world.resolve_block(&other.block).synthetic()
+                        {
                             continue;
                         }
                         if result_damage > 0.0 && values[index] < result_damage {
@@ -222,15 +245,17 @@ impl SectorDamage {
     }
 
     pub fn cost(world: &World, tile: &Tile) -> f32 {
-        1.0 + if world.block(tile.block).is_static() && world.solid(tile.x as i32, tile.y as i32) {
+        1.0 + if world.resolve_block(&tile.block).is_static()
+            && world.solid(tile.x as i32, tile.y as i32)
+        {
             200.0
         } else {
             0.0
         } + tile.build_id().map_or(0.0, |id| {
             let building = &world.buildings[&id];
-            let size = world.block(building.block).size;
+            let size = world.resolve_block(&building.block).size;
             building.health / (size * size) as f32 / 20.0
-        }) + if world.floors[&tile.floor].is_liquid {
+        }) + if world.floor(&tile.floor).unwrap().is_liquid {
             10.0
         } else {
             0.0
@@ -238,15 +263,17 @@ impl SectorDamage {
     }
 }
 
-fn is_core(world: &World, block: ContentId) -> bool {
-    matches!(
-        world.logistics.definitions.get(&block),
-        Some(LogisticsBlock::Core(_))
-    )
+fn is_core(world: &World, block: &ContentRef) -> bool {
+    world
+        .logistics
+        .definitions
+        .get(&block.object_id())
+        .is_some_and(|definition| matches!(&*definition.borrow(), LogisticsBlock::Core(_)))
 }
 
 fn tile_team(world: &World, tile: &Tile) -> crate::TeamId {
-    tile.build_id().map_or(DERELICT, |id| world.buildings[&id].team)
+    tile.build_id()
+        .map_or(DERELICT, |id| world.buildings[&id].team)
 }
 
 fn record_plan(world: &World, frame: &UnitFrameContext<'_, '_>, id: EntityId) -> io::Result<()> {
@@ -256,12 +283,17 @@ fn record_plan(world: &World, frame: &UnitFrameContext<'_, '_>, id: EntityId) ->
 }
 
 fn rubble(world: &mut World, frame: &UnitFrameContext<'_, '_>, x: i32, y: i32, id: EntityId) {
-    let floor = &world.floors[&world.tiles.getn(x, y).floor];
-    if !floor.block.solid && !floor.is_liquid && world.rng.chance(0.4) {
+    let floor = &world.tiles.getn(x, y).floor;
+    let dry = !world.resolve_block(floor).solid && !world.floor(floor).unwrap().is_liquid;
+    if dry && world.rng.chance(0.4) {
         // The chance above also consumes Mathf.rand in the headless source branch.
         if !frame.services.headless {
             let building = &world.buildings[&id];
-            let (x, y, size) = (building.x, building.y, world.block(building.block).size);
+            let (x, y, size) = (
+                building.x,
+                building.y,
+                world.resolve_block(&building.block).size,
+            );
             Effect::rubble(
                 world,
                 &BorrowedRegions(frame.services.regions.unwrap()),

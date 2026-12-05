@@ -37,6 +37,9 @@ use crate::{ContentId, world::Building};
 
 /// Operations supplied by the world update loop; storage remains in `Building`.
 pub trait ProductionContext {
+    fn block(&self, content: &crate::ctype::ContentRef) -> &crate::world::Block;
+    fn wall_drop(&self, tile: &crate::world::TileRef) -> Option<ContentId>;
+    fn environment_attribute(&self, attribute: usize) -> f32;
     fn consume(&mut self, building: &mut Building);
     fn produced(
         &mut self,
@@ -56,7 +59,7 @@ pub trait ProductionContext {
     fn wall_drill_effect(
         &mut self,
         building: &Building,
-        tile: crate::TilePosition,
+        tile: &crate::world::TileRef,
         x: f32,
         y: f32,
         spread: f32,

@@ -1,24 +1,21 @@
 // Source: core/src/mindustry/world/blocks/production/Separator.java
-use super::{BuildingLease, ProductionContext, lerp_delta, read_f32};
+use super::{BuildingLease, ProductionBlock, ProductionContext, lerp_delta, read_f32};
 use crate::{
     ContentId, TilePosition,
     arc::math::Mathf,
     type_::ItemStack,
-    world::{Block, Building},
+    world::{Block, Building, Definition},
 };
 use std::io::{Read, Write};
 
-#[derive(Clone)]
 pub struct Separator {
     pub drawer: crate::world::draw::Drawer,
-    pub block: Block,
     pub results: Vec<ItemStack>,
     pub consumed_items: Vec<ItemStack>,
     pub craft_time: f32,
 }
 impl Separator {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.update = true;
         block.solid = true;
         block.has_items = true;
@@ -26,7 +23,6 @@ impl Separator {
         block.sync = true;
         Self {
             drawer: crate::world::draw::Drawer::default(),
-            block,
             results: Vec::new(),
             consumed_items: Vec::new(),
             craft_time: 0.0,
@@ -66,13 +62,13 @@ impl SeparatorBuild {
             seed: Mathf::random_seed_i32(tile_position as i64, 0, i32::MAX - 1),
         }
     }
-    pub fn should_consume(&self, block: &Separator) -> bool {
+    pub fn should_consume(&self, block: &Separator, definition: &Block) -> bool {
         let items = self.base.items.as_ref().unwrap();
         let mut total = items.total();
         for stack in &block.consumed_items {
             total -= items.get(stack.item);
         }
-        total < block.block.item_capacity && self.base.enabled
+        total < definition.item_capacity && self.base.enabled
     }
     pub fn can_dump(&self, block: &Separator, item: ContentId) -> bool {
         !block.consumes_item(item)
@@ -82,42 +78,51 @@ impl SeparatorBuild {
     }
     pub fn update_tile(
         &mut self,
-        block: &Separator,
+        definition: &Definition<ProductionBlock>,
         delta: f32,
         context: &mut impl ProductionContext,
     ) -> std::io::Result<()> {
         self.total_progress += self.warmup * self.base.delta(delta);
         if self.base.efficiency > 0.0 {
-            self.progress += self.base.get_progress_increase(block.craft_time, delta);
+            let craft_time = {
+                let config = definition.borrow();
+                let ProductionBlock::Separator(block) = &*config else { unreachable!() };
+                block.craft_time
+            };
+            self.progress += self.base.get_progress_increase(craft_time, delta);
             self.warmup = lerp_delta(self.warmup, 1.0, 0.02, delta);
         } else {
             self.warmup = lerp_delta(self.warmup, 0.0, 0.02, delta);
         }
         if self.progress >= 1.0 {
             self.progress %= 1.0;
-            let sum: i32 = block.results.iter().map(|stack| stack.amount).sum();
-            let random = Mathf::random_seed_i32(self.seed as i64, 0, sum - 1);
-            self.seed = self.seed.wrapping_add(1);
-            let mut count = 0;
-            let mut item = None;
-            for stack in &block.results {
-                if random >= count && random < count + stack.amount {
-                    item = Some(stack.item);
-                    break;
+            let item = {
+                let config = definition.borrow();
+                let ProductionBlock::Separator(block) = &*config else { unreachable!() };
+                let sum: i32 = block.results.iter().map(|stack| stack.amount).sum();
+                let random = Mathf::random_seed_i32(self.seed as i64, 0, sum - 1);
+                self.seed = self.seed.wrapping_add(1);
+                let mut count = 0;
+                let mut item = None;
+                for stack in &block.results {
+                    if random >= count && random < count + stack.amount {
+                        item = Some(stack.item);
+                        break;
+                    }
+                    count += stack.amount;
                 }
-                count += stack.amount;
-            }
+                item
+            };
             context.consume(&mut self.base);
             if let Some(item) = item {
-                if self.base.items.as_ref().unwrap().get(item) < block.block.item_capacity {
+                let capacity = context.block(definition.content_ref()).item_capacity;
+                if self.base.items.as_ref().unwrap().get(item) < capacity {
                     context.offload(&mut self.base, item)?;
                 }
             }
         }
-        if context.dump_timer(
-            &self.base,
-            block.block.dump_time as f32 / self.base.time_scale,
-        ) {
+        let interval = context.block(definition.content_ref()).dump_time as f32 / self.base.time_scale;
+        if context.dump_timer(&self.base, interval) {
             context.dump(&mut self.base, None)?;
         }
         Ok(())

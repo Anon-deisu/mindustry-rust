@@ -47,7 +47,7 @@ impl DirectionLiquidBridge {
             world,
             world.build_at(position).unwrap(),
             world.build_at(source).unwrap(),
-            DirectionBridge::definition(world, source),
+            DirectionBridge::definition(world, source).as_deref(),
             liquid,
         )
     }
@@ -72,7 +72,7 @@ impl DirectionLiquidBridge {
         }
         let incoming = crate::world::edges::get_facing_edge(
             &world.tiles,
-            world.block(source.block).size,
+            world.resolve_block(&source.block).size,
             source.tile_x(),
             source.tile_y(),
             b.tile_x(),
@@ -85,7 +85,7 @@ impl DirectionLiquidBridge {
             (incoming + 2) % 4
         };
         let fluids = b.liquids.as_ref().unwrap();
-        world.block(b.block).has_liquids
+        world.resolve_block(&b.block).has_liquids
             && b.team == source.team
             && (fluids.current() == liquid || fluids.current_amount() < 0.2)
             && relative != b.rotation

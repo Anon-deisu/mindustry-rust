@@ -1,23 +1,18 @@
 // Source: core/src/mindustry/world/blocks/production/ItemIncinerator.java
-use super::{BuildingLease, ProductionContext, ProductionEffect};
+use super::{BuildingLease, ProductionBlock, ProductionContext, ProductionEffect};
 use crate::{
-    ContentId,
-    world::{Block, Building, meta::BlockStatus},
+    world::{Block, Building, Definition, meta::BlockStatus},
 };
 
-#[derive(Clone)]
 pub struct ItemIncinerator {
-    pub block: Block,
     pub effect: String,
     pub effect_chance: f32,
 }
 impl ItemIncinerator {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.update = true;
         block.solid = true;
         Self {
-            block,
             effect: "incinerateSlag".into(),
             effect_chance: 0.2,
         }
@@ -44,8 +39,17 @@ impl ItemIncineratorBuild {
     pub fn accept_item(&self) -> bool {
         self.base.efficiency > 0.0
     }
-    pub fn handle_item(&mut self, block: &ItemIncinerator, context: &mut impl ProductionContext) {
-        if context.chance(block.effect_chance as f64) {
+    pub fn handle_item(
+        &mut self,
+        definition: &Definition<ProductionBlock>,
+        context: &mut impl ProductionContext,
+    ) {
+        let chance = {
+            let config = definition.borrow();
+            let ProductionBlock::ItemIncinerator(block) = &*config else { unreachable!() };
+            block.effect_chance
+        };
+        if context.chance(chance as f64) {
             context.effect(&self.base, ProductionEffect::Incinerate, 0.0, None);
         }
     }

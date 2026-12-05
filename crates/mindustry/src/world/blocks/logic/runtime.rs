@@ -10,14 +10,14 @@ use crate::{
     ContentId, EntityId,
     content::ContentRegistry,
     core::{World, runtime_context::UnitFrameContext},
-    ctype::ContentType,
+    ctype::{ContentRef, ContentType},
     entities::unit_world::UnitWorld,
     game::{GameState, Rules, Team},
     logic::{
         AssembleError, GlobalVars, LAccess, LVar, LogicAccess, LogicExecutionError, LogicHost,
         LogicObject, Senseable, VarRef,
     },
-    world::Block,
+    world::{Block, BlockStore, Definition},
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -30,6 +30,9 @@ pub enum LogicDefinition {
     Memory(MemoryBlock),
     Message(MessageBlock),
     Display(LogicDisplay),
+}
+impl LogicDefinition {
+    pub fn visit_block_refs(&self, _visit: &mut dyn FnMut(&ContentRef)) {}
 }
 pub enum LogicState {
     Canvas(CanvasBuild),
@@ -50,7 +53,7 @@ pub enum LogicRendering {
 }
 
 pub struct LogicRuntime {
-    pub definitions: BTreeMap<ContentId, LogicDefinition>,
+    pub definitions: BTreeMap<u64, Definition<LogicDefinition>>,
     pub states: BTreeMap<EntityId, LogicState>,
     pub globals: GlobalVars,
     pub registry: ContentRegistry,
@@ -129,9 +132,9 @@ impl LogicRuntime {
         world.processors = runtime;
         result
     }
-    pub fn handles_building_draw(&self, block: ContentId) -> bool {
+    pub fn handles_building_draw(&self, block: &ContentRef) -> bool {
         matches!(
-            self.definitions.get(&block),
+            self.definitions.get(&block.object_id()).map(|definition| definition.borrow()).as_deref(),
             Some(
                 LogicDefinition::Canvas(_)
                     | LogicDefinition::TileableDisplay(_)
@@ -142,12 +145,13 @@ impl LogicRuntime {
     pub fn object_name(&self, object: &LogicObject, world: &World, units: &UnitWorld) -> Vec<u16> {
         let name = match object {
             LogicObject::String(text) => return text.to_vec(),
+            LogicObject::Block(reference) => world.resolve_block(reference).name.as_str(),
             LogicObject::Access(access) => access.name(),
             LogicObject::Team(id) => &Team::all()[*id as usize].name,
             LogicObject::Building(id) => world
                 .buildings
                 .get(id)
-                .map(|base| world.block(base.block).name.as_str())
+                .map(|base| world.resolve_block(&base.block).name.as_str())
                 .unwrap_or_else(|| &self.building_names[id]),
             LogicObject::Unit(reference) => units
                 .unit_type(units.resolve_ref(world, reference, None).type_id)
@@ -168,7 +172,7 @@ impl LogicRuntime {
     /// Concrete LogicBlock-family Bullet collision overrides. A missing return
     /// value means this family does not override Building.collide.
     pub fn building_collides(&self, block: &Block) -> Option<bool> {
-        match self.definitions.get(&block.id) {
+        match self.definitions.get(&block.reference().object_id()).map(|definition| definition.borrow()).as_deref() {
             Some(LogicDefinition::Processor(_)) => Some(!block.privileged || block.destructible),
             Some(LogicDefinition::Memory(_) | LogicDefinition::Message(_)) => {
                 Some(!block.privileged)
@@ -225,14 +229,14 @@ impl LogicRuntime {
             super::SwitchBlock::read_saved(building, input, revision as u8)?;
             return Ok(true);
         }
-        if !self.definitions.contains_key(&block.id) {
+        if !self.definitions.contains_key(&block.reference().object_id()) {
             return Ok(false);
         }
         if !self.states.contains_key(&building.id) {
-            self.created(building.id, block.id, block.privileged);
+            self.created(building.id, &building.block, block.privileged);
         }
         self.states.get_mut(&building.id).unwrap().read_saved(
-            &self.definitions[&block.id],
+            &self.definitions[&block.reference().object_id()].borrow(),
             block,
             input,
             revision as u8,
@@ -252,11 +256,13 @@ impl LogicRuntime {
             match state {
                 LogicState::Memory(memory) => memory.finish_read(
                     content,
+                    &|id| content(ContentType::Block, id).map(|id| world.block_ref(id)),
                     &|pos| world.build_at(pos).map(|b| b.id),
                     unit_exists,
                 ),
                 LogicState::Processor(processor) => {
-                    let LogicDefinition::Processor(def) = &self.definitions[&base.block] else {
+                    let definition_guard = self.definitions[&base.block.object_id()].borrow();
+                    let LogicDefinition::Processor(def) = &*definition_guard else {
                         unreachable!()
                     };
                     processor
@@ -290,7 +296,7 @@ impl LogicRuntime {
                 .or_else(|| self.building_positions.get(&id).copied())
         };
         state.write_saved(
-            &self.definitions[&block.id],
+            &self.definitions[&block.reference().object_id()].borrow(),
             block.privileged,
             output,
             &position,
@@ -305,19 +311,23 @@ impl LogicRuntime {
         world: &mut World,
         rules: &Rules,
     ) {
-        let base = world.buildings[&id].clone();
-        let own = world.block(base.block);
+        let base = &world.buildings[&id];
+        let own = world.resolve_block(&base.block);
         if !LogicBlock::accessible(own, rules) {
             return;
         }
-        let LogicDefinition::Processor(def) = &self.definitions[&base.block] else {
+        let definition_guard = self.definitions[&base.block.object_id()].borrow();
+        let LogicDefinition::Processor(def) = &*definition_guard else {
             unreachable!()
         };
         let target = world.build_at(position);
-        if !def.valid_link(&base, world, target, rules) {
+        if !def.valid_link(base, world, target, rules) {
             return;
         }
-        let target = target.unwrap().clone();
+        let target = target.unwrap();
+        let (target_id, target_x, target_y, target_block, base_tile) =
+            (target.id, target.tile_x(), target.tile_y(), target.block.clone(), base.tile);
+        let auto_reset = world.resolve_block(&target_block).auto_reset_enabled;
         let LogicState::Processor(processor) = self.states.get_mut(&id).unwrap() else {
             unreachable!()
         };
@@ -325,31 +335,30 @@ impl LogicRuntime {
         processor.links.retain_mut(|link| {
             let remove = world
                 .build(link.x, link.y)
-                .is_some_and(|building| building.id == target.id);
+                .is_some_and(|building| building.id == target_id);
             if remove {
                 link.try_set(&processor.executor, None);
             }
             !remove
         });
         if old_size > processor.links.len() {
-            if world.block(target.block).auto_reset_enabled
-                && target.last_disabler == Some(base.tile)
-            {
-                world.buildings.get_mut(&target.id).unwrap().enabled = true;
+            let target = world.buildings.get_mut(&target_id).unwrap();
+            if auto_reset && target.last_disabler == Some(base_tile) {
+                target.enabled = true;
             }
         } else {
-            let name = processor.find_link_name(world.block(target.block));
-            let mut link = super::LogicLink::new(target.tile_x(), target.tile_y(), name, true);
-            link.last_build = Some(target.id);
-            link.last_block = Some(target.block);
-            link.try_set(&processor.executor, Some(target.id));
+            let name = processor.find_link_name(world.resolve_block(&target_block));
+            let mut link = super::LogicLink::new(target_x, target_y, name, true);
+            link.last_build = Some(target_id);
+            link.last_block = Some(target_block);
+            link.try_set(&processor.executor, Some(target_id));
             processor.links.push(link);
         }
         processor.update_links(world);
     }
     pub fn configure_tag(&mut self, id: EntityId, tag: &str, world: &World, rules: &Rules) {
         let base = &world.buildings[&id];
-        let block = world.block(base.block);
+        let block = world.resolve_block(&base.block);
         if !LogicBlock::accessible(block, rules)
             || !block.privileged
             || tag.encode_utf16().count() >= LogicBlock::MAX_NAME_LENGTH
@@ -373,13 +382,13 @@ impl LogicRuntime {
             glyphs: glyphs.into_iter().collect(),
         };
     }
-    pub fn register(&mut self, id: ContentId, definition: LogicDefinition) {
-        self.definitions.insert(id, definition);
+    pub fn register(&mut self, block: &ContentRef, definition: LogicDefinition) {
+        self.definitions.insert(block.object_id(), Definition::new(block.clone(), definition));
     }
     /// Registers content names; typed definitions come exclusively from Blocks.java initialization.
-    pub fn register_blocks(&mut self, blocks: &[Block], registry: &ContentRegistry) {
+    pub fn register_blocks(&mut self, blocks: &BlockStore, registry: &ContentRegistry) {
         self.registry = registry.clone();
-        self.globals.register_content(registry, |kind, id| {
+        self.globals.register_content(registry, blocks, |kind, id| {
             kind != ContentType::Block
                 || !blocks[id as usize]
                     .subclass
@@ -388,16 +397,16 @@ impl LogicRuntime {
         });
     }
 
-    pub fn created(&mut self, id: EntityId, block_id: ContentId, privileged: bool) {
-        self.construct(id, block_id, privileged);
+    pub fn created(&mut self, id: EntityId, block: &ContentRef, privileged: bool) {
+        self.construct(id, block, privileged);
         self.added(id);
     }
     /// Constructor only; Tile.init must not reconstruct a carried building.
-    pub fn construct(&mut self, id: EntityId, block_id: ContentId, privileged: bool) {
-        let Some(definition) = self.definitions.get(&block_id) else {
+    pub fn construct(&mut self, id: EntityId, block: &ContentRef, privileged: bool) {
+        let Some(definition) = self.definitions.get(&block.object_id()) else {
             return;
         };
-        let state = definition.new_saved_state(id, privileged, &self.globals);
+        let state = definition.borrow().new_saved_state(id, privileged, &self.globals);
         self.states.insert(id, state);
     }
     /// LogicDisplayBuild.add; other implemented logic families inherit Building.add.
@@ -429,7 +438,8 @@ impl LogicRuntime {
         rules: &Rules,
     ) -> Result<(), AssembleError> {
         let base = &world.buildings[&id];
-        let LogicDefinition::Processor(def) = &self.definitions[&base.block] else {
+        let definition_guard = self.definitions[&base.block.object_id()].borrow();
+        let LogicDefinition::Processor(def) = &*definition_guard else {
             unreachable!()
         };
         let LogicState::Processor(state) = self.states.get_mut(&id).unwrap() else {
@@ -439,13 +449,14 @@ impl LogicRuntime {
     }
     pub fn configure_message(&mut self, id: EntityId, text: &[u16], world: &World, rules: &Rules) {
         let base = &world.buildings[&id];
-        let LogicDefinition::Message(def) = &self.definitions[&base.block] else {
+        let definition_guard = self.definitions[&base.block.object_id()].borrow();
+        let LogicDefinition::Message(def) = &*definition_guard else {
             unreachable!()
         };
         let LogicState::Message(state) = self.states.get_mut(&id).unwrap() else {
             unreachable!()
         };
-        state.configure(text, def, world.block(base.block), rules);
+        state.configure(text, def, world.resolve_block(&base.block), rules);
     }
     pub fn begin_update(&mut self, world: &World, _units: &UnitWorld, state: &GameState) {
         self.rules = state.rules.clone();
@@ -468,9 +479,9 @@ impl LogicRuntime {
         for base in world.buildings.values() {
             self.building_positions.insert(base.id, base.tile);
             self.building_names
-                .insert(base.id, world.block(base.block).name.clone());
-            if self.definitions.contains_key(&base.block) && !self.states.contains_key(&base.id) {
-                self.created(base.id, base.block, world.block(base.block).privileged);
+                .insert(base.id, world.resolve_block(&base.block).name.clone());
+            if self.definitions.contains_key(&base.block.object_id()) && !self.states.contains_key(&base.id) {
+                self.created(base.id, &base.block, world.resolve_block(&base.block).privileged);
             }
         }
         let removed: Vec<_> = self
@@ -529,14 +540,20 @@ impl LogicRuntime {
         let LogicState::Processor(mut processor) = self.states.remove(&id).unwrap() else {
             unreachable!()
         };
-        let base = world.buildings[&id].clone();
+        let base = &world.buildings[&id];
         let building_reference = base.object_ref();
-        let LogicDefinition::Processor(def) = self.definitions[&base.block].clone() else {
-            unreachable!()
+        let definition = self.definitions[&base.block.object_id()].clone();
+        let (current, max_instruction_scale) = {
+            let definition = definition.borrow();
+            let LogicDefinition::Processor(definition) = &*definition else { unreachable!() };
+            processor.refresh_links(definition, base, world, &frame.state.rules);
+            (
+                ProcessorView::from_processor(id, &processor, definition, world.resolve_block(&base.block).privileged),
+                definition.max_instruction_scale,
+            )
         };
-        processor.refresh_links(&def, &base, world, &frame.state.rules);
-        let current =
-            ProcessorView::from_processor(id, &processor, &def, world.block(base.block).privileged);
+        processor.executor.team = base.team;
+        let enabled = base.enabled;
         let globals = self.globals.clone();
         let disable_world_processors = frame.state.rules.disable_world_processors;
         let mut host = WorldLogicHost {
@@ -548,7 +565,27 @@ impl LogicRuntime {
             globals: &globals,
             current: Some(current),
         };
-        let result = processor.update(&def, &base, disable_world_processors, &mut host, delta);
+        // Definition and Building borrows end before running any instruction.
+        // The post-instruction edelta reads the same original Building object.
+        let result = (|| {
+            if !(disable_world_processors && processor.executor.privileged)
+                && enabled && processor.executor.initialized()
+            {
+                processor.accumulator = processor.accumulator.min((max_instruction_scale * processor.ipt) as f32);
+                while processor.accumulator >= 1.0 {
+                    processor.executor.run_once(&mut host, delta)?;
+                    if let Some(rate) = processor.executor.rate_change.take() { processor.ipt = rate; }
+                    if processor.executor.yield_now {
+                        processor.executor.yield_now = false;
+                        break;
+                    }
+                    processor.accumulator -= 1.0;
+                }
+                let base = host.world.resolve_building_ref(host.units, &building_reference, None);
+                processor.accumulator += base.edelta(delta) * processor.ipt as f32;
+            }
+            Ok(())
+        })();
         if world
             .buildings
             .get(&id)
@@ -557,8 +594,8 @@ impl LogicRuntime {
             self.states.insert(id, LogicState::Processor(processor));
         } else {
             world
-                .retired_buildings
-                .get_mut(&building_reference.object_id())
+                .building_ref_parts_mut(units)
+                .find_payload(&building_reference, None, None)
                 .unwrap()
                 .logic = Some(Box::new(LogicState::Processor(processor)));
         }
@@ -653,7 +690,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             _ => None,
         };
         let data: Option<crate::entities::effect::EffectData> = data.map(|data| match data {
-            LogicObject::Content { kind, id } if kind == ContentType::Block as u8 => std::rc::Rc::new(crate::entities::effect::BlockEffectData { block: id }) as crate::entities::effect::EffectData,
+            LogicObject::Block(reference) => std::rc::Rc::new(crate::entities::effect::BlockEffectData { block: reference }) as crate::entities::effect::EffectData,
             data => std::rc::Rc::new(data) as crate::entities::effect::EffectData,
         });
         self.frame.effects.create(
@@ -773,8 +810,8 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             else {
                 return Ok(());
             };
-            let Some(LogicDefinition::Processor(def)) =
-                self.runtime.definitions.get(&processor.block)
+            let definition_guard = self.runtime.definitions.get(&processor.block.object_id()).map(|definition| definition.borrow());
+            let Some(LogicDefinition::Processor(def)) = definition_guard.as_deref()
             else {
                 return Ok(());
             };
@@ -784,7 +821,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         }
         let target_reference = target.object_ref();
         let position = target.tile;
-        let logic_configurable = self.world.block(target.block).logic_configurable;
+        let logic_configurable = self.world.resolve_block(&target.block).logic_configurable;
         if kind == LAccess::Color {
             if let Some(LogicState::Light(light)) = self.runtime.states.get_mut(&id) {
                 light.control_color(params[0].num());
@@ -869,18 +906,9 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         let tile = self.world.tile(x, y)?;
         match layer {
             crate::logic::TileLayer::Building => tile.build_id().map(LogicObject::Building),
-            crate::logic::TileLayer::Floor => Some(LogicObject::Content {
-                kind: 1,
-                id: tile.floor,
-            }),
-            crate::logic::TileLayer::Ore => Some(LogicObject::Content {
-                kind: 1,
-                id: tile.overlay,
-            }),
-            crate::logic::TileLayer::Block => Some(LogicObject::Content {
-                kind: 1,
-                id: tile.block,
-            }),
+            crate::logic::TileLayer::Floor => Some(LogicObject::Block(tile.floor.clone())),
+            crate::logic::TileLayer::Ore => Some(LogicObject::Block(tile.overlay.clone())),
+            crate::logic::TileLayer::Block => Some(LogicObject::Block(tile.block.clone())),
         }
     }
     fn set_block(
@@ -888,7 +916,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         x: i32,
         y: i32,
         layer: crate::logic::TileLayer,
-        id: ContentId,
+        reference: &ContentRef,
         team: crate::TeamId,
         rotation: i32,
     ) -> Result<(), LogicExecutionError> {
@@ -899,21 +927,21 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         let Some(tile) = self.world.tile(x, y) else {
             return Ok(());
         };
-        let block = self.world.block(id);
+        let block = self.world.resolve_block(reference);
         match layer {
             TileLayer::Ore => {
-                if (block.is_overlay() || block.is_air()) && tile.overlay != id {
-                    self.world.set_overlay(x, y, id);
+                if (block.is_overlay() || block.is_air()) && &tile.overlay != reference {
+                    self.world.set_overlay_ref(x, y, reference.clone());
                 }
             }
             TileLayer::Floor => {
-                if block.is_floor() && !block.is_overlay() && !block.is_air() && tile.floor != id {
-                    self.world.set_floor(x, y, id);
+                if block.is_floor() && !block.is_overlay() && !block.is_air() && &tile.floor != reference {
+                    self.world.set_floor_ref(x, y, reference.clone());
                 }
             }
             TileLayer::Block => {
                 if (!block.is_floor() || block.is_air())
-                    && (tile.block != id
+                    && (&tile.block != reference
                         || tile
                             .build_id()
                             .and_then(|id| self.world.buildings.get(&id))
@@ -927,10 +955,10 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                             .map(|building| building.tile)
                     });
                     std::mem::swap(&mut self.world.processors, self.runtime);
-                    let result = self.world.set_block(
+                    let result = self.world.set_block_ref(
                         x,
                         y,
-                        id,
+                        reference.clone(),
                         team,
                         rotation,
                         self.combat,
@@ -986,7 +1014,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         let Some(building) = self.world.buildings.get(&id) else {
             return;
         };
-        if !LogicDisplayBuild::drawable(building, self.world.block(building.block), access) {
+        if !LogicDisplayBuild::drawable(building, self.world.resolve_block(&building.block), access) {
             return;
         }
         if let Some(root) = self
@@ -1029,7 +1057,8 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             return;
         }
         if let Some(LogicState::Canvas(canvas)) = self.runtime.states.get(id) {
-            let LogicDefinition::Canvas(definition) = &self.runtime.definitions[&base.block] else {
+            let definition_guard = self.runtime.definitions[&base.block.object_id()].borrow();
+            let LogicDefinition::Canvas(definition) = &*definition_guard else {
                 unreachable!()
             };
             if CanvasBuild::readable(base, access) {
@@ -1039,7 +1068,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             }
             return;
         }
-        if !MemoryBuild::readable(base, self.world.block(base.block), access) {
+        if !MemoryBuild::readable(base, self.world.resolve_block(&base.block), access) {
             output.setobj(None);
             return;
         }
@@ -1063,7 +1092,8 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             return;
         };
         if let Some(LogicState::Canvas(canvas)) = self.runtime.states.get_mut(id) {
-            let LogicDefinition::Canvas(definition) = &self.runtime.definitions[&base.block] else {
+            let definition_guard = self.runtime.definitions[&base.block.object_id()].borrow();
+            let LogicDefinition::Canvas(definition) = &*definition_guard else {
                 unreachable!()
             };
             if CanvasBuild::writable(base, access) {
@@ -1071,7 +1101,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             }
             return;
         }
-        if !MemoryBuild::readable(base, self.world.block(base.block), access) {
+        if !MemoryBuild::readable(base, self.world.resolve_block(&base.block), access) {
             return;
         }
         if let Some(current) = &self.current {
@@ -1090,12 +1120,12 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         let Some(base) = self.world.buildings.get(&id) else {
             return;
         };
-        if !MessageBuild::printable(base, self.world.block(base.block), access) {
+        if !MessageBuild::printable(base, self.world.resolve_block(&base.block), access) {
             return;
         }
         if let (Some(LogicState::Message(message)), Some(LogicDefinition::Message(def))) = (
             self.runtime.states.get_mut(&id),
-            self.runtime.definitions.get(&base.block),
+            self.runtime.definitions.get(&base.block.object_id()).map(|definition| definition.borrow()).as_deref(),
         ) {
             message.print(text, def);
         }
@@ -1103,17 +1133,18 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
     fn name(&self, object: &LogicObject) -> Vec<u16> {
         self.runtime.object_name(object, self.world, self.units)
     }
-    fn emoji(&self, kind: u8, id: i16) -> Option<u16> {
-        if matches!(kind, 0 | 1 | 4 | 5 | 6 | 7 | 9 | 13) {
-            Some(
-                self.runtime
-                    .emoji_codes
-                    .get(&(kind, id))
-                    .copied()
-                    .unwrap_or(0),
-            )
-        } else {
-            None
+    fn emoji(&self, object: &LogicObject) -> Option<u16> {
+        match object {
+            LogicObject::Block(reference) => {
+                let name = &self.world.resolve_block(reference).name;
+                Some(self.frame.services.announcement_text
+                    .and_then(|text| text.icons.unicode(name))
+                    .map_or(0, |code| code as u16))
+            }
+            LogicObject::Content { kind, id } if matches!(kind, 0 | 4 | 5 | 6 | 7 | 9 | 13) => {
+                Some(self.runtime.emoji_codes.get(&(*kind, *id)).copied().unwrap_or(0))
+            }
+            _ => None,
         }
     }
     fn lookup_content(&self, kind: u8, id: i32) -> Option<LogicObject> {
@@ -1128,6 +1159,44 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
     ) {
         match target {
             LogicObject::Building(id) => self.sense_building(*id, property, output, access),
+            LogicObject::Block(reference) => {
+                let block = self.world.resolve_block(reference);
+                if let LogicObject::Content { kind: 0, id } = property {
+                    let amount = if self.frame.state.rules.infinite_resources {
+                        0
+                    } else {
+                        block.requirements.iter().find(|stack| stack.item == *id)
+                            .map_or(0, |stack| crate::arc::math::Mathf::round(
+                                stack.amount as f32 * self.frame.state.rules.build_cost_multiplier,
+                            ))
+                    };
+                    output.setnum(amount as f64);
+                    return;
+                }
+                let LogicObject::Access(sensor) = property else {
+                    output.setnum(f64::NAN);
+                    return;
+                };
+                if *sensor == LAccess::Name {
+                    output.setobj(Some(LogicObject::string(&block.name)));
+                    return;
+                }
+                output.setnum(match sensor {
+                    LAccess::Color => block.map_color.to_double_bits(),
+                    LAccess::Health | LAccess::MaxHealth => block.health as f64,
+                    LAccess::Armor => block.armor as f64,
+                    LAccess::Solid => f64::from(block.solid),
+                    LAccess::Size => block.size as f64,
+                    LAccess::ItemCapacity => block.item_capacity as f64,
+                    LAccess::LiquidCapacity => block.liquid_capacity as f64,
+                    LAccess::PowerCapacity => block.cons_power.as_ref()
+                        .filter(|consumer| consumer.buffered)
+                        .map_or(0.0, |consumer| consumer.capacity as f64),
+                    // getLogicId is an ordinal value query, not body resolution.
+                    LAccess::Id => self.globals.lookup_logic_id(ContentType::Block as u8, block.id) as f64,
+                    _ => f64::NAN,
+                });
+            }
             LogicObject::Unit(reference) => crate::logic::unit_sense::sense(
                 self.units,
                 reference,
@@ -1168,10 +1237,11 @@ impl WorldLogicHost<'_, '_, '_> {
             output.setobj(None);
             return;
         };
-        let block = self.world.block(base.block);
-        use crate::world::blocks::payloads::runtime::{PayloadDefinition, PayloadState};
+        let block = self.world.resolve_block(&base.block);
+        use crate::world::blocks::payloads::{PayloadContent, runtime::{PayloadDefinition, PayloadState}};
+        let payload_definition = self.world.payloads.definitions.get(&base.block.object_id()).map(|definition| definition.borrow());
         let unit_payload = match (
-            self.world.payloads.definitions.get(&base.block),
+            payload_definition.as_deref(),
             self.world.payloads.states.get(&id),
         ) {
             (Some(PayloadDefinition::Units(definition)), Some(PayloadState::Units(state))) => {
@@ -1183,6 +1253,12 @@ impl WorldLogicHost<'_, '_, '_> {
             Some((_, state)) => state.get_payloads(),
             None => self.world.defense.turrets.get_payloads(base),
         };
+        if let LogicObject::Block(reference) = property {
+            output.setnum(payload_sequence.map_or(f64::NAN, |payloads| {
+                payloads.get(&PayloadContent::Block(reference.clone())) as f64
+            }));
+            return;
+        }
         if let LogicObject::Content { kind, id } = property {
             output.setnum(match kind {
                 0 => base
@@ -1193,11 +1269,8 @@ impl WorldLogicHost<'_, '_, '_> {
                     .liquids
                     .as_ref()
                     .map_or(f64::NAN, |liquids| liquids.get(*id) as f64),
-                1 | 6 => payload_sequence.map_or(f64::NAN, |payloads| {
-                    payloads.get(crate::ctype::ContentKey {
-                        content_type: ContentType::ALL[*kind as usize],
-                        id: *id,
-                    }) as f64
+                6 => payload_sequence.map_or(f64::NAN, |payloads| {
+                    payloads.get(&PayloadContent::Unit(*id)) as f64
                 }),
                 _ => f64::NAN,
             });
@@ -1214,14 +1287,14 @@ impl WorldLogicHost<'_, '_, '_> {
                 output.setobj(value);
                 return;
             }
-            if let Some(value) = definition.sense(state, base, self.frame.state, *access) {
+            if let Some(value) = definition.sense(block, state, base, self.frame.state, *access) {
                 output.setnum(value);
                 return;
             }
         }
         match (
             self.runtime.states.get(&id),
-            self.runtime.definitions.get(&base.block),
+            self.runtime.definitions.get(&base.block.object_id()).map(|definition| definition.borrow()).as_deref(),
         ) {
             (Some(LogicState::Light(light)), _) if *access == LAccess::Color => {
                 output.setnum(light.sense_color());
@@ -1277,10 +1350,7 @@ impl WorldLogicHost<'_, '_, '_> {
                             }
                         }
                         crate::world::blocks::payloads::Payload::Build(payload) => {
-                            LogicObject::Content {
-                                kind: 1,
-                                id: payload.build.block,
-                            }
+                            LogicObject::Block(payload.build.block.clone())
                         }
                     }));
                     return;
@@ -1306,7 +1376,7 @@ impl WorldLogicHost<'_, '_, '_> {
             output.setnum(value);
             return;
         }
-        if self.world.defense.turrets.blocks.contains_key(&base.block) {
+        if self.world.defense.turrets.blocks.contains_key(&base.block.object_id()) {
             let turret = &self.world.defense.turrets.states[&id];
             match access {
                 LAccess::Controlled => {
@@ -1320,7 +1390,7 @@ impl WorldLogicHost<'_, '_, '_> {
                 LAccess::Range => {
                     output.setnum(
                         (turret.range(
-                            &self.world.defense.turrets.blocks[&base.block],
+                            &self.world.defense.turrets.blocks[&base.block.object_id()].borrow(),
                             base,
                             &self.combat.bullet_types,
                         ) / 8.0) as f64,
@@ -1328,12 +1398,7 @@ impl WorldLogicHost<'_, '_, '_> {
                     return;
                 }
                 LAccess::CurrentAmmoType => {
-                    output.setobj(self.world.defense.turrets.ammo_content(base).map(|key| {
-                        LogicObject::Content {
-                            kind: key.content_type as u8,
-                            id: key.id,
-                        }
-                    }));
+                    output.setobj(self.world.defense.turrets.ammo_content(base));
                     return;
                 }
                 _ => {}
@@ -1341,10 +1406,7 @@ impl WorldLogicHost<'_, '_, '_> {
         }
         match access {
             LAccess::Type => {
-                output.setobj(Some(LogicObject::Content {
-                    kind: 1,
-                    id: base.block,
-                }));
+                output.setobj(Some(LogicObject::Block(base.block.clone())));
                 return;
             }
             LAccess::FirstItem => {
@@ -1397,7 +1459,7 @@ impl WorldLogicHost<'_, '_, '_> {
             LAccess::Efficiency => base.efficiency as f64,
             LAccess::Timescale => base.time_scale as f64,
             LAccess::Rotation => base.rotation as f64,
-            LAccess::Range => match self.runtime.definitions.get(&base.block) {
+            LAccess::Range => match self.runtime.definitions.get(&base.block.object_id()).map(|definition| definition.borrow()).as_deref() {
                 Some(LogicDefinition::Processor(def)) => (def.range / 8.0) as f64,
                 _ => 0.0,
             },
@@ -1469,7 +1531,7 @@ impl WorldLogicHost<'_, '_, '_> {
                 _ => f64::NAN,
             },
             LAccess::DisplayWidth | LAccess::DisplayHeight => {
-                match self.runtime.definitions.get(&base.block) {
+                match self.runtime.definitions.get(&base.block.object_id()).map(|definition| definition.borrow()).as_deref() {
                     Some(LogicDefinition::Display(def)) => def.display_size as f64,
                     _ => f64::NAN,
                 }

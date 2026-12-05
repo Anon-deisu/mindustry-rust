@@ -36,9 +36,10 @@ pub fn maximum_accepted_ref(
     let view = TransferView::new(world, access, detached_unit, detached_building);
     let key = view.capture(reference);
     let building = view.building(key);
-    match world.payloads.definitions.get(&building.block) {
+    match world.payloads.definitions.get(&building.block.object_id()).map(crate::world::Definition::borrow).as_deref() {
         Some(PayloadDefinition::Units(config)) => {
             return config.maximum_accepted(
+                world.resolve_block(&building.block),
                 item,
                 building.team,
                 ItemContext {
@@ -47,14 +48,14 @@ pub fn maximum_accepted_ref(
             );
         }
         Some(PayloadDefinition::SingleBlockProducer(config)) => {
-            return BlockProducer::get_maximum_accepted(Some(world.block(config.result)), item);
+            return BlockProducer::get_maximum_accepted(Some(world.resolve_block(&config.result)), item);
         }
         Some(PayloadDefinition::Constructor(_)) => {
             let PayloadState::Producer(state) = view.payload_state(key).unwrap() else {
                 unreachable!()
             };
             return BlockProducer::get_maximum_accepted(
-                state.recipe.map(|id| world.block(id)),
+                state.recipe.as_ref().map(|reference| world.resolve_block(reference)),
                 item,
             );
         }
@@ -76,13 +77,14 @@ pub fn maximum_accepted_ref(
             detached_building,
         ),
         Some(LogisticsState::Accelerator(state)) => {
-            let LogisticsBlock::Accelerator(config) = &world.logistics.definitions[&building.block]
-            else {
+            let definition = world.logistics.definitions[&building.block.object_id()].clone();
+        let definition_body = definition.borrow();
+        let LogisticsBlock::Accelerator(config) = &*definition_body else {
                 unreachable!()
             };
-            state.maximum_accepted(config, world.block(config.launch_block), item)
+            state.maximum_accepted(config, world.resolve_block(&config.launch_block), item)
         }
-        _ => world.block(building.block).item_capacity,
+        _ => world.resolve_block(&building.block).item_capacity,
     }
 }
 pub fn can_unload_ref(
@@ -103,12 +105,12 @@ pub fn can_unload_ref(
     match state_refs::state(world, access, reference, detached_unit, detached_building) {
         Some(LogisticsState::StackConveyor(state)) => state.can_unload(),
         Some(LogisticsState::Core(_)) => {
-            world.block(building.block).unloadable && frame.state.rules.allow_core_unloaders
+            world.resolve_block(&building.block).unloadable && frame.state.rules.allow_core_unloaders
         }
         Some(LogisticsState::Storage {
             linked_core: Some(core),
         }) => can_unload_ref(world, access, frame, core, detached_unit, detached_building),
-        _ => world.block(building.block).unloadable,
+        _ => world.resolve_block(&building.block).unloadable,
     }
 }
 pub fn accept_stack_ref(
@@ -132,7 +134,7 @@ pub fn accept_stack_ref(
     if let Some(accepted) = world.defense.accept_stack(building, item, amount) {
         return accepted;
     }
-    if let Some(accepted) = world.cargo.accept_stack(building, amount) {
+    if let Some(accepted) = world.cargo.accept_stack(world.resolve_block(&building.block), building, amount) {
         return accepted;
     }
     match state_refs::state(world, access, reference, detached_unit, detached_building) {
@@ -146,7 +148,7 @@ pub fn accept_stack_ref(
             | LogisticsState::DuctJunction(_),
         ) => 0,
         _ => {
-            if world.block(building.block).has_items
+            if world.resolve_block(&building.block).has_items
                 && source_team.is_none_or(|team| team == building.team)
                 && transfer_refs::accept_item_ref(
                     world,
@@ -409,7 +411,9 @@ fn stack_unload_effect(
         detached_unit,
         detached_building,
     );
-    let LogisticsBlock::StackConveyor(config) = &world.logistics.definitions[&build.block] else {
+    let definition = world.logistics.definitions[&build.block.object_id()].clone();
+        let definition_body = definition.borrow();
+        let LogisticsBlock::StackConveyor(config) = &*definition_body else {
         unreachable!()
     };
     let (position, x, y, name) = (build.tile, build.x, build.y, config.unload_effect.clone());

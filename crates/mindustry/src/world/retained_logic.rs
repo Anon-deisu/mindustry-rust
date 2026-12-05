@@ -12,6 +12,7 @@ use std::rc::Rc;
 // These tags distinguish allocation types even if their addresses are reused.
 const VARIABLE: u8 = 1;
 const SEQUENCE: u8 = 2;
+const DATA: u8 = 3;
 const RADAR: u8 = 4;
 const UNIT_LOCATE: u8 = 5;
 
@@ -23,6 +24,9 @@ pub(crate) fn scan_logic(graph: &mut Graph, owner: Node, state: &LogicState) {
                 scan_variable(graph, owner, variable);
             }
             for link in &processor.links {
+                if let Some(block) = &link.last_block {
+                    graph.block(owner, block);
+                }
                 if let Some(variable) = &link.logic_var {
                     scan_variable(graph, owner, variable);
                 }
@@ -77,6 +81,7 @@ fn scan_variable(graph: &mut Graph, owner: Node, variable: &VarRef) {
 
 pub(crate) fn scan_object(graph: &mut Graph, owner: Node, object: &LogicObject) {
     match object {
+        LogicObject::Block(reference) => graph.block(owner, reference),
         LogicObject::Unit(reference) => graph.unit(owner, reference),
         LogicObject::Sequence(sequence) => {
             let node = Node::Shared(SEQUENCE, Rc::as_ptr(sequence) as usize);
@@ -86,15 +91,19 @@ pub(crate) fn scan_object(graph: &mut Graph, owner: Node, object: &LogicObject) 
                 }
             }
         }
-        // Data contains TypeIO wire representations, including numeric entity IDs.
-        // Neither those IDs nor LogicObject::Building currently own an object.
+        LogicObject::Data(data) => {
+            let node = Node::Shared(DATA, Rc::as_ptr(data) as usize);
+            if graph.shared(owner, node, Rc::strong_count(data)) {
+                super::retained_objects::scan_type_io_object(graph, node, &data.0);
+            }
+        }
+        // Entity IDs in TypeIO and LogicObject::Building are not strong handles.
         LogicObject::String(_)
         | LogicObject::Building(_)
         | LogicObject::Team(_)
         | LogicObject::Content { .. }
         | LogicObject::Access(_)
         | LogicObject::Boolean(_)
-        | LogicObject::Data(_)
         | LogicObject::Object(_) => {}
     }
 }

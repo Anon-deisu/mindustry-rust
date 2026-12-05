@@ -81,7 +81,7 @@ pub fn destroy_to_derelict(
         .clear();
     for reference in buildings {
         let building = world.resolve_building_ref(units.world, &reference, None);
-        let block = world.block(building.block);
+        let block = world.resolve_block(&building.block);
         if block.privileged {
             continue;
         }
@@ -124,7 +124,7 @@ pub fn time_destroy(
     );
     for reference in buildings {
         let building = world.resolve_building_ref(units.world, &reference, None);
-        if !world.block(building.block).privileged
+        if !world.resolve_block(&building.block).privileged
             && within(building.x, building.y, x, y, range)
             && !core_within(
                 world,
@@ -145,7 +145,7 @@ pub fn time_destroy(
         if planet
             .sector_capture_replacements
             .keys()
-            .any(|&block| world.block_indexer.is_block_present(block))
+            .any(|block| world.block_indexer.is_block_present(world.resolve_block(block).id))
         {
             let mut tiles = Vec::new();
             Geometry::circle_bounded(
@@ -158,7 +158,7 @@ pub fn time_destroy(
             );
             for (x, y) in tiles {
                 let tile = world.raw_tile(x, y);
-                if let Some(&floor) = planet.sector_capture_replacements.get(&tile.floor) {
+                if let Some(floor) = planet.sector_capture_replacements.get(&tile.floor) {
                     if !core_within(
                         world,
                         units.world,
@@ -168,7 +168,7 @@ pub fn time_destroy(
                         tile.worldy(),
                         range,
                     ) {
-                        world.set_floor(x, y, floor);
+                        world.set_floor_ref(x, y, floor.clone());
                     }
                 }
             }

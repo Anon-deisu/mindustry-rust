@@ -15,7 +15,7 @@ use crate::{
     ContentId,
     arc::settings::{SettingValue, Settings},
     core::{Logic, World, logic::CampaignSimulation},
-    ctype::{ContentKey, ContentType, UnlockableContent},
+    ctype::{ContentKey, ContentRef, ContentType, ContentValue, UnlockableContent},
     entities::UnitWorld,
     type_::{ItemStack, UnitProductionRecipe, UnitRequirementSource, UnitType, Weather},
     ui::Bundle,
@@ -43,6 +43,8 @@ pub struct RuntimeUnitRequirements<'a> {
     pub units: &'a UnitWorld,
 }
 
+/// Resolves a current-loader enumeration entry. Retained values use
+/// `unlockable_content_value` so a reused Block ordinal cannot change the receiver.
 pub fn unlockable_content<'a>(
     world: &'a World,
     units: &'a UnitWorld,
@@ -61,6 +63,23 @@ pub fn unlockable_content<'a>(
         ContentType::Planet => &planets.all[key.id as usize].unlockable,
         ContentType::Sector => &presets.all[key.id as usize].unlockable,
         kind => panic!("{kind} is not registered unlockable content"),
+    }
+}
+
+/// Resolves a retained content value without rebinding its Block identity.
+pub fn unlockable_content_value<'a>(
+    world: &'a World,
+    units: &'a UnitWorld,
+    weathers: &'a [Weather],
+    planets: &'a Planets,
+    presets: &'a SectorPresets,
+    content: &ContentValue,
+) -> &'a UnlockableContent {
+    match content {
+        ContentValue::Block(reference) => &world.resolve_block(reference).content,
+        ContentValue::Other(key) => {
+            unlockable_content(world, units, weathers, planets, presets, *key)
+        }
     }
 }
 
@@ -100,8 +119,8 @@ impl UnitRequirementSource for RuntimeUnitRequirements<'_> {
     fn unit_type(&self, unit: ContentId) -> &UnitType {
         self.units.unit_type(unit)
     }
-    fn block_requirements(&self, block: ContentId) -> &[ItemStack] {
-        &self.world.block(block).requirements
+    fn block_requirements(&self, block: &ContentRef) -> &[ItemStack] {
+        &self.world.resolve_block(block).requirements
     }
     fn item_count(&self) -> usize {
         self.world.items.len()
@@ -109,11 +128,11 @@ impl UnitRequirementSource for RuntimeUnitRequirements<'_> {
     fn item_cost(&self, item: ContentId) -> f32 {
         self.world.items[item as usize].cost
     }
-    fn production_recipe(&self, unit: ContentId) -> Option<UnitProductionRecipe<'_>> {
-        content::production_recipe(&self.world.payloads.definitions, unit)
+    fn production_recipe(&self, unit: ContentId) -> Option<UnitProductionRecipe> {
+        content::production_recipe(&self.world.blocks, &self.world.payloads.definitions, unit)
     }
-    fn reconstructor_dependencies(&self, unit: ContentId) -> Vec<ContentId> {
-        content::reconstructor_dependencies(&self.world.payloads.definitions, unit)
+    fn reconstructor_dependencies(&self, unit: ContentId) -> Vec<ContentRef> {
+        content::reconstructor_dependencies(&self.world.blocks, &self.world.payloads.definitions, unit)
     }
 }
 
@@ -121,8 +140,8 @@ impl UnitRequirementSource for RuntimeTechContext<'_> {
     fn unit_type(&self, unit: ContentId) -> &UnitType {
         self.units.unit_type(unit)
     }
-    fn block_requirements(&self, block: ContentId) -> &[ItemStack] {
-        &self.world.block(block).requirements
+    fn block_requirements(&self, block: &ContentRef) -> &[ItemStack] {
+        &self.world.resolve_block(block).requirements
     }
     fn item_count(&self) -> usize {
         self.world.items.len()
@@ -130,35 +149,34 @@ impl UnitRequirementSource for RuntimeTechContext<'_> {
     fn item_cost(&self, item: ContentId) -> f32 {
         self.world.items[item as usize].cost
     }
-    fn production_recipe(&self, unit: ContentId) -> Option<UnitProductionRecipe<'_>> {
-        content::production_recipe(&self.world.payloads.definitions, unit)
+    fn production_recipe(&self, unit: ContentId) -> Option<UnitProductionRecipe> {
+        content::production_recipe(&self.world.blocks, &self.world.payloads.definitions, unit)
     }
-    fn reconstructor_dependencies(&self, unit: ContentId) -> Vec<ContentId> {
-        content::reconstructor_dependencies(&self.world.payloads.definitions, unit)
+    fn reconstructor_dependencies(&self, unit: ContentId) -> Vec<ContentRef> {
+        content::reconstructor_dependencies(&self.world.blocks, &self.world.payloads.definitions, unit)
     }
 }
 
 impl TechTreeContext for RuntimeTechContext<'_> {
-    fn content(&self, key: ContentKey) -> &UnlockableContent {
-        unlockable_content(
-            self.world,
-            self.units,
-            self.weathers,
-            self.planets,
-            self.presets,
-            key,
-        )
+    fn bind_content(&self, key: ContentKey) -> ContentValue {
+        if key.content_type == ContentType::Block {
+            ContentValue::Block(self.world.block_ref(key.id))
+        } else {
+            ContentValue::Other(key)
+        }
     }
-    fn content_mut(&mut self, key: ContentKey) -> &mut UnlockableContent {
+    fn content(&self, content: &ContentValue) -> &UnlockableContent {
+        unlockable_content_value(self.world, self.units, self.weathers, self.planets, self.presets, content)
+    }
+    fn content_mut(&mut self, content: &ContentValue) -> &mut UnlockableContent {
+        let key = match content {
+            ContentValue::Block(reference) => return &mut self.world.resolve_block_mut(reference).content,
+            ContentValue::Other(key) => key,
+        };
         match key.content_type {
-            ContentType::Block => &mut self.world.blocks[key.id as usize].content,
             ContentType::Item => &mut self.world.items[key.id as usize].unlockable,
             ContentType::Liquid => &mut self.world.liquids[key.id as usize].unlockable,
-            ContentType::Unit => {
-                &mut Arc::get_mut(self.units.unit_types.get_mut(&key.id).unwrap())
-                    .unwrap()
-                    .unlockable
-            }
+            ContentType::Unit => &mut Arc::get_mut(self.units.unit_types.get_mut(&key.id).unwrap()).unwrap().unlockable,
             ContentType::Status => &mut self.units.status_effects[key.id as usize].unlockable,
             ContentType::Weather => &mut self.weathers[key.id as usize].unlockable,
             ContentType::Planet => &mut self.planets.all[key.id as usize].unlockable,
@@ -166,41 +184,31 @@ impl TechTreeContext for RuntimeTechContext<'_> {
             kind => panic!("{kind} is not technology-tree content"),
         }
     }
-    fn research_requirements(&mut self, key: ContentKey) -> Vec<ItemStack> {
+    fn research_requirements(&mut self, content: &ContentValue) -> Vec<ItemStack> {
+        let key = match content {
+            ContentValue::Block(reference) => return self.world.resolve_block(reference).research_requirements(),
+            ContentValue::Other(key) => key,
+        };
         match key.content_type {
-            ContentType::Block => self.world.block(key.id).research_requirements(),
-            ContentType::Unit => self
-                .units
-                .unit_type(key.id)
-                .research_requirements(self)
-                .to_vec(),
-            // These types inherit UnlockableContent.researchRequirements (ItemStack.empty).
-            ContentType::Item
-            | ContentType::Liquid
-            | ContentType::Planet
-            | ContentType::Sector
-            | ContentType::Status
-            | ContentType::Weather => Vec::new(),
+            ContentType::Unit => self.units.unit_type(key.id).research_requirements(self).to_vec(),
+            ContentType::Item | ContentType::Liquid | ContentType::Planet | ContentType::Sector
+                | ContentType::Status | ContentType::Weather => Vec::new(),
             kind => panic!("{kind} is not technology-tree content"),
         }
     }
-    fn dependencies(&mut self, key: ContentKey) -> Vec<ContentKey> {
-        match key.content_type {
-            ContentType::Block => {
+    fn dependencies(&mut self, content: &ContentValue) -> Vec<ContentValue> {
+        let key = match content {
+            ContentValue::Block(reference) => {
                 let mut result = Vec::new();
-                self.world
-                    .block(key.id)
-                    .get_dependencies(|dependency| result.push(dependency));
-                result
+                self.world.resolve_block(reference).get_dependencies(|dependency| result.push(ContentValue::Other(dependency)));
+                return result;
             }
+            ContentValue::Other(key) => key,
+        };
+        match key.content_type {
             ContentType::Unit => self.units.unit_type(key.id).get_dependencies(self),
-            // The base UnlockableContent dependency visitor has no entries.
-            ContentType::Item
-            | ContentType::Liquid
-            | ContentType::Planet
-            | ContentType::Sector
-            | ContentType::Status
-            | ContentType::Weather => Vec::new(),
+            ContentType::Item | ContentType::Liquid | ContentType::Planet | ContentType::Sector
+                | ContentType::Status | ContentType::Weather => Vec::new(),
             kind => panic!("{kind} is not technology-tree content"),
         }
     }
@@ -226,15 +234,16 @@ fn rebalance(logic: &mut Logic, serpulo_items: &[ContentId]) {
             balanced.extend(unit.weapons.iter().map(|weapon| weapon.bullet));
         }
     }
-    for (&id, turret) in &logic.world.defense.turrets.blocks {
-        if logic
-            .world
-            .block(id)
+    for block in logic.world.blocks.active() {
+        let Some(definition) = logic.world.defense.turrets.blocks.get(&block.object_id()) else {
+            continue;
+        };
+        if block
             .requirements
             .iter()
             .any(|stack| !serpulo_items.contains(&stack.item))
         {
-            match turret {
+            match &*definition.borrow() {
                 TurretDefinition::Item(turret) => {
                     balanced.extend(turret.ammo_types.iter().map(|&(_, bullet)| bullet));
                 }
@@ -285,9 +294,9 @@ pub fn load_tech_tree(
             content.load_unlock_settings(settings);
         }
     };
-    for block in &mut logic.world.blocks {
+    logic.world.blocks.for_each_active_mut(|block| {
         load_services(&mut block.content);
-    }
+    });
     for item in &mut logic.world.items {
         load_services(&mut item.unlockable);
     }
@@ -390,12 +399,13 @@ pub fn initialize_progression(
     for item in &mut logic.world.items {
         item.unlockable.post_init();
     }
-    for block in &mut logic.world.blocks {
+    let items = &logic.world.items;
+    logic.world.blocks.for_each_active_mut(|block| {
         if !block.requirements.is_empty() && block.shown_planets.is_empty() {
             for planet in &planets.all {
                 if planet.is_landable()
                     && block.requirements.iter().all(|stack| {
-                        logic.world.items[stack.item as usize]
+                        items[stack.item as usize]
                             .is_on_planet(Some(planet.id), Planets::SUN)
                     })
                 {
@@ -407,7 +417,7 @@ pub fn initialize_progression(
             block.database_tag = Some(block.category.name().to_owned());
         }
         block.content.post_init();
-    }
+    });
     for liquid in &mut logic.world.liquids {
         liquid.unlockable.post_init();
     }
@@ -459,11 +469,9 @@ pub fn prepare_campaign(
         .buildings();
     let launch_pad_efficiencies = team_buildings.iter().filter_map(|id| {
         let building = &logic.world.buildings[id];
-        matches!(
-            logic.world.logistics.definitions.get(&building.block),
-            Some(LogisticsBlock::LaunchPad(_))
-        )
-        .then_some(building.efficiency)
+        logic.world.logistics.definitions.get(&building.block.object_id())
+            .is_some_and(|definition| matches!(&*definition.borrow(), LogisticsBlock::LaunchPad(_)))
+            .then_some(building.efficiency)
     });
     sector.info.prepare(
         &logic.state,
@@ -473,7 +481,7 @@ pub fn prepare_campaign(
         logic.spawner.count_spawns(),
         launch_pad_efficiencies,
     );
-    sector.save_info(&planet.unlockable.mappable.name, settings, registry)
+    sector.save_info(&planet.unlockable.mappable.name, settings, registry, &logic.world.blocks)
 }
 
 /// Source: Logic's SaveLoadEvent listener and the campaign values read by Logic.update/play.
@@ -538,7 +546,7 @@ pub fn restore_campaign(
         }
         let sector = &mut planet.sectors[key.id as usize];
         sector.info.has_core = true;
-        sector.save_info(&planet.unlockable.mappable.name, settings, registry)?;
+        sector.save_info(&planet.unlockable.mappable.name, settings, registry, &logic.world.blocks)?;
     }
     Ok(())
 }

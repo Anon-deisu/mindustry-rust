@@ -40,10 +40,10 @@ impl OverflowGateBuild {
         }
         let direction = (incoming + 2) % 4;
         let b = world.building(position);
-        let from_instant = world.block(world.building(source).block).instant_transfer;
+        let from_instant = world.block(&world.building(source).block).instant_transfer;
         let can_accept = |id: K| {
             world.building(id).team == b.team
-                && !(from_instant && world.block(world.building(id).block).instant_transfer)
+                && !(from_instant && world.block(&world.building(id).block).instant_transfer)
                 && world.accept_item(id, position, item, item_context)
         };
         let forward = world.nearby(position, (direction + 2) % 4);

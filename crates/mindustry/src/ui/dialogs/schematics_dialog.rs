@@ -4,7 +4,7 @@ use super::{
     schematic_tags::{SchematicIconTag, SchematicTagCommand, SchematicTags, TagAction},
 };
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     arc::{graphics::Color, util::strings::auto_fixed},
     game::{Schematic, SchematicHandle},
     graphics::{
@@ -17,7 +17,7 @@ use crate::{
         element::{Bounds, TextMetrics, WHITE},
         fonts::icon_code,
     },
-    world::Block,
+    world::BlockStore,
 };
 
 /// No filesystem, clipboard or build state is owned by the dialog. Indices name
@@ -65,12 +65,12 @@ pub struct SchematicContext {
 }
 
 pub struct SchematicDetails<'a> {
-    pub blocks: &'a [Block],
+    pub blocks: &'a BlockStore,
     pub items: &'a [Item],
     pub core_items: Option<&'a ItemSeq>,
     pub infinite_resources: bool,
     /// PowerGenerator.getDisplayedPowerProduction; non-generators return zero.
-    pub power_production: &'a dyn Fn(ContentId) -> f32,
+    pub power_production: &'a dyn Fn(&ContentRef) -> f32,
 }
 
 #[derive(Clone, Copy, PartialEq)]

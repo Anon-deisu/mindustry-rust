@@ -3,18 +3,18 @@ use super::wall::Wall;
 use crate::{
     ContentId,
     graphics::draw::{DrawList, TextureRegion},
-    world::Building,
+    world::{Block, Building},
 };
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Thruster {
     pub wall: Wall,
 }
 impl Thruster {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut wall = Wall::new(id, name);
-        wall.block.rotate = true;
-        wall.block.quick_rotate = false;
+    pub fn new(block: &mut Block) -> Self {
+        let wall = Wall::new(block);
+        block.rotate = true;
+        block.quick_rotate = false;
         Self { wall }
     }
     pub fn draw_plan_region(

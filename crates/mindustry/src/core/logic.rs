@@ -213,8 +213,8 @@ impl Logic {
         self.world.default_team = self.state.rules.default_team;
         self.world
             .set_building_updates_enabled(!self.state.is_editor());
-        let spawn_overlay = crate::content::Blocks::SPAWN;
-        self.spawner.reset(&self.world, spawn_overlay);
+        let spawn_overlay = self.world.block_ref(crate::content::Blocks::SPAWN);
+        self.spawner.reset(&self.world, &spawn_overlay);
         for unit in self.units.units.values_mut() {
             unit.physics.has_physics_ref = false;
         }
@@ -1325,9 +1325,10 @@ impl Logic {
         group.begin_update();
         while let Some(id) = group.next_update() {
             let building = &self.world.buildings[&id];
-            let block_id = building.block;
+            let block_ref = building.block.clone();
+            let block_object = block_ref.object_id();
             let position = building.tile;
-            if self.world.production.blocks.contains_key(&block_id) {
+            if self.world.production.blocks.contains_key(&block_object) {
                 let mut frame = UnitFrameContext {
                     state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
                     players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
@@ -1335,7 +1336,7 @@ impl Logic {
                 };
                 let mut access = crate::entities::UnitCombatAccess::new(&mut self.units);
                 ProductionRuntime::update_one(&mut self.world, &mut self.combat, &mut access, &mut frame, id, delta)?;
-            } else if self.world.defense.handles(block_id) {
+            } else if self.world.defense.handles(&block_ref) {
                 let mut frame = UnitFrameContext {
                     state: &mut self.state,
                     paths: &mut self.pathfinder,
@@ -1354,10 +1355,10 @@ impl Logic {
                     id,
                     delta,
                 )?;
-            } else if self.world.cargo.definitions.contains_key(&block_id) {
+            } else if self.world.cargo.definitions.contains_key(&block_object) {
                 let body = self.world.cargo.state_ref(&building.object_ref());
                 let building = self.world.buildings.get_mut(&id).unwrap();
-                let block = &self.world.blocks[block_id as usize];
+                let block = self.world.blocks.resolve(&block_ref);
                 building.update_time_scale(delta);
                 let mut consumption = ConsumptionState::base(building);
                 consumption.cheating = self.state.rules.teams.get(building.team).cheat;
@@ -1376,7 +1377,7 @@ impl Logic {
                         &mut self.world, &mut self.units, &mut self.combat, &mut frame, id, delta,
                     ).map_err(io::Error::other)?;
                 }
-            } else if self.world.payloads.definitions.contains_key(&block_id) {
+            } else if self.world.payloads.definitions.contains_key(&block_object) {
                 crate::world::blocks::payloads::PayloadRuntime::update_consumption(
                     &mut self.world,
                     &self.units,
@@ -1385,7 +1386,7 @@ impl Logic {
                     &self.state,
                 );
                 let building = &self.world.buildings[&id];
-                if building.enabled || !self.world.block(block_id).no_update_disabled {
+                if building.enabled || !self.world.resolve_block(&block_ref).no_update_disabled {
                     let mut frame = UnitFrameContext {
                         state: &mut self.state,
                         paths: &mut self.pathfinder,
@@ -1407,14 +1408,13 @@ impl Logic {
                     result.map_err(io::Error::other)?;
                 }
             } else {
-                if let Some(
-                    crate::world::blocks::distribution::runtime::LogisticsBlock::LandingPad(config),
-                ) = self.world.logistics.definitions.get(&block_id)
-                {
-                    config.prepare_consumption(&mut self.world.blocks[block_id as usize]);
+                if let Some(definition) = self.world.logistics.definitions.get(&block_object) {
+                    if let crate::world::blocks::distribution::runtime::LogisticsBlock::LandingPad(config) = &*definition.borrow() {
+                        config.prepare_consumption(self.world.blocks.resolve_mut(&block_ref));
+                    }
                 }
                 let building = self.world.buildings.get_mut(&id).unwrap();
-                let block = &self.world.blocks[block_id as usize];
+                let block = self.world.blocks.resolve(&block_ref);
                 building.update_time_scale(delta);
                 let mut consumption = ConsumptionState::base(building);
                 consumption.cheating = self.state.rules.teams.get(building.team).cheat;
@@ -1428,19 +1428,19 @@ impl Logic {
                     content,
                     consumption,
                 );
-                if let Some(
-                    crate::world::blocks::distribution::runtime::LogisticsBlock::VariableReactor(config),
-                ) = self.world.logistics.definitions.get(&block_id)
                 {
-                    let crate::world::blocks::distribution::runtime::LogisticsState::VariableReactor(state) =
-                        self.world.logistics.states.get_ref_mut(&building.object_ref()).unwrap()
-                    else { unreachable!() };
-                    building.update_consumption_with_multiplier(
-                        block, delta, consumption, content,
-                        |building| state.update_efficiency_multiplier(config, building, delta),
-                    );
-                } else {
-                    building.update_consumption(block, delta, consumption, content);
+                    let definition = self.world.logistics.definitions.get(&block_object).map(|definition| definition.borrow());
+                    if let Some(crate::world::blocks::distribution::runtime::LogisticsBlock::VariableReactor(config)) = definition.as_deref() {
+                        let crate::world::blocks::distribution::runtime::LogisticsState::VariableReactor(state) =
+                            self.world.logistics.states.get_ref_mut(&building.object_ref()).unwrap()
+                        else { unreachable!() };
+                        building.update_consumption_with_multiplier(
+                            block, delta, consumption, content,
+                            |building| state.update_efficiency_multiplier(config, building, delta),
+                        );
+                    } else {
+                        building.update_consumption(block, delta, consumption, content);
+                    }
                 }
                 if building.enabled || !block.no_update_disabled {
                     if self.world.construction.states.contains_key(&id) {
@@ -1463,7 +1463,7 @@ impl Logic {
                             &mut access,
                             &mut frame,
                         )?;
-                    } else if self.world.processors.definitions.contains_key(&block_id) {
+                    } else if self.world.processors.definitions.contains_key(&block_object) {
                         let mut frame = UnitFrameContext {
                             state: &mut self.state,
                             paths: &mut self.pathfinder,
@@ -1665,7 +1665,7 @@ pub fn build_visibility_for(
         core_zone_present: world
             .tiles
             .iter()
-            .any(|tile| world.block(tile.floor).name == "core-zone"),
+            .any(|tile| world.resolve_block(&tile.floor).name == "core-zone"),
         allow_edit_world_processors: state.rules.allow_edit_world_processors,
         infinite_resources: state.rules.infinite_resources,
         legacy_launch_pads,

@@ -18,7 +18,7 @@ use crate::{ContentId, TilePosition};
 
 pub trait LiquidWorldView<K: Copy + Eq = TilePosition> {
     fn building(&self, position: K) -> &Building;
-    fn block(&self, id: ContentId) -> &Block;
+    fn block(&self, reference: &crate::ctype::ContentRef) -> &Block;
     fn nearby(&self, position: K, direction: i32) -> Option<K>;
     fn relative_direction(&self, source: K, destination: K) -> i32;
     fn proximity_contains(&self, source: K, destination: K) -> bool {
@@ -27,7 +27,7 @@ pub trait LiquidWorldView<K: Copy + Eq = TilePosition> {
             .contains(&self.building(destination).object_ref())
     }
     fn is_conduit(&self, position: K) -> bool {
-        matches!(self.block(self.building(position).block).subclass.as_deref(), Some("Conduit" | "ArmoredConduit"))
+        matches!(self.block(&self.building(position).block).subclass.as_deref(), Some("Conduit" | "ArmoredConduit"))
     }
     fn is_liquid_junction(&self, position: K) -> bool;
     fn accept_liquid(

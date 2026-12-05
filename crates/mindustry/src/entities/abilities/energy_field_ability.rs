@@ -34,7 +34,7 @@ pub struct EnergyTarget {
     pub health: f32,
     pub max_health: f32,
     pub unit_type: Option<ContentId>,
-    pub block: Option<ContentId>,
+    pub block: Option<crate::ctype::ContentRef>,
 }
 pub trait EnergyFieldUnit: AbilityUnit {
     fn damage_multiplier(&self) -> f32;

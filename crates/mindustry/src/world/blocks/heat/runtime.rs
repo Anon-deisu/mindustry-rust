@@ -1,8 +1,9 @@
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
 // Source: core/src/mindustry/world/blocks/heat/HeatConductor.java
 use crate::{
-    ContentId, EntityId, TeamId,
+    EntityId, TeamId,
     core::World,
+    ctype::ContentRef,
     entities::{Unit, UnitCombatAccess},
     world::{
         Building, BuildingRef, TILE_SIZE, Tile,
@@ -71,7 +72,7 @@ struct HeatGeometry {
     reference: BuildingRef,
     id: EntityId,
     team: TeamId,
-    block: ContentId,
+    block: ContentRef,
     x: f32,
     y: f32,
     proximity: Vec<BuildingRef>,
@@ -82,7 +83,7 @@ impl From<&Building> for HeatGeometry {
             reference: building.object_ref(),
             id: building.id,
             team: building.team,
-            block: building.block,
+            block: building.block.clone(),
             x: building.x,
             y: building.y,
             proximity: building.proximity.clone(),
@@ -176,8 +177,10 @@ fn calculate(
         if other.team != source.team {
             continue;
         }
+        let production = world.production.blocks.get(&other.block.object_id()).cloned();
+        let production_body = production.as_ref().map(|definition| definition.borrow());
         let (split, conductor_state, neighbor_heat) =
-            match world.production.blocks.get(&other.block) {
+            match production_body.as_deref() {
                 Some(ProductionBlock::HeatProducer(_)) => (
                     false,
                     None,
@@ -201,9 +204,14 @@ fn calculate(
                     (block.split_heat, Some(state), state.heat)
                 }
                 _ => {
-                    let config = match world.logistics.definitions.get(&other.block) {
-                        Some(config @ (LogisticsBlock::NuclearReactor(_)
-                        | LogisticsBlock::HeaterGenerator(_))) => config,
+                    let definition = match world.logistics.definitions.get(&other.block.object_id()) {
+                        Some(definition) => definition.clone(),
+                        None => continue,
+                    };
+                    let definition_body = definition.borrow();
+                    let config = match &*definition_body {
+                        config @ (LogisticsBlock::NuclearReactor(_)
+                        | LogisticsBlock::HeaterGenerator(_)) => config,
                         _ => continue,
                     };
                     let state =
@@ -227,15 +235,16 @@ fn calculate(
                     (false, None, heat)
                 }
             };
+        drop(production_body);
         let conductor = conductor_state.is_some();
         let relative = Tile::relative_float(source.x, source.y, other.x, other.y) as i32;
-        let other_block = world.block(other.block);
+        let other_block = world.resolve_block(&other.block);
         if !other_block.rotate
             || (!split && (relative + 2) % 4 == other.rotation)
             || (split && relative != other.rotation)
         {
             let id = other.id;
-            let source_size = world.block(source.block).size;
+            let source_size = world.resolve_block(&source.block).size;
             if !conductor_state.is_some_and(|state| state.came_from.contains(&source.id)) {
                 let diff = (other.x - source.x).abs().min((other.y - source.y).abs()) / TILE_SIZE;
                 let contact_points = ((source_size as f32 / 2.0 + other_block.size as f32 / 2.0

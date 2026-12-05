@@ -66,6 +66,10 @@ pub struct Camera3D {
 }
 impl Camera3D {
     pub fn new(position: Vec3, target: Vec3, viewport: [u32; 2]) -> Self {
+        Self::with_projection(position, target, viewport, 60.0, 0.1, 150.0)
+    }
+    /// Explicit source Camera3D projection; startup uses its original 1/100 planes.
+    pub fn with_projection(position: Vec3, target: Vec3, viewport: [u32; 2], fov: f32, near: f32, far: f32) -> Self {
         let direction = *target.cpy().sub(position).nor();
         let right = *direction.cpy().crs(Vec3::Y).nor();
         let up = *right.cpy().crs(direction).nor();
@@ -74,9 +78,9 @@ impl Camera3D {
             direction,
             right,
             up,
-            fov: 60.0,
-            near: 0.1,
-            far: 150.0,
+            fov,
+            near,
+            far,
             viewport,
             combined: IDENTITY,
             skybox: IDENTITY,

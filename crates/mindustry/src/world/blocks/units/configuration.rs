@@ -3,26 +3,32 @@
 // Source: core/src/mindustry/world/blocks/units/Reconstructor.java
 use super::{UnitDefinition, UnitState};
 use crate::{
-    ContentId, arc::math::Vec2, core::World, ctype::ContentType, io::type_io::Object,
-    type_::UnitType, world::Building,
+    ContentId,
+    arc::math::Vec2,
+    core::World,
+    ctype::ContentType,
+    io::type_io::Object,
+    type_::UnitType,
+    world::{Block, Building},
 };
 use std::{collections::BTreeMap, sync::Arc};
 impl UnitDefinition {
     pub fn configure(
         &self,
+        base: &Block,
         state: &mut UnitState,
         value: &Object,
         unit_types: &BTreeMap<ContentId, Arc<UnitType>>,
     ) -> bool {
         match (self, state, value) {
             (Self::Factory(config), UnitState::Factory(state), Object::Integer(plan)) => {
-                state.configure_plan(config, unit_types, *plan)
+                state.configure_plan(config, base, unit_types, *plan)
             }
             (
                 Self::Factory(config),
                 UnitState::Factory(state),
                 Object::Content(ContentType::Unit, unit),
-            ) => state.configure_unit(config, unit_types, *unit),
+            ) => state.configure_unit(config, base, unit_types, *unit),
             (Self::Factory(_), UnitState::Factory(state), Object::UnitCommand(command)) => {
                 state.command = Some(*command as ContentId)
             }

@@ -51,7 +51,7 @@ impl StackRouterBuild {
         let capacity = config.router.speed;
         if !self.unloading
             && self.router.current.is_some()
-            && build.items.as_ref().unwrap().total() >= world.block(build.block).item_capacity
+            && build.items.as_ref().unwrap().total() >= world.block(&build.block).item_capacity
         {
             if self.router.progress < capacity {
                 // StackRouter uses efficiency per tick, deliberately not edelta.
@@ -106,7 +106,7 @@ impl StackRouterBuild {
         let build = world.building(position);
         !self.unloading
             && (self.router.current.is_none() || self.router.current == Some(item))
-            && build.items.as_ref().unwrap().total() < world.block(build.block).item_capacity
+            && build.items.as_ref().unwrap().total() < world.block(&build.block).item_capacity
             && world.facing_direction(source, position) == build.rotation
     }
 }

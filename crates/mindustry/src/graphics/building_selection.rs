@@ -27,25 +27,37 @@ pub fn draw_item_select(
     draw: &mut DrawList,
 ) -> bool {
     let building = world.resolve_building_ref(units, reference, None);
-    let block = world.block(building.block);
-    if let Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(config)) =
-        world.defense.blocks.get(&building.block)
-    {
-        config.draw_select(building, draw);
-        return true;
+    let block = world.resolve_block(&building.block);
+    let object_id = building.block.object_id();
+    if let Some(definition) = world.defense.blocks.get(&object_id) {
+        let config = definition.borrow();
+        if let crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(config) = &*config
+        {
+            config.draw_select(building, draw);
+            return true;
+        }
     }
-    if let Some(config) = world.logistics.definitions.get(&building.block)
-        .and_then(LogisticsBlock::power_node)
-    {
-        config.draw_select(building, draw);
-        return true;
-    }
-    match world.logistics.definitions.get(&building.block) {
-        Some(LogisticsBlock::ItemSource(_)) | Some(LogisticsBlock::LiquidSource(_)) => {
-            let state = world.logistics.states.get_ref(reference).or_else(|| {
-                world.building_ref_parts(units).find_payload(reference)
-                    .and_then(|payload| payload.logistics.as_deref())
-            }).unwrap();
+    if let Some(definition) = world.logistics.definitions.get(&object_id) {
+        let config = definition.borrow();
+        if let Some(config) = config.power_node() {
+            config.draw_select(building, draw);
+            return true;
+        }
+        if matches!(
+            &*config,
+            LogisticsBlock::ItemSource(_) | LogisticsBlock::LiquidSource(_)
+        ) {
+            let state = world
+                .logistics
+                .states
+                .get_ref(reference)
+                .or_else(|| {
+                    world
+                        .building_ref_parts(units)
+                        .find_payload(reference)
+                        .and_then(|payload| payload.logistics.as_deref())
+                })
+                .unwrap();
             match state {
                 LogisticsState::ItemSource(state) => {
                     state.draw_item_selection(block, building, &world.items, draw);
@@ -55,22 +67,22 @@ pub fn draw_item_select(
                 }
                 _ => unreachable!("Source block retains its original subclass state"),
             }
-            true
-        }
-        _ => {
-            if let Some(CargoDefinition::UnloadPoint(config)) = world.cargo.definitions.get(&building.block) {
-                let state = world.cargo.state_ref(reference);
-                let state = state.borrow();
-                let CargoState::UnloadPoint(state) = &*state else {
-                    unreachable!("Cargo unload point retains its original subclass state");
-                };
-                state.draw_item_selection(config, building, &world.items, draw);
-                true
-            } else {
-                false
-            }
+            return true;
         }
     }
+    if let Some(definition) = world.cargo.definitions.get(&object_id) {
+        let config = definition.borrow();
+        if let CargoDefinition::UnloadPoint(config) = &*config {
+            let state = world.cargo.state_ref(reference);
+            let state = state.borrow();
+            let CargoState::UnloadPoint(state) = &*state else {
+                unreachable!("Cargo unload point retains its original subclass state");
+            };
+            state.draw_item_selection(config, block, building, &world.items, draw);
+            return true;
+        }
+    }
+    false
 }
 
 pub fn draw_power_configure(
@@ -80,12 +92,12 @@ pub fn draw_power_configure(
     draw: &mut DrawList,
 ) -> bool {
     let building = world.resolve_building_ref(units, reference, None);
-    if let Some(config) = world.logistics.definitions.get(&building.block)
-        .and_then(LogisticsBlock::power_node)
-    {
-        config.draw_configure(world, building, draw);
-        true
-    } else {
-        false
+    if let Some(definition) = world.logistics.definitions.get(&building.block.object_id()) {
+        let config = definition.borrow();
+        if let Some(config) = config.power_node() {
+            config.draw_configure(world, building, draw);
+            return true;
+        }
     }
+    false
 }

@@ -31,8 +31,8 @@ impl LiquidWorldView<RefKey> for TransferView<'_, '_> {
     fn building(&self, key: RefKey) -> &Building {
         ItemWorldView::building(self, key)
     }
-    fn block(&self, id: ContentId) -> &crate::world::Block {
-        self.world.block(id)
+    fn block(&self, reference: &crate::ctype::ContentRef) -> &crate::world::Block {
+        self.world.resolve_block(reference)
     }
     fn nearby(&self, key: RefKey, direction: i32) -> Option<RefKey> {
         self.nearby_key(key, direction)
@@ -66,7 +66,9 @@ impl LiquidWorldView<RefKey> for TransferView<'_, '_> {
                 return result;
             }
         }
-        match self.world.payloads.definitions.get(&building.block) {
+        let payload_definition = self.world.payloads.definitions.get(&building.block.object_id())
+            .map(|definition| definition.borrow());
+        match payload_definition.as_deref() {
             Some(PayloadDefinition::Loader(config)) => {
                 return config.accept_liquid(building, liquid, self.source_is_unloader(source));
             }
@@ -77,28 +79,27 @@ impl LiquidWorldView<RefKey> for TransferView<'_, '_> {
             self.bridge_definition(destination),
             self.bridge_state(destination),
         ) {
-            return self.world.block(building.block).has_liquids
-                && state.accept_liquid(config, self, destination, source, liquid);
+            return self.world.resolve_block(&building.block).has_liquids
+                && state.accept_liquid(&config, self, destination, source, liquid);
         }
         match self.state(destination) {
             Some(LogisticsState::LiquidVoid) => crate::world::blocks::sandbox::LiquidVoid::accept_liquid(building),
             Some(LogisticsState::DirectionLiquidBridge(state)) => {
+                let definition = self.world.logistics.definitions[&building.block.object_id()].borrow();
                 let LogisticsBlock::DirectionLiquidBridge(config) =
-                    &self.world.logistics.definitions[&building.block]
+                    &*definition
                 else {
                     unreachable!()
                 };
+                let source_definition = self.world.logistics.definitions
+                    .get(&ItemWorldView::building(self, source).block.object_id())
+                    .map(|definition| definition.borrow());
                 config.accept_liquid_buildings(
                     state,
                     self.world,
                     building,
                     ItemWorldView::building(self, source),
-                    match self
-                        .world
-                        .logistics
-                        .definitions
-                        .get(&ItemWorldView::building(self, source).block)
-                    {
+                    match source_definition.as_deref() {
                         Some(LogisticsBlock::DuctBridge(config)) => Some(&config.bridge),
                         Some(LogisticsBlock::DirectionLiquidBridge(config)) => Some(&config.bridge),
                         _ => None,
@@ -107,10 +108,8 @@ impl LiquidWorldView<RefKey> for TransferView<'_, '_> {
                 )
             }
             Some(LogisticsState::Conduit(state)) => {
-                if matches!(
-                    self.world.logistics.definitions.get(&building.block),
-                    Some(LogisticsBlock::ArmoredConduit(_))
-                ) {
+                if self.world.logistics.definitions.get(&building.block.object_id())
+                    .is_some_and(|definition| matches!(&*definition.borrow(), LogisticsBlock::ArmoredConduit(_))) {
                     super::armored_conduit::accept_liquid(state, self, destination, source, liquid)
                 } else {
                     state.accept_liquid(self, destination, source, liquid)
@@ -119,7 +118,7 @@ impl LiquidWorldView<RefKey> for TransferView<'_, '_> {
             Some(LogisticsState::LiquidRouter) => {
                 super::LiquidRouterBuild::accept_liquid(self, destination, liquid)
             }
-            _ => building.accept_liquid(self.world.block(building.block), liquid),
+            _ => building.accept_liquid(self.world.resolve_block(&building.block), liquid),
         }
     }
     fn liquid_destination(&self, destination: RefKey, source: RefKey, liquid: ContentId) -> RefKey {
@@ -174,8 +173,9 @@ pub fn handle_liquid_ref(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    let (block, id, x, y) = (building.block, building.id, building.x, building.y);
-    if matches!(world.logistics.definitions.get(&block), Some(LogisticsBlock::LiquidVoid(_))) {
+    let (block, id, x, y) = (building.block.clone(), building.id, building.x, building.y);
+    if world.logistics.definitions.get(&block.object_id())
+        .is_some_and(|definition| matches!(&*definition.borrow(), LogisticsBlock::LiquidVoid(_))) {
         crate::world::blocks::sandbox::LiquidVoid::handle_liquid(
             resolve_building_mut(world,access,destination,detached_unit,detached_building), liquid,amount);
         return Ok(());
@@ -184,13 +184,14 @@ pub fn handle_liquid_ref(
         .defense
         .turrets
         .blocks
-        .get(&block)
+        .get(&block.object_id())
         .is_some_and(|config| {
+            let config = config.borrow();
             config.coolant.is_some() && building.liquids.as_ref().unwrap().current_amount() <= 0.001
         });
     if world
         .production
-        .handle_incineration_at(&mut world.rng, block, id, x, y, true)
+        .handle_incineration_at(&mut world.rng, &block, id, x, y, true)
     {
         return Ok(());
     }
@@ -228,7 +229,7 @@ pub fn transfer_liquid_ref(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    let flow = (world.block(next.block).liquid_capacity
+    let flow = (world.resolve_block(&next.block).liquid_capacity
         - next.liquids.as_ref().unwrap().get(liquid))
     .min(amount);
     if accept_liquid_ref(
@@ -376,14 +377,14 @@ pub fn dump_liquid_ref(
             let to = view.capture(&target);
             let a = ItemWorldView::building(&view, from);
             let b = ItemWorldView::building(&view, to);
-            let block = world.block(b.block);
+            let block = world.resolve_block(&b.block);
             let can_dump = view.bridge_state(from).is_none_or(|state| {
-                state.check_dump(view.bridge_definition(from).unwrap(), &view, from, to)
+                state.check_dump(&view.bridge_definition(from).unwrap(), &view, from, to)
             });
             if block.has_liquids && can_dump && b.liquids.is_some() {
                 let other_fraction =
                     b.liquids.as_ref().unwrap().get(liquid) / block.liquid_capacity;
-                let capacity = world.block(a.block).liquid_capacity;
+                let capacity = world.resolve_block(&a.block).liquid_capacity;
                 let fraction = a.liquids.as_ref().unwrap().get(liquid) / capacity;
                 (other_fraction < fraction)
                     .then_some((fraction - other_fraction) * capacity / scaling)
@@ -444,8 +445,8 @@ pub fn move_liquid_ref(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    let ab = world.block(a.block);
-    let bb = world.block(b.block);
+    let ab = world.resolve_block(&a.block);
+    let bb = world.resolve_block(&b.block);
     let amount = a.liquids.as_ref().unwrap().get(liquid);
     if b.team != a.team || !bb.has_liquids || amount <= 0.0 {
         return Ok(0.0);
@@ -602,7 +603,7 @@ pub fn move_liquid_forward_ref(
             detached_building,
         );
     }
-    if leaks && !world.block(next.block).solid && !world.block(next.block).has_liquids {
+    if leaks && !world.resolve_block(&next.block).solid && !world.resolve_block(&next.block).has_liquids {
         let target = next.pos();
         let source_tile = building.tile;
         let amount = building.liquids.as_ref().unwrap().get(liquid) / 1.5;

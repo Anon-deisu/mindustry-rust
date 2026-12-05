@@ -2,7 +2,7 @@
 // Source: core/src/mindustry/world/Tile.java (setNet)
 //! The dialog retains original LogicBuild references, including between callbacks.
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     content::Blocks,
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, UnitCombatAccess, UnitWorld},
@@ -22,8 +22,9 @@ pub struct ProcessorInfo {
 }
 
 pub fn processors(world: &World, units: &UnitWorld) -> Vec<BuildingRef> {
+    let processor_block = world.block_ref(Blocks::WORLD_PROCESSOR);
     world.tiles.iter().filter_map(|tile| {
-        if tile.block != Blocks::WORLD_PROCESSOR { return None; }
+        if tile.block != processor_block { return None; }
         let reference = tile.build.as_ref().unwrap();
         let building = world.resolve_building_ref(units, reference, None);
         (building.tile_ref() == &tile.object_ref()).then(|| reference.clone())
@@ -57,37 +58,42 @@ pub fn set_icon(world: &mut World, units: &mut UnitWorld, reference: &BuildingRe
 
 pub fn first_free_tile(world: &World) -> Option<TileRef> {
     // Tiles.array is the same y-major sequence as the original nested y/x loops.
-    world.tiles.iter().find(|tile| !world.block(tile.block).synthetic()).map(|tile| tile.object_ref())
+    world.tiles.iter().find(|tile| !world.resolve_block(&tile.block).synthetic()).map(|tile| tile.object_ref())
 }
 
-pub fn deletion_tile(world: &World, units: &UnitWorld, reference: &BuildingRef) -> (TileRef, ContentId) {
+pub fn deletion_tile(world: &World, units: &UnitWorld, reference: &BuildingRef) -> (TileRef, ContentRef) {
     let tile_ref = world.resolve_building_ref(units, reference, None).tile_ref().clone();
     let surrounded = [(1, 0), (0, 1), (-1, 0), (0, -1)].into_iter().all(|(dx, dy)| {
         match world.tile(tile_ref.x() + dx, tile_ref.y() + dy) {
-            Some(other) => { let block = world.block(other.block); block.privileged || block.is_static() },
+            Some(other) => { let block = world.resolve_block(&other.block); block.privileged || block.is_static() },
             None => true,
         }
     });
     let replacement = if surrounded {
-        let floor = world.resolve_tile(&tile_ref).floor;
-        let wall = world.floors[&floor].wall;
-        if world.static_walls.contains_key(&wall) { wall } else { Blocks::STONE_WALL }
-    } else { Blocks::AIR };
+        let floor = &world.resolve_tile(&tile_ref).floor;
+        let wall = world.environment.floor(floor).unwrap().wall.clone();
+        match wall {
+            Some(wall) if world.environment.static_wall(&wall).is_some() => wall,
+            _ => world.block_ref(Blocks::STONE_WALL),
+        }
+    } else { world.block_ref(Blocks::AIR) };
     (tile_ref, replacement)
 }
 
 /// Generated Call.setTile semantics: invoke the actual local Tile lifecycle, then encode.
 pub fn set_net_tile(
-    world: &mut World, tile: &TileRef, block: ContentId, team: crate::TeamId,
+    editor: &mut super::MapEditor, world: &mut World, tile: &TileRef, block: ContentRef, team: crate::TeamId,
     combat: &mut CombatWorld, access: &mut UnitCombatAccess<'_>, frame: &mut UnitFrameContext<'_, '_>,
 ) -> io::Result<()> {
     if frame.services.net.invokes_locally(RpcId::SetTile) {
-        world.set_block_on_tile(tile, block, team, 0, combat, access, frame, None)?;
+        crate::net::tile_calls::apply_set_tile(
+            editor, world, Some(tile), Some(block.clone()), team, 0, combat, access, frame,
+        )?;
     }
     if frame.services.net.transmits(RpcId::SetTile) {
         frame.services.net.send_rpc(&RpcPacket::new(RpcId::SetTile, |output| {
             output.write_i32(tile.pos())?;
-            output.write_i16(block)?;
+            output.write_i16(world.resolve_block(&block).id)?;
             output.write_u8(team)?;
             output.write_i32(0)
         })?)?;

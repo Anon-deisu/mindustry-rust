@@ -93,8 +93,8 @@ pub enum UiAction {
     PauseCommand(dialogs::paused_dialog::PauseCommand),
     SkipWave,
     RequestAdminWave,
-    ShowBlockInfo(crate::ContentId),
-    ShowContentInfo(crate::ctype::ContentKey),
+    ShowBlockInfo(crate::ctype::ContentRef),
+    ShowContentInfo(crate::ctype::ContentValue),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -464,7 +464,7 @@ impl Ui {
     }
     pub fn show_launch_loadout(
         &mut self,
-        core: crate::ContentId,
+        core: crate::ctype::ContentRef,
         from: crate::type_::SectorId,
         to: crate::type_::SectorId,
         context: &LaunchUiContext<'_>,
@@ -839,10 +839,14 @@ impl Ui {
                 .draw(list, &self.bundle, &self.styles, metrics, assets);
         }
     }
-    pub fn new(bundle: Bundle, version: String) -> Self {
+    pub fn new(
+        bundle: Bundle,
+        version: String,
+        stone: crate::ctype::ContentRef,
+        mut settings: dialogs::settings_menu_dialog::SettingsMenuDialog,
+    ) -> Self {
         Self::load_colors();
         let about = dialogs::about_dialog::AboutDialog::new(&bundle);
-        let mut settings = dialogs::settings_menu_dialog::SettingsMenuDialog::new(&bundle);
         settings.settings.defaults(
             "locale",
             crate::arc::settings::SettingValue::String("default".into()),
@@ -865,7 +869,7 @@ impl Ui {
             inventory: fragments::block_inventory_fragment::BlockInventoryFragment::default(),
             about,
             custom: dialogs::custom_game_dialog::CustomGameDialog::default(),
-            editor: dialogs::map_editor_dialog::MapEditorDialog::default(),
+            editor: dialogs::map_editor_dialog::MapEditorDialog::new(stone),
             editor_maps: dialogs::editor_maps_dialog::EditorMapsDialog::default(),
             wave_info: crate::editor::wave_info_dialog::WaveInfoDialog::default(),
             logic_dialog: dialogs::logic_dialog::LogicDialog::default(),
@@ -972,9 +976,10 @@ impl Ui {
     pub fn prepare_map_rules(
         &mut self,
         registry: &crate::content::ContentRegistry,
+        blocks: &crate::world::BlockStore,
         waves: &mut crate::game::Waves,
     ) -> Result<(), String> {
-        self.custom.play.prepare_rules(registry, waves)
+        self.custom.play.prepare_rules(registry, blocks, waves)
     }
     pub fn set_rule_planets(&mut self, planets: &crate::content::Planets) {
         self.custom.play.custom_rules.set_planets(planets);
@@ -999,13 +1004,14 @@ impl Ui {
     pub fn copy_rules_clipboard(
         &self,
         registry: &crate::content::ContentRegistry,
+        blocks: &crate::world::BlockStore,
     ) -> Result<String, String> {
         if self.game_rules.shown {
             let mut rules = self.game_rules_value.as_ref().unwrap().clone();
             rules.spawns.clear();
-            crate::io::json_io::write(&rules, registry)
+            crate::io::json_io::write(&rules, registry, blocks)
         } else {
-            self.custom.play.copy_rules_text(registry)
+            self.custom.play.copy_rules_text(registry, blocks)
         }
     }
     pub fn rules_clipboard_copied(&mut self) {
@@ -1020,6 +1026,7 @@ impl Ui {
         &mut self,
         text: &str,
         registry: &crate::content::ContentRegistry,
+        blocks: &crate::world::BlockStore,
     ) -> Result<(), String> {
         if self.game_rules.shown {
             self.game_rules.clipboard_completed();
@@ -1027,13 +1034,13 @@ impl Ui {
             let previous = self.game_rules_value.as_ref().unwrap();
             rules.spawns = previous.spawns.clone();
             rules.objectives = previous.objectives.clone();
-            let rules = rules.copy(registry)?;
+            let rules = rules.copy(registry, blocks)?;
             self.game_rules.show(&rules);
             self.game_rules.changed = true;
             self.game_rules_value = Some(rules);
             Ok(())
         } else {
-            self.custom.play.paste_rules_text(text, registry)
+            self.custom.play.paste_rules_text(text, registry, blocks)
         }
     }
     /// PausedDialog edits a JsonIO copy and only applies it after the child dialog closes.
@@ -1041,8 +1048,9 @@ impl Ui {
         &mut self,
         state: &crate::game::GameState,
         registry: &crate::content::ContentRegistry,
+        blocks: &crate::world::BlockStore,
     ) -> Result<(), String> {
-        let rules = state.rules.copy(registry)?;
+        let rules = state.rules.copy(registry, blocks)?;
         self.game_rules.in_game = state.is_game();
         self.game_rules.changed = false;
         self.game_rules.show(&rules);
@@ -1640,70 +1648,48 @@ impl Ui {
     /// Recomputes canonical production/logistics stats on every show, as ContentInfoDialog requires.
     pub fn show_block_info(
         &mut self,
-        world: &crate::core::World,
-        id: crate::ContentId,
+        world: &mut crate::core::World,
+        reference: &crate::ctype::ContentRef,
         unlocked: bool,
         patched: bool,
     ) {
-        let block = &world.blocks[id as usize];
+        world.blocks.resolve_mut(reference).stats = crate::world::meta::Stats::default();
         let mut stats = if let Some(stats) =
-            world
-                .production
-                .compute_stats(world, id, self.menu.visible, |key| {
-                    self.bundle
-                        .get(key)
-                        .expect("Block stat bundle key exists")
-                        .to_owned()
-                }) {
+            crate::world::blocks::production::runtime::ProductionRuntime::compute_stats(
+                world, reference, self.menu.visible,
+                |key| self.bundle.get(key).expect("Block stat bundle key exists").to_owned(),
+            ) {
             stats
-        } else if let Some(stats) = world.payloads.compute_stats(world, id, |key| {
-            self.bundle
-                .get(key)
-                .expect("Block stat bundle key exists")
-                .to_owned()
-        }) {
+        } else if let Some(stats) = crate::world::blocks::payloads::PayloadRuntime::compute_stats(
+            world, reference,
+            |key| self.bundle.get(key).expect("Block stat bundle key exists").to_owned(),
+        ) {
             stats
         } else {
-            let mut base = block.clone();
-            base.stats = crate::world::meta::Stats::default();
-            if let Some(period) = world.logistics.stats_time_period(id) {
-                base.stats.time_period = period;
-            }
-            base.set_stats(
-                |key| {
-                    self.bundle
-                        .get(key)
-                        .expect("Block stat bundle key exists")
-                        .to_owned()
-                },
-                crate::world::consumers::ConsumerContext {
-                    items: &world.items,
-                    liquids: &world.liquids,
-                },
+            let period = world.logistics.stats_time_period(reference);
+            let block = world.blocks.resolve_mut(reference);
+            if let Some(period) = period { block.stats.time_period = period; }
+            block.set_stats(
+                |key| self.bundle.get(key).expect("Block stat bundle key exists").to_owned(),
+                crate::world::consumers::ConsumerContext { items: &world.items, liquids: &world.liquids },
             );
-            base.content.stats
+            block.stats.clone()
         };
-        world.logistics.append_stats(id, block, &mut stats);
+        let block = world.resolve_block(reference);
+        world.logistics.append_stats(reference, block, &mut stats);
         let stat_planet = if self.planet_dialog.shown {
             Some(self.planet_dialog.state.planet)
-        } else {
-            self.active_stat_planet
-        };
+        } else { self.active_stat_planet };
         world.logistics.append_localized_stats(
-            id,
-            block,
-            &mut stats,
-            &self.bundle,
+            reference, block, &mut stats, &self.bundle,
             stat_planet == Some(crate::content::Planets::EREKIR),
         );
         self.content_info.show(
-            &block.content,
-            &stats,
-            unlocked,
-            patched,
+            &block.content, &stats, unlocked, patched,
             self.settings.settings.get_bool("console"),
             block.subclass.as_deref().unwrap_or("Block"),
         );
+        world.blocks.resolve_mut(reference).stats = stats;
     }
     pub fn draw_content_dialog(
         &mut self,
@@ -1745,22 +1731,18 @@ impl Ui {
     }
     pub fn show_block_info_with_bullets(
         &mut self,
-        world: &crate::core::World,
-        id: crate::ContentId,
+        world: &mut crate::core::World,
+        reference: &crate::ctype::ContentRef,
         unlocked: bool,
         patched: bool,
         bullets: &mut [crate::entities::bullet::BulletDefinition],
     ) {
-        self.show_block_info(world, id, unlocked, patched);
-        world
-            .defense
-            .append_stats(
-                &mut self.content_info.stats,
-                id,
-                bullets,
-                &world.liquids,
-                self.bundle.get("bar.strength").unwrap(),
-            );
+        self.show_block_info(world, reference, unlocked, patched);
+        world.defense.append_stats(
+            &mut self.content_info.stats, world.resolve_block(reference), bullets,
+            &world.liquids, self.bundle.get("bar.strength").unwrap(),
+        );
+        world.blocks.resolve_mut(reference).stats = self.content_info.stats.clone();
     }
     pub fn show_unit_info(
         &mut self,
@@ -1800,24 +1782,26 @@ impl Ui {
         logic: &mut crate::core::Logic,
         planets: &crate::content::Planets,
         presets: &crate::content::SectorPresets,
-        key: crate::ctype::ContentKey,
+        value: &crate::ctype::ContentValue,
         icons: &fonts::ContentIcons,
     ) -> Result<(), String> {
-        use crate::ctype::ContentType;
-        let patched = logic.state.is_game() && logic.state.data.borrow().is_patched(key);
-        if key.content_type == ContentType::Block {
-            let block = &logic.world.blocks[key.id as usize];
-            let unlocked =
-                block.unlocked_rules(logic.network_client, &logic.state.rules.researched);
-            self.show_block_info_with_bullets(
-                &logic.world,
-                key.id,
-                unlocked,
-                patched,
-                &mut logic.combat.bullet_types,
-            );
-            return Ok(());
-        }
+        use crate::ctype::{ContentType, ContentValue};
+        let patched = logic.state.is_game() && logic.state.data.borrow().is_patched(value);
+        let key = match value {
+            ContentValue::Block(reference) => {
+                let unlocked = logic.world.resolve_block(reference)
+                    .unlocked_rules(logic.network_client, &logic.state.rules.researched);
+                self.show_block_info_with_bullets(
+                    &mut logic.world,
+                    reference,
+                    unlocked,
+                    patched,
+                    &mut logic.combat.bullet_types,
+                );
+                return Ok(());
+            }
+            ContentValue::Other(key) => key,
+        };
         if key.content_type == ContentType::Unit {
             self.show_unit_info(logic, key.id, logic.network_client, patched);
             return Ok(());

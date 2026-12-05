@@ -1,7 +1,6 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadBlock.java
 use super::Payload;
 use crate::{
-    ContentId,
     arc::math::{Angles, Vec2},
     world::{
         Block, Building, TILE_SIZE,
@@ -11,21 +10,18 @@ use crate::{
 
 #[derive(Clone, Debug)]
 pub struct PayloadBlock {
-    pub block: Block,
     pub payload_speed: f32,
     pub payload_rotate_speed: f32,
     pub region_suffix: String,
 }
 impl PayloadBlock {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.update = true;
         block.sync = true;
         block.group = BlockGroup::Payloads;
         block.accepts_unit_payloads = true;
         block.env_enabled |= env::SPACE | env::UNDERWATER;
         Self {
-            block,
             payload_speed: 0.7,
             payload_rotate_speed: 3.0,
             region_suffix: String::new(),
@@ -33,18 +29,19 @@ impl PayloadBlock {
     }
     pub fn factory_region(
         &self,
+        block: &Block,
         suffix: &str,
         mod_name: Option<&str>,
         regions: &impl crate::graphics::draw::RegionSource,
     ) -> crate::graphics::draw::TextureRegion {
-        let name = format!("{}{suffix}", self.block.name);
+        let name = format!("{}{suffix}", block.name);
         if regions.has_region(&name) {
             return regions.region(&name);
         }
         if let Some(mod_name) = mod_name {
             let name = format!(
                 "{mod_name}-factory{suffix}-{}{}",
-                self.block.size, self.region_suffix
+                block.size, self.region_suffix
             );
             if regions.has_region(&name) {
                 return regions.region(&name);
@@ -52,7 +49,7 @@ impl PayloadBlock {
         }
         regions.region(&format!(
             "factory{suffix}-{}{}",
-            self.block.size, self.region_suffix
+            block.size, self.region_suffix
         ))
     }
 }
@@ -79,6 +76,7 @@ impl PayloadBlockState {
     pub fn handle_payload(
         &mut self,
         building: &Building,
+        base: &Block,
         block: &PayloadBlock,
         source_position: (f32, f32),
         payload: Payload,
@@ -87,12 +85,12 @@ impl PayloadBlockState {
             Payload::Unit(unit) => (
                 unit.unit.x,
                 unit.unit.y,
-                block.block.size as f32 * TILE_SIZE * 0.7 + unit.unit.hit_size / 2.0,
+                base.size as f32 * TILE_SIZE * 0.7 + unit.unit.hit_size / 2.0,
             ),
             Payload::Build(_) => (
                 source_position.0,
                 source_position.1,
-                block.block.size as f32 * TILE_SIZE / 2.0,
+                base.size as f32 * TILE_SIZE / 2.0,
             ),
         };
         self.pay_vector = Vec2::new(
@@ -106,10 +104,11 @@ impl PayloadBlockState {
     pub fn handle_unit_payload(
         &mut self,
         building: &Building,
+        base: &Block,
         block: &PayloadBlock,
         payload: Payload,
     ) {
-        let extent = block.block.size as f32 * TILE_SIZE / 2.0;
+        let extent = base.size as f32 * TILE_SIZE / 2.0;
         self.pay_vector = Vec2::new(
             (payload.x() - building.x).clamp(-extent, extent),
             (payload.y() - building.y).clamp(-extent, extent),
@@ -132,6 +131,7 @@ impl PayloadBlockState {
     pub fn move_in_payload(
         &mut self,
         building: &Building,
+        base: &Block,
         block: &PayloadBlock,
         delta: f32,
         rotate: bool,
@@ -143,7 +143,7 @@ impl PayloadBlockState {
         if rotate {
             self.pay_rotation = Angles::move_toward(
                 self.pay_rotation,
-                if block.block.rotate {
+                if base.rotate {
                     building.rotation as f32 * 90.0
                 } else {
                     90.0
@@ -161,12 +161,13 @@ impl PayloadBlockState {
     pub fn approach_out(
         &mut self,
         building: &Building,
+        base: &Block,
         block: &PayloadBlock,
         delta: f32,
     ) -> (Vec2, bool) {
         self.update_payload(building);
         let angle = building.rotation as f32 * 90.0;
-        let extent = block.block.size as f32 * TILE_SIZE / 2.0;
+        let extent = base.size as f32 * TILE_SIZE / 2.0;
         let dest = Vec2::new(
             crate::arc::math::Mathf::cos_deg(angle) * extent,
             crate::arc::math::Mathf::sin_deg(angle) * extent,

@@ -80,15 +80,15 @@ impl LogisticsRuntime {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) -> bool {
-        let Some(definition) = world.logistics.definitions.get(&building.block) else {
+        let Some(definition) = world.logistics.definition(&building.block) else {
             return false;
         };
-        let state = &world.logistics.states[&building.tile];
+        let state = world.logistics.states.get_ref(&building.object_ref()).unwrap();
         draw.z = Layer::BLOCK;
         Self::draw_distribution_state(
             world,
             building,
-            definition,
+            &definition,
             state,
             regions,
             draw,
@@ -104,7 +104,7 @@ impl LogisticsRuntime {
         draw: &mut DrawList,
         phase: super::payload_render::PayloadDrawPhase,
     ) -> bool {
-        let block = world.block(building.block);
+        let block = world.resolve_block(&building.block);
         let rotation = building.rotation;
         match (definition, state) {
             (LogisticsBlock::MassDriver(config), LogisticsState::MassDriver(state)) => {
@@ -496,12 +496,12 @@ impl LogisticsRuntime {
     }
     pub fn generated_icons(
         world: &World,
-        id: ContentId,
+        reference: &crate::ctype::ContentRef,
         regions: &impl RegionSource,
     ) -> Option<Vec<TextureRegion>> {
-        let config = world.logistics.definitions.get(&id)?;
-        let block = world.block(id);
-        let names = match config {
+        let config = world.logistics.definition(reference)?;
+        let block = world.resolve_block(reference);
+        let names = match &*config {
             LogisticsBlock::MassDriver(_) => {
                 vec![format!("{}-base", block.name), block.name.clone()]
             }

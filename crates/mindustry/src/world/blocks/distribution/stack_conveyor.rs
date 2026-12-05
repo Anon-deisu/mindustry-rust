@@ -78,9 +78,9 @@ impl StackConveyor {
         other: &Building,
         state: StackConveyorState,
     ) -> bool {
-        let block = world.block(other.block);
+        let block = world.resolve_block(&other.block);
         let other_stack = matches!(
-            world.logistics.definitions.get(&other.block),
+            world.logistics.definition(&other.block).as_deref(),
             Some(LogisticsBlock::StackConveyor(_))
         );
         match state {
@@ -180,12 +180,14 @@ impl StackConveyor {
         };
         current.state = StackConveyorState::Move;
         let building = resolve_building(world, access, receiver, None, None);
-        let LogisticsBlock::StackConveyor(config) = &world.logistics.definitions[&building.block]
+        let definition = world.logistics.definition(&building.block).unwrap();
+        let LogisticsBlock::StackConveyor(config) = &*definition
         else {
             unreachable!()
         };
         let rotation = building.rotation;
         let output_router = config.output_router;
+        drop(definition);
         let straight = Self::build_blending_ref(world, access, receiver)[0] == 0;
         let back = Self::end_ref(world, building, rotation + 2);
         if straight
@@ -232,8 +234,8 @@ impl StackConveyor {
         let mut next = Self::state_ref(world, access, receiver).unwrap().state;
         if !frame.services.headless {
             let building = resolve_building(world, access, receiver, None, None);
-            let LogisticsBlock::StackConveyor(config) =
-                &world.logistics.definitions[&building.block]
+            let definition = world.logistics.definition(&building.block).unwrap();
+            let LogisticsBlock::StackConveyor(config) = &*definition
             else {
                 unreachable!()
             };
@@ -252,6 +254,7 @@ impl StackConveyor {
                     }
                 }
             }
+            drop(definition);
             let LogisticsState::StackConveyor(current) =
                 state_refs::state_mut(world, access, receiver, None, None).unwrap()
             else {
@@ -315,7 +318,8 @@ impl StackConveyor {
     ) -> bool {
         use crate::world::blocks::defense::block_unit_world::resolve_building;
         let building = resolve_building(world, access, receiver, None, None);
-        let LogisticsBlock::StackConveyor(config) = &world.logistics.definitions[&building.block]
+        let definition = world.logistics.definition(&building.block).unwrap();
+        let LogisticsBlock::StackConveyor(config) = &*definition
         else {
             unreachable!()
         };
@@ -361,7 +365,7 @@ impl StackConveyor {
                     Self::nearby_ref(world, building, building.rotation - direction)
                 {
                     if !world
-                        .block(resolve_building(world, access, &other, None, None).block)
+                        .resolve_block(&resolve_building(world, access, &other, None, None).block)
                         .square_sprite
                     {
                         bits[4] |= 1 << direction;
@@ -377,7 +381,7 @@ impl StackConveyor {
         direction: i32,
     ) -> Option<crate::world::BuildingRef> {
         let [dx, dy] = autotiler::direction(direction);
-        let distance = world.block(building.block).size / 2 + 1;
+        let distance = world.resolve_block(&building.block).size / 2 + 1;
         world.current_build_ref(crate::arc::math::geom::Point2::pack(
             building.tile_x() + dx * distance,
             building.tile_y() + dy * distance,
@@ -432,9 +436,9 @@ impl StackConveyor {
             .as_ref()
             .and_then(|reference| Self::state_ref(world, access, reference))
             .map(|state| state.state);
-        let block = world.block(other.block);
+        let block = world.resolve_block(&other.block);
         let other_stack = matches!(
-            world.logistics.definitions.get(&other.block),
+            world.logistics.definition(&other.block).as_deref(),
             Some(LogisticsBlock::StackConveyor(_))
         );
         if state == Some(StackConveyorState::Load) {
@@ -531,7 +535,7 @@ impl StackConveyorBuild {
         let building = world.building(position);
         let items = building.items.as_ref().unwrap();
         if position == source {
-            return items.total() < world.block(building.block).item_capacity
+            return items.total() < world.block(&building.block).item_capacity
                 && (!items.any() || items.has(item));
         }
         if self.cooldown > config.recharge - 1.0 {
@@ -539,7 +543,7 @@ impl StackConveyorBuild {
         }
         self.state == StackConveyorState::Load
             && (!items.any() || items.has(item))
-            && items.total() < world.block(building.block).item_capacity
+            && items.total() < world.block(&building.block).item_capacity
             && crate::world::blocks::distribution::TransportWorldView::nearby(
                 world,
                 position,
@@ -611,7 +615,7 @@ impl StackConveyorBuild {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        let block = world.block(building.block);
+        let block = world.resolve_block(&building.block);
         draw_sprite(
             regions,
             draw,
@@ -642,7 +646,7 @@ impl StackConveyorBuild {
                         building.tile,
                         direction,
                     )
-                    .is_some_and(|p| !world.block(world.build_at(p).unwrap().block).square_sprite)
+                    .is_some_and(|p| !world.resolve_block(&world.build_at(p).unwrap().block).square_sprite)
                 {
                     let [dx, dy] = autotiler::direction(direction);
                     super::render::sliced(
@@ -662,7 +666,7 @@ impl StackConveyorBuild {
                 building.tile,
                 building.rotation,
             )
-            .is_some_and(|p| !world.block(world.build_at(p).unwrap().block).square_sprite)
+            .is_some_and(|p| !world.resolve_block(&world.build_at(p).unwrap().block).square_sprite)
         {
             let [dx, dy] = autotiler::direction(building.rotation);
             super::render::sliced(
@@ -683,7 +687,7 @@ impl StackConveyorBuild {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        let block = world.block(building.block);
+        let block = world.resolve_block(&building.block);
         let glow = format!("{}-glow", block.name);
         let has_glow = regions.has_region(&glow);
         draw.z = Layer::BLOCK - 0.1;

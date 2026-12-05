@@ -22,15 +22,17 @@ use crate::{
     },
     world::{Building, BuildingRef, ItemContext, building_ref},
 };
-use std::{cell::RefCell, io, rc::Rc};
+use std::{cell::{Ref, RefCell}, io, rc::Rc};
 
 /// Called once when the content loader registers this block's actual BulletType.
-pub fn register(world: &mut World, combat: &mut CombatWorld, block: ContentId) {
-    let LogisticsBlock::MassDriver(config) = &world.logistics.definitions[&block] else {
+pub fn register(world: &mut World, combat: &mut CombatWorld, block: &crate::ctype::ContentRef) {
+    let definition = world.logistics.definitions[&block.object_id()].clone();
+        let definition_body = definition.borrow();
+        let LogisticsBlock::MassDriver(config) = &*definition_body else {
         unreachable!()
     };
     let bullet = combat.allocate_definition(config.bullet.clone().into());
-    world.logistics.mass_driver_bullets.insert(block, bullet);
+    world.logistics.mass_driver_bullets.insert(block.object_id(), bullet);
 }
 
 pub struct LiveMassDriverContext<'a, 'frame, 'services, 'units> {
@@ -52,12 +54,11 @@ impl MassDriverFireContext for LiveMassDriverContext<'_, '_, '_, '_> {
     fn fire(
         &mut self,
         world: &mut World,
-        _config: &MassDriver,
         shot: DriverShot,
     ) -> io::Result<()> {
         let source = shot.data.from.clone();
         let mut spawn = BulletSpawn::new(
-            world.logistics.mass_driver_bullets[&shot.block],
+            world.logistics.mass_driver_bullets[&shot.block.object_id()],
             shot.team,
             shot.x,
             shot.y,
@@ -74,8 +75,9 @@ impl MassDriverFireContext for LiveMassDriverContext<'_, '_, '_, '_> {
         // BulletCreateEvent is synchronous. Its listeners may move the original
         // building or patch the outer block, so resume through its strong ref.
         let building = world.resolve_building_ref(self.access.world, &source, None);
-        let LogisticsBlock::MassDriver(config) = &world.logistics.definitions[&building.block]
-        else {
+        let definition = world.logistics.definitions[&building.block.object_id()].clone();
+        let definition_body = definition.borrow();
+        let LogisticsBlock::MassDriver(config) = &*definition_body else {
             unreachable!()
         };
         let (x, y) = (building.x, building.y);
@@ -158,12 +160,13 @@ pub fn update(
 ) -> io::Result<()> {
     let building = world.build_at(position).unwrap();
     let source = building.object_ref();
-    let LogisticsBlock::MassDriver(config) = &world.logistics.definitions[&building.block] else {
-        unreachable!()
-    };
-    let config = config.clone();
+    let definition = world.logistics.definitions[&building.block.object_id()].clone();
+    let config = || Ref::map(definition.borrow(), |value| match value {
+        LogisticsBlock::MassDriver(config) => config,
+        _ => unreachable!(),
+    });
     let state = MassDriver::state(world, position).unwrap();
-    let has_link = state.link_valid(&config, world, position);
+    let has_link = state.link_valid(&config(), world, position);
     let target = world
         .build_at(state.link)
         .map(|building| building.object_ref());
@@ -174,22 +177,22 @@ pub fn update(
     });
     let invalid_shooter = state
         .current_shooter()
-        .is_some_and(|reference| !state.shooter_valid(&config, world, position, reference));
+        .is_some_and(|reference| !state.shooter_valid(&config(), world, position, reference));
     let edelta = building.edelta(delta);
-    let capacity = world.block(building.block).item_capacity;
+    let capacity = world.resolve_block(&building.block).item_capacity;
     let free_space = capacity - building.items.as_ref().unwrap().total();
     let state = MassDriver::state_mut(world, position).unwrap();
     if has_link {
         state.link = link.unwrap();
     }
     if state.reload_counter > 0.0 {
-        state.reload_counter = Mathf::clamp(state.reload_counter - edelta / config.reload);
+        state.reload_counter = Mathf::clamp(state.reload_counter - edelta / config().reload);
     }
     if invalid_shooter {
         state.waiting_shooters.remove(0);
     }
     if state.state == DriverState::Idle {
-        if !state.waiting_shooters.is_empty() && free_space >= config.min_distribute {
+        if !state.waiting_shooters.is_empty() && free_space >= config().min_distribute {
             state.state = DriverState::Accepting;
         } else if has_link {
             state.state = DriverState::Shooting;
@@ -209,7 +212,7 @@ pub fn update(
     let free_space = capacity - building.items.as_ref().unwrap().total();
     let efficiency = building.efficiency;
     if state.state == DriverState::Accepting {
-        if state.current_shooter().is_none() || free_space < config.min_distribute {
+        if state.current_shooter().is_none() || free_space < config().min_distribute {
             driver_state_mut(world, access, &source).state = DriverState::Idle;
             return Ok(());
         }
@@ -220,10 +223,10 @@ pub fn update(
         state.rotation = Angles::move_toward(
             state.rotation,
             target_rotation,
-            config.rotate_speed * efficiency,
+            config().rotate_speed * efficiency,
         );
     } else if state.state == DriverState::Shooting {
-        if !has_link || (!state.waiting_shooters.is_empty() && free_space >= config.min_distribute)
+        if !has_link || (!state.waiting_shooters.is_empty() && free_space >= config().min_distribute)
         {
             driver_state_mut(world, access, &source).state = DriverState::Idle;
             return Ok(());
@@ -231,9 +234,9 @@ pub fn update(
         let target = target.unwrap();
         let other = world.resolve_building_ref(access.world, &target, None);
         let target_rotation = Angles::angle_between(building.x, building.y, other.x, other.y);
-        if building.items.as_ref().unwrap().total() >= config.min_distribute
-            && world.block(other.block).item_capacity - other.items.as_ref().unwrap().total()
-                >= config.min_distribute
+        if building.items.as_ref().unwrap().total() >= config().min_distribute
+            && world.resolve_block(&other.block).item_capacity - other.items.as_ref().unwrap().total()
+                >= config().min_distribute
         {
             let other = driver_state_mut(world, access, &target);
             if !other.waiting_shooters.contains(&source) {
@@ -244,7 +247,7 @@ pub fn update(
                 state.rotation = Angles::move_toward(
                     state.rotation,
                     target_rotation,
-                    config.rotate_speed * efficiency,
+                    config().rotate_speed * efficiency,
                 );
                 let rotation = state.rotation;
                 let other = driver_state(world, access, &target);
@@ -278,33 +281,29 @@ pub fn update(
                     let shot = DriverShot {
                         data,
                         team: building.team,
-                        block: building.block,
+                        block: building.block.clone(),
                         source_x: building.x,
                         source_y: building.y,
-                        x: building.x + Angles::trnsx(angle, config.translation),
-                        y: building.y + Angles::trnsy(angle, config.translation),
+                        x: building.x + Angles::trnsx(angle, config().translation),
+                        y: building.y + Angles::trnsy(angle, config().translation),
                         rotation: angle,
                         damage: total_used as f32 / 2.0,
-                        velocity_scale: config.bullet_speed * building.time_scale,
-                        lifetime_scale: config.bullet_lifetime / building.time_scale,
+                        velocity_scale: config().bullet_speed * building.time_scale,
+                        lifetime_scale: config().bullet_lifetime / building.time_scale,
                     };
                     let mut context = LiveMassDriverContext {
                         combat,
                         access,
                         frame,
                     };
-                    context.fire(world, &config, shot)?;
+                    context.fire(world, shot)?;
                     let building = world.resolve_building_ref(context.access.world, &source, None);
                     let other = world.resolve_building_ref(context.access.world, &target, None);
-                    let LogisticsBlock::MassDriver(config) =
-                        &world.logistics.definitions[&building.block]
-                    else {
-                        unreachable!()
-                    };
+
                     let distance = Mathf::dst(building.x, building.y, other.x, other.y);
                     let arrival = Mathf::min(
-                        config.bullet_lifetime / building.time_scale,
-                        distance / (config.bullet_speed * building.time_scale),
+                        config().bullet_lifetime / building.time_scale,
+                        distance / (config().bullet_speed * building.time_scale),
                     );
                     context.schedule_release(
                         world,
@@ -341,12 +340,13 @@ pub fn receive(
         detached_unit.as_deref().as_slice(),
         &[],
     );
-    let (block_id, id) = (building.block, building.id);
-    let LogisticsBlock::MassDriver(config) = &world.logistics.definitions[&block_id] else {
-        unreachable!()
-    };
-    let config = config.clone();
-    let capacity = world.block(block_id).item_capacity;
+    let (block_id, id) = (building.block.clone(), building.id);
+    let definition = world.logistics.definitions[&block_id.object_id()].clone();
+    let config = || Ref::map(definition.borrow(), |value| match value {
+        LogisticsBlock::MassDriver(config) => config,
+        _ => unreachable!(),
+    });
+    let capacity = world.resolve_block(&block_id).item_capacity;
     let (building, state) = if detached_building
         .as_ref()
         .is_some_and(|building| building.reference == *reference)
@@ -386,22 +386,22 @@ pub fn receive(
         combat.events.push(CombatEvent::Shake {
             x: building.x,
             y: building.y,
-            intensity: config.shake,
-            duration: config.shake,
+            intensity: config().shake,
+            duration: config().shake,
         });
         combat.events.push(CombatEvent::Effect {
-            name: config.receive_effect.clone(),
+            name: config().receive_effect.clone(),
             x: bullet_position[0],
             y: bullet_position[1],
             rotation: 0.0,
             color: Color::WHITE,
         });
         combat.events.push(CombatEvent::Sound {
-            name: config.receive_sound.clone(),
+            name: config().receive_sound.clone(),
             x: building.x,
             y: building.y,
             pitch: 1.0 + world.rng.range(0.2),
-            volume: config.shoot_sound_volume,
+            volume: config().shoot_sound_volume,
         });
     });
 }

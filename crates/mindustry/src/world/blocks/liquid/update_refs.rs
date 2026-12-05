@@ -95,7 +95,7 @@ pub fn direction_bridge(
             > 0.0001
     {
         let timer_flow = world
-            .block(resolve_building(world, access, receiver, None, None).block)
+            .resolve_block(&resolve_building(world, access, receiver, None, None).block)
             .timers as usize
             - 1;
         let time = world.time;
@@ -125,7 +125,7 @@ pub fn conduit(
 ) -> io::Result<()> {
     let building = resolve_building(world, access, receiver, None, None);
     let fraction = building.liquids.as_ref().unwrap().current_amount()
-        / world.block(building.block).liquid_capacity;
+        / world.resolve_block(&building.block).liquid_capacity;
     let LogisticsState::Conduit(state) =
         state_refs::state_mut(world, access, receiver, None, None).unwrap()
     else {

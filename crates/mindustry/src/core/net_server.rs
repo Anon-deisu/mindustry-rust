@@ -774,7 +774,7 @@ impl NetServer {
                 let building = &logic.world.buildings[&id];
                 sent = sent.wrapping_add(1);
                 data.write_i32(building.pos())?;
-                data.write_i16(building.block)?;
+                data.write_i16(logic.world.resolve_block(&building.block).id)?;
                 crate::io::building_sync::write_building_sync(&writer, building, &mut data)?;
                 if data.get_ref().len() > 800 {
                     net.send_rpc(&RpcPacket::new(RpcId::BlockSnapshot, |out| {

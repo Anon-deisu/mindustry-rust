@@ -79,14 +79,15 @@ impl ItemBridge {
             false
         }
     }
-    pub fn definition(world: &World, position: TilePosition) -> Option<&Self> {
+    pub fn definition(world: &World, position: TilePosition) -> Option<std::cell::Ref<'_, Self>> {
         let building = world.build_at(position)?;
-        match world.logistics.definitions.get(&building.block)? {
+        let definition = world.logistics.definition(&building.block)?;
+        std::cell::Ref::filter_map(definition, |definition| match definition {
             LogisticsBlock::ItemBridge(config) => Some(config),
             LogisticsBlock::BufferedItemBridge(config) => Some(&config.bridge),
             LogisticsBlock::LiquidBridge(config) => Some(&config.bridge),
             _ => None,
-        }
+        }).ok()
     }
     pub fn state(world: &World, position: TilePosition) -> Option<&ItemBridgeBuild> {
         match world.logistics.states.get(&position)? {
@@ -138,8 +139,8 @@ impl ItemBridge {
         if !Self::positions_valid(a.tile_x(), a.tile_y(), b.tile_x(), b.tile_y(), range) {
             return false;
         }
-        let block_a = world.block(a.block);
-        let block_b = world.block(b.block);
+        let block_a = world.block(&a.block);
+        let block_b = world.block(&b.block);
         if !self.link_same_type
             && !(block_a.has_items && block_b.has_items)
             && !(block_a.has_liquids && block_b.has_liquids)
@@ -219,7 +220,7 @@ impl ItemBridgeBuild {
         source: K,
     ) -> bool {
         let b = world.building(position);
-        let block = world.block(b.block);
+        let block = world.block(&b.block);
         block.has_items
             && b.team == world.building(source).team
             && b.items.as_ref().unwrap().total() < block.item_capacity
@@ -236,7 +237,7 @@ impl ItemBridgeBuild {
     ) -> bool {
         let b = world.building(position);
         let liquids = b.liquids.as_ref().unwrap();
-        world.block(b.block).has_liquids
+        world.block(&b.block).has_liquids
             && b.team == world.building(source).team
             && (!config.no_accept_disabled || b.enabled)
             && (liquids.current() == liquid || liquids.current_amount() < 0.2)
@@ -361,7 +362,7 @@ fn relative_coordinates<K: Copy + Eq>(
     y: i32,
 ) -> i32 {
     let building = world.building(position);
-    let offset = if world.block(building.block).size % 2 == 1 {
+    let offset = if world.block(&building.block).size % 2 == 1 {
         0.0
     } else {
         0.5
@@ -384,12 +385,12 @@ fn approach(value: f32, target: f32, amount: f32) -> f32 {
 
 /// Read access for links whose stored wire/save representation is a tile position.
 pub trait BridgeWorldView<K: Copy + Eq>: super::TransportWorldView<K> {
-    fn bridge_definition(&self, key: K) -> Option<&ItemBridge>;
+    fn bridge_definition(&self, key: K) -> Option<std::cell::Ref<'_, ItemBridge>>;
     fn bridge_state(&self, key: K) -> Option<&ItemBridgeBuild>;
     fn bridge_at(&self, tile: TilePosition) -> Option<K>;
 }
 impl BridgeWorldView<TilePosition> for World {
-    fn bridge_definition(&self, key: TilePosition) -> Option<&ItemBridge> {
+    fn bridge_definition(&self, key: TilePosition) -> Option<std::cell::Ref<'_, ItemBridge>> {
         ItemBridge::definition(self, key)
     }
     fn bridge_state(&self, key: TilePosition) -> Option<&ItemBridgeBuild> {

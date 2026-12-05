@@ -15,9 +15,8 @@ use crate::{
 };
 use std::io::{Read, Write};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct RepairTurret {
-    pub block: Block,
     pub timer_target: i32,
     pub timer_effect: i32,
     pub repair_radius: f32,
@@ -40,8 +39,7 @@ pub struct RepairTurret {
     pub laser_top_color: Color,
 }
 impl RepairTurret {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         let timer_target = block.timers;
         block.timers += 1;
         let timer_effect = block.timers;
@@ -56,7 +54,6 @@ impl RepairTurret {
         block.ambient_sound = "beamHeal".into();
         block.ambient_sound_volume = 1.0;
         Self {
-            block,
             timer_target,
             timer_effect,
             repair_radius: 50.0,
@@ -121,8 +118,10 @@ impl RepairPointBuild {
         delta: f32,
         mut detached_unit: Option<&mut Unit>,
     ) {
+        let definition = world.defense.blocks[&building.block.object_id()].clone();
+        let definition = definition.borrow();
         let crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(config) =
-            &world.defense.blocks[&building.block]
+            &*definition
         else {
             unreachable!()
         };
@@ -136,6 +135,7 @@ impl RepairPointBuild {
         } else {
             1.0
         };
+        drop(definition);
         if let Some(target) = &self.target {
             let unit = units.resolve_ref(world, target, detached_unit.as_deref());
             if unit.dead

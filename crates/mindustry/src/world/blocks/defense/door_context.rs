@@ -3,7 +3,7 @@
 // Source: core/src/mindustry/entities/Units.java (anyEntities)
 // Source: core/src/mindustry/entities/comp/BuildingComp.java (configure, recache)
 use super::{
-    auto_door::{AutoDoor, AutoDoorBuild, AutoDoorContext},
+    auto_door::{AutoDoorBuild, AutoDoorContext},
     block_unit_world::BlockUnitWorldContext,
     door::{DoorBuild, DoorChainContext, DoorContext},
     runtime::{DefenseBlock, DefenseState},
@@ -15,7 +15,7 @@ use crate::{
     entities::{CombatWorld, combat_world::CombatEvent},
     io::type_io::Object,
     net::{rpc::RpcPacket, rpc_schema::RpcId},
-    world::{Building, BuildingRef},
+    world::{Building, BuildingRef, Definition},
 };
 use std::io;
 
@@ -60,8 +60,8 @@ impl DoorChainContext for DoorProximityContext<'_> {
     }
     fn adjacent_doors(&self, reference: &BuildingRef) -> Vec<BuildingRef> {
         self.building(reference).proximity.iter().filter(|other| {
-            matches!(self.world.defense.blocks.get(&self.building(other).block),
-                Some(DefenseBlock::Door(_)))
+            self.world.defense.blocks.get(&self.building(other).block.object_id())
+                .is_some_and(|definition| matches!(&*definition.borrow(), DefenseBlock::Door(_)))
         }).cloned().collect()
     }
 }
@@ -129,7 +129,7 @@ impl DoorContext for DoorRuntimeContext<'_, '_, '_, '_> {
         let building = self.building(reference);
         let tile = super::block_unit_world::source_tile(building);
         let position = tile.position();
-        let block = self.core.world.block(tile.block(self.core.world));
+        let block = self.core.world.resolve_block(&tile.block(self.core.world));
         let side = block.size as f32 * 8.0;
         let x = (position >> 16) as i16 as f32 * 8.0 + block.offset;
         let y = position as i16 as f32 * 8.0 + block.offset;
@@ -161,15 +161,19 @@ impl DoorContext for DoorRuntimeContext<'_, '_, '_, '_> {
     }
     fn effect(&mut self, reference: &BuildingRef) {
         let building = self.building(reference);
-        let DefenseBlock::Door(config) = &self.core.world.defense.blocks[&building.block] else {
-            unreachable!("DoorBuild uses Door effects");
+        let definition = self.core.world.defense.blocks[&building.block.object_id()].borrow();
+        let name = {
+            let DefenseBlock::Door(config) = &*definition else {
+                unreachable!("DoorBuild uses Door effects");
+            };
+            if self.door(reference).open {
+                config.closefx.clone()
+            } else {
+                config.openfx.clone()
+            }
         };
-        let name = if self.door(reference).open {
-            config.closefx.clone()
-        } else {
-            config.openfx.clone()
-        };
-        let (x, y, size) = (building.x, building.y, config.wall.block.size);
+        let (x, y, size) = (building.x, building.y, self.core.world.resolve_block(&building.block).size);
+        drop(definition);
         self.core.combat.events.push(CombatEvent::Effect {
             name,
             x,
@@ -226,8 +230,8 @@ impl DoorContext for DoorRuntimeContext<'_, '_, '_, '_> {
         let player = if any {
             None
         } else {
-            let block = self.building(reference).block;
-            self.core.world.blocks[block as usize].last_config =
+            let block = self.building(reference).block.clone();
+            self.core.world.resolve_block_mut(&block).last_config =
                 Some(std::rc::Rc::new(value.clone()));
             self.core.frame.services.local_player_id
         };
@@ -253,6 +257,9 @@ impl AutoDoorContext for AutoDoorRuntimeContext<'_, '_, '_, '_> {
     fn time(&self) -> f32 {
         self.core.world.time
     }
+    fn block_size(&self, building: &Building) -> i32 {
+        self.core.world.resolve_block(&building.block).size
+    }
     fn ground_units_in_rect(&self, team: TeamId, x: f32, y: f32, width: f32, height: f32) -> bool {
         self.core
             .units
@@ -269,7 +276,7 @@ impl AutoDoorContext for AutoDoorRuntimeContext<'_, '_, '_, '_> {
     fn toggle(
         &mut self,
         building: &Building,
-        block: &AutoDoor,
+        definition: &Definition<DefenseBlock>,
         state: &mut AutoDoorBuild,
         open: bool,
     ) -> io::Result<()> {
@@ -281,7 +288,7 @@ impl AutoDoorContext for AutoDoorRuntimeContext<'_, '_, '_, '_> {
             .net
             .invokes_locally(RpcId::AutoDoorToggle)
         {
-            state.set_open(building, block, open, self);
+            state.set_open(building, definition, open, self);
         }
         if self
             .core
@@ -430,8 +437,8 @@ impl DoorChainContext for DoorRuntimeContext<'_, '_, '_, '_> {
     }
     fn adjacent_doors(&self, reference: &BuildingRef) -> Vec<BuildingRef> {
         self.building(reference).proximity.iter().filter(|other| {
-            matches!(self.core.world.defense.blocks.get(&self.building(other).block),
-                Some(DefenseBlock::Door(_)))
+            self.core.world.defense.blocks.get(&self.building(other).block.object_id())
+                .is_some_and(|definition| matches!(&*definition.borrow(), DefenseBlock::Door(_)))
         }).cloned().collect()
     }
 }

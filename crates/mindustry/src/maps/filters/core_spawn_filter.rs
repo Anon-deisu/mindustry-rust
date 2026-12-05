@@ -1,7 +1,9 @@
 // Source: core/src/mindustry/maps/filters/CoreSpawnFilter.java
 use crate::{
-    ContentId, TeamId,
+    TeamId,
+    content::Blocks,
     core::{World, runtime_context::UnitFrameContext},
+    ctype::ContentRef,
     entities::{CombatWorld, UnitCombatAccess},
 };
 
@@ -27,19 +29,18 @@ impl CoreSpawnFilter {
         frame: &mut UnitFrameContext<'_, '_>,
 
         default_team: TeamId,
-        is_core: impl Fn(ContentId) -> bool,
+        is_core: impl Fn(&ContentRef) -> bool,
     ) -> std::io::Result<()> {
         let mut spawns: Vec<_> = world
             .tiles
             .iter()
             .filter(|tile| {
-                world
-                    .build(tile.x as i32, tile.y as i32)
-                    .is_some_and(|building| {
-                        building.team == default_team
-                            && building.tile == tile.pos()
-                            && is_core(tile.block)
-                    })
+                tile.build.as_ref().is_some_and(|reference| {
+                    let building = world.resolve_building_ref(access.world, reference, None);
+                    building.team == default_team
+                        && building.tile_ref() == &tile.object_ref()
+                        && is_core(&tile.block)
+                })
             })
             .map(|tile| tile.pos())
             .collect();
@@ -50,13 +51,20 @@ impl CoreSpawnFilter {
         let used = (spawns.len() as i32).min(self.amount);
         for index in used..spawns.len() as i32 {
             let position = spawns[index as usize];
-            world.set_block_static(
-                (position >> 16) as i16 as i32,
-                position as i16 as i32,
+            let tile = world
+                .tiles
+                .getn((position >> 16) as i16 as i32, position as i16 as i32)
+                .object_ref();
+            let air = world.block_ref(Blocks::AIR);
+            world.set_block_on_tile(
+                &tile,
+                air,
+                crate::game::team::DERELICT,
                 0,
                 combat,
                 access,
                 frame,
+                None,
             )?;
         }
         Ok(())

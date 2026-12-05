@@ -44,20 +44,24 @@ pub(super) fn overrides(
     world: &World,
     building: &Building,
 ) -> Vec<(String, Option<MiningBarKind>)> {
-    match world.production.blocks.get(&building.block) {
-        Some(ProductionBlock::Drill(_) | ProductionBlock::BurstDrill(_)) => {
+    let Some(handle) = world.production.blocks.get(&building.block.object_id()) else {
+        return Vec::new();
+    };
+    let definition = handle.borrow();
+    match &*definition {
+        ProductionBlock::Drill(_) | ProductionBlock::BurstDrill(_) => {
             vec![("drillspeed".into(), Some(MiningBarKind::DrillSpeed))]
         }
-        Some(ProductionBlock::BeamDrill(_)) => {
+        ProductionBlock::BeamDrill(_) => {
             vec![("drillspeed".into(), Some(MiningBarKind::BeamDrillSpeed))]
         }
-        Some(ProductionBlock::WallCrafter(_)) => {
+        ProductionBlock::WallCrafter(_) => {
             vec![("drillspeed".into(), Some(MiningBarKind::WallDrillSpeed))]
         }
-        Some(ProductionBlock::Pump(_)) => {
+        ProductionBlock::Pump(_) => {
             vec![("liquid".into(), Some(MiningBarKind::PumpLiquid))]
         }
-        Some(ProductionBlock::SolidPump(_) | ProductionBlock::Fracker(_)) => vec![
+        ProductionBlock::SolidPump(_) | ProductionBlock::Fracker(_) => vec![
             ("liquid".into(), Some(MiningBarKind::PumpLiquid)),
             ("efficiency".into(), Some(MiningBarKind::PumpSpeed)),
         ],
@@ -86,10 +90,11 @@ pub(super) fn sample(
     world: &World,
     units: &UnitWorld,
     building: &Building,
-    block: &Block,
+    _block: &Block,
     bundle: &Bundle,
 ) -> Bar {
     let state = state(world, units, building);
+    let block = world.resolve_block(&building.block);
     match kind {
         MiningBarKind::DrillSpeed => {
             let (speed, warmup) = match state {
@@ -114,7 +119,8 @@ pub(super) fn sample(
             )
         }
         MiningBarKind::WallDrillSpeed => {
-            let ProductionBlock::WallCrafter(config) = &world.production.blocks[&building.block] else {
+            let definition = world.production.blocks[&building.block.object_id()].borrow();
+            let ProductionBlock::WallCrafter(config) = &*definition else {
                 unreachable!()
             };
             let ProductionState::WallCrafter(state) = state else { unreachable!() };

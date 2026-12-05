@@ -4,8 +4,8 @@
 // Source: core/src/mindustry/world/blocks/sandbox/LiquidVoid.java
 //! Original synchronous construction virtual callbacks.
 use crate::{
-    ContentId,
     core::{World, runtime_context::UnitFrameContext},
+    ctype::ContentRef,
     entities::{CombatWorld, Unit, UnitCombatAccess, unit_ref::UnitRef},
     io::type_io::Object,
     world::{
@@ -20,23 +20,37 @@ use crate::{
         },
     },
 };
-use std::io;
+use std::{
+    cell::{Ref, RefMut},
+    io,
+};
 
-fn bridge_definition(world: &World, block: ContentId) -> Option<&ItemBridge> {
-    match world.logistics.definitions.get(&block)? {
-        LogisticsBlock::ItemBridge(v) => Some(v),
-        LogisticsBlock::BufferedItemBridge(v) => Some(&v.bridge),
-        LogisticsBlock::LiquidBridge(v) => Some(&v.bridge),
-        _ => None,
-    }
+fn bridge_definition<'a>(world: &'a World, block: &ContentRef) -> Option<Ref<'a, ItemBridge>> {
+    Ref::filter_map(
+        world
+            .logistics
+            .definitions
+            .get(&block.object_id())?
+            .borrow(),
+        |definition| match definition {
+            LogisticsBlock::ItemBridge(v) => Some(v),
+            LogisticsBlock::BufferedItemBridge(v) => Some(&v.bridge),
+            LogisticsBlock::LiquidBridge(v) => Some(&v.bridge),
+            _ => None,
+        },
+    )
+    .ok()
 }
-fn bridge_definition_mut(world: &mut World, block: ContentId) -> &mut ItemBridge {
-    match world.logistics.definitions.get_mut(&block).unwrap() {
-        LogisticsBlock::ItemBridge(v) => v,
-        LogisticsBlock::BufferedItemBridge(v) => &mut v.bridge,
-        LogisticsBlock::LiquidBridge(v) => &mut v.bridge,
-        _ => unreachable!(),
-    }
+fn bridge_definition_mut<'a>(world: &'a World, block: &ContentRef) -> RefMut<'a, ItemBridge> {
+    RefMut::map(
+        world.logistics.definitions[&block.object_id()].borrow_mut(),
+        |definition| match definition {
+            LogisticsBlock::ItemBridge(v) => v,
+            LogisticsBlock::BufferedItemBridge(v) => &mut v.bridge,
+            LogisticsBlock::LiquidBridge(v) => &mut v.bridge,
+            _ => unreachable!(),
+        },
+    )
 }
 fn bridge_state<'a>(
     world: &'a World,
@@ -54,7 +68,7 @@ fn bridge_state<'a>(
 fn bridge_link_valid(
     world: &World,
     access: &UnitCombatAccess<'_>,
-    block: ContentId,
+    block: &ContentRef,
     a: &TileRef,
     b: &TileRef,
     detached: Option<&Unit>,
@@ -62,15 +76,16 @@ fn bridge_link_valid(
     let config = bridge_definition(world, block).unwrap();
     let a = world.resolve_tile(a);
     let b = world.resolve_tile(b);
-    let ab = world.block(a.block);
-    let bb = world.block(b.block);
-    let ad = bridge_definition(world, a.block);
-    let bd = bridge_definition(world, b.block);
+    let ab = world.resolve_block(&a.block);
+    let bb = world.resolve_block(&b.block);
+    let ad = bridge_definition(world, &a.block);
+    let bd = bridge_definition(world, &b.block);
     let range = if config.link_same_type {
         config.range
     } else {
-        ad.map_or(config.range, |d| d.range)
-            .max(bd.map_or(config.range, |d| d.range))
+        ad.as_ref()
+            .map_or(config.range, |d| d.range)
+            .max(bd.as_ref().map_or(config.range, |d| d.range))
     };
     if !ItemBridge::positions_valid(a.x as i32, a.y as i32, b.x as i32, b.y as i32, range) {
         return false;
@@ -82,11 +97,11 @@ fn bridge_link_valid(
         return false;
     }
     let same_type = if config.link_same_type {
-        b.block == a.block && a.block == block
+        b.block == a.block && &a.block == block
     } else {
         ad.is_some() && bd.is_some()
     };
-    if !(same_type || (ad.is_none() && b.block == block)) {
+    if !(same_type || (ad.is_none() && &b.block == block)) {
         return false;
     }
     let team = |tile: &crate::world::Tile| {
@@ -96,7 +111,7 @@ fn bridge_link_valid(
                 resolve_building(world, access, reference, detached, None).team
             })
     };
-    if team(a) != team(b) && a.block == block {
+    if team(a) != team(b) && &a.block == block {
         return false;
     }
     bridge_state(world, access, b.build.as_ref().unwrap(), detached).link != a.pos()
@@ -113,12 +128,13 @@ pub fn player_placed(
 ) -> io::Result<()> {
     // Building.playerPlaced is empty in the original source.
     let building = resolve_building(world, access, receiver, detached.as_deref(), None);
-    let block = building.block;
+    let block = building.block.clone();
     let own_tile = building.tile_ref().clone();
-    let Some(definition) = bridge_definition(world, block) else {
+    let Some(definition) = bridge_definition(world, &block) else {
         return Ok(());
     };
     let last = definition.last_build.clone();
+    drop(definition);
     let tile = world.resolve_tile(&own_tile);
     let current_tile = world
         .tile(tile.x as i32, tile.y as i32)
@@ -130,7 +146,7 @@ pub fn player_placed(
         if bridge_link_valid(
             world,
             access,
-            block,
+            &block,
             &current,
             &old_tile,
             detached.as_deref(),
@@ -145,7 +161,7 @@ pub fn player_placed(
         None
     };
     if let Some(link) = link {
-        if bridge_link_valid(world, access, block, &own_tile, &link, detached.as_deref()) {
+        if bridge_link_valid(world, access, &block, &own_tile, &link, detached.as_deref()) {
             let target = world.tile_build_ref(&link).unwrap();
             let link_pos = world.resolve_tile(&link).pos();
             let building = resolve_building(world, access, receiver, detached.as_deref(), None);
@@ -165,7 +181,7 @@ pub fn player_placed(
             }
         }
     }
-    bridge_definition_mut(world, block).last_build = Some(receiver.clone());
+    bridge_definition_mut(world, &block).last_build = Some(receiver.clone());
     Ok(())
 }
 
@@ -186,11 +202,12 @@ pub fn placed(
         detached.as_deref_mut(),
     )?;
     let building = resolve_building(world, access, receiver, detached.as_deref(), None);
-    let block = building.block;
-    let is_core = matches!(
-        world.logistics.definitions.get(&block),
-        Some(LogisticsBlock::Core(_))
-    );
+    let block = building.block.clone();
+    let is_core = world
+        .logistics
+        .definitions
+        .get(&block.object_id())
+        .is_some_and(|definition| matches!(&*definition.borrow(), LogisticsBlock::Core(_)));
     let team = building.team;
     if is_core {
         frame
@@ -198,9 +215,14 @@ pub fn placed(
             .teams
             .register_core(team, receiver.clone(), &frame.state.rules);
     }
-    if world.block(block).subclass.as_deref() == Some("LiquidVoid") {
-        crate::world::blocks::sandbox::LiquidVoid::placed(
-            resolve_building_mut(world,access,receiver,detached.as_deref_mut(),None));
+    if world.resolve_block(&block).subclass.as_deref() == Some("LiquidVoid") {
+        crate::world::blocks::sandbox::LiquidVoid::placed(resolve_building_mut(
+            world,
+            access,
+            receiver,
+            detached.as_deref_mut(),
+            None,
+        ));
     }
     crate::world::blocks::defense::turrets::runtime::TurretRuntime::placed_ref(
         world,
@@ -216,7 +238,7 @@ pub fn place_ended(
     combat: &mut CombatWorld,
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
-    block: ContentId,
+    block: &ContentRef,
     tile: &TileRef,
     _builder: Option<&UnitRef>,
     rotation: i32,

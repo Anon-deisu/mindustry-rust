@@ -4,14 +4,12 @@ use crate::{
     arc::math::Mathf,
     world::{
         meta::{env, BlockGroup},
-        Block, Building, TILE_SIZE,
+        Block, BlockStore, Building, TILE_SIZE,
     },
-    ContentId,
 };
 
 #[derive(Clone, Debug)]
 pub struct PayloadConveyor {
-    pub block: Block,
     pub move_time: f32,
     pub move_force: f32,
     pub interp: fn(f32) -> f32,
@@ -19,8 +17,7 @@ pub struct PayloadConveyor {
     pub push_units: bool,
 }
 impl PayloadConveyor {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.group = BlockGroup::Payloads;
         block.size = 3;
         block.rotate = true;
@@ -32,7 +29,6 @@ impl PayloadConveyor {
         block.sync = true;
         block.under_bullets = true;
         Self {
-            block,
             move_time: 45.0,
             move_force: 201.0,
             interp: |value| {
@@ -46,11 +42,8 @@ impl PayloadConveyor {
             push_units: true,
         }
     }
-    pub fn init(&mut self) {
-        self.block.clip_size = self
-            .block
-            .clip_size
-            .max(self.block.size as f32 * TILE_SIZE * 2.1);
+    pub fn init(&mut self, block: &mut Block) {
+        block.clip_size = block.clip_size.max(block.size as f32 * TILE_SIZE * 2.1);
     }
 }
 pub struct PayloadConveyorState {
@@ -94,7 +87,7 @@ impl PayloadConveyorState {
         building: &Building,
         source_is_self: bool,
         payload: &Payload,
-        blocks: &[Block],
+        blocks: &BlockStore,
     ) -> bool {
         self.item.is_none()
             && payload.fits(block.payload_limit, blocks)
@@ -104,6 +97,7 @@ impl PayloadConveyorState {
         &mut self,
         block: &PayloadConveyor,
         building: &Building,
+        base: &Block,
         source_is_self: bool,
         source_position: (f32, f32),
         payload: Payload,
@@ -120,9 +114,9 @@ impl PayloadConveyorState {
             )
         };
         self.animation = 0.0;
-        self.update_payload(block, building);
+        self.update_payload(block, building, base);
     }
-    pub fn update_payload(&mut self, block: &PayloadConveyor, building: &Building) {
+    pub fn update_payload(&mut self, block: &PayloadConveyor, building: &Building, base: &Block) {
         let fraction = self.fract(block);
         if self.item.is_some() {
             if self.animation > fraction {
@@ -138,12 +132,12 @@ impl PayloadConveyorState {
             let (angle, distance) = if fraction < 0.5 {
                 (
                     self.item_rotation + 180.0,
-                    (0.5 - fraction) * TILE_SIZE * block.block.size as f32,
+                    (0.5 - fraction) * TILE_SIZE * base.size as f32,
                 )
             } else {
                 (
                     building.rotation as f32 * 90.0,
-                    (fraction - 0.5) * TILE_SIZE * block.block.size as f32,
+                    (fraction - 0.5) * TILE_SIZE * base.size as f32,
                 )
             };
             self.item.as_mut().unwrap().set(

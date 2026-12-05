@@ -1,16 +1,16 @@
 // Source: core/src/mindustry/world/blocks/environment/StaticProp.java
 use super::Prop;
-use crate::ContentId;
+use crate::world::Block;
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct StaticProp {
     pub prop: Prop,
 }
 impl StaticProp {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut prop = Prop::new(id, name);
-        prop.block.draw_dynamic = false;
-        prop.block.draw_cached = true;
+    pub fn new(block: &mut Block) -> Self {
+        let prop = Prop::new(block);
+        block.draw_dynamic = false;
+        block.draw_cached = true;
         Self { prop }
     }
 }

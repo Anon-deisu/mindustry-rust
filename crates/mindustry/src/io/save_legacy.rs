@@ -16,8 +16,9 @@
 // Source: core/src/mindustry/io/versions/Save12.java
 // Source: core/src/mindustry/io/versions/Save13.java
 // Entity-region implementations and inheritance at Mindustry 19a0f40.
+use super::save_version::WireBlockPlan;
 use super::{data::Reads, save_file_reader::skip_legacy_short_chunk, save_version, type_io};
-use crate::{EntityId, game::BlockPlan};
+use crate::EntityId;
 use std::{
     collections::BTreeMap,
     io::{self, Read},
@@ -36,7 +37,7 @@ pub struct EntityRegion {
 #[derive(Clone, Debug)]
 pub struct TeamPlanRow {
     pub team: i32,
-    pub plans: Vec<BlockPlan>,
+    pub plans: Vec<WireBlockPlan>,
     /// Save3 appends; Save4 and later clear each listed team's queue first.
     pub clear: bool,
 }
@@ -131,8 +132,14 @@ fn read_legacy_team_blocks<R: Read>(input: &mut Reads<R>) -> io::Result<Vec<Team
             let y = input.read_i16()?;
             let rotation = input.read_i16()?;
             let block = input.read_i16()?;
-            let config = type_io::Object::Integer(input.read_i32()?);
-            plans.push(BlockPlan::new(x as i32, y as i32, rotation, block, config));
+            let config = type_io::WireObject::Integer(input.read_i32()?);
+            plans.push(WireBlockPlan {
+                x,
+                y,
+                rotation,
+                block,
+                config,
+            });
         }
         teams.push(TeamPlanRow {
             team,

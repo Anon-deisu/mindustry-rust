@@ -1,0 +1,5 @@
+   Compiling freetype-sys v0.23.0 (D:\MDT\mindustryrust\target\verification\diagnostic106-src\crates\native\freetype-sys)
+    Checking mindustry-server v0.1.0 (D:\MDT\mindustryrust\target\verification\diagnostic106-src\crates\server)
+    Checking freetype-rs v0.38.0
+    Checking mindustry-desktop v0.1.0 (D:\MDT\mindustryrust\target\verification\diagnostic106-src\crates\desktop)
+    Finished `dev` profile [optimized + debuginfo] target(s) in 7.59s

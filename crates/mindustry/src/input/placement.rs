@@ -1,9 +1,10 @@
 // Source: core/src/mindustry/input/Placement.java
 use crate::{
-    ContentId, TeamId, TilePosition,
+    TeamId, TilePosition,
     ai::PathfindQueue,
     arc::math::geom::Point2,
     core::World,
+    ctype::ContentRef,
     entities::units::BuildPlanRef,
     world::{Block, TILE_SIZE, Tile, build::{Build, BuildContext}},
 };
@@ -125,7 +126,7 @@ impl Placement {
     }
     pub fn pathfind_line(
         world: &World,
-        selected: Option<ContentId>,
+        selected: Option<&ContentRef>,
         conveyors: bool,
         pathfinding: bool,
         x: i32,
@@ -149,7 +150,7 @@ impl Placement {
     }
     fn astar(
         world: &World,
-        selected: Option<ContentId>,
+        selected: Option<&ContentRef>,
         x: i32,
         y: i32,
         x2: i32,
@@ -160,7 +161,7 @@ impl Placement {
         if start.pos() == end.pos() {
             return None;
         }
-        let block = selected.map(|id| world.block(id));
+        let block = selected.map(|reference| world.resolve_block(reference));
         let mut costs = HashMap::<TilePosition, f32>::new();
         let mut parents = HashMap::<TilePosition, TilePosition>::new();
         let mut closed = HashSet::new();
@@ -181,7 +182,7 @@ impl Placement {
                 let Some(child) = world.tile(next.x as i32 + dx, next.y as i32 + dy) else {
                     continue;
                 };
-                let current = world.block(child.block);
+                let current = world.resolve_block(&child.block);
                 if !(block.is_some_and(|b| b.can_replace(current)) || current.always_replace)
                     || !closed.insert(child.pos())
                 {
@@ -190,7 +191,7 @@ impl Placement {
                 parents.insert(child.pos(), next.pos());
                 let cost = if (!current.always_replace
                     && !block.is_some_and(|b| b.can_replace(current)))
-                    || world.floors[&child.floor].is_deep()
+                    || world.floor(&child.floor).unwrap().is_deep()
                 {
                     20.0
                 } else if parents.get(&next.pos()).is_some_and(|previous| {
@@ -267,7 +268,7 @@ impl Placement {
         plans: &mut Vec<BuildPlanRef>,
         context: &BuildContext<'_>,
         team: TeamId,
-        bridge: &BridgeSpec<'_>,
+        bridge: &BridgeSpec,
     ) {
         if Self::is_side_place(plans) || plans.is_empty() {
             return;
@@ -278,7 +279,7 @@ impl Placement {
             first.x == last.x || first.y == last.y
         };
         if !orthogonal
-            || !context.world.block(bridge.block).unlocked_now_rules(
+            || !context.world.resolve_block(&bridge.block).unlocked_now_rules(
                 context.state.is_campaign(),
                 context.units.network_client,
                 &context.state.rules.researched,
@@ -293,18 +294,18 @@ impl Placement {
         plans: &mut Vec<BuildPlanRef>,
         context: &BuildContext<'_>,
         team: TeamId,
-        bridge: &BridgeSpec<'_>,
+        bridge: &BridgeSpec,
     ) {
         let world = context.world;
         let placeable = |reference: &BuildPlanRef| {
             let plan = reference.borrow();
-            let block = plan.block.unwrap();
+            let block = plan.block.as_ref().unwrap();
             (Build::valid_place(context, block, team, plan.x, plan.y, plan.rotation, true, true)
-                || plan.tile(world).is_some_and(|tile| tile.block == block))
+                || plan.tile(world).is_some_and(|tile| &tile.block == block))
                 && !( !reference.ptr_eq(&plans[0])
                     && plan.build(world).is_some_and(|build| {
                         build.rotation != plan.rotation
-                            && bridge.avoids(world, plan.tile(world).unwrap().block)
+                            && bridge.avoids(world, &plan.tile(world).unwrap().block)
                     }))
         };
         const CONVEYOR_COST: i32 = 3;
@@ -322,7 +323,7 @@ impl Placement {
             let cur = &plans[i];
             let can_place = placeable(cur);
             let need_junction = bridge.has_junction
-                && cur.borrow().tile(world).is_none_or(|tile| bridge.avoids(world, tile.block));
+                && cur.borrow().tile(world).is_none_or(|tile| bridge.avoids(world, &tile.block));
             if !can_place && !need_junction {
                 continue;
             }

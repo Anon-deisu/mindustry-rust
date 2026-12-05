@@ -1,18 +1,18 @@
 // Source: core/src/mindustry/world/blocks/environment/EmptyFloor.java
 use super::Floor;
-use crate::ContentId;
+use crate::{ctype::ContentRef, world::Block};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct EmptyFloor {
     pub floor: Floor,
 }
 impl EmptyFloor {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut floor = Floor::new(id, name);
-        floor.block.variants = 0;
+    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
+        let mut floor = Floor::new(block, air);
+        block.variants = 0;
         floor.can_shadow = false;
-        floor.block.placeable_on = false;
-        floor.block.solid = true;
+        block.placeable_on = false;
+        block.solid = true;
         floor.draw_edge_out = false;
         floor.supports_being_overlaid = false;
         Self { floor }

@@ -44,7 +44,7 @@ impl RepairAI {
             if self.damaged_target.is_some_and(|id| {
                 context
                     .world
-                    .block(context.world.buildings[&id].block)
+                    .resolve_block(&context.world.buildings[&id].block)
                     .subclass
                     .as_deref()
                     == Some("ConstructBlock")

@@ -77,7 +77,7 @@ pub enum WeaponEvent {
         y: f32,
         rotation: f32,
         color: Color,
-        block: crate::ContentId,
+        block: crate::ctype::ContentRef,
     },
     Shake {
         intensity: f32,

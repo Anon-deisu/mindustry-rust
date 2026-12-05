@@ -1,15 +1,15 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/ReloadTurret.java
 use super::base_turret::{BaseTurret, BaseTurretBuild};
-use crate::{ContentId, arc::math::Rand, type_::Liquid, world::Building};
-#[derive(Clone, Debug)]
+use crate::{arc::math::Rand, type_::Liquid, world::Building};
+#[derive(Debug)]
 pub struct ReloadTurret {
     pub base: BaseTurret,
     pub reload: f32,
 }
 impl ReloadTurret {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
+    pub fn new(block: &mut crate::world::Block) -> Self {
         Self {
-            base: BaseTurret::new(id, name),
+            base: BaseTurret::new(block),
             reload: 10.0,
         }
     }
@@ -45,6 +45,7 @@ impl ReloadTurretBuild {
     pub fn update_cooling(
         &mut self,
         config: &ReloadTurret,
+        block: &crate::world::Block,
         building: &mut Building,
         delta: f32,
         ammo_reload_multiplier: f32,
@@ -66,8 +67,8 @@ impl ReloadTurretBuild {
                 if random.chance(0.06 * amount as f64) {
                     effect(
                         &config.cool_effect,
-                        building.x + random.range(config.block.size as f32 * 4.0),
-                        building.y + random.range(config.block.size as f32 * 4.0),
+                        building.x + random.range(block.size as f32 * 4.0),
+                        building.y + random.range(block.size as f32 * 4.0),
                     );
                 }
             }

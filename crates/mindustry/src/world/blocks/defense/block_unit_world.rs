@@ -10,6 +10,7 @@ use crate::{
     ContentId, TeamId,
     arc::math::Mathf,
     core::{World, runtime_context::UnitFrameContext},
+    ctype::ContentRef,
     entities::{
         BulletSpawn, CombatWorld, Unit, UnitCombatAccess, UnitWorld,
         comp::block_unit_comp::BlockUnitContext,
@@ -113,7 +114,7 @@ pub fn run_building_splash(
     let (x, y, radius) = (
         building.x,
         building.y,
-        world.block(building.block).size * 8 / 2,
+        world.resolve_block(&building.block).size * 8 / 2,
     );
     let x = x + world.rng.range_int(radius) as f32;
     let y = y + world.rng.range_int(radius) as f32;
@@ -188,10 +189,9 @@ pub fn heal_building_ref(
 }
 
 fn is_core(world: &World, building: &Building) -> bool {
-    matches!(
-        world.logistics.definitions.get(&building.block),
-        Some(crate::world::blocks::distribution::runtime::LogisticsBlock::Core(_))
-    )
+    world.logistics.definitions.get(&building.block.object_id()).is_some_and(|definition| {
+        matches!(&*definition.borrow(), crate::world::blocks::distribution::runtime::LogisticsBlock::Core(_))
+    })
 }
 fn core_damage_allowed(
     world: &mut World,
@@ -246,16 +246,17 @@ fn filter_damage(
         detached_unit.as_deref(),
         detached_building,
     );
-    let Some(super::runtime::DefenseBlock::ShieldWall(config)) =
-        world.defense.blocks.get(&building.block)
-    else {
+    let Some(definition) = world.defense.blocks.get(&building.block.object_id()).cloned() else {
         return Some(amount);
     };
-    let config = config.clone();
+    let definition = definition.borrow();
+    let super::runtime::DefenseBlock::ShieldWall(config) = &*definition else {
+        return Some(amount);
+    };
     let id = building.id;
     let amount = if detached_building.is_some_and(|building| building.reference == *reference) {
         super::runtime::shield_damage_fields(
-            &config,
+            config,
             world.defense.states.get_mut(&id).unwrap(),
             detached_building.unwrap(),
             amount,
@@ -266,7 +267,7 @@ fn filter_damage(
         .any(|building| building.reference == *reference)
     {
         super::runtime::shield_damage_fields(
-            &config,
+            config,
             world.defense.states.get_mut(&id).unwrap(),
             &world.buildings[&id],
             amount,
@@ -276,7 +277,7 @@ fn filter_damage(
             .find_payload(reference, detached_unit, None)
             .unwrap();
         super::runtime::shield_damage_fields(
-            &config,
+            config,
             payload.defense.as_mut().unwrap().defense.as_mut().unwrap(),
             &payload.build,
             amount,
@@ -599,11 +600,12 @@ pub fn on_destroyed(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    if world.block(building.block).subclass.as_deref() == Some("ConstructBlock") {
+    if world.resolve_block(&building.block).subclass.as_deref() == Some("ConstructBlock") {
         let (sound_x, sound_y) = sound_position(world, building);
-        let (x, y, size) = (building.x, building.y, world.block(building.block).size);
-        let floor = world.resolve_tile(building.tile_ref()).floor;
-        let rubble = !world.floors[&floor].block.solid && world.floors[&floor].has_surface();
+        let (x, y, size) = (building.x, building.y, world.resolve_block(&building.block).size);
+        let floor = &world.resolve_tile(building.tile_ref()).floor;
+        let floor_block = world.resolve_block(floor);
+        let rubble = !floor_block.solid && world.floor(floor).unwrap().has_surface(floor_block);
         combat
             .events
             .push(crate::entities::combat_world::CombatEvent::Effect {
@@ -659,18 +661,19 @@ pub fn on_destroyed(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    if let Some(config) = world.defense.turrets.blocks.get(&building.block) {
-        if config.loop_sound != "none" {
-            let event = super::turrets::turret::TurretEvent::Loop {
+    let stop_loop = world.defense.turrets.blocks.get(&building.block.object_id()).and_then(|definition| {
+        let config = definition.borrow();
+        (config.loop_sound != "none").then(|| super::turrets::turret::TurretEvent::Loop {
                 building: building.id,
                 name: config.loop_sound.clone(),
                 x: building.x,
                 y: building.y,
                 playing: false,
                 volume: 0.0,
-            };
-            world.defense.turrets.events.push(event);
-        }
+        })
+    });
+    if let Some(event) = stop_loop {
+        world.defense.turrets.events.push(event);
     }
     Ok(())
 }
@@ -729,7 +732,8 @@ pub fn on_destroyed_base(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    let block = world.block(building.block).clone();
+    let block_reference = building.block.clone();
+    let block = world.resolve_block(&block_reference);
     let (x, y) = (building.x, building.y);
     let mut cap = block.item_capacity;
     let state = crate::world::blocks::distribution::state_refs::state(
@@ -770,9 +774,6 @@ pub fn on_destroyed_base(
             power += building.power.as_ref().unwrap().status * consumer.capacity;
         }
     }
-    let floor_id = world.resolve_tile(building.tile_ref()).floor;
-    let floor = &world.floors[&floor_id];
-    let rubble = block.create_rubble && !floor.block.solid && !floor.is_liquid;
     if frame.state.rules.damage_explosions {
         for (liquid, amount) in liquids {
             let splash = (amount / 4.0).clamp(0.0, 10.0);
@@ -790,28 +791,42 @@ pub fn on_destroyed_base(
             }
         }
     }
+    let (flammability_scale, explosiveness_scale, size, destroy_effect, base_shake) = {
+        let block = world.resolve_block(&block_reference);
+        (block.flammability_scale, block.explosiveness_scale, block.size,
+            block.destroy_effect.clone(), block.base_shake)
+    };
     combat.dynamic_explosion(
         world,
         x,
         y,
-        flammability * block.flammability_scale,
-        explosiveness * 3.5 * block.explosiveness_scale,
+        flammability * flammability_scale,
+        explosiveness * 3.5 * explosiveness_scale,
         power,
-        8.0 * block.size as f32 / 2.0,
+        8.0 * size as f32 / 2.0,
         frame.state.rules.damage_explosions,
         true,
         None,
-        &block.destroy_effect,
-        block.base_shake,
+        &destroy_effect,
+        base_shake,
     );
+    let rubble = {
+        let building = resolve_building(world, units, reference,
+            detached_unit.as_deref(), detached_building.as_deref());
+        let floor = &world.resolve_tile(building.tile_ref()).floor;
+        world.resolve_block(&block_reference).create_rubble
+            && !world.resolve_block(floor).solid
+            && !world.floor(floor).unwrap().is_liquid
+    };
     if rubble && !frame.services.headless {
+        let size = world.resolve_block(&block_reference).size;
         crate::entities::decals::Decals::rubble(
             world,
             &BorrowedRegions(frame.services.regions.unwrap()),
             false,
             x,
             y,
-            block.size,
+            size,
         );
     }
     if !frame.services.headless {
@@ -841,7 +856,7 @@ pub fn on_destroyed_base(
                 combat,
                 units,
                 reference,
-                &block,
+                &block_reference,
                 sound,
                 detached_unit.as_deref(),
                 detached_building.as_deref(),
@@ -853,7 +868,7 @@ pub fn on_destroyed_base(
                 combat,
                 units,
                 reference,
-                &block,
+                &block_reference,
                 "blockExplodeElectricBig",
                 detached_unit.as_deref(),
                 detached_building.as_deref(),
@@ -864,7 +879,7 @@ pub fn on_destroyed_base(
                 combat,
                 units,
                 reference,
-                &block,
+                &block_reference,
                 "blockExplodeElectric",
                 detached_unit.as_deref(),
                 detached_building.as_deref(),
@@ -875,7 +890,7 @@ pub fn on_destroyed_base(
 }
 fn sound_position(world: &World, building: &Building) -> (f32, f32) {
     let tile = world.resolve_tile(building.tile_ref());
-    let block = world.block(tile.block);
+    let block = world.resolve_block(&tile.block);
     (tile.drawx(block), tile.drawy(block))
 }
 struct BorrowedRegions<'a>(&'a dyn crate::graphics::draw::RegionSource);
@@ -895,7 +910,7 @@ fn extra_destroy_sound(
     combat: &mut CombatWorld,
     units: &UnitCombatAccess<'_>,
     reference: &BuildingRef,
-    block: &Block,
+    block: &ContentRef,
     sound: &str,
     detached_unit: Option<&Unit>,
     detached_building: Option<&Building>,
@@ -904,9 +919,8 @@ fn extra_destroy_sound(
         world,
         resolve_building(world, units, reference, detached_unit, detached_building),
     );
-    let pitch = world
-        .rng
-        .random(block.destroy_pitch_min, block.destroy_pitch_max);
+    let block = world.blocks.resolve(block);
+    let pitch = world.rng.random(block.destroy_pitch_min, block.destroy_pitch_max);
     combat
         .events
         .push(crate::entities::combat_world::CombatEvent::Sound {
@@ -973,7 +987,8 @@ pub fn play_destroy_sound_base(
         detached_building.as_deref(),
     );
     let (x, y) = sound_position(world, building);
-    let block = world.block(building.block).clone();
+    let block_reference = building.block.clone();
+    let block = world.blocks.resolve(&block_reference);
     let pitch = world
         .rng
         .random(block.destroy_pitch_min, block.destroy_pitch_max);
@@ -1005,7 +1020,7 @@ pub fn after_destroyed_base(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    let block = world.block(building.block);
+    let block = world.resolve_block(&building.block);
     if let Some(bullet) = block.destroy_bullet {
         let team = if block.destroy_bullet_same_team {
             building.team
@@ -1074,16 +1089,11 @@ impl BlockUnitContext for BlockUnitWorldContext<'_, '_, '_> {
     fn building(&self, reference: &BuildingRef) -> &Building {
         self.world.resolve_building_ref(self.units, reference, None)
     }
-    fn block(&self, id: ContentId) -> &Block {
-        self.world.block(id)
+    fn block(&self, reference: &ContentRef) -> &Block {
+        self.world.resolve_block(reference)
     }
     fn is_building_valid(&self, reference: &BuildingRef) -> bool {
-        let building = self.building(reference);
-        !building.dead
-            && self
-                .world
-                .build_at(building.tile)
-                .is_some_and(|other| other.reference == *reference)
+        self.world.building_is_valid(self.building(reference))
     }
     fn kill_building(&mut self, reference: &BuildingRef) -> io::Result<()> {
         kill_building_ref(
@@ -1170,7 +1180,7 @@ impl World {
         let building = resolve_building(self, access, reference, None, None);
         let (x, y, team, size) = (
             building.tile_x(), building.tile_y(), building.team,
-            self.block(building.block).size,
+            self.resolve_block(&building.block).size,
         );
         resolve_building_mut(self, access, reference, None, None).proximity.clear();
         let nearby = proximity_buildings(self, x, y, size, Some(team));
@@ -1234,10 +1244,9 @@ impl World {
             crate::world::blocks::storage::core_lifecycle::on_proximity_update(
                 self, access, frame.state, reference,
             );
-        } else if matches!(
-            self.logistics.definitions.get(&building.block),
-            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::Unloader(_))
-        ) {
+        } else if self.logistics.definitions.get(&building.block.object_id()).is_some_and(|definition| {
+            matches!(&*definition.borrow(), crate::world::blocks::distribution::runtime::LogisticsBlock::Unloader(_))
+        }) {
             self.unloader_proximity_updated_with_context(reference, access, frame);
         } else {
             self.building_proximity_updated_ref_dispatch(reference, access, frame);
@@ -1260,7 +1269,7 @@ pub fn check_allow_update(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    let block = world.block(building.block);
+    let block = world.resolve_block(&building.block);
     let rules = &frame.state.rules;
     let editor_tile = world.resolve_tile(building.tile_ref()).is_editor_tile();
     let allowed = building.team != 0
@@ -1347,7 +1356,7 @@ pub fn change_team_base(
     if building.team == next {
         return Ok(());
     }
-    let forced = world.block(building.block).force_team;
+    let forced = world.resolve_block(&building.block).force_team;
     if let Some(team) = forced {
         resolve_building_mut(
             world,

@@ -6,9 +6,9 @@ use crate::{TilePosition, core::World, world::Building};
 
 impl World {
     pub fn logistics_dropped(&mut self, position: TilePosition) {
-        let block = self.build_at(position).unwrap().block;
+        let block = self.build_at(position).unwrap().block.clone();
         if matches!(
-            self.logistics.definitions.get(&block),
+            self.logistics.definition(&block).as_deref(),
             Some(super::runtime::LogisticsBlock::StackConveyor(_))
         ) {
             let id = self.build_at(position).unwrap().id;
@@ -20,7 +20,7 @@ impl World {
             state.dropped(&self.buildings[&id]);
         }
         if matches!(
-            self.logistics.definitions.get(&block),
+            self.logistics.definition(&block).as_deref(),
             Some(super::runtime::LogisticsBlock::PowerNode(_) | super::runtime::LogisticsBlock::LongPowerNode(_) | super::runtime::LogisticsBlock::PowerSource(_))
         ) {
             self.build_at_mut(position)
@@ -40,7 +40,7 @@ impl World {
         let b = self.build_at(position).unwrap();
         match self.logistics.states.get(&position) {
             Some(LogisticsState::Storage { linked_core }) => linked_core.is_none(),
-            _ => self.block(b.block).allowed_in_payloads,
+            _ => self.resolve_block(&b.block).allowed_in_payloads,
         }
     }
     /// Called before removal; only subclass state moves. The subsequent normal
@@ -72,7 +72,7 @@ impl World {
             self.logistics.graphs.insert(graph.id(), graph);
             power.links.clear();
             if self
-                .block(building.block)
+                .resolve_block(&building.block)
                 .cons_power
                 .as_ref()
                 .is_some_and(|consume| !consume.buffered)

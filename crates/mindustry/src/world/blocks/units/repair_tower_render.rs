@@ -4,7 +4,7 @@ use crate::{
     arc::math::Mathf,
     graphics::{DrawList, Drawf, Layer, Pal, draw::TextureRegion},
     world::{
-        Building, TILE_SIZE,
+        Block, Building, TILE_SIZE,
         meta::{Stat, StatUnit, Stats},
     },
 };
@@ -19,11 +19,11 @@ impl RepairTower {
         );
     }
 
-    pub fn draw_place(&self, x: i32, y: i32, draw: &mut DrawList) {
+    pub fn draw_place(&self, block: &Block, x: i32, y: i32, draw: &mut DrawList) {
         Drawf::dash_circle(
             draw,
-            x as f32 * TILE_SIZE + self.block.offset,
-            y as f32 * TILE_SIZE + self.block.offset,
+            x as f32 * TILE_SIZE + block.offset,
+            y as f32 * TILE_SIZE + block.offset,
             self.range,
             Pal::PLACING,
         );

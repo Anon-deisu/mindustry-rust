@@ -102,6 +102,41 @@ pub enum Consumer {
     Coolant(ConsumeCoolant),
 }
 impl Consumer {
+    pub fn efficiency_with_multiplier(
+        &self, build: &Building, delta: f32, state: ConsumptionState,
+        content: ConsumerContext<'_>, multiplier: Option<f32>,
+    ) -> f32 {
+        let Some(multiplier) = multiplier else { return self.efficiency(build, delta, state, content); };
+        use super::consume_liquid_filter::filter_efficiency_with_multiplier;
+        match self {
+            Self::Items(c) => c.efficiency_with_multiplier(build, state.trigger_valid, multiplier),
+            Self::Liquid(c) => c.efficiency_with_multiplier(build, delta, state.efficiency_scale, multiplier),
+            Self::Liquids(c) => c.efficiency_with_multiplier(build, delta, state.efficiency_scale, multiplier),
+            Self::LiquidFilter(c) => filter_efficiency_with_multiplier(c.amount, build, delta, content.liquids, c.filter, multiplier),
+            Self::LiquidFlammable(c) => filter_efficiency_with_multiplier(c.amount, build, delta, content.liquids, |liquid| c.consumes(liquid), multiplier),
+            Self::Coolant(c) => filter_efficiency_with_multiplier(c.amount, build, delta, content.liquids, |liquid| c.consumes(liquid), multiplier),
+            _ => self.efficiency(build, delta, state, content),
+        }
+    }
+    pub fn update_with_multiplier(&self, build: &mut Building, delta: f32, content: ConsumerContext<'_>, multiplier: Option<f32>) {
+        let Some(multiplier) = multiplier else { self.update(build, delta, content); return; };
+        use super::consume_liquid_filter::update_filter_with_multiplier;
+        match self {
+            Self::LandingPadLiquid(c) => c.liquid.update_with_multiplier(build, delta, multiplier),
+            Self::Liquid(c) => c.update_with_multiplier(build, delta, multiplier),
+            Self::Liquids(c) => c.update_with_multiplier(build, delta, multiplier),
+            Self::LiquidFilter(c) => update_filter_with_multiplier(c.amount, build, delta, content.liquids, c.filter, multiplier),
+            Self::LiquidFlammable(c) => update_filter_with_multiplier(c.amount, build, delta, content.liquids, |liquid| c.consumes(liquid), multiplier),
+            Self::Coolant(c) => update_filter_with_multiplier(c.amount, build, delta, content.liquids, |liquid| c.consumes(liquid), multiplier),
+            _ => self.update(build, delta, content),
+        }
+    }
+    pub fn trigger_with_multiplier(&self, build: &mut Building, content: ConsumerContext<'_>, multiplier: Option<f32>) {
+        match (self, multiplier) {
+            (Self::Items(consumer), Some(multiplier)) => consumer.trigger_with_multiplier(build, multiplier),
+            _ => self.trigger(build, content),
+        }
+    }
     pub fn display(&self, stats: &mut crate::world::meta::Stats, content: ConsumerContext<'_>) {
         use crate::world::meta::{Stat, StatUnit, StatValue, stat_values};
         let stat = if self.base().booster {

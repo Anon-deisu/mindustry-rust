@@ -19,15 +19,15 @@ impl LogisticsRuntime {
         lod: &Lod,
         bridge_opacity: f32,
     ) -> bool {
-        let Some(config) = world.logistics.definitions.get(&build.block) else {
+        let Some(config) = world.logistics.definition(&build.block) else {
             return false;
         };
         draw.z = Layer::BLOCK;
         Self::draw_bridge_state(
             world,
             build,
-            config,
-            &world.logistics.states[&build.tile],
+            &config,
+            world.logistics.states.get_ref(&build.object_ref()).unwrap(),
             regions,
             draw,
             lod,
@@ -88,7 +88,7 @@ impl LogisticsRuntime {
             }
             _ => return false,
         };
-        let block = world.block(build.block);
+        let block = world.resolve_block(&build.block);
         draw.z = Layer::BLOCK;
         sprite(regions, draw, &block.name, build.x, build.y, 0.0);
         draw.z = Layer::POWER;
@@ -186,7 +186,7 @@ fn draw_direction_bridge(
     opacity: f32,
     phase: PayloadDrawPhase,
 ) -> bool {
-    let block = world.block(build.block);
+    let block = world.resolve_block(&build.block);
     draw.z = Layer::BLOCK;
     if let Some(config) = liquid_config {
         if phase.cached() {

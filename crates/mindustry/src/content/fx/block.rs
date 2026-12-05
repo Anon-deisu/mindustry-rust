@@ -37,7 +37,7 @@ fn block_crash(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer,
     let Some(data) = e.data::<BlockEffectData>() else {
         return;
     };
-    let block = e.world.block(data.block);
+    let block = e.world.resolve_block(&data.block);
     let region = block.content.full_icon.as_ref().unwrap();
     d.color.a = e.fin() + 0.5;
     let offset = Mathf::lerp(0.0, 180.0, e.fout());
@@ -77,7 +77,7 @@ fn core_build_block(
     };
     let region = e
         .world
-        .block(data.block)
+        .resolve_block(&data.block)
         .content
         .full_icon
         .as_ref()
@@ -103,7 +103,7 @@ fn upgrade_core(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer
     };
     let region = e
         .world
-        .block(data.block)
+        .resolve_block(&data.block)
         .content
         .full_icon
         .as_ref()
@@ -225,7 +225,7 @@ fn heal_block_full(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRende
     };
     let region = e
         .world
-        .block(data.block)
+        .resolve_block(&data.block)
         .content
         .full_icon
         .as_ref()

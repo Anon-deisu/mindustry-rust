@@ -27,7 +27,8 @@ use crate::{
     },
 };
 
-/// The Java closure captures the tile object, including null outside the map.
+/// The current fire boundary stores a position; Java captures the original Tile.
+/// Migrating this delayed reference requires the shared Fires/TileRef owner.
 /// Rules and network state are read when the shared Time.run queue executes it.
 #[derive(Clone, Debug)]
 pub struct PowerGeneratorIgnition {
@@ -103,18 +104,17 @@ pub fn dispatch_on_explosion(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    let definition = match world.logistics.definitions.get(&build.block) {
-        Some(
-            definition @ (LogisticsBlock::SolarGenerator(_)
-            | LogisticsBlock::ThermalGenerator(_)
-            | LogisticsBlock::ConsumeGenerator(_)
-            | LogisticsBlock::HeaterGenerator(_)
-            | LogisticsBlock::NuclearReactor(_)
-            | LogisticsBlock::ImpactReactor(_)
-            | LogisticsBlock::VariableReactor(_)),
-        ) => definition,
-        _ => return Ok(()),
+    let Some(definition) = world.logistics.definitions.get(&build.block.object_id()).cloned() else {
+        return Ok(());
     };
+    let definition_body = definition.borrow();
+    if !matches!(&*definition_body,
+        LogisticsBlock::SolarGenerator(_) | LogisticsBlock::ThermalGenerator(_)
+        | LogisticsBlock::ConsumeGenerator(_) | LogisticsBlock::HeaterGenerator(_)
+        | LogisticsBlock::NuclearReactor(_) | LogisticsBlock::ImpactReactor(_)
+        | LogisticsBlock::VariableReactor(_)) {
+        return Ok(());
+    }
     let state = source_state(
         world,
         access,
@@ -122,7 +122,7 @@ pub fn dispatch_on_explosion(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    let (config, should_explode) = match (definition, state) {
+    let (_, should_explode) = match (&*definition_body, state) {
         (LogisticsBlock::SolarGenerator(config), LogisticsState::SolarGenerator(state)) => (
             &config.generator,
             state.should_explode(&config.generator, build.enabled),
@@ -150,9 +150,10 @@ pub fn dispatch_on_explosion(
         }
         _ => unreachable!(),
     };
+    drop(definition_body);
     if should_explode {
-        let config = config.clone();
-        config.on_explosion(
+        on_explosion(
+            &definition,
             world,
             combat,
             access,
@@ -181,11 +182,28 @@ impl RegionSource for Atlas<'_> {
     }
 }
 
-impl PowerGenerator {
-    /// Called after Building.onDestroyed and the concrete shouldExplode override.
-    /// Source reads are short borrows of the same live, payload or retired object.
-    pub fn on_explosion(
-        &self,
+fn read_generator<R>(
+    definition: &crate::world::Definition<LogisticsBlock>,
+    read: impl FnOnce(&PowerGenerator) -> R,
+) -> R {
+    let body = definition.borrow();
+    let config = match &*body {
+        LogisticsBlock::SolarGenerator(config) => &config.generator,
+        LogisticsBlock::ThermalGenerator(config) => &config.generator,
+        LogisticsBlock::ConsumeGenerator(config) => &config.generator,
+        LogisticsBlock::HeaterGenerator(config) => &config.consumer.generator,
+        LogisticsBlock::NuclearReactor(config) => &config.generator,
+        LogisticsBlock::ImpactReactor(config) => &config.generator,
+        LogisticsBlock::VariableReactor(config) => &config.generator,
+        _ => unreachable!(),
+    };
+    read(config)
+}
+
+/// Every source field read resolves the same definition allocation. No guard
+/// survives a damage, deconstruction, bullet, puddle or effect callback.
+fn on_explosion(
+        definition: &crate::world::Definition<LogisticsBlock>,
         world: &mut World,
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
@@ -194,7 +212,7 @@ impl PowerGenerator {
         mut detached_unit: Option<&mut Unit>,
         mut detached_building: Option<&mut Building>,
     ) -> io::Result<()> {
-        if self.explosion_damage > 0 {
+        if read_generator(definition, |config| config.explosion_damage) > 0 {
             let build = source(
                 world,
                 access,
@@ -209,8 +227,8 @@ impl PowerGenerator {
                 None,
                 x,
                 y,
-                self.explosion_radius as f32 * TILE_SIZE,
-                self.explosion_damage as f32,
+                read_generator(definition, |config| config.explosion_radius) as f32 * TILE_SIZE,
+                read_generator(definition, |config| config.explosion_damage) as f32,
                 false,
                 true,
                 true,
@@ -220,7 +238,7 @@ impl PowerGenerator {
             )?;
         }
 
-        if self.explosion_ignition_chance > 0.0 || self.explosion_breaks_props {
+        if read_generator(definition, |config| config.explosion_ignition_chance) > 0.0 || read_generator(definition, |config| config.explosion_breaks_props) {
             let build = source(
                 world,
                 access,
@@ -231,9 +249,10 @@ impl PowerGenerator {
             let (tile_x, tile_y) = (build.tile_x(), build.tile_y());
             // Geometry.circle iterates x first, then y, and invokes each cell
             // immediately. Keep that order while propagating synchronous errors.
-            for dx in -self.explosion_radius..=self.explosion_radius {
-                for dy in -self.explosion_radius..=self.explosion_radius {
-                    if !Mathf::within(dx as f32, dy as f32, 0.0, 0.0, self.explosion_radius as f32)
+            let circle_radius = read_generator(definition, |config| config.explosion_radius);
+            for dx in -circle_radius..=circle_radius {
+                for dy in -circle_radius..=circle_radius {
+                    if !Mathf::within(dx as f32, dy as f32, 0.0, 0.0, circle_radius as f32)
                     {
                         continue;
                     }
@@ -252,27 +271,27 @@ impl PowerGenerator {
                         tx as f32,
                         ty as f32,
                     );
-                    if self.explosion_ignition_chance > 0.0
+                    if read_generator(definition, |config| config.explosion_ignition_chance) > 0.0
                         && Mathf::chance(
                             &mut world.rng,
-                            (self.explosion_ignition_chance
-                                * if self.explosion_scale_ignition_chance {
-                                    1.0 - Mathf::sqrt(distance / self.explosion_radius as f32)
+                            (read_generator(definition, |config| config.explosion_ignition_chance)
+                                * if read_generator(definition, |config| config.explosion_scale_ignition_chance) {
+                                    1.0 - Mathf::sqrt(distance / read_generator(definition, |config| config.explosion_radius) as f32)
                                 } else {
                                     1.0
                                 }) as f64,
                         )
                     {
                         world.timers.run(
-                            distance / self.explosion_speed,
+                            distance / read_generator(definition, |config| config.explosion_speed),
                             SimulationTask::PowerGeneratorIgnition(PowerGeneratorIgnition { tile }),
                         );
                     }
 
-                    if self.explosion_breaks_props {
+                    if read_generator(definition, |config| config.explosion_breaks_props) {
                         if let Some(tile) = tile {
-                            let block = world.tile_at(tile).unwrap().block;
-                            if world.block(block).unit_move_breakable {
+                            let block = world.tile_at(tile).unwrap().block.clone();
+                            if world.resolve_block(&block).unit_move_breakable {
                                 ConstructRuntime::finish_deconstruct_at(
                                     world, tile, block, None, combat, access, frame,
                                 )?;
@@ -283,8 +302,8 @@ impl PowerGenerator {
             }
         }
 
-        if self.explosion_fireballs > 0 {
-            let amount = world.rng.random_int(1, self.explosion_fireballs);
+        if read_generator(definition, |config| config.explosion_fireballs) > 0 {
+            let amount = world.rng.random_int(1, read_generator(definition, |config| config.explosion_fireballs));
             for _ in 0..amount {
                 let build = source(
                     world,
@@ -318,11 +337,11 @@ impl PowerGenerator {
             detached_building.as_deref(),
         );
         let (x, y) = (build.x, build.y);
-        if self.explode_effect == "variableReactorExplosion" {
-            frame.emit_position_effect(world, &self.explode_effect, x, y, 0.0, Color::WHITE);
+        if read_generator(definition, |config| config.explode_effect.clone()) == "variableReactorExplosion" {
+            frame.emit_position_effect(world, &read_generator(definition, |config| config.explode_effect.clone()), x, y, 0.0, Color::WHITE);
         } else {
         combat.events.push(CombatEvent::Effect {
-            name: self.explode_effect.clone(),
+            name: read_generator(definition, |config| config.explode_effect.clone()),
             x,
             y,
             rotation: 0.0,
@@ -330,17 +349,19 @@ impl PowerGenerator {
         });
         }
         combat.events.push(CombatEvent::Sound {
-            name: self.explode_sound.clone(),
+            name: read_generator(definition, |config| config.explode_sound.clone()),
             x,
             y,
             pitch: 1.0,
             volume: 1.0,
         });
 
-        if let Some(liquid) = self.explosion_puddle_liquid {
-            for _ in 0..self.explosion_puddles {
+        if read_generator(definition, |config| config.explosion_puddle_liquid).is_some() {
+            let mut i = 0;
+            while i < read_generator(definition, |config| config.explosion_puddles) {
+                i += 1;
                 let angle = world.rng.random_max(360.0);
-                let length = world.rng.random_max(self.explosion_puddle_range);
+                let length = world.rng.random_max(read_generator(definition, |config| config.explosion_puddle_range));
                 let mut offset = Vec2::default();
                 offset.trns(angle, length);
                 let build = source(
@@ -367,8 +388,8 @@ impl PowerGenerator {
                         frame,
                         tile,
                         tile,
-                        liquid,
-                        self.explosion_puddle_amount,
+                        read_generator(definition, |config| config.explosion_puddle_liquid).unwrap(),
+                        read_generator(definition, |config| config.explosion_puddle_amount),
                         true,
                         false,
                         context,
@@ -379,7 +400,7 @@ impl PowerGenerator {
             }
         }
 
-        if self.explosion_shake > 0.0 {
+        if read_generator(definition, |config| config.explosion_shake) > 0.0 {
             let build = source(
                 world,
                 access,
@@ -390,12 +411,12 @@ impl PowerGenerator {
             combat.events.push(CombatEvent::Shake {
                 x: build.x,
                 y: build.y,
-                intensity: self.explosion_shake,
-                duration: self.explosion_shake_duration,
+                intensity: read_generator(definition, |config| config.explosion_shake),
+                duration: read_generator(definition, |config| config.explosion_shake_duration),
             });
         }
 
-        if self.explosion_scorch_size > 0 && !frame.services.headless {
+        if read_generator(definition, |config| config.explosion_scorch_size) > 0 && !frame.services.headless {
             let build = source(
                 world,
                 access,
@@ -410,9 +431,8 @@ impl PowerGenerator {
                 false,
                 x,
                 y,
-                self.explosion_scorch_size,
+                read_generator(definition, |config| config.explosion_scorch_size),
             );
         }
         Ok(())
     }
-}

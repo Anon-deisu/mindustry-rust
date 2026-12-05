@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     io::{Read, Write},
 };
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ItemTurret {
     pub turret: Turret,
     pub ammo_types: Vec<(ContentId, ContentId)>,
@@ -23,9 +23,9 @@ impl std::ops::DerefMut for ItemTurret {
     }
 }
 impl ItemTurret {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut turret = Turret::new(id, name);
-        turret.block.has_items = true;
+    pub fn new(block: &mut crate::world::Block) -> Self {
+        let turret = Turret::new(block);
+        block.has_items = true;
         Self {
             turret,
             ammo_types: Vec::new(),
@@ -38,19 +38,19 @@ impl ItemTurret {
             .find(|entry| entry.0 == item)
             .map(|entry| entry.1)
     }
-    pub fn init(&mut self, bullets: &[BulletDefinition]) {
+    pub fn init(&mut self, block: &mut crate::world::Block, bullets: &[BulletDefinition]) {
         for &(item, bullet) in &self.ammo_types {
             self.ammo_multipliers
                 .insert(item, bullets[bullet as usize].ammo_multiplier);
             if self.turret.target_ground {
-                self.turret.block.place_overlap_range = self.turret.block.place_overlap_range.max(
+                block.place_overlap_range = block.place_overlap_range.max(
                     self.turret.range
                         + bullets[bullet as usize].range_change
                         + self.turret.place_overlap_margin,
                 );
             }
         }
-        self.turret.init();
+        self.turret.init(block);
     }
     pub fn limit_range(&self, bullets: &mut [BulletDefinition], margin: f32) {
         for &(_, bullet) in &self.ammo_types {

@@ -251,6 +251,7 @@ impl LogicDialog {
         );
     }
     pub fn show(&mut self, code: &str, privileged: bool) -> Result<(), ParseError> {
+        self.force_editor_submission = false;
         let result = self.show_parsed(code, privileged, LParser::new(code, privileged));
         self.processor = None;
         self.processor_ref = None;
@@ -289,7 +290,7 @@ impl LogicDialog {
         let LogicState::Processor(processor) = super::building_view::logic_state(world, units, &reference) else {
             unreachable!()
         };
-        let privileged = world.block(world.resolve_building_ref(units, &reference, None).block).privileged;
+        let privileged = world.resolve_block(&world.resolve_building_ref(units, &reference, None).block).privileged;
         let mut parser = LParser::new(&processor.code, privileged);
         parser.status_names = world
             .processors
@@ -1179,7 +1180,7 @@ pub fn type_name(variable: &LVar) -> &'static str {
     match &variable.objval {
         None => "null",
         Some(LogicObject::String(_)) => "string",
-        Some(LogicObject::Content { .. }) => "content",
+        Some(LogicObject::Block(_) | LogicObject::Content { .. }) => "content",
         Some(LogicObject::Building(_)) => "building",
         Some(LogicObject::Team(_)) => "team",
         Some(LogicObject::Unit(_)) => "unit",

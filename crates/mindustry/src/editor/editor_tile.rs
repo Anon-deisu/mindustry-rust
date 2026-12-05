@@ -1,9 +1,10 @@
 // Source: core/src/mindustry/editor/EditorTile.java
 use super::{MapEditor, OperationType, TileOp};
 use crate::{
-    ContentId, TeamId,
+    TeamId,
     core::World,
     core::runtime_context::UnitFrameContext,
+    ctype::ContentRef,
     entities::{CombatWorld, UnitCombatAccess},
     world::BlockKind,
 };
@@ -18,16 +19,21 @@ impl EditorTile {
         world: &mut World,
         x: i32,
         y: i32,
-        floor: ContentId,
+        floor: ContentRef,
         in_game: bool,
     ) {
         if in_game || editor.is_loading() || world.is_generating() {
-            world.set_floor(x, y, floor);
+            world.set_floor_ref(x, y, floor);
             return;
         }
-        let previous = world.tiles.getn(x, y).floor;
-        if world.blocks[floor as usize].is_overlay() {
-            if world.floors[&previous].has_surface() || !world.floors[&floor].needs_surface {
+        let previous = world.tiles.getn(x, y).floor.clone();
+        if world.resolve_block(&floor).is_overlay() {
+            let allowed = world
+                .floor(&previous)
+                .unwrap()
+                .has_surface(world.resolve_block(&previous))
+                || !world.floor(&floor).unwrap().needs_surface;
+            if allowed {
                 Self::set_overlay(editor, world, x, y, floor, in_game);
             }
             return;
@@ -35,8 +41,13 @@ impl EditorTile {
         if previous == floor {
             return;
         }
-        editor.add_tile_op(TileOp::get(x, y, OperationType::Floor, previous as i32));
-        world.set_floor(x, y, floor);
+        editor.add_tile_op(TileOp::get(
+            x,
+            y,
+            OperationType::Floor,
+            world.resolve_block(&previous).id as i32,
+        ));
+        world.set_floor_ref(x, y, floor);
     }
 
     pub fn set_overlay(
@@ -44,22 +55,24 @@ impl EditorTile {
         world: &mut World,
         x: i32,
         y: i32,
-        overlay: ContentId,
+        overlay: ContentRef,
         in_game: bool,
     ) {
         if in_game || editor.is_loading() || world.is_generating() {
-            world.set_overlay(x, y, overlay);
+            world.set_overlay_ref(x, y, overlay);
             return;
         }
         let tile = world.tiles.getn(x, y);
-        let floor = &world.floors[&tile.floor];
-        let target = &world.floors[&overlay];
-        if !floor.has_surface()
-            && target.needs_surface
-            && (target.block.kind == BlockKind::OreBlock
-                || !floor.supports_overlay
-                || !target.supports_being_overlaid)
-        {
+        let disallowed = {
+            let floor = world.floor(&tile.floor).unwrap();
+            let target = world.floor(&overlay).unwrap();
+            !floor.has_surface(world.resolve_block(&tile.floor))
+                && target.needs_surface
+                && (world.resolve_block(&overlay).kind == BlockKind::OreBlock
+                    || !floor.supports_overlay
+                    || !target.supports_being_overlaid)
+        };
+        if disallowed {
             return;
         }
         if tile.overlay == overlay {
@@ -69,9 +82,9 @@ impl EditorTile {
             x,
             y,
             OperationType::Overlay,
-            tile.overlay as i32,
+            world.resolve_block(&tile.overlay).id as i32,
         ));
-        world.set_overlay(x, y, overlay);
+        world.set_overlay_ref(x, y, overlay);
         world.floor_changes = world.floor_changes.wrapping_add(1);
     }
 
@@ -80,7 +93,26 @@ impl EditorTile {
         world: &mut World,
         x: i32,
         y: i32,
-        block: ContentId,
+        block: ContentRef,
+        team: TeamId,
+        rotation: i32,
+        in_game: bool,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
+        let tile = world.tiles.getn(x, y).object_ref();
+        Self::set_block_ref(
+            editor, world, &tile, block, team, rotation, in_game, combat, access, frame,
+        )
+    }
+
+    /// The virtual EditorTile setter operates on the captured original tile.
+    pub fn set_block_ref(
+        editor: &mut MapEditor,
+        world: &mut World,
+        tile_ref: &crate::world::TileRef,
+        block: ContentRef,
         team: TeamId,
         rotation: i32,
         in_game: bool,
@@ -89,45 +121,49 @@ impl EditorTile {
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
         if in_game || editor.is_loading() || world.is_generating() {
-            world.set_block(x, y, block, team, rotation, combat, access, frame)?;
+            world
+                .set_block_on_tile(tile_ref, block, team, rotation, combat, access, frame, None)?;
             return Ok(());
         }
-        let tile = world.tiles.getn(x, y);
-        let previous = tile.block;
-        let building = world.build(x, y);
-        if previous == block && building.is_none_or(|building| building.rotation == rotation) {
+        let tile = world.resolve_tile(tile_ref);
+        let previous = &tile.block;
+        let building = tile
+            .build
+            .as_ref()
+            .map(|reference| world.resolve_building_ref(access.world, reference, None));
+        if previous == &block && building.is_none_or(|building| building.rotation == rotation) {
             return Ok(());
         }
-        let (center_x, center_y) =
-            building.map_or((x, y), |building| (building.tile_x(), building.tile_y()));
+        let center =
+            building.map_or_else(|| tile_ref.clone(), |building| building.tile_ref().clone());
         if let Some(building) = building {
             editor.add_tile_op(TileOp::get(
-                center_x,
-                center_y,
+                center.x(),
+                center.y(),
                 OperationType::Rotation,
                 building.rotation as i8 as i32,
             ));
             editor.add_tile_op(TileOp::get(
-                center_x,
-                center_y,
+                center.x(),
+                center.y(),
                 OperationType::Team,
                 building.team as i8 as i32,
             ));
         }
         editor.add_tile_op(TileOp::get(
-            center_x,
-            center_y,
+            center.x(),
+            center.y(),
             OperationType::Block,
-            previous as i32,
+            world.resolve_block(previous).id as i32,
         ));
-        editor
-            .invalidations
-            .invalidate_linked(world, center_x, center_y);
-        world.set_block_editor(x, y, block, team, rotation, combat, access, frame)?;
-        if let Some(building) = world.build_mut(x, y) {
-            building.was_visible = true;
+        editor.invalidations.invalidate_linked_ref(world, &center);
+        world.set_block_editor_on_tile(tile_ref, block, team, rotation, combat, access, frame)?;
+        if let Some(reference) = world.resolve_tile(tile_ref).build.clone() {
+            world
+                .resolve_building_ref_mut(access.world, &reference, None)
+                .was_visible = true;
         }
-        editor.invalidations.invalidate_linked(world, x, y);
+        editor.invalidations.invalidate_linked_ref(world, tile_ref);
         Ok(())
     }
 
@@ -144,7 +180,7 @@ impl EditorTile {
         let tile = world.tiles.getn(x, y);
         let previous = world.build(x, y).map_or(0, |building| building.team);
         if !(in_game || editor.is_loading() || world.is_generating()) {
-            if previous == team || !world.blocks[tile.block as usize].synthetic() {
+            if previous == team || !world.resolve_block(&tile.block).synthetic() {
                 return;
             }
             editor.add_tile_op(TileOp::get(

@@ -64,12 +64,13 @@ pub(crate) fn with_reactor_detached<R>(
         .map(|building| building.id);
     if let Some(id) = live {
         let building = world.buildings.get_mut(&id).unwrap();
-        let block_id = building.block;
+        let block = building.block.clone();
+        let definition = world.logistics.definitions[&block.object_id()].borrow();
         return visit(
             building,
             world.logistics.states.get_ref_mut(reference).unwrap(),
-            &world.blocks[block_id as usize],
-            &world.logistics.definitions[&block_id],
+            world.blocks.resolve(&block),
+            &definition,
             ConsumerContext {
                 items: &world.items,
                 liquids: &world.liquids,
@@ -89,12 +90,13 @@ pub(crate) fn with_reactor_detached<R>(
     }
     .find_payload(reference, detached_unit, None)
     .unwrap();
-    let block_id = payload.build.block;
+    let block = payload.build.block.clone();
+    let definition = world.logistics.definitions[&block.object_id()].borrow();
     visit(
         &mut payload.build,
         payload.logistics.as_deref_mut().unwrap(),
-        &world.blocks[block_id as usize],
-        &world.logistics.definitions[&block_id],
+        world.blocks.resolve(&block),
+        &definition,
         ConsumerContext {
             items: &world.items,
             liquids: &world.liquids,

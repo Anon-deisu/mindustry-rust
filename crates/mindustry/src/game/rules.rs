@@ -5,7 +5,7 @@ use crate::graphics::g3d::PlanetParams;
 use crate::type_::{ItemStack, SectorId, WeatherEntry};
 use crate::world::blocks::Attributes;
 use crate::{ContentId, TeamId};
-use crate::{audio::MusicContainer, ctype::ContentKey};
+use crate::{audio::MusicContainer, ctype::{ContentKey, ContentRef, ContentValue}};
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -102,11 +102,11 @@ rules! {
     spawns: Vec<SpawnGroup> = Vec::new(),
     loadout: Vec<ItemStack> = vec![ItemStack::new(0, 100)],
     weather: Vec<WeatherEntry> = Vec::new(),
-    block_limits: HashMap<ContentId, i32> = HashMap::new(),
-    banned_blocks: HashSet<ContentId> = HashSet::new(),
+    block_limits: HashMap<ContentRef, i32> = HashMap::new(),
+    banned_blocks: HashSet<ContentRef> = HashSet::new(),
     banned_units: HashSet<ContentId> = HashSet::new(),
-    revealed_blocks: HashSet<ContentId> = HashSet::new(),
-    researched: HashSet<ContentKey> = HashSet::new(),
+    revealed_blocks: HashSet<ContentRef> = HashSet::new(),
+    researched: HashSet<ContentValue> = HashSet::new(),
     objectives: MapObjectives = MapObjectives::default(),
     objective_flags: HashSet<String> = HashSet::new(),
     fog: bool = false,
@@ -142,40 +142,41 @@ rules! {
 }
 
 impl Rules {
-    pub fn copy(&self, registry: &crate::content::ContentRegistry) -> Result<Self, String> {
-        Self::from_json(&self.to_json(registry)?, registry)
+    pub fn copy(
+        &self,
+        registry: &crate::content::ContentRegistry,
+        blocks: &crate::world::BlockStore,
+    ) -> Result<Self, String> {
+        Self::from_json(&self.to_json(registry, blocks)?, registry)
     }
     /// Transfers map-only content fields after patched content is loaded.
     pub fn retain_content_fields(
         &mut self,
         source: Self,
-        mut is_patch: impl FnMut(ContentKey) -> bool,
+        mut is_patch: impl FnMut(&ContentValue) -> bool,
     ) {
         use crate::ctype::ContentType;
         self.spawns = source.spawns;
         self.objectives = source.objectives;
         self.weather = source.weather;
-        if source.banned_blocks.iter().any(|&id| {
-            is_patch(ContentKey {
-                content_type: ContentType::Block,
-                id,
-            })
+        if source.banned_blocks.iter().any(|reference| {
+            is_patch(&ContentValue::Block(reference.clone()))
         }) {
             self.banned_blocks = source.banned_blocks;
         }
         if source.banned_units.iter().any(|&id| {
-            is_patch(ContentKey {
+            is_patch(&ContentValue::Other(ContentKey {
                 content_type: ContentType::Unit,
                 id,
-            })
+            }))
         }) {
             self.banned_units = source.banned_units;
         }
         if source.loadout.iter().any(|stack| {
-            is_patch(ContentKey {
+            is_patch(&ContentValue::Other(ContentKey {
                 content_type: ContentType::Item,
                 id: stack.item,
-            })
+            }))
         }) {
             self.loadout = source.loadout;
         }
@@ -238,8 +239,8 @@ impl Rules {
     pub fn build_speed(&self, team: TeamId) -> f32 {
         self.build_speed_multiplier * self.teams.get(team).build_speed_multiplier
     }
-    pub fn is_block_banned(&self, block: ContentId) -> bool {
-        self.block_whitelist != self.banned_blocks.contains(&block)
+    pub fn is_block_banned(&self, block: &ContentRef) -> bool {
+        self.block_whitelist != self.banned_blocks.contains(block)
     }
     pub fn is_unit_banned(&self, unit: ContentId) -> bool {
         self.unit_whitelist != self.banned_units.contains(&unit)

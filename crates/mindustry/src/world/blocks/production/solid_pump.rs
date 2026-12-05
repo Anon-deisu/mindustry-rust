@@ -1,8 +1,7 @@
 // Source: core/src/mindustry/world/blocks/production/SolidPump.java
-use super::{ProductionContext, ProductionEffect, Pump, PumpBuild, lerp_delta};
-use crate::{ContentId, world::Building};
+use super::{ProductionBlock, ProductionContext, ProductionEffect, Pump, PumpBuild, lerp_delta};
+use crate::{ContentId, world::{Block, Building, Definition}};
 
-#[derive(Clone)]
 pub struct SolidPump {
     pub pump: Pump,
     pub result: ContentId,
@@ -13,9 +12,9 @@ pub struct SolidPump {
     pub attribute: Option<usize>,
 }
 impl SolidPump {
-    pub fn new(id: ContentId, name: impl Into<String>, water: ContentId) -> Self {
-        let mut pump = Pump::new(id, name);
-        pump.block.has_power = true;
+    pub fn new(block: &mut Block, water: ContentId) -> Self {
+        let pump = Pump::new(block);
+        block.has_power = true;
         Self {
             pump,
             result: water,
@@ -69,8 +68,8 @@ impl SolidPumpBuild {
         self.boost = 0.0;
         self.valid_tiles = 0.0;
     }
-    pub fn should_consume(&self, block: &SolidPump) -> bool {
-        self.type_liquid(block) < block.pump.block.liquid_capacity - 0.01
+    pub fn should_consume(&self, block: &SolidPump, definition: &Block) -> bool {
+        self.type_liquid(block) < definition.liquid_capacity - 0.01
     }
     pub fn type_liquid(&self, block: &SolidPump) -> f32 {
         self.pump.base.liquids.as_ref().unwrap().get(block.result)
@@ -78,63 +77,78 @@ impl SolidPumpBuild {
     pub fn on_proximity_update(
         &mut self,
         block: &SolidPump,
+        definition: &Block,
         attribute_sum: f32,
         solid_tiles: usize,
     ) {
-        self.boost = attribute_sum / block.pump.block.size as f32 / block.pump.block.size as f32;
+        self.boost = attribute_sum / definition.size as f32 / definition.size as f32;
         self.valid_tiles = 0.0;
         for _ in 0..solid_tiles {
             self.valid_tiles +=
-                block.base_efficiency / (block.pump.block.size * block.pump.block.size) as f32;
+                block.base_efficiency / (definition.size * definition.size) as f32;
         }
     }
     pub fn update_tile(
         &mut self,
-        block: &SolidPump,
+        definition: &Definition<ProductionBlock>,
         delta: f32,
-        environment_attribute: f32,
         context: &mut impl ProductionContext,
     ) -> std::io::Result<()> {
-        self.pump.liquid_drop = Some(block.result);
-        let fraction = (self.valid_tiles
-            + self.boost
-            + if block.attribute.is_some() {
-                environment_attribute
+        let effect_chance = {
+            let config = definition.borrow();
+            let block = match &*config {
+                ProductionBlock::SolidPump(block) => block,
+                ProductionBlock::Fracker(block) => &block.pump,
+                _ => unreachable!(),
+            };
+            let base = context.block(definition.content_ref());
+            self.pump.liquid_drop = Some(block.result);
+            let fraction = (self.valid_tiles
+                + self.boost
+                + block.attribute.map_or(0.0, |attribute| {
+                    context.environment_attribute(attribute)
+                }))
+            .max(0.0);
+            if self.pump.base.efficiency > 0.0
+                && self.type_liquid(block) < base.liquid_capacity - 0.001
+            {
+                let amount = (base.liquid_capacity - self.type_liquid(block)).min(
+                    block.pump.pump_amount
+                        * self.pump.base.delta(delta)
+                        * fraction
+                        * self.pump.base.efficiency,
+                );
+                self.pump.base.liquids.as_mut().unwrap().add(block.result, amount);
+                self.last_pump = amount / delta;
+                self.warmup = lerp_delta(self.warmup, 1.0, 0.02, delta);
+                Some((self.pump.base.delta(delta) * block.update_effect_chance) as f64)
             } else {
-                0.0
-            })
-        .max(0.0);
-        if self.pump.base.efficiency > 0.0
-            && self.type_liquid(block) < block.pump.block.liquid_capacity - 0.001
-        {
-            let amount = (block.pump.block.liquid_capacity - self.type_liquid(block)).min(
-                block.pump.pump_amount
-                    * self.pump.base.delta(delta)
-                    * fraction
-                    * self.pump.base.efficiency,
-            );
-            self.pump
-                .base
-                .liquids
-                .as_mut()
-                .unwrap()
-                .add(block.result, amount);
-            self.last_pump = amount / delta;
-            self.warmup = lerp_delta(self.warmup, 1.0, 0.02, delta);
-            if context.chance((self.pump.base.delta(delta) * block.update_effect_chance) as f64) {
+                self.warmup = lerp_delta(self.warmup, 0.0, 0.02, delta);
+                self.last_pump = 0.0;
+                None
+            }
+        };
+        if let Some(chance) = effect_chance {
+            if context.chance(chance) {
+                let spread = context.block(definition.content_ref()).size as f32 * 2.0;
                 context.effect(
                     &self.pump.base,
                     ProductionEffect::Update,
-                    block.pump.block.size as f32 * 2.0,
+                    spread,
                     None,
                 );
             }
-        } else {
-            self.warmup = lerp_delta(self.warmup, 0.0, 0.02, delta);
-            self.last_pump = 0.0;
         }
         self.pump_time += self.warmup * self.pump.base.edelta(delta);
-        context.dump_liquid(&mut self.pump.base, block.result, 2.0, -1)?;
+        let result = {
+            let config = definition.borrow();
+            match &*config {
+                ProductionBlock::SolidPump(block) => block.result,
+                ProductionBlock::Fracker(block) => block.pump.result,
+                _ => unreachable!(),
+            }
+        };
+        context.dump_liquid(&mut self.pump.base, result, 2.0, -1)?;
         Ok(())
     }
     pub fn sensed_efficiency(&self) -> f64 {

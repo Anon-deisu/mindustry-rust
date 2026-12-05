@@ -37,19 +37,19 @@ fn display_header<'a>(
             world.construction.states.get(&displayed.id)
         };
         if let Some(construction) = construction {
-            let current = world.block(construction.current);
+            let current = world.resolve_block(&construction.current);
             return (
                 Cow::Owned(bundle.format("block.constructing", &[&current.localized_name])),
                 current.full_icon.as_ref().unwrap(),
             );
         }
-        let block = world.block(displayed.block);
+        let block = world.resolve_block(&displayed.block);
         return (
             Cow::Borrowed(&block.localized_name),
             block.ui_icon.as_ref().unwrap(),
         );
     }
-    let block = world.block(building.block);
+    let block = world.resolve_block(&building.block);
     (
         Cow::Borrowed(&block.localized_name),
         block.ui_icon.as_ref().unwrap(),
@@ -79,8 +79,8 @@ pub fn flow_items<'a>(
     }
 }
 
-fn displays_flow(world: &World, block: crate::ContentId) -> bool {
-    let block = world.block(block);
+fn displays_flow(world: &World, block: &crate::ctype::ContentRef) -> bool {
+    let block = world.resolve_block(block);
     matches!(block.category, Category::Distribution | Category::Liquid) && block.display_flow
 }
 
@@ -95,6 +95,7 @@ pub fn height(
     player_team: TeamId,
     network_active: bool,
     bars: &super::building_bars::BuildingBars,
+    consumption: &super::building_consumption::BuildingConsumption,
     scale: f32,
     bundle: &Bundle,
     metrics: &dyn TextMetrics,
@@ -106,7 +107,8 @@ pub fn height(
         return height;
     }
     height += bars.height(scale);
-    if displays_flow(world, building.block) {
+    height += consumption.height(scale, bundle, metrics);
+    if displays_flow(world, &building.block) {
         if let Some(items) = flow_items(world, units, reference) {
             height += world
                 .items
@@ -169,6 +171,7 @@ pub fn draw(
     player_team: TeamId,
     network_active: bool,
     bars: &mut super::building_bars::BuildingBars,
+    consumption: &mut super::building_consumption::BuildingConsumption,
     bounds: Bounds,
     scale: f32,
     bundle: &Bundle,
@@ -203,7 +206,12 @@ pub fn draw(
         Bounds::new(x, y - bar_height, bounds.width - 10.0 * scale, bar_height),
         scale, bundle, delta, bar_top_width, environment_attributes);
     y -= bar_height;
-    if displays_flow(world, building.block) {
+    let consumption_height = consumption.height(scale, bundle, metrics);
+    consumption.draw(list,
+        Bounds::new(x, y - consumption_height, bounds.width - 10.0 * scale, consumption_height),
+        scale, bundle, metrics);
+    y -= consumption_height;
+    if displays_flow(world, &building.block) {
         let suffix = bundle.get("unit.persecond").unwrap();
         let row_height = (32.0 * scale).max(metrics.line_height(FontKind::Default, scale));
         if let Some(items) = flow_items(world, units, reference) {

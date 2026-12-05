@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/game/Schematic.java
-use crate::{ContentId, io::type_io::Object, type_::ItemSeq, world::Block};
+use crate::{ctype::ContentRef, io::type_io::Object, type_::ItemSeq, world::BlockStore};
 use std::{
     collections::HashMap,
     io,
@@ -8,25 +8,14 @@ use std::{
 
 #[derive(Clone, Debug)]
 pub struct Stile {
-    pub block: ContentId,
+    pub block: ContentRef,
     pub x: i16,
     pub y: i16,
     pub config: Object,
     pub rotation: i8,
 }
-impl Default for Stile {
-    fn default() -> Self {
-        Self {
-            block: 0,
-            x: 0,
-            y: 0,
-            config: Object::Null,
-            rotation: 0,
-        }
-    }
-}
 impl Stile {
-    pub fn new(block: ContentId, x: i32, y: i32, config: Object, rotation: i8) -> Self {
+    pub fn new(block: ContentRef, x: i32, y: i32, config: Object, rotation: i8) -> Self {
         Self {
             block,
             x: x as i16,
@@ -67,37 +56,38 @@ impl Schematic {
         }
     }
     /// `production` returns PowerGenerator.getDisplayedPowerProduction, or 0 for other blocks.
-    pub fn power_production(&self, mut production: impl FnMut(ContentId) -> f32) -> f32 {
+    pub fn power_production(&self, mut production: impl FnMut(&ContentRef) -> f32) -> f32 {
         self.tiles
             .iter()
-            .fold(0.0, |sum, tile| sum + production(tile.block))
+            .fold(0.0, |sum, tile| sum + production(&tile.block))
     }
-    pub fn power_consumption(&self, blocks: &[Block]) -> f32 {
+    pub fn power_consumption(&self, blocks: &BlockStore) -> f32 {
         self.tiles.iter().fold(0.0, |sum, tile| {
-            sum + blocks[tile.block as usize]
+            sum + blocks
+                .resolve(&tile.block)
                 .cons_power
                 .as_ref()
                 .map_or(0.0, |power| power.usage)
         })
     }
-    pub fn requirements(&self, blocks: &[Block], item_count: usize) -> ItemSeq {
+    pub fn requirements(&self, blocks: &BlockStore, item_count: usize) -> ItemSeq {
         let mut requirements = ItemSeq::new(item_count);
         for tile in &self.tiles {
-            requirements.add_stacks(&blocks[tile.block as usize].requirements);
+            requirements.add_stacks(&blocks.resolve(&tile.block).requirements);
         }
         requirements
     }
-    pub fn has_core(&self, is_core: impl Fn(ContentId) -> bool) -> bool {
-        self.tiles.iter().any(|tile| is_core(tile.block))
+    pub fn has_core(&self, is_core: impl Fn(&ContentRef) -> bool) -> bool {
+        self.tiles.iter().any(|tile| is_core(&tile.block))
     }
     pub fn find_core(
         &self,
-        is_core: impl Fn(ContentId) -> bool,
-    ) -> Result<ContentId, &'static str> {
+        is_core: impl Fn(&ContentRef) -> bool,
+    ) -> Result<ContentRef, &'static str> {
         self.tiles
             .iter()
-            .find(|tile| is_core(tile.block))
-            .map(|tile| tile.block)
+            .find(|tile| is_core(&tile.block))
+            .map(|tile| tile.block.clone())
             .ok_or("Schematic is missing a core!")
     }
     pub fn name(&self) -> &str {

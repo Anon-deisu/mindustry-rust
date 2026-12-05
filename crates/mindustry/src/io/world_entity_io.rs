@@ -56,7 +56,7 @@ pub fn write_entities(
             out.write_i16(plan.x)?;
             out.write_i16(plan.y)?;
             out.write_i16(plan.rotation)?;
-            out.write_i16(plan.block)?;
+            out.write_i16(plan.block.id())?;
             super::type_io::write_object(
                 &mut out,
                 plan.config
@@ -115,27 +115,29 @@ pub fn install_entities(
             target.clear();
         }
         for mut plan in row.plans {
-            plan.block = header
+            let block = header
                 .map_id(registry, ContentType::Block, plan.block)
                 .unwrap_or(0);
-            if let Some(config) = &mut plan.config {
-                header.map_object(registry, std::rc::Rc::make_mut(config));
-                super::type_io::resolve_object_entities(
-                    std::rc::Rc::make_mut(config),
-                    &|position| logic.world.build_at(position).is_some(),
-                    &|id| logic.units.units.contains_key(&id),
-                );
-            }
-            if plan
-                .config
-                .as_deref()
-                .is_some_and(|config| matches!(config, super::type_io::Object::Null))
-            {
-                plan.config = None;
-            }
-            target.push_back(plan.into());
+            header.map_object(registry, &mut plan.config);
+            let mut config = plan.config.resolve_blocks(&logic.world.blocks, Some);
+            super::type_io::resolve_object_entities(
+                &mut config,
+                &|position| logic.world.build_at(position).is_some(),
+                &|id| logic.units.units.contains_key(&id),
+            );
+            target.push_back(
+                crate::game::BlockPlan::new(
+                    plan.x as i32,
+                    plan.y as i32,
+                    plan.rotation,
+                    logic.world.block_ref(block),
+                    config,
+                )
+                .into(),
+            );
         }
     }
+
     let mut used = HashSet::new();
     let mut reassign = Vec::new();
     let mut tile_registrations = BTreeMap::new();

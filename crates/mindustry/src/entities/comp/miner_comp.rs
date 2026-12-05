@@ -42,7 +42,7 @@ pub(crate) fn core_accept_stack(
     };
     let current = core.items.as_ref().unwrap().get(item);
     if state.accept_item(current, rules.core_incinerates)
-        && world.block(core.block).has_items
+        && world.resolve_block(&core.block).has_items
         && source_team == core.team
     {
         (state.maximum_accepted(rules.core_incinerates) - current).min(amount)
@@ -116,19 +116,21 @@ impl Unit {
         world: &World,
     ) -> Option<ContentId> {
         let tile = tile?;
-        let result = if definition.mine_floor && tile.block == crate::content::Blocks::AIR {
+        let result = if definition.mine_floor
+            && tile.block == world.block_ref(crate::content::Blocks::AIR)
+        {
             world
-                .block(tile.overlay)
+                .resolve_block(&tile.overlay)
                 .item_drop
-                .or(world.block(tile.floor).item_drop)
+                .or(world.resolve_block(&tile.floor).item_drop)
         } else if definition.mine_walls {
-            let block = world.block(tile.block);
+            let block = world.resolve_block(&tile.block);
             if !block.solid {
                 None
             } else if block.item_drop.is_some() {
                 block.item_drop
-            } else if world.floors[&tile.overlay].wall_ore && !block.synthetic() {
-                world.block(tile.overlay).item_drop
+            } else if world.floor(&tile.overlay).unwrap().wall_ore && !block.synthetic() {
+                world.resolve_block(&tile.overlay).item_drop
             } else {
                 None
             }

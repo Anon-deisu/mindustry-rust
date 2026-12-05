@@ -281,7 +281,7 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_> {
     ) -> io::Result<()> {
         if !logic.network_client && logic.state.is_campaign() {
             let planet = &self.planets.all[logic.state.rules.sector.unwrap().planet as usize];
-            planet.save_stats(&self.planets.all, self.settings, registry)?;
+            planet.save_stats(&self.planets.all, self.settings, registry, &logic.world.blocks)?;
         }
         let mut services = borrow_services!(self, registry, resources);
         self.landing_buildings

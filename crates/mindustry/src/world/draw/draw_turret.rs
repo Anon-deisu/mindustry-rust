@@ -3,7 +3,7 @@ use super::{sprite, white, DrawBehavior, DrawContext, PlanContext};
 use crate::{
     arc::math::Rand,
     core::World,
-    ctype::{ContentKey, ContentType, ModOrigin},
+    ctype::{ContentKey, ContentType, ContentValue, ModOrigin},
     entities::part::{DrawPart, PartParams},
     graphics::{
         draw::{DrawList, RegionSource, TextureRegion},
@@ -17,11 +17,11 @@ use crate::{
     },
     ContentId,
 };
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 #[derive(Clone, Debug)]
 pub struct DrawTurret {
     pub parts: Vec<DrawPart>,
-    pub ammo_parts: BTreeMap<ContentKey, Vec<DrawPart>>,
+    pub ammo_parts: HashMap<ContentValue, Vec<DrawPart>>,
     pub base_prefix: String,
     pub liquid_draw: Option<ContentId>,
     pub turret_layer: f32,
@@ -32,7 +32,7 @@ impl Default for DrawTurret {
     fn default() -> Self {
         Self {
             parts: Vec::new(),
-            ammo_parts: BTreeMap::new(),
+            ammo_parts: HashMap::new(),
             base_prefix: String::new(),
             liquid_draw: None,
             turret_layer: Layer::TURRET,
@@ -73,27 +73,31 @@ impl DrawTurret {
         config: &TurretDefinition,
         state: &TurretBuild,
         b: &Building,
-    ) -> Option<ContentKey> {
+    ) -> Option<ContentValue> {
         match config {
-            TurretDefinition::Item(_) => state.ammo.last().map(|entry| ContentKey {
+            TurretDefinition::Item(_) => state.ammo.last().map(|entry| ContentValue::Other(ContentKey {
                 content_type: ContentType::Item,
                 id: entry.item,
-            }),
+            })),
             TurretDefinition::Liquid(_) | TurretDefinition::ContinuousLiquid(_) => b
                 .liquids
                 .as_ref()
                 .filter(|module| module.current_amount() > 0.0)
-                .map(|module| ContentKey {
+                .map(|module| ContentValue::Other(ContentKey {
                     content_type: ContentType::Liquid,
                     id: module.current(),
-                }),
+                })),
             TurretDefinition::PayloadAmmo(config) => {
                 let crate::world::blocks::defense::turrets::TurretSpecialState::PayloadAmmo(state) =
                     &state.special
                 else {
                     unreachable!("payload ammo turret owns its ammo sequence")
                 };
-                state.current_ammo(config)
+                state.current_ammo(config).map(|content| match content {
+                    crate::world::blocks::payloads::PayloadContent::Block(reference) => ContentValue::Block(reference),
+                    crate::world::blocks::payloads::PayloadContent::Unit(id) => ContentValue::Other(ContentKey { content_type: ContentType::Unit, id }),
+                    crate::world::blocks::payloads::PayloadContent::Other(key) => ContentValue::Other(key),
+                })
             }
             _ => None,
         }
@@ -123,23 +127,24 @@ impl DrawTurret {
         r: &dyn RegionSource,
         d: &mut DrawList,
     ) {
+        let block = world.resolve_block(&b.block);
         let (x, y) = (b.x + state.recoil_offset.x, b.y + state.recoil_offset.y);
         let rotation = state.rotation - 90.0;
-        sprite(d, &self.base(&config.block, r), b.x, b.y, 0.0);
+        sprite(d, &self.base(block, r), b.x, b.y, 0.0);
         d.color = white();
         d.z = self.shadow_layer;
         Drawf::shadow_region(
             d,
-            &self.preview(&config.block, r),
+            &self.preview(block, r),
             x - config.elevation,
             y - config.elevation,
             rotation,
         );
         d.z = self.turret_layer;
-        if r.has_region(&config.block.name) {
-            sprite(d, &r.region(&config.block.name), x, y, rotation);
+        if r.has_region(&block.name) {
+            sprite(d, &r.region(&block.name), x, y, rotation);
         }
-        let liquid = format!("{}-liquid", config.block.name);
+        let liquid = format!("{}-liquid", block.name);
         if r.has_region(&liquid) {
             let module = b.liquids.as_ref().unwrap();
             let id = self.liquid_draw.unwrap_or_else(|| module.current());
@@ -150,16 +155,16 @@ impl DrawTurret {
                 &r.region(&liquid),
                 x,
                 y,
-                module.get(id) / config.block.liquid_capacity,
+                module.get(id) / block.liquid_capacity,
                 color,
                 rotation,
             );
         }
-        let top = format!("{}-top", config.block.name);
+        let top = format!("{}-top", block.name);
         if r.has_region(&top) {
             sprite(d, &r.region(&top), x, y, rotation);
         }
-        let heat = format!("{}-heat", config.block.name);
+        let heat = format!("{}-heat", block.name);
         if state.heat > 0.00001 && r.has_region(&heat) {
             let mut color = config.heat_color;
             color.a = state.heat;
@@ -175,7 +180,7 @@ impl DrawTurret {
             );
         }
         if !self.parts.is_empty() {
-            let outline = format!("{}-outline", config.block.name);
+            let outline = format!("{}-outline", block.name);
             if r.has_region(&outline) {
                 d.z = self.turret_layer - 0.01;
                 sprite(d, &r.region(&outline), x, y, rotation);
@@ -248,11 +253,12 @@ impl DrawBehavior for DrawTurret {
         c: &DrawContext<'_>,
         effects: &mut crate::entities::part::PartEffectContext<'_>,
     ) {
-        let config = &c.world.defense.turrets.blocks[&c.block.id];
+        let definition = &c.world.defense.turrets.blocks[&c.building.block.object_id()];
+        let config = definition.borrow();
         let state = &c.world.defense.turrets.states[&c.building.id];
-        let mut params = Self::params(config, state, c.building);
+        let mut params = Self::params(&config, state, c.building);
         let ammunition =
-            Self::ammo_key(config, state, c.building).and_then(|key| self.ammo_parts.get(&key));
+            Self::ammo_key(&config, state, c.building).and_then(|key| self.ammo_parts.get(&key));
         for part in self.parts.iter().chain(ammunition.into_iter().flatten()) {
             params.recoil = if part.recoil_index >= 0 {
                 state
@@ -268,9 +274,10 @@ impl DrawBehavior for DrawTurret {
         }
     }
     fn draw(&self, c: &DrawContext<'_>, r: &dyn RegionSource, d: &mut DrawList, _: &mut Rand) {
-        let config = &c.world.defense.turrets.blocks[&c.block.id];
+        let definition = &c.world.defense.turrets.blocks[&c.building.block.object_id()];
+        let config = definition.borrow();
         let state = &c.world.defense.turrets.states[&c.building.id];
-        self.draw_turret(config, state, c.building, c.world, r, d);
+        self.draw_turret(&config, state, c.building, c.world, r, d);
     }
     fn draw_light(
         &self,
@@ -279,9 +286,10 @@ impl DrawBehavior for DrawTurret {
         l: &mut LightRenderer,
         s: &Lighting,
     ) {
-        let config = &c.world.defense.turrets.blocks[&c.block.id];
+        let definition = &c.world.defense.turrets.blocks[&c.building.block.object_id()];
+        let config = definition.borrow();
         let state = &c.world.defense.turrets.states[&c.building.id];
-        self.draw_turret_light(config, state, c.building, c.world, r, l, s);
+        self.draw_turret_light(&config, state, c.building, c.world, r, l, s);
     }
     fn draw_plan(&self, c: &PlanContext<'_>, r: &dyn RegionSource, d: &mut DrawList) {
         sprite(d, &self.base(c.block, r), c.x, c.y, 0.0);

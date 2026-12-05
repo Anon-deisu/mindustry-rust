@@ -133,10 +133,11 @@ pub fn set_rules(
     net: &mut Net,
     rules: &crate::game::Rules,
     registry: &crate::content::ContentRegistry,
+    blocks: &crate::world::BlockStore,
 ) -> io::Result<()> {
     if net.transmits(RpcId::SetRules) {
         net.send_rpc(&RpcPacket::new(RpcId::SetRules, |out| {
-            type_io::write_rules(out, rules, registry)
+            type_io::write_rules(out, rules, registry, blocks)
         })?)?;
     }
     Ok(())

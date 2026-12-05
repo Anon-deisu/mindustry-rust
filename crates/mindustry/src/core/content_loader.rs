@@ -24,7 +24,6 @@ pub struct ContentLoader {
 impl ContentLoader {
     pub fn load_block_color(world: &mut World, id: crate::ContentId, rgba: u32) {
         crate::graphics::block_icons::load_color(&mut world.blocks[id as usize], rgba);
-        crate::modding::data_patcher::refresh_block_views(world, id);
     }
     pub fn new() -> Self {
         Self {

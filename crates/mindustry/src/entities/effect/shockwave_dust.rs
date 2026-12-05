@@ -47,10 +47,10 @@ impl ShockwaveDustTask {
                 let oy = Angles::trnsy(angle, radius);
                 if let Some(tile) = world.tile_world(self.x + ox, self.y + oy) {
                     let (x, y) = (tile.worldx(), tile.worldy());
-                    let minimap_color = world.environment.minimap_color(tile, tile.floor);
+                    let minimap_color = world.environment.minimap_color(tile, &tile.floor);
                     let mut color = match minimap_color {
                         Some(value) if value != 0 => Color::rgba8888(value as u32),
-                        _ => world.floors[&tile.floor].block.map_color,
+                        _ => world.resolve_block(&tile.floor).map_color,
                     };
                     let rotation = angle + world.rng.range(30.0);
                     color.mul(1.7 + world.rng.range(0.15));

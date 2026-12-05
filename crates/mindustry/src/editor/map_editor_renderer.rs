@@ -18,6 +18,7 @@ impl MapEditor {
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
         let mut builds = Vec::new();
+        let air = world.block_ref(crate::content::Blocks::AIR);
         for index in 0..world.tiles.array.len() {
             let tile = world.tiles.geti(index);
             if let Some(reference) = &tile.build {
@@ -28,9 +29,16 @@ impl MapEditor {
             let mut replacement = Tile::with_editor_blocks(
                 tile.x as i32,
                 tile.y as i32,
-                tile.floor,
-                tile.overlay,
-                if tile.build.is_none() { tile.block } else { 0 },
+                // The original EditorTile constructor accepts the old tile's
+                // numeric IDs, then binds each through the current loader.
+                // Its Building supplier below still retains the original body.
+                world.block_ref(world.resolve_block(&tile.floor).id),
+                world.block_ref(world.resolve_block(&tile.overlay).id),
+                if tile.build.is_none() {
+                    world.block_ref(world.resolve_block(&tile.block).id)
+                } else {
+                    air.clone()
+                },
             );
             replacement.floor_data = tile.floor_data;
             replacement.extra_data = tile.extra_data;
@@ -39,8 +47,11 @@ impl MapEditor {
         for reference in builds {
             let building = world.buildings.remove(&reference.current_id()).unwrap();
             let (x, y, block, team, rotation) = (
-                building.tile_x(), building.tile_y(), building.block,
-                building.team, building.rotation,
+                building.tile_x(),
+                building.tile_y(),
+                building.block.clone(),
+                building.team,
+                building.rotation,
             );
             // This is an ownership move, not Tile.remove/onRemoved or payload
             // pickup. Other references continue resolving the same body.
@@ -50,13 +61,17 @@ impl MapEditor {
             )?;
         }
         for tile in world.tiles.iter_mut() {
-            if world.static_walls.contains_key(&tile.block) {
+            if world.environment.static_wall(&tile.block).is_some() {
                 tile.data = 0;
             }
         }
         self.invalidations.resized = Some((world.width(), world.height()));
-        self.invalidations.static_tiles.extend(world.tiles.iter().map(Tile::pos));
-        self.invalidations.block_tiles.extend(world.tiles.iter().map(Tile::pos));
+        self.invalidations
+            .static_tiles
+            .extend(world.tiles.iter().map(Tile::pos));
+        self.invalidations
+            .block_tiles
+            .extend(world.tiles.iter().map(Tile::pos));
         Ok(())
     }
 }

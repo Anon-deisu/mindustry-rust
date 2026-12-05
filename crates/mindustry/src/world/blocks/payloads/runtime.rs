@@ -2,25 +2,26 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadConveyor.java
 // Source: core/src/mindustry/world/blocks/payloads/PayloadRouter.java
 use super::{
+    BlockProducer, BlockProducerState, Constructor, Payload, PayloadBlock, PayloadBlockState,
+    PayloadConveyor, PayloadConveyorState, PayloadRouter, PayloadRouterState, PayloadVoid,
     extra_runtime::{PayloadExtraDefinition, PayloadExtraState},
     payload_loader::{PayloadLoader, PayloadLoaderState},
     payload_unloader::{PayloadUnloader, PayloadUnloaderState},
-    BlockProducer, BlockProducerState, Constructor, Payload, PayloadBlock, PayloadBlockState,
-    PayloadConveyor, PayloadConveyorState, PayloadRouter, PayloadRouterState, PayloadVoid,
 };
 use crate::{
+    ContentId, EntityId, TilePosition,
     core::World,
+    ctype::ContentRef,
     entities::comp::unit_comp::Unit,
     type_::UnitType,
-    world::{Block, Building, ItemContext, TILE_SIZE},
-    ContentId, EntityId, TilePosition,
+    world::{Block, BlockStore, Building, Definition, ItemContext, TILE_SIZE},
 };
 use crate::{
     entities::unit_world::UnitWorld,
     game::GameState,
     world::{
-        blocks::units::{UnitDefinition, UnitState},
         BuildingCreateContext,
+        blocks::units::{UnitDefinition, UnitState},
     },
 };
 use std::{collections::BTreeMap, fmt};
@@ -39,21 +40,25 @@ pub enum PayloadDefinition {
     Extra(PayloadExtraDefinition),
 }
 impl PayloadDefinition {
-    pub fn block(&self) -> &Block {
+    pub fn visit_block_refs(&self, visitor: &mut dyn FnMut(&ContentRef)) {
         match self {
-            Self::Block(value) => &value.block,
-            Self::Conveyor(value) => &value.block,
-            Self::Router(value) => &value.conveyor.block,
-            Self::Void(value) => &value.payload.block,
-            Self::Constructor(value) => &value.producer.payload.block,
-            Self::SingleBlockProducer(value) => &value.producer.payload.block,
-            Self::Loader(value) => &value.payload.block,
-            Self::Unloader(value) => &value.loader.payload.block,
-            Self::Units(value) => value.block(),
-            Self::Extra(value) => value.block(),
+            Self::Constructor(value) => {
+                value.producer.visit_block_refs(visitor);
+                for reference in &value.filter {
+                    visitor(reference);
+                }
+            }
+            Self::SingleBlockProducer(value) => {
+                value.producer.visit_block_refs(visitor);
+                visitor(&value.result);
+            }
+            Self::Units(value) => value.visit_block_refs(visitor),
+            Self::Extra(value) => value.visit_block_refs(visitor),
+            _ => {}
         }
     }
 }
+
 pub enum PayloadState {
     Block(PayloadBlockState),
     Conveyor(PayloadConveyorState),
@@ -224,19 +229,24 @@ impl PayloadRuntimeError {
 impl fmt::Display for PayloadRuntimeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Event{block,error}=>write!(f,"block {block} event dispatch failed: {error}"),
+            Self::Event { block, error } => {
+                write!(f, "block {block} event dispatch failed: {error}")
+            }
             Self::RuntimeUnavailable(id) => {
                 write!(f, "payload runtime for block {id} is not ported")
             }
             Self::InvalidPayloadKind(id) => write!(f, "block {id} cannot accept this payload kind"),
-            Self::ControllerUnavailable {block,factory} => write!(f,"block {block} requires controller {factory:?}, which has no runtime implementation"),
+            Self::ControllerUnavailable { block, factory } => write!(
+                f,
+                "block {block} requires controller {factory:?}, which has no runtime implementation"
+            ),
         }
     }
 }
 impl std::error::Error for PayloadRuntimeError {}
 #[derive(Default)]
 pub struct PayloadRuntime {
-    pub definitions: BTreeMap<ContentId, PayloadDefinition>,
+    pub definitions: BTreeMap<u64, Definition<PayloadDefinition>>,
     pub states: BTreeMap<EntityId, PayloadState>,
     pub events: Vec<super::update::PayloadEvent>,
 }
@@ -248,24 +258,35 @@ impl PayloadRuntime {
         context: ItemContext<'_>,
     ) -> Option<i32> {
         let building = &world.buildings[&id];
-        match world.payloads.definitions.get(&building.block)? {
-            PayloadDefinition::Units(config) => {
-                Some(config.maximum_accepted(item, building.team, context))
-            }
+        match &*world
+            .payloads
+            .definitions
+            .get(&building.block.object_id())?
+            .borrow()
+        {
+            PayloadDefinition::Units(config) => Some(config.maximum_accepted(
+                world.resolve_block(&building.block),
+                item,
+                building.team,
+                context,
+            )),
             PayloadDefinition::Constructor(_) | PayloadDefinition::SingleBlockProducer(_) => {
                 Some(BlockProducer::get_maximum_accepted(
                     world
                         .payloads
-                        .recipe(id, building.block)
-                        .map(|id| world.block(id)),
+                        .recipe(id, &building.block)
+                        .as_ref()
+                        .map(|reference| world.resolve_block(reference)),
                     item,
                 ))
             }
             _ => None,
         }
     }
-    pub fn state_revision(&self, block: ContentId) -> Option<i8> {
-        self.definitions.get(&block).map(|definition| {
+    pub fn state_revision(&self, block: &ContentRef) -> Option<i8> {
+        self.definitions.get(&block.object_id()).map(|handle| {
+            let guard = handle.borrow();
+            let definition = &*guard;
             if let PayloadDefinition::Units(config) = definition {
                 return config.revision() as i8;
             }
@@ -284,32 +305,15 @@ impl PayloadRuntime {
             }
         })
     }
-    pub fn refresh_block_base(&mut self, id: ContentId, block: &Block) {
-        if let Some(definition) = self.definitions.get_mut(&id) {
-            let target = match definition {
-                PayloadDefinition::Block(value) => &mut value.block,
-                PayloadDefinition::Conveyor(value) => &mut value.block,
-                PayloadDefinition::Router(value) => &mut value.conveyor.block,
-                PayloadDefinition::Void(value) => &mut value.payload.block,
-                PayloadDefinition::Constructor(value) => &mut value.producer.payload.block,
-                PayloadDefinition::SingleBlockProducer(value) => &mut value.producer.payload.block,
-                PayloadDefinition::Loader(value) => &mut value.payload.block,
-                PayloadDefinition::Unloader(value) => &mut value.loader.payload.block,
-                PayloadDefinition::Units(value) => value.block_mut(),
-                PayloadDefinition::Extra(value) => value.block_mut(),
-            };
-            *target = block.clone();
-        }
-    }
-    pub fn install_new_state(&mut self, id: EntityId, block: ContentId, rotation: i32) {
+    pub fn install_new_state(&mut self, id: EntityId, block: &ContentRef, rotation: i32) {
         let Some(state) = self.create_payload_state(block, rotation) else {
             return;
         };
         self.states.insert(id, state);
     }
-    pub fn create_payload_state(&self, block: ContentId, _rotation: i32) -> Option<PayloadState> {
-        let definition = self.definitions.get(&block)?;
-        Some(match definition {
+    pub fn create_payload_state(&self, block: &ContentRef, _rotation: i32) -> Option<PayloadState> {
+        let definition = self.definitions.get(&block.object_id())?.borrow();
+        Some(match &*definition {
             PayloadDefinition::Block(_) => PayloadState::Block(PayloadBlockState::default()),
             PayloadDefinition::Conveyor(_) => {
                 PayloadState::Conveyor(PayloadConveyorState::default())
@@ -332,8 +336,17 @@ impl PayloadRuntime {
             state.smooth_rot = rotation as f32 * 90.0;
         }
     }
-    pub fn created(&mut self, id: EntityId, block: ContentId, context: BuildingCreateContext<'_>) {
-        if let Some(PayloadDefinition::Units(config)) = self.definitions.get(&block) {
+    pub fn created(
+        &mut self,
+        id: EntityId,
+        block: &ContentRef,
+        context: BuildingCreateContext<'_>,
+    ) {
+        if let Some(handle) = self.definitions.get(&block.object_id()) {
+            let guard = handle.borrow();
+            let PayloadDefinition::Units(config) = &*guard else {
+                return;
+            };
             let PayloadState::Units(state) = self.states.get_mut(&id).unwrap() else {
                 unreachable!()
             };
@@ -350,9 +363,9 @@ impl PayloadRuntime {
     ) -> bool {
         match state {
             PayloadState::Producer(state) => {
-                let recipe = match &self.definitions[&building.block] {
-                    PayloadDefinition::SingleBlockProducer(block) => Some(block.result),
-                    PayloadDefinition::Constructor(_) => state.recipe,
+                let recipe = match &*self.definitions[&building.block.object_id()].borrow() {
+                    PayloadDefinition::SingleBlockProducer(block) => Some(block.result.clone()),
+                    PayloadDefinition::Constructor(_) => state.recipe.clone(),
                     _ => unreachable!(),
                 };
                 building.enabled && recipe.is_some() && state.payload.payload.is_none()
@@ -360,13 +373,17 @@ impl PayloadRuntime {
             PayloadState::Loader(state) => state.should_consume(),
             PayloadState::Unloader(state) => state.loader.should_consume(),
             PayloadState::Units(state) => {
-                let PayloadDefinition::Units(config) = &self.definitions[&building.block] else {
+                let PayloadDefinition::Units(config) =
+                    &*self.definitions[&building.block.object_id()].borrow()
+                else {
                     unreachable!()
                 };
                 config.should_consume(state, world, building, units, game)
             }
             PayloadState::Extra(state) => {
-                let PayloadDefinition::Extra(config) = &self.definitions[&building.block] else {
+                let PayloadDefinition::Extra(config) =
+                    &*self.definitions[&building.block.object_id()].borrow()
+                else {
                     unreachable!()
                 };
                 config.should_consume(state, building)
@@ -402,14 +419,14 @@ impl PayloadRuntime {
     pub fn restore_payload_state(&mut self, id: EntityId, state: PayloadState) {
         self.states.insert(id, state);
     }
-    pub fn recipe(&self, id: EntityId, block: ContentId) -> Option<ContentId> {
-        match &self.definitions[&block] {
-            PayloadDefinition::SingleBlockProducer(def) => Some(def.result),
+    pub fn recipe(&self, id: EntityId, block: &ContentRef) -> Option<ContentRef> {
+        match &*self.definitions[&block.object_id()].borrow() {
+            PayloadDefinition::SingleBlockProducer(def) => Some(def.result.clone()),
             PayloadDefinition::Constructor(_) => {
                 let PayloadState::Producer(state) = &self.states[&id] else {
                     unreachable!()
                 };
-                state.recipe
+                state.recipe.clone()
             }
             _ => None,
         }
@@ -422,27 +439,40 @@ impl PayloadRuntime {
         item_context: ItemContext<'_>,
     ) -> Option<bool> {
         let building = &world.buildings[&id];
-        let definition = world.payloads.definitions.get(&building.block)?;
-        match definition {
+        let definition = world
+            .payloads
+            .definitions
+            .get(&building.block.object_id())?
+            .borrow();
+        match &*definition {
             PayloadDefinition::Constructor(_) | PayloadDefinition::SingleBlockProducer(_) => {
                 Some(BlockProducer::accept_item(
                     world
                         .payloads
-                        .recipe(id, building.block)
-                        .map(|id| world.block(id)),
+                        .recipe(id, &building.block)
+                        .as_ref()
+                        .map(|reference| world.resolve_block(reference)),
                     building,
                     item,
                 ))
             }
-            PayloadDefinition::Loader(block) => {
-                Some(block.accept_item(building, is_unloader(world, source)))
-            }
+            PayloadDefinition::Loader(block) => Some(block.accept_item(
+                world.resolve_block(&building.block),
+                building,
+                is_unloader(world, source),
+            )),
             PayloadDefinition::Unloader(block) => Some(block.accept_item()),
             PayloadDefinition::Units(config) => {
                 let PayloadState::Units(state) = &world.payloads.states[&id] else {
                     unreachable!()
                 };
-                Some(config.accept_item(state, building, item, item_context))
+                Some(config.accept_item(
+                    world.resolve_block(&building.block),
+                    state,
+                    building,
+                    item,
+                    item_context,
+                ))
             }
             _ => None,
         }
@@ -457,31 +487,47 @@ impl PayloadRuntime {
         item: ContentId,
         item_context: ItemContext<'_>,
     ) -> bool {
-        match &self.definitions[&building.block] {
+        match &*self.definitions[&building.block.object_id()].borrow() {
             PayloadDefinition::Constructor(_) | PayloadDefinition::SingleBlockProducer(_) => {
                 let PayloadState::Producer(state) = state else {
                     unreachable!()
                 };
-                let recipe = match &self.definitions[&building.block] {
-                    PayloadDefinition::SingleBlockProducer(block) => Some(block.result),
-                    PayloadDefinition::Constructor(_) => state.recipe,
+                let recipe = match &*self.definitions[&building.block.object_id()].borrow() {
+                    PayloadDefinition::SingleBlockProducer(block) => Some(block.result.clone()),
+                    PayloadDefinition::Constructor(_) => state.recipe.clone(),
                     _ => unreachable!(),
                 };
-                BlockProducer::accept_item(recipe.map(|id| world.block(id)), building, item)
+                BlockProducer::accept_item(
+                    recipe
+                        .as_ref()
+                        .map(|reference| world.resolve_block(reference)),
+                    building,
+                    item,
+                )
             }
-            PayloadDefinition::Loader(block) => block.accept_item(building, false),
+            PayloadDefinition::Loader(block) => {
+                block.accept_item(world.resolve_block(&building.block), building, false)
+            }
             PayloadDefinition::Unloader(block) => block.accept_item(),
             PayloadDefinition::Units(config) => {
                 let PayloadState::Units(state) = state else {
                     unreachable!()
                 };
-                config.accept_item(state, building, item, item_context)
+                config.accept_item(
+                    world.resolve_block(&building.block),
+                    state,
+                    building,
+                    item,
+                    item_context,
+                )
             }
             PayloadDefinition::Block(_)
             | PayloadDefinition::Extra(_)
             | PayloadDefinition::Conveyor(_)
             | PayloadDefinition::Router(_)
-            | PayloadDefinition::Void(_) => building.accept_item(world.block(building.block), item),
+            | PayloadDefinition::Void(_) => {
+                building.accept_item(world.resolve_block(&building.block), item)
+            }
         }
     }
     pub fn payload_accept_liquid(
@@ -491,7 +537,7 @@ impl PayloadRuntime {
         _state: &PayloadState,
         liquid: ContentId,
     ) -> bool {
-        match &self.definitions[&building.block] {
+        match &*self.definitions[&building.block.object_id()].borrow() {
             PayloadDefinition::Loader(block) => block.accept_liquid(building, liquid, false),
             PayloadDefinition::Unloader(block) => block.accept_liquid(),
             PayloadDefinition::Block(_)
@@ -502,7 +548,7 @@ impl PayloadRuntime {
             | PayloadDefinition::Constructor(_)
             | PayloadDefinition::SingleBlockProducer(_)
             | PayloadDefinition::Units(_) => {
-                building.accept_liquid(world.block(building.block), liquid)
+                building.accept_liquid(world.resolve_block(&building.block), liquid)
             }
         }
     }
@@ -513,7 +559,12 @@ impl PayloadRuntime {
         liquid: ContentId,
     ) -> Option<bool> {
         let building = &world.buildings[&id];
-        match world.payloads.definitions.get(&building.block)? {
+        match &*world
+            .payloads
+            .definitions
+            .get(&building.block.object_id())?
+            .borrow()
+        {
             PayloadDefinition::Loader(block) => {
                 Some(block.accept_liquid(building, liquid, is_unloader(world, source)))
             }
@@ -523,7 +574,10 @@ impl PayloadRuntime {
     }
     pub fn requested_power(world: &World, position: TilePosition) -> Option<f32> {
         let building = world.build_at(position).unwrap();
-        world.payloads.definitions.get(&building.block)?;
+        world
+            .payloads
+            .definitions
+            .get(&building.block.object_id())?;
         world.payloads.payload_requested_power(
             building,
             &world.payloads.states[&building.id],
@@ -534,9 +588,9 @@ impl PayloadRuntime {
         &self,
         building: &Building,
         state: &PayloadState,
-        blocks: &[Block],
+        blocks: &BlockStore,
     ) -> Option<f32> {
-        match self.definitions.get(&building.block)? {
+        match &*self.definitions.get(&building.block.object_id())?.borrow() {
             PayloadDefinition::Loader(block) if block.load_power_dynamic => {
                 let PayloadState::Loader(state) = state else {
                     unreachable!()
@@ -548,7 +602,10 @@ impl PayloadRuntime {
     }
     pub fn power_production(world: &World, position: TilePosition) -> Option<f32> {
         let building = world.build_at(position).unwrap();
-        world.payloads.definitions.get(&building.block)?;
+        world
+            .payloads
+            .definitions
+            .get(&building.block.object_id())?;
         world
             .payloads
             .payload_power_production(building, &world.payloads.states[&building.id])
@@ -558,7 +615,7 @@ impl PayloadRuntime {
         building: &Building,
         state: &PayloadState,
     ) -> Option<f32> {
-        match self.definitions.get(&building.block)? {
+        match &*self.definitions.get(&building.block.object_id())?.borrow() {
             PayloadDefinition::Unloader(_) => {
                 let PayloadState::Unloader(state) = state else {
                     unreachable!()
@@ -611,34 +668,38 @@ impl World {
             self.resolve_building_ref_with_detached(units, source, &[], detached.as_slice(), &[]);
         let carried = crate::world::building_ref::find_in_unit(unit, receiver)
             .or_else(|| self.building_ref_parts(units).find_payload(receiver));
-        if let Some(crate::world::blocks::defense::turrets::TurretDefinition::PayloadAmmo(config)) =
-            self.defense.turrets.blocks.get(&building.block)
+        if let Some(turret_definition) =
+            self.defense.turrets.blocks.get(&building.block.object_id())
         {
-            let turret = if let Some(payload) = carried {
-                payload.defense.as_ref().unwrap().turret.as_ref().unwrap()
-            } else {
-                &self.defense.turrets.states[&building.id]
-            };
-            let crate::world::blocks::defense::turrets::TurretSpecialState::PayloadAmmo(state) =
-                &turret.special
-            else {
-                unreachable!()
-            };
-            return Ok(PayloadAcceptance::Complete(state.accept_payload(
-                config,
-                crate::ctype::ContentKey {
-                    content_type: crate::ctype::ContentType::Unit,
-                    id: unit.type_id,
-                },
-            )));
+            let turret_guard = turret_definition.borrow();
+            if let crate::world::blocks::defense::turrets::TurretDefinition::PayloadAmmo(config) =
+                &*turret_guard
+            {
+                let turret = if let Some(payload) = carried {
+                    payload.defense.as_ref().unwrap().turret.as_ref().unwrap()
+                } else {
+                    &self.defense.turrets.states[&building.id]
+                };
+                let crate::world::blocks::defense::turrets::TurretSpecialState::PayloadAmmo(state) =
+                    &turret.special
+                else {
+                    unreachable!()
+                };
+                return Ok(PayloadAcceptance::Complete(state.accept_payload(
+                    config,
+                    &super::PayloadContent::Unit(unit.type_id),
+                )));
+            }
         }
-        let Some(definition) = self.payloads.definitions.get(&building.block) else {
-            return if PayloadRuntime::unported_override(self.block(building.block)) {
-                Err(PayloadRuntimeError::RuntimeUnavailable(building.block))
+        let Some(definition) = self.payloads.definitions.get(&building.block.object_id()) else {
+            return if PayloadRuntime::unported_override(self.resolve_block(&building.block)) {
+                Err(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))
             } else {
                 Ok(PayloadAcceptance::Complete(false))
             };
         };
+        let guard = definition.borrow();
+        let definition = &*guard;
         let state = if let Some(payload) = carried {
             payload.payloads.as_deref().unwrap()
         } else {
@@ -734,7 +795,8 @@ impl World {
         if let PayloadAcceptance::CannotUpgrade { receiver, .. } = &decision {
             let block = self
                 .resolve_building_ref_with_detached(units, receiver, &[], &[&*unit], &[])
-                .block;
+                .block
+                .id();
             frame
                 .fire_trigger_with_detached(
                     self,
@@ -762,13 +824,21 @@ impl World {
     ) -> bool {
         let building =
             super::update::resolve_payload_build(self, units, receiver, detached.as_deref());
-        let PayloadDefinition::Extra(definition) =
-            self.payloads.definitions[&building.block].clone()
-        else {
+        let definition = self.payloads.definitions[&building.block.object_id()].clone();
+        if !matches!(&*definition.borrow(), PayloadDefinition::Extra(_)) {
             return false;
-        };
-        definition.configure_ref(self, units, receiver, config, selection, detached)
+        }
+        super::extra_runtime::PayloadExtraDefinition::configure_ref(
+            &definition,
+            self,
+            units,
+            receiver,
+            config,
+            selection,
+            detached,
+        )
     }
+
     pub fn payload_extra_config(
         &self,
         receiver: &crate::world::BuildingRef,
@@ -786,21 +856,13 @@ impl World {
     pub fn configure_payload_router(
         &mut self,
         id: EntityId,
-        sorted: Option<(crate::ctype::ContentType, ContentId)>,
+        sorted: Option<super::PayloadContent>,
     ) -> bool {
-        let block = self.buildings[&id].block;
+        let block = self.buildings[&id].block.clone();
         if !matches!(
-            self.payloads.definitions.get(&block),
-            Some(PayloadDefinition::Router(_))
+            self.payloads.definitions.get(&block.object_id()).map(|definition| definition.borrow()),
+            Some(ref definition) if matches!(&**definition, PayloadDefinition::Router(_))
         ) {
-            return false;
-        }
-        if sorted.is_some_and(|(kind, _)| {
-            !matches!(
-                kind,
-                crate::ctype::ContentType::Block | crate::ctype::ContentType::Unit
-            )
-        }) {
             return false;
         }
         let PayloadState::Router(state) = self.payloads.states.get_mut(&id).unwrap() else {
@@ -814,19 +876,21 @@ impl World {
     pub fn configure_payload_constructor(
         &mut self,
         id: EntityId,
-        recipe: Option<ContentId>,
+        recipe: Option<ContentRef>,
         rules: &crate::game::Rules,
         visibility: Option<&crate::world::meta::VisibilityContext>,
         advanced_launch_pad_unlocked: bool,
         planet: Option<ContentId>,
         sun: ContentId,
     ) -> bool {
-        let block = self.buildings[&id].block;
-        let PayloadDefinition::Constructor(constructor) = &self.payloads.definitions[&block] else {
+        let block = self.buildings[&id].block.clone();
+        let PayloadDefinition::Constructor(constructor) =
+            &*self.payloads.definitions[&block.object_id()].borrow()
+        else {
             return false;
         };
-        let allowed = recipe.is_some_and(|id| {
-            let block = self.block(id);
+        let allowed = recipe.as_ref().is_some_and(|reference| {
+            let block = self.resolve_block(reference);
             constructor.can_produce(
                 block,
                 block.is_visible(rules, visibility, advanced_launch_pad_unlocked),
@@ -855,8 +919,8 @@ impl World {
         if let Some(state) = self.payloads.states.get(&id) {
             return Ok(state.payload());
         }
-        if PayloadRuntime::unported_override(self.block(building.block)) {
-            Err(PayloadRuntimeError::RuntimeUnavailable(building.block))
+        if PayloadRuntime::unported_override(self.resolve_block(&building.block)) {
+            Err(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))
         } else {
             Ok(None)
         }
@@ -908,7 +972,8 @@ impl World {
             };
             let block = self
                 .resolve_building_ref_with_detached(units, receiver, &[], &[&unit.unit], &[])
-                .block;
+                .block
+                .id();
             frame
                 .fire_trigger_with_detached(
                     self,
@@ -968,7 +1033,8 @@ impl World {
         if let PayloadAcceptance::CannotUpgrade { receiver, .. } = &decision {
             let block = self
                 .resolve_building_ref_with_detached(units, receiver, &[], &[&*carrier], &[])
-                .block;
+                .block
+                .id();
             frame
                 .fire_trigger_with_detached(
                     self,
@@ -1047,13 +1113,15 @@ impl World {
         if let Some(accepted) = turret_accepts {
             return Ok((PayloadAcceptance::Complete(accepted), None));
         }
-        let Some(definition) = self.payloads.definitions.get(&building.block) else {
-            return if PayloadRuntime::unported_override(self.block(building.block)) {
-                Err(PayloadRuntimeError::RuntimeUnavailable(building.block))
+        let Some(definition) = self.payloads.definitions.get(&building.block.object_id()) else {
+            return if PayloadRuntime::unported_override(self.resolve_block(&building.block)) {
+                Err(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))
             } else {
                 Ok((PayloadAcceptance::Complete(false), None))
             };
         };
+        let guard = definition.borrow();
+        let definition = &*guard;
         let state = if let Some(carried) = carried {
             carried.payloads.as_deref().unwrap()
         } else {
@@ -1234,11 +1302,12 @@ impl World {
                         let definition = world
                             .payloads
                             .definitions
-                            .get(&building.block)
-                            .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block))?;
+                            .get(&building.block.object_id())
+                            .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))?;
                         handle_payload_state(
-                            definition,
+                            &definition.borrow(),
                             building,
+                            world.blocks.resolve(&building.block),
                             world.payloads.states.get_mut(&id).unwrap(),
                             source_is_self,
                             source_position,
@@ -1258,13 +1327,14 @@ impl World {
                         let definition = world
                             .payloads
                             .definitions
-                            .get(&receiver.build.block)
+                            .get(&receiver.build.block.object_id())
                             .ok_or(PayloadRuntimeError::RuntimeUnavailable(
-                                receiver.build.block,
+                                receiver.build.block.id(),
                             ))?;
                         handle_payload_state(
-                            definition,
+                            &definition.borrow(),
                             &receiver.build,
+                            world.blocks.resolve(&receiver.build.block),
                             receiver.payloads.as_mut().unwrap(),
                             source_is_self,
                             source_position,
@@ -1286,11 +1356,12 @@ impl World {
         let definition = self
             .payloads
             .definitions
-            .get(&building.block)
-            .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block))?;
+            .get(&building.block.object_id())
+            .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))?;
         handle_unit_payload_state(
-            definition,
+            &definition.borrow(),
             building,
+            self.blocks.resolve(&building.block),
             self.payloads.states.get_mut(&id).unwrap(),
             payload,
         )
@@ -1315,11 +1386,12 @@ impl World {
                         let definition = world
                             .payloads
                             .definitions
-                            .get(&building.block)
-                            .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block))?;
+                            .get(&building.block.object_id())
+                            .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))?;
                         handle_unit_payload_state(
-                            definition,
+                            &definition.borrow(),
                             building,
+                            world.blocks.resolve(&building.block),
                             world.payloads.states.get_mut(&id).unwrap(),
                             payload,
                         )
@@ -1328,13 +1400,14 @@ impl World {
                         let definition = world
                             .payloads
                             .definitions
-                            .get(&receiver.build.block)
+                            .get(&receiver.build.block.object_id())
                             .ok_or(PayloadRuntimeError::RuntimeUnavailable(
-                                receiver.build.block,
+                                receiver.build.block.id(),
                             ))?;
                         handle_unit_payload_state(
-                            definition,
+                            &definition.borrow(),
                             &receiver.build,
+                            world.blocks.resolve(&receiver.build.block),
                             receiver.payloads.as_mut().unwrap(),
                             payload,
                         )
@@ -1352,9 +1425,9 @@ impl World {
         game: &GameState,
     ) -> Result<bool, PayloadRuntimeError> {
         let building = &self.buildings[&id];
-        let Some(definition) = self.payloads.definitions.get(&building.block) else {
-            return if PayloadRuntime::unported_override(self.block(building.block)) {
-                Err(PayloadRuntimeError::RuntimeUnavailable(building.block))
+        let Some(definition) = self.payloads.definitions.get(&building.block.object_id()) else {
+            return if PayloadRuntime::unported_override(self.resolve_block(&building.block)) {
+                Err(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))
             } else {
                 Ok(false)
             };
@@ -1365,7 +1438,8 @@ impl World {
         {
             return Ok(false);
         }
-        match definition {
+        let guard = definition.borrow();
+        match &*guard {
             PayloadDefinition::Units(config) => {
                 let PayloadState::Units(state) = &self.payloads.states[&id] else {
                     unreachable!()
@@ -1374,16 +1448,18 @@ impl World {
                     config.accept_unit_payload(state, self, building, unit, units, game)
                         && if unit.is_grounded()
                             && !unit_type.allow_leg_step
-                            && config.block().solid
+                            && self.resolve_block(&building.block).solid
                         {
                             unit.within(
                                 building.x,
                                 building.y,
-                                config.block().size as f32 * TILE_SIZE * 0.7 + unit.hit_size / 2.0,
+                                self.resolve_block(&building.block).size as f32 * TILE_SIZE * 0.7
+                                    + unit.hit_size / 2.0,
                             )
                         } else {
-                            self.tile(unit.tile_x(), unit.tile_y())
-                                .is_some_and(|tile| tile.build.as_ref() == Some(&building.reference))
+                            self.tile(unit.tile_x(), unit.tile_y()).is_some_and(|tile| {
+                                tile.build.as_ref() == Some(&building.reference)
+                            })
                         },
                 )
             }
@@ -1399,11 +1475,15 @@ impl World {
                         world: self,
                         units,
                     },
-                ) && if unit.is_grounded() && !unit_type.allow_leg_step && config.block().solid {
+                ) && if unit.is_grounded()
+                    && !unit_type.allow_leg_step
+                    && self.resolve_block(&building.block).solid
+                {
                     unit.within(
                         building.x,
                         building.y,
-                        config.block().size as f32 * TILE_SIZE * 0.7 + unit.hit_size / 2.0,
+                        self.resolve_block(&building.block).size as f32 * TILE_SIZE * 0.7
+                            + unit.hit_size / 2.0,
                     )
                 } else {
                     self.tile(unit.tile_x(), unit.tile_y())
@@ -1412,11 +1492,15 @@ impl World {
             }
             PayloadDefinition::Block(_) => Ok(false),
             PayloadDefinition::Void(block) => Ok(
-                if unit.is_grounded() && !unit_type.allow_leg_step && block.payload.block.solid {
+                if unit.is_grounded()
+                    && !unit_type.allow_leg_step
+                    && self.resolve_block(&building.block).solid
+                {
                     unit.within(
                         building.x,
                         building.y,
-                        block.payload.block.size as f32 * TILE_SIZE * 0.7 + unit.hit_size / 2.0,
+                        self.resolve_block(&building.block).size as f32 * TILE_SIZE * 0.7
+                            + unit.hit_size / 2.0,
                     )
                 } else {
                     self.tile(unit.tile_x(), unit.tile_y())
@@ -1444,8 +1528,8 @@ impl World {
         if let Some(state) = self.payloads.states.get_mut(&id) {
             return Ok(state.take());
         }
-        if PayloadRuntime::unported_override(self.block(building.block)) {
-            Err(PayloadRuntimeError::RuntimeUnavailable(building.block))
+        if PayloadRuntime::unported_override(self.resolve_block(&building.block)) {
+            Err(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))
         } else {
             Ok(None)
         }
@@ -1454,14 +1538,15 @@ impl World {
 fn is_unloader(world: &World, source: TilePosition) -> bool {
     let source = world.build_at(source).unwrap();
     matches!(
-        world.payloads.definitions.get(&source.block),
-        Some(PayloadDefinition::Unloader(_))
+        world.payloads.definitions.get(&source.block.object_id()).map(|definition| definition.borrow()),
+        Some(ref definition) if matches!(&**definition, PayloadDefinition::Unloader(_))
     )
 }
 
 fn handle_payload_state(
     definition: &PayloadDefinition,
     building: &Building,
+    base: &Block,
     state: &mut PayloadState,
     source_is_self: bool,
     source_position: (f32, f32),
@@ -1470,27 +1555,34 @@ fn handle_payload_state(
 ) {
     match (definition, state) {
         (PayloadDefinition::Extra(config), PayloadState::Extra(state)) => {
-            config.handle_payload(state, building, source_position, payload)
+            config.handle_payload(state, building, base, source_position, payload)
         }
-        (PayloadDefinition::Units(config), PayloadState::Units(state)) => state
-            .base_mut()
-            .handle_payload(building, config.payload_block(), source_position, payload),
+        (PayloadDefinition::Units(config), PayloadState::Units(state)) => {
+            state.base_mut().handle_payload(
+                building,
+                base,
+                config.payload_block(),
+                source_position,
+                payload,
+            )
+        }
         (PayloadDefinition::Block(block), PayloadState::Block(state)) => {
-            state.handle_payload(building, block, source_position, payload)
+            state.handle_payload(building, base, block, source_position, payload)
         }
         (PayloadDefinition::Void(block), PayloadState::Void(state)) => {
-            state.handle_payload(building, &block.payload, source_position, payload)
+            state.handle_payload(building, base, &block.payload, source_position, payload)
         }
         (PayloadDefinition::Loader(block), PayloadState::Loader(state)) => {
-            state.handle_payload(building, block, source_position, payload)
+            state.handle_payload(building, base, block, source_position, payload)
         }
         (PayloadDefinition::Unloader(block), PayloadState::Unloader(state)) => state
             .loader
-            .handle_payload(building, &block.loader, source_position, payload),
+            .handle_payload(building, base, &block.loader, source_position, payload),
         (PayloadDefinition::Conveyor(block), PayloadState::Conveyor(state)) => state
             .handle_payload(
                 block,
                 building,
+                base,
                 source_is_self,
                 source_position,
                 payload,
@@ -1500,6 +1592,7 @@ fn handle_payload_state(
             state.conveyor.handle_payload(
                 &block.conveyor,
                 building,
+                base,
                 source_is_self,
                 source_position,
                 payload,
@@ -1521,24 +1614,25 @@ fn handle_payload_state(
 fn handle_unit_payload_state(
     definition: &PayloadDefinition,
     building: &Building,
+    base: &Block,
     state: &mut PayloadState,
     payload: Payload,
 ) -> Result<(), PayloadRuntimeError> {
     if !matches!(payload, Payload::Unit(_)) {
-        return Err(PayloadRuntimeError::InvalidPayloadKind(building.block));
+        return Err(PayloadRuntimeError::InvalidPayloadKind(building.block.id()));
     }
     match (definition, state) {
         (PayloadDefinition::Extra(config), PayloadState::Extra(state)) => state
             .base_mut()
-            .handle_unit_payload(building, config.payload_block(), payload),
+            .handle_unit_payload(building, base, config.payload_block(), payload),
         (PayloadDefinition::Units(config), PayloadState::Units(state)) => state
             .base_mut()
-            .handle_unit_payload(building, config.payload_block(), payload),
+            .handle_unit_payload(building, base, config.payload_block(), payload),
         (PayloadDefinition::Block(block), PayloadState::Block(state)) => {
-            state.handle_unit_payload(building, block, payload)
+            state.handle_unit_payload(building, base, block, payload)
         }
         (PayloadDefinition::Void(block), PayloadState::Void(state)) => {
-            state.handle_unit_payload(building, &block.payload, payload)
+            state.handle_unit_payload(building, base, &block.payload, payload)
         }
         (PayloadDefinition::Conveyor(_), PayloadState::Conveyor(state)) => {
             state.item = Some(payload)

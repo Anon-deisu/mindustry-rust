@@ -691,7 +691,7 @@ pub struct PlayerAction<'a> {
     pub player: Option<EntityId>,
     pub action_type: ActionType,
     pub tile: Option<crate::TilePosition>,
-    pub block: Option<crate::ContentId>,
+    pub block: Option<crate::ctype::ContentRef>,
     pub rotation: i32,
     pub config: Option<&'a crate::io::type_io::Object>,
     pub item: Option<crate::ContentId>,

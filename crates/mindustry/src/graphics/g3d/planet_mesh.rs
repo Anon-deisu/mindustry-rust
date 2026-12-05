@@ -223,8 +223,8 @@ impl PlanetMeshJob {
         };
         let asteroid_colors = match &planet.mesh_loader {
             PlanetMeshSpec::Asteroid { base, tint, .. } => Some((
-                world.blocks[*base as usize].map_color,
-                world.blocks[*tint as usize].map_color,
+                world.resolve_block(base).map_color,
+                world.resolve_block(tint).map_color,
             )),
             _ => None,
         };

@@ -55,7 +55,7 @@ impl DuctBridgeBuild {
         }
         let incoming = crate::world::edges::get_facing_edge(
             &world.tiles,
-            world.block(source.block).size,
+            world.resolve_block(&source.block).size,
             source.tile_x(),
             source.tile_y(),
             b.tile_x(),
@@ -67,7 +67,7 @@ impl DuctBridgeBuild {
         } else {
             (incoming + 2) % 4
         };
-        b.items.as_ref().unwrap().total() < world.block(b.block).item_capacity
+        b.items.as_ref().unwrap().total() < world.resolve_block(&b.block).item_capacity
             && relative != b.rotation
             && self.bridge.occupied[((relative + 2) % 4) as usize].is_none()
     }

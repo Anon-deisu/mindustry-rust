@@ -19,9 +19,8 @@ use crate::{
     },
 };
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct RegenProjector {
-    pub block: Block,
     pub range: i32,
     pub heal_percent: f32,
     pub optional_multiplier: f32,
@@ -32,8 +31,7 @@ pub struct RegenProjector {
     pub effect: String,
 }
 impl RegenProjector {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.solid = true;
         block.update = true;
         block.group = BlockGroup::Projectors;
@@ -47,7 +45,6 @@ impl RegenProjector {
         block.ambient_sound = "loopRegen".into();
         block.ambient_sound_volume = 0.45;
         Self {
-            block,
             range: 14,
             heal_percent: 12.0 / 60.0,
             optional_multiplier: 2.0,
@@ -72,11 +69,11 @@ impl RegenProjector {
     ) {
         self.drawer.draw_plan(context, regions, draw);
     }
-    pub fn icons(&self, regions: &dyn RegionSource) -> Vec<TextureRegion> {
-        self.drawer.final_icons(&self.block, regions)
+    pub fn icons(&self, block: &Block, regions: &dyn RegionSource) -> Vec<TextureRegion> {
+        self.drawer.final_icons(block, regions)
     }
-    pub fn load(&mut self, regions: &dyn RegionSource) {
-        self.drawer.load(&mut self.block, regions);
+    pub fn load(&mut self, block: &mut Block, regions: &dyn RegionSource) {
+        self.drawer.load(block, regions);
     }
 }
 /// Source static mendMap/lastUpdateFrame. Keep one instance across all RegenProjectors.
@@ -157,22 +154,22 @@ impl RegenProjectorBuild {
     pub fn update_targets(
         &mut self,
         building: &Building,
-        block: &RegenProjector,
+        definition: &crate::world::Definition<super::runtime::DefenseBlock>,
         context: &impl RegenContext,
     ) {
-        self.targets = context.targets(building, block.range as f32 * 8.0);
+        self.targets = context.targets(building, definition.with_regen(|config| config.range) as f32 * 8.0);
     }
     pub fn update_tile(
         &mut self,
         building: &mut Building,
-        block: &RegenProjector,
+        definition: &crate::world::Definition<super::runtime::DefenseBlock>,
         shared: &mut RegenShared,
         delta: f32,
         context: &mut impl RegenContext,
     ) -> std::io::Result<()> {
         if self.last_change != context.tile_changes() {
             self.last_change = context.tile_changes();
-            self.update_targets(building, block, context);
+            self.update_targets(building, definition, context);
         }
         let target = if self.did_regen { 1.0 } else { 0.0 };
         self.warmup = Mathf::approach_delta(self.warmup, target, 1.0 / 70.0, delta);
@@ -188,13 +185,13 @@ impl RegenProjectorBuild {
             .any(|reference| context.target(reference, building).damaged());
         if building.efficiency > 0.0 {
             self.optional_timer += building.edelta(delta) * building.optional_efficiency;
-            if self.optional_timer >= block.optional_use_time {
+            if self.optional_timer >= definition.with_regen(|config| config.optional_use_time) {
                 context.consume(building);
                 self.optional_timer = 0.0;
             }
             let heal_amount = (1.0
-                + (block.optional_multiplier - 1.0) * building.optional_efficiency)
-                * block.heal_percent;
+                + (definition.with_regen(|config| config.optional_multiplier) - 1.0) * building.optional_efficiency)
+                * definition.with_regen(|config| config.heal_percent);
             for reference in &self.targets {
                 let target = context.target(reference, building);
                 if !target.damaged() || target.heal_suppressed {
@@ -214,14 +211,14 @@ impl RegenProjectorBuild {
                 );
                 if value <= 0.0
                     && context.chance_delta(
-                        (block.effect_chance * target.block_size as f32 * target.block_size as f32)
+                        (definition.with_regen(|config| config.effect_chance) * target.block_size as f32 * target.block_size as f32)
                             as f64,
                         delta,
                     )
                 {
                     let x = target.x + context.random_range(target.block_size as f32 * 4.0 - 1.0);
                     let y = target.y + context.random_range(target.block_size as f32 * 4.0 - 1.0);
-                    context.effect(&block.effect, x, y);
+                    context.effect(&definition.with_regen(|config| config.effect.clone()), x, y);
                 }
             }
         }

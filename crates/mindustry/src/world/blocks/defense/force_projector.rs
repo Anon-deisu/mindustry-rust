@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/defense/ForceProjector.java
 use super::{lerp_delta, read_f32};
 use crate::{
-    ContentId, EntityId, TeamId,
+    EntityId, TeamId,
     arc::{
         graphics::Color,
         math::{Mathf, geom::Intersector},
@@ -18,9 +18,8 @@ use crate::{
 };
 use std::io::{Read, Write};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ForceProjector {
-    pub block: Block,
     pub timer_use: i32,
     pub phase_use_time: f32,
     pub phase_radius_boost: f32,
@@ -43,8 +42,7 @@ pub struct ForceProjector {
     pub coolant_consumer: Option<ConsumeCoolant>,
 }
 impl ForceProjector {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         let timer_use = block.timers;
         block.timers += 1;
         block.update = true;
@@ -58,7 +56,6 @@ impl ForceProjector {
         let mut coolant = ConsumeCoolant::new(0.1);
         coolant.base = coolant.base.boost().update(false);
         Self {
-            block,
             timer_use,
             phase_use_time: 350.0,
             phase_radius_boost: 80.0,
@@ -84,9 +81,8 @@ impl ForceProjector {
     pub fn outputs_items(&self) -> bool {
         false
     }
-    pub fn init(&mut self) {
-        self.block.clip_size = self
-            .block
+    pub fn init(&mut self, block: &mut Block) {
+        block.clip_size = block
             .clip_size
             .max((self.radius + self.phase_radius_boost + 3.0) * 2.0);
     }
@@ -182,15 +178,15 @@ impl ForceBuild {
         self.radscl = 0.0;
         self.warmup = 0.0;
     }
-    pub fn on_removed(&self, block: &ForceProjector, context: &mut impl ForceContext) {
-        let radius = self.real_radius(block);
+    pub fn on_removed(&self, definition: &crate::world::Definition<super::runtime::DefenseBlock>, context: &mut impl ForceContext) {
+        let radius = definition.with_force(|config| self.real_radius(config));
         if !self.broken && radius > 1.0 {
             context.force_shrink(&self.base, radius);
         }
     }
     pub fn update_tile(
         &mut self,
-        block: &ForceProjector,
+        definition: &crate::world::Definition<super::runtime::DefenseBlock>,
         delta: f32,
         context: &mut impl ForceContext,
     ) -> std::io::Result<()> {
@@ -201,10 +197,14 @@ impl ForceBuild {
             0.1,
             delta,
         );
-        let use_interval = block.phase_use_time / self.base.time_scale;
         if phase_valid
             && !self.broken
-            && context.timer(&mut self.base, block.timer_use, use_interval)
+            && {
+                let (timer, interval) =
+                    definition.with_force(|config| (config.timer_use, config.phase_use_time));
+                let interval = interval / self.base.time_scale;
+                context.timer(&mut self.base, timer, interval)
+            }
             && self.base.efficiency > 0.0
         {
             context.consume(&mut self.base);
@@ -215,28 +215,28 @@ impl ForceBuild {
             0.05,
             delta,
         );
-        if context.chance_delta((self.buildup / block.shield_health * 0.1) as f64, delta) {
+        if context.chance_delta((self.buildup / definition.with_force(|config| config.shield_health) * 0.1) as f64, delta) {
             context.reactor_smoke(&self.base);
         }
         self.warmup = lerp_delta(self.warmup, self.base.efficiency, 0.1, delta);
         if self.buildup > 0.0 {
             let mut scale = if !self.broken {
-                block.cooldown_normal
+                definition.with_force(|config| config.cooldown_normal)
             } else {
-                block.cooldown_broken_base
+                definition.with_force(|config| config.cooldown_broken_base)
             };
             if let Some(heat_capacity) = context.update_coolant(&mut self.base) {
-                scale *= block.cooldown_liquid * (1.0 + (heat_capacity - 0.4) * 0.9);
+                scale *= definition.with_force(|config| config.cooldown_liquid) * (1.0 + (heat_capacity - 0.4) * 0.9);
             }
             self.buildup -= self.base.delta(delta) * scale;
         }
         if self.broken && self.buildup <= 0.0 {
             self.broken = false;
         }
-        if self.buildup >= self.shield_capacity(block) && !self.broken {
+        if self.buildup >= definition.with_force(|config| self.shield_capacity(config)) && !self.broken {
             self.broken = true;
-            self.buildup = block.shield_health;
-            context.shield_break(&self.base, self.real_radius(block));
+            self.buildup = definition.with_force(|config| config.shield_health);
+            context.shield_break(&self.base, definition.with_force(|config| self.real_radius(config)));
             if self.base.team != context.default_team() {
                 context.force_projector_break_trigger();
             }
@@ -244,14 +244,14 @@ impl ForceBuild {
         if self.hit > 0.0 {
             self.hit -= 1.0 / 5.0 * delta;
         }
-        self.deflect_bullets(block, context)
+        self.deflect_bullets(definition, context)
     }
     pub fn deflect_bullets(
         &mut self,
-        block: &ForceProjector,
+        definition: &crate::world::Definition<super::runtime::DefenseBlock>,
         context: &mut impl ForceContext,
     ) -> std::io::Result<()> {
-        let radius = self.real_radius(block);
+        let radius = definition.with_force(|config| self.real_radius(config));
         if radius > 0.0 && !self.broken {
             for id in context.bullets_in_rect(
                 self.base.x - radius,
@@ -264,17 +264,17 @@ impl ForceBuild {
                     && bullet.absorbable
                     && !bullet.absorbed
                     && Intersector::is_in_regular_polygon(
-                        block.sides,
+                        definition.with_force(|config| config.sides),
                         self.base.x,
                         self.base.y,
-                        radius,
-                        block.shield_rotation,
+                        definition.with_force(|config| self.real_radius(config)),
+                        definition.with_force(|config| config.shield_rotation),
                         bullet.x,
                         bullet.y,
                     )
                 {
                     let absorbed = context.absorb_bullet(id)?;
-                    context.absorbed_bullet(absorbed, block.hit_sound_volume);
+                    context.absorbed_bullet(absorbed, definition.with_force(|config| config.hit_sound_volume));
                     self.hit = 1.0;
                     self.buildup += absorbed.shield_damage;
                 }
@@ -284,7 +284,7 @@ impl ForceBuild {
     }
     pub fn absorb_explosion(
         &mut self,
-        block: &ForceProjector,
+        definition: &crate::world::Definition<super::runtime::DefenseBlock>,
         x: f32,
         y: f32,
         damage: f32,
@@ -292,18 +292,18 @@ impl ForceBuild {
     ) -> bool {
         let absorb = !self.broken
             && Intersector::is_in_regular_polygon(
-                block.sides,
+                definition.with_force(|config| config.sides),
                 self.base.x,
                 self.base.y,
-                self.real_radius(block),
-                block.shield_rotation,
+                definition.with_force(|config| self.real_radius(config)),
+                definition.with_force(|config| config.shield_rotation),
                 x,
                 y,
             );
         if absorb {
             context.absorb_explosion_effect(x, y);
             self.hit = 1.0;
-            self.buildup += damage * block.crash_damage_multiplier;
+            self.buildup += damage * definition.with_force(|config| config.crash_damage_multiplier);
         }
         absorb
     }

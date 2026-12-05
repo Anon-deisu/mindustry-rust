@@ -48,7 +48,11 @@ pub struct SaveClientState {
     pub player_id: EntityId,
     pub controlled_type: Option<ContentId>,
 }
-pub type MapRuntimeResources<'a> = Option<(&'a dyn RegionSource, &'a mut MinimapRenderer, crate::ui::announcements::AnnouncementText<'a>)>;
+pub type MapRuntimeResources<'a> = Option<(
+    &'a dyn RegionSource,
+    &'a mut MinimapRenderer,
+    crate::ui::announcements::AnnouncementText<'a>,
+)>;
 pub type SaveMapFilter<'a, H> = dyn for<'resources> FnMut(
         &Map,
         &mut Logic,
@@ -225,10 +229,15 @@ pub fn content_header(registry: &ContentRegistry) -> ContentHeader {
 impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
     pub fn write_current_document(&mut self, options: &SaveOptions) -> io::Result<SaveDocument> {
         match self.asset_runtime.as_mut() {
-            Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
-                self.hooks
-                    .save_write_event(self.logic, self.registry, Some((regions, minimap, announcement_text)))
-            }),
+            Some(runtime) => {
+                runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
+                    self.hooks.save_write_event(
+                        self.logic,
+                        self.registry,
+                        Some((regions, minimap, announcement_text)),
+                    )
+                })
+            }
             None => self.hooks.save_write_event(self.logic, self.registry, None),
         }?;
         if self.logic.state.is_campaign() {
@@ -263,6 +272,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
             &mut Writes::new(&mut metadata),
             &mut self.logic.state,
             self.registry,
+            &self.logic.world.blocks,
             &meta_context,
         )?;
         let mut patches = Vec::new();
@@ -294,7 +304,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
         self.logic
             .state
             .markers
-            .write(&mut Writes::new(&mut markers), self.registry)?;
+            .write(&mut Writes::new(&mut markers), self.registry, &self.logic.world.blocks)?;
         let mut custom = Vec::new();
         self.custom_chunks
             .write(&mut Writes::new(&mut custom), self.logic, false)?;
@@ -378,7 +388,9 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                         unit_physics: &mut logic.physics,
                         services,
                     };
-                    logic.world.end_map_load(&mut logic.combat, &mut access, &mut frame)
+                    logic
+                        .world
+                        .end_map_load(&mut logic.combat, &mut access, &mut frame)
                 },
             )?;
             self.logic.on_world_load();
@@ -387,7 +399,9 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
         };
         match self.asset_runtime.as_mut() {
             Some(runtime) => {
-                runtime.with_map_resources(&mut |regions, minimap, announcement_text| finish(Some((regions, minimap, announcement_text))))
+                runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
+                    finish(Some((regions, minimap, announcement_text)))
+                })
             }
             None => finish(None),
         }
@@ -598,8 +612,11 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
             Ok(())
         };
         let map_result = match self.asset_runtime.as_mut() {
-            Some(runtime) => runtime
-                .with_map_resources(&mut |regions, minimap, announcement_text| run_map(Some((regions, minimap, announcement_text)))),
+            Some(runtime) => {
+                runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
+                    run_map(Some((regions, minimap, announcement_text)))
+                })
+            }
             None => run_map(None),
         };
         if self.finish_map_load && !was_generating {
@@ -636,15 +653,17 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
             controlled_type: client.input.controlled_type,
         });
         match self.asset_runtime.as_mut() {
-            Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
-                self.hooks.save_load_event(
-                    self.logic,
-                    self.registry,
-                    self.is_map,
-                    client,
-                    Some((regions, minimap, announcement_text)),
-                )
-            }),
+            Some(runtime) => {
+                runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
+                    self.hooks.save_load_event(
+                        self.logic,
+                        self.registry,
+                        self.is_map,
+                        client,
+                        Some((regions, minimap, announcement_text)),
+                    )
+                })
+            }
             None => {
                 self.hooks
                     .save_load_event(self.logic, self.registry, self.is_map, client, None)
@@ -688,14 +707,16 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
             )
         };
         match self.asset_runtime.as_mut() {
-            Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
-                self.hooks.with_runtime_services(
-                    self.logic,
-                    registry,
-                    Some((regions, minimap, announcement_text)),
-                    &mut install,
-                )
-            }),
+            Some(runtime) => {
+                runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
+                    self.hooks.with_runtime_services(
+                        self.logic,
+                        registry,
+                        Some((regions, minimap, announcement_text)),
+                        &mut install,
+                    )
+                })
+            }
             None => self
                 .hooks
                 .with_runtime_services(self.logic, registry, None, &mut install),
@@ -772,14 +793,16 @@ pub fn reset_game_with_hooks<H: SaveRuntimeHooks>(
                 logic.clear_groups(services)
             };
             match runtime {
-                Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
-                    hooks.borrow_mut().with_runtime_services(
-                        logic,
-                        registry,
-                        Some((regions, minimap, announcement_text)),
-                        &mut clear,
-                    )
-                }),
+                Some(runtime) => {
+                    runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
+                        hooks.borrow_mut().with_runtime_services(
+                            logic,
+                            registry,
+                            Some((regions, minimap, announcement_text)),
+                            &mut clear,
+                        )
+                    })
+                }
                 None => hooks
                     .borrow_mut()
                     .with_runtime_services(logic, registry, None, &mut clear),
@@ -839,6 +862,7 @@ pub fn reset_game(
                     planet: planet.as_deref(),
                     // Logic.reset has already replaced the current grid with 0x0.
                     world_lifecycle: None,
+                    content_array_fix: data.borrow().content_array_fix.clone(),
                 };
                 match runtime.borrow_mut().as_mut() {
                     Some(backend) => {

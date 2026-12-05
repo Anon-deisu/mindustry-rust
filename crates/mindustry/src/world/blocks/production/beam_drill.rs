@@ -1,10 +1,10 @@
 // Source: core/src/mindustry/world/blocks/production/BeamDrill.java
-use super::{BuildingLease, ProductionContext, approach, lerp_delta, read_f32};
+use super::{BuildingLease, ProductionBlock, ProductionContext, approach, lerp_delta, read_f32};
 use crate::{
-    ContentId, TilePosition,
+    ContentId,
     core::World,
     world::{
-        Block, Building, Tile,
+        Block, Building, Definition, Tile, TileRef,
         meta::{BlockFlag, env},
     },
 };
@@ -13,9 +13,7 @@ use std::{
     io::{Read, Write},
 };
 
-#[derive(Clone)]
 pub struct BeamDrill {
-    pub block: Block,
     pub drill_time: f32,
     pub range: i32,
     pub tier: i32,
@@ -40,8 +38,7 @@ pub struct BeamDrill {
     pub heat_color: crate::arc::graphics::Color,
 }
 impl BeamDrill {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.has_items = true;
         block.rotate = true;
         block.update = true;
@@ -49,11 +46,11 @@ impl BeamDrill {
         block.draw_arrow = false;
         block.region_rotated1 = 1;
         block.ignore_line_rotation = true;
+        block.ambient_sound = "loopMineBeam".into();
         block.ambient_sound_volume = 0.05;
         block.env_enabled |= env::SPACE;
         block.flags = vec![BlockFlag::Drill];
         Self {
-            block,
             drill_time: 200.0,
             range: 5,
             tier: 1,
@@ -90,20 +87,20 @@ impl BeamDrill {
         };
         self.drill_time / multiplier
     }
-    pub fn nearby_side(&self, x: i32, y: i32, rotation: i32, index: i32) -> (i32, i32) {
-        let corner_x = x - (self.block.size - 1) / 2;
-        let corner_y = y - (self.block.size - 1) / 2;
+    pub fn nearby_side(&self, block: &Block, x: i32, y: i32, rotation: i32, index: i32) -> (i32, i32) {
+        let corner_x = x - (block.size - 1) / 2;
+        let corner_y = y - (block.size - 1) / 2;
         match rotation {
-            0 => (corner_x + self.block.size, corner_y + index),
-            1 => (corner_x + index, corner_y + self.block.size),
+            0 => (corner_x + block.size, corner_y + index),
+            1 => (corner_x + index, corner_y + block.size),
             2 => (corner_x - 1, corner_y + index),
             3 => (corner_x + index, corner_y - 1),
             _ => unreachable!(),
         }
     }
-    pub fn scan(&self, world: &World, x: i32, y: i32, rotation: i32) -> BeamFacing {
-        let lasers = (0..self.block.size)
-            .map(|index| self.nearby_side(x, y, rotation, index))
+    pub fn scan(&self, block: &Block, world: &World, x: i32, y: i32, rotation: i32) -> BeamFacing {
+        let lasers = (0..block.size)
+            .map(|index| self.nearby_side(block, x, y, rotation, index))
             .collect::<Vec<_>>();
         self.scan_lasers(world, &lasers, rotation)
     }
@@ -132,8 +129,7 @@ impl BeamDrill {
                                 }
                                 scan.last_item = Some(item);
                                 target = Some(BeamTarget {
-                                    position: tile.pos(),
-                                    item,
+                                    tile: tile.object_ref(),
                                 });
                             }
                         }
@@ -150,23 +146,22 @@ impl BeamDrill {
     }
 }
 pub fn wall_drop(world: &World, tile: &Tile) -> Option<ContentId> {
-    let block = world.block(tile.block);
+    let block = world.resolve_block(&tile.block);
     if !block.solid {
         return None;
     }
     block.item_drop.or_else(|| {
-        let overlay = &world.floors[&tile.overlay];
+        let overlay = world.floor(&tile.overlay).unwrap();
         if overlay.wall_ore && !block.synthetic() {
-            overlay.block.item_drop
+            world.resolve_block(&tile.overlay).item_drop
         } else {
             None
         }
     })
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct BeamTarget {
-    pub position: TilePosition,
-    pub item: ContentId,
+    pub tile: TileRef,
 }
 #[derive(Clone, Default)]
 pub struct BeamFacing {
@@ -194,14 +189,14 @@ impl BeamDrillBuild {
             state: BeamDrillState::default(),
         }
     }
-    pub fn should_consume(&self, block: &BeamDrill) -> bool {
-        self.base.items.as_ref().unwrap().total() < block.block.item_capacity
+    pub fn should_consume(&self, block: &Block) -> bool {
+        self.base.items.as_ref().unwrap().total() < block.item_capacity
             && self.state.facing.facing_amount > 0
             && self.base.enabled
     }
     pub fn update_tile(
         &mut self,
-        block: &BeamDrill,
+        definition: &Definition<ProductionBlock>,
         delta: f32,
         facing: BeamFacing,
         context: &mut impl ProductionContext,
@@ -212,9 +207,14 @@ impl BeamDrillBuild {
             delta / 60.0,
         );
         self.state.facing = facing;
-        let multiplier =
-            1.0 + (block.optional_boost_intensity - 1.0) * self.base.optional_efficiency;
-        let drill_time = block.get_drill_time(self.state.facing.last_item);
+        let (multiplier, drill_time) = {
+            let config = definition.borrow();
+            let ProductionBlock::BeamDrill(block) = &*config else { unreachable!() };
+            (
+                1.0 + (block.optional_boost_intensity - 1.0) * self.base.optional_efficiency,
+                block.get_drill_time(self.state.facing.last_item),
+            )
+        };
         self.state.boost_warmup = lerp_delta(
             self.state.boost_warmup,
             self.base.optional_efficiency,
@@ -228,17 +228,21 @@ impl BeamDrillBuild {
         self.state.time += self.base.edelta(delta) * multiplier;
         if self.state.time >= drill_time {
             for target in self.state.facing.facing.iter().flatten() {
-                if self.base.items.as_ref().unwrap().total() < block.block.item_capacity {
-                    self.base.items.as_mut().unwrap().add(target.item, 1);
-                    context.produced(&mut self.base, target.item, 1)?;
+                let drop = context.wall_drop(&target.tile);
+                if self.base.items.as_ref().unwrap().total()
+                    < context.block(definition.content_ref()).item_capacity
+                {
+                    if let Some(item) = drop {
+                        self.base.items.as_mut().unwrap().add(item, 1);
+                        context.produced(&mut self.base, item, 1)?;
+                    }
                 }
             }
             self.state.time %= drill_time;
         }
-        if context.dump_timer(
-            &self.base,
-            block.block.dump_time as f32 / self.base.time_scale,
-        ) {
+        let dump_interval = context.block(definition.content_ref()).dump_time as f32
+            / self.base.time_scale;
+        if context.dump_timer(&self.base, dump_interval) {
             context.dump(&mut self.base, None)?;
         }
         Ok(())

@@ -2,7 +2,7 @@
 // Name/ID storage extracted for sharing by the content loader and contextual serializers.
 use crate::{
     ContentId,
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentKey, ContentRef, ContentType, ContentValue},
 };
 use std::collections::HashMap;
 
@@ -23,9 +23,10 @@ impl std::error::Error for DuplicateContentName {}
 pub struct ContentRegistry {
     names: [Vec<String>; 18],
     ids: [HashMap<String, ContentId>; 18],
-    all_names: HashMap<String, ContentKey>,
+    all_names: HashMap<String, ContentValue>,
     current_mod: Option<String>,
     last_added: Option<ContentKey>,
+    block_membership: Vec<ContentRef>,
 }
 impl Default for ContentRegistry {
     fn default() -> Self {
@@ -40,6 +41,7 @@ impl ContentRegistry {
             all_names: HashMap::new(),
             current_mod: None,
             last_added: None,
+            block_membership: Vec::new(),
         }
     }
     pub fn set_current_mod(&mut self, name: Option<String>) {
@@ -68,20 +70,40 @@ impl ContentRegistry {
         };
         self.names[index].push(name.to_owned());
         self.ids[index].insert(name.to_owned(), id);
-        self.all_names.insert(name.to_owned(), key);
+        // A Block's body has not been constructed at this ordinal reservation
+        // boundary. bind_block publishes that actual object's global-name value.
+        if kind != ContentType::Block {
+            self.all_names.insert(name.to_owned(), ContentValue::Other(key));
+        }
         self.last_added = Some(key);
         Ok(id)
     }
     pub fn id(&self, kind: ContentType, name: &str) -> Option<ContentId> {
         self.ids[kind as usize].get(name).copied()
     }
+    /// Publishes the actual newly declared Block in current loader membership.
+    /// Its body remains uniquely owned by BlockStore, including after rollback.
+    pub fn bind_block(&mut self, reference: ContentRef) {
+        let name = self.names[ContentType::Block as usize][reference.id() as usize].clone();
+        self.all_names.insert(name, ContentValue::Block(reference.clone()));
+        self.block_membership.push(reference);
+    }
+    pub fn block_reference(&self, id: ContentId) -> ContentRef {
+        self.block_membership[id as usize].clone()
+    }
     pub fn name(&self, kind: ContentType, id: ContentId) -> Option<&str> {
         self.names[kind as usize]
             .get(id as usize)
             .map(String::as_str)
     }
+    /// Reporting/wire metadata only; retaining runtime callers use by_name_value.
     pub fn by_name(&self, name: &str) -> Option<ContentKey> {
-        self.all_names.get(name).copied()
+        self.all_names.get(name).map(ContentValue::key)
+    }
+    /// The actual global-name entry survives removeLast exactly as in Java.
+    /// A retired Block remains the same object even if its ordinal is reused.
+    pub fn by_name_value(&self, name: &str) -> Option<ContentValue> {
+        self.all_names.get(name).cloned()
     }
     pub fn count(&self, kind: ContentType) -> usize {
         self.names[kind as usize].len()
@@ -98,6 +120,11 @@ impl ContentRegistry {
             if self.names[index].len() == key.id as usize + 1 {
                 let name = self.names[index].pop().unwrap();
                 self.ids[index].remove(&name);
+                if key.content_type == ContentType::Block
+                    && self.block_membership.len() == key.id as usize + 1
+                {
+                    self.block_membership.pop();
+                }
                 // The Java nameMap intentionally retains the last global-name entry.
             }
         }

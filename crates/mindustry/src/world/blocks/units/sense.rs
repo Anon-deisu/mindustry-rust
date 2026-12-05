@@ -9,11 +9,12 @@ use crate::{
     game::GameState,
     logic::{LAccess, LogicObject, senseable::SensedObject},
     type_::PayloadSeq,
-    world::{Building, meta::BlockStatus},
+    world::{Block, Building, meta::BlockStatus},
 };
 impl UnitDefinition {
     pub fn sense(
         &self,
+        block: &Block,
         state: &UnitState,
         building: &Building,
         game: &GameState,
@@ -27,8 +28,8 @@ impl UnitDefinition {
                 Some(Mathf::clamp(state.fraction(config)) as f64)
             }
             (Self::Factory(_) | Self::Reconstructor(_), _, LAccess::ItemCapacity) => Some(
-                (self.block().item_capacity as f32 * game.rules.unit_cost(building.team) + 0.5)
-                    .floor() as i32 as f64,
+                (block.item_capacity as f32 * game.rules.unit_cost(building.team) + 0.5).floor()
+                    as i32 as f64,
             ),
             (Self::Assembler(_), UnitState::Assembler(state), LAccess::Progress) => {
                 Some(state.progress as f64)

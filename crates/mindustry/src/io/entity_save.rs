@@ -39,6 +39,11 @@ use std::{
 pub trait EntityWriteUnits {
     fn unit_type(&self, id: ContentId) -> &UnitType;
     fn status_effect(&self, id: ContentId) -> &crate::type_::StatusEffect;
+    fn building<'a>(
+        &'a self,
+        world: &'a World,
+        reference: &crate::world::building_ref::BuildingRef,
+    ) -> &'a crate::world::Building;
     fn building_position(
         &self,
         world: &World,
@@ -52,6 +57,13 @@ impl EntityWriteUnits for UnitWorld {
     }
     fn status_effect(&self, id: ContentId) -> &crate::type_::StatusEffect {
         &self.status_effects[id as usize]
+    }
+    fn building<'a>(
+        &'a self,
+        world: &'a World,
+        reference: &crate::world::building_ref::BuildingRef,
+    ) -> &'a crate::world::Building {
+        world.resolve_building_ref(self, reference, None)
     }
     fn building_position(
         &self,
@@ -70,6 +82,13 @@ impl EntityWriteUnits for crate::entities::UnitCombatAccess<'_> {
     }
     fn status_effect(&self, id: ContentId) -> &crate::type_::StatusEffect {
         &self.status_effects[id as usize]
+    }
+    fn building<'a>(
+        &'a self,
+        world: &'a World,
+        reference: &crate::world::building_ref::BuildingRef,
+    ) -> &'a crate::world::Building {
+        world.resolve_building_ref(self.world, reference, None)
     }
     fn building_position(
         &self,
@@ -380,7 +399,7 @@ impl EntityWriter<'_> {
             }
             Some(Payload::Build(payload)) => {
                 out.write_u8(1)?;
-                out.write_i16(payload.build.block)?;
+                out.write_i16(payload.build.block.id())?;
                 super::building_save::write_payload(self, &mut out, payload)
             }
         }

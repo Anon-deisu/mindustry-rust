@@ -26,7 +26,7 @@ use std::{
     io::{Read, Write},
 };
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct BuildTurret {
     pub base: BaseTurret,
     pub timer_target: i32,
@@ -39,16 +39,16 @@ pub struct BuildTurret {
     pub heat_color: Color,
 }
 impl BuildTurret {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut base = BaseTurret::new(id, name);
-        let timer_target = base.block.timers;
-        base.block.timers += 1;
-        let timer_target2 = base.block.timers;
-        base.block.timers += 1;
-        base.block.group = BlockGroup::Turrets;
-        base.block.sync = false;
+    pub fn new(block: &mut Block) -> Self {
+        let mut base = BaseTurret::new(block);
+        let timer_target = block.timers;
+        block.timers += 1;
+        let timer_target2 = block.timers;
+        block.timers += 1;
+        block.group = BlockGroup::Turrets;
+        block.sync = false;
         base.rotate_speed = 10.0;
-        base.block.suppressable = true;
+        block.suppressable = true;
         let mut heat_color = Pal::ACCENT;
         heat_color.a = 0.9;
         Self {
@@ -64,17 +64,17 @@ impl BuildTurret {
         }
     }
     /// Blocks initialize before units. Register the returned definition in the canonical content registry.
-    pub fn init(&mut self, unit_id: ContentId) -> UnitType {
-        self.base.init();
-        self.init_after_block(unit_id)
+    pub fn init(&mut self, block: &mut Block, unit_id: ContentId) -> UnitType {
+        self.base.init(block);
+        self.init_after_block(block, unit_id)
     }
     /// Source's post-super phase. The canonical content init pass runs BaseTurret's
     /// pre-init and Block.init once before creating this internal unit definition.
-    pub fn init_after_block(&mut self, unit_id: ContentId) -> UnitType {
+    pub fn init_after_block(&mut self, block: &Block, unit_id: ContentId) -> UnitType {
         if self.elevation < 0.0 {
-            self.elevation = self.base.block.size as f32 / 2.0;
+            self.elevation = block.size as f32 / 2.0;
         }
-        let mut unit = UnitType::new(unit_id, format!("turret-unit-{}", self.base.block.name));
+        let mut unit = UnitType::new(unit_id, format!("turret-unit-{}", block.name));
         unit.hidden = true;
         unit.internal = true;
         unit.speed = 0.0;
@@ -101,7 +101,7 @@ pub trait BuildTurretContext {
     fn unit(&self, unit: &UnitRef) -> &Unit;
     fn unit_mut(&mut self, unit: &UnitRef) -> &mut Unit;
     /// BlockUnit.tile(building), followed by Unit.team(building.team).
-    fn bind_unit(&mut self, unit: &UnitRef, building: &BuildingRef, block: &Block);
+    fn bind_unit(&mut self, unit: &UnitRef, building: &BuildingRef);
     fn actively_building(&self, unit: &UnitRef) -> bool;
     fn can_build(&self, unit: &UnitRef) -> bool;
     fn valid_unit(&self, unit: &UnitRef) -> bool;
@@ -110,10 +110,10 @@ pub trait BuildTurretContext {
     fn controlled(&self, unit: &UnitRef) -> bool;
     fn team_plans(&self, team: TeamId) -> Vec<BlockPlanRef>;
     fn rotate_team_plan_to_tail(&mut self, team: TeamId, index: usize);
-    fn valid_place(&self, team: TeamId, x: i32, y: i32, block: ContentId, rotation: i32) -> bool;
+    fn valid_place(&self, team: TeamId, x: i32, y: i32, block: &crate::ctype::ContentRef, rotation: i32) -> bool;
     fn valid_break(&self, team: TeamId, x: i32, y: i32) -> bool;
     /// Rules.infiniteResources || team.rules.infiniteResources || team.items.has(requirements,costMultiplier).
-    fn can_afford(&self, team: TeamId, block: ContentId) -> bool;
+    fn can_afford(&self, team: TeamId, block: &crate::ctype::ContentRef) -> bool;
     /// Constructs the BuildPlan and routes Unit.addBuild, including progress and duplicate handling.
     fn add_team_plan(&mut self, unit: &UnitRef, plan: &BlockPlanRef);
     fn nearby_units(&self, team: TeamId, x: f32, y: f32, range: f32) -> Vec<UnitRef>;
@@ -154,10 +154,9 @@ impl BuildTurretBuild {
     pub fn unit(
         &self,
         building: &BuildingRef,
-        block: &BuildTurret,
         context: &mut impl BuildTurretContext,
     ) -> UnitRef {
-        context.bind_unit(&self.unit, building, &block.base.block);
+        context.bind_unit(&self.unit, building);
         self.unit.clone()
     }
     pub fn should_consume(&self, suppressed: bool, context: &impl BuildTurretContext) -> bool {
@@ -170,7 +169,7 @@ impl BuildTurretBuild {
         delta: f32,
         context: &mut impl BuildTurretContext,
     ) -> std::io::Result<()> {
-        context.bind_unit(&self.unit, building, &block.base.block);
+        context.bind_unit(&self.unit, building);
         self.base.rotation = context.unit(&self.unit).rotation;
         if context.actively_building(&self.unit) {
             let plan = context.unit(&self.unit).plans.front().unwrap().clone();
@@ -233,10 +232,10 @@ impl BuildTurretBuild {
                             team,
                             tx,
                             ty,
-                            candidate.block,
+                            &candidate.block,
                             candidate.rotation as i32,
                         )
-                        && context.can_afford(team, candidate.block)
+                        && context.can_afford(team, &candidate.block)
                     {
                         drop(candidate);
                         context.add_team_plan(&self.unit, &plan);
@@ -284,7 +283,7 @@ impl BuildTurretBuild {
                                 team,
                                 request.x,
                                 request.y,
-                                request.block.unwrap(),
+                                request.block.as_ref().unwrap(),
                                 request.rotation,
                             )
                         });

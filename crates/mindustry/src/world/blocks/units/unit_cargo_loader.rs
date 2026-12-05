@@ -19,7 +19,6 @@ use std::io::{self, Read, Write};
 
 #[derive(Clone, Debug)]
 pub struct UnitCargoLoader {
-    pub block: Block,
     pub unit_type: ContentId,
     pub unit_build_time: f32,
     pub poly_stroke: f32,
@@ -29,15 +28,13 @@ pub struct UnitCargoLoader {
     pub poly_color: Color,
 }
 impl UnitCargoLoader {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.solid = true;
         block.update = true;
         block.has_items = true;
         block.item_capacity = 200;
         block.ambient_sound = "loopUnitBuilding".into();
         Self {
-            block,
             unit_type: UnitTypes::MANIFOLD,
             unit_build_time: 60.0 * 8.0,
             poly_stroke: 1.8,
@@ -53,8 +50,8 @@ impl UnitCargoLoader {
     pub fn can_place_on(&self, units: &UnitWorld, game: &GameState, team: TeamId) -> bool {
         units.can_create_payload_unit(game, team, self.unit_type)
     }
-    pub fn accept_item(&self, building: &Building) -> bool {
-        building.items.as_ref().unwrap().total() < self.block.item_capacity
+    pub fn accept_item(&self, base: &Block, building: &Building) -> bool {
+        building.items.as_ref().unwrap().total() < base.item_capacity
     }
     pub fn unit_cap_fraction(&self, units: &UnitWorld, game: &GameState, team: TeamId) -> f32 {
         if units.unit_type(self.unit_type).use_unit_cap {
@@ -142,13 +139,14 @@ impl UnitTransportSourceBuild {
     pub fn draw(
         &self,
         config: &UnitCargoLoader,
+        base: &Block,
         building: &Building,
         units: &UnitWorld,
         regions: &dyn RegionSource,
         time: f32,
         draw: &mut DrawList,
     ) {
-        let region = regions.region(&config.block.name);
+        let region = regions.region(&base.name);
         draw.sprite(
             &region.name,
             building.x,
@@ -170,7 +168,7 @@ impl UnitTransportSourceBuild {
                 self.build_progress,
                 self.warmup,
                 self.total_progress,
-                config.block.size as f32 * crate::world::TILE_SIZE - 4.0,
+                base.size as f32 * crate::world::TILE_SIZE - 4.0,
             );
             draw.z = Layer::BLOCK;
         } else {

@@ -105,7 +105,7 @@ impl LandingBuildings {
             };
             let reference = world.buildings[&id].object_ref();
             let build = world.resolve_building_ref(units, &reference, None);
-            if world.block(build.block).delay_landing_config {
+            if world.resolve_block(&build.block).delay_landing_config {
                 let config = configuration_for_reference(world, units, &reference)?;
                 self.0.borrow_mut().configs.push((reference, config));
             }
@@ -124,10 +124,10 @@ impl LandingBuildings {
         let mut max_delay = 0.0f32;
         for reference in refs {
             let build = world.resolve_building_ref(units, &reference, None);
-            if matches!(
-                world.logistics.definitions.get(&build.block),
-                Some(crate::world::blocks::distribution::runtime::LogisticsBlock::Core(_))
-            ) || world.block(build.block).privileged
+            if world.logistics.definitions.get(&build.block.object_id()).is_some_and(|definition| matches!(
+                &*definition.borrow(),
+                crate::world::blocks::distribution::runtime::LogisticsBlock::Core(_)
+            )) || world.resolve_block(&build.block).privileged
             {
                 continue;
             }
@@ -139,11 +139,11 @@ impl LandingBuildings {
                 continue;
             };
             let core = core.object_ref();
-            let (id, block, position) = (build.id, build.block, build.tile);
+            let (id, block, position) = (build.id, build.block.clone(), build.tile);
             any = true;
             if !frame.services.net.active() && !frame.state.rules.pause_disabled {
                 // Each existing take/restore pair executes that original subtype's pickedUp.
-                if let Some(state) = world.production.take_payload_state(id, block) {
+                if let Some(state) = world.production.take_payload_state(id, &block) {
                     world.production.restore_payload_state(id, state);
                 }
                 let state = world.defense.take_payload_state(id);
@@ -202,7 +202,7 @@ impl LandingBuildings {
         reference: &BuildingRef,
     ) {
         let build = world.resolve_building_ref(units, reference, None);
-        let block = world.block(build.block);
+        let block = world.resolve_block(&build.block);
         if !frame.services.headless {
             let effect = frame.effects.find("coreBuildBlock").unwrap().id;
             frame.effects.create(
@@ -213,7 +213,7 @@ impl LandingBuildings {
                     rotation: 0.0,
                     color: Color::WHITE,
                     data: Some(Rc::new(crate::entities::effect::BlockEffectData {
-                        block: build.block,
+                        block: build.block.clone(),
                     })),
                     parent: None,
                 },
@@ -242,7 +242,7 @@ impl LandingBuildings {
     ) -> io::Result<()> {
         let build = world.resolve_building_ref(units, reference, None);
         let (position, block, team, rotation) =
-            (build.tile, build.block, build.team, build.rotation);
+            (build.tile, build.block.clone(), build.team, build.rotation);
         let id = world
             .set_block_from_ref(
                 position >> 16,

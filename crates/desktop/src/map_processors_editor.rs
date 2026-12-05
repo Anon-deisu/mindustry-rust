@@ -92,7 +92,8 @@ impl super::Application {
                         unit_physics: &mut logic.physics, services,
                     };
                     let mut access = UnitCombatAccess::new(&mut logic.units);
-                    context::set_net_tile(&mut logic.world, &tile, Blocks::WORLD_PROCESSOR,
+                    let block = logic.world.block_ref(Blocks::WORLD_PROCESSOR);
+                    context::set_net_tile(&mut editor.editor, &mut logic.world, &tile, block,
                         context::ADD_TEAM, &mut logic.combat, &mut access, &mut frame)?;
                     if editor.shown { editor.editor.invalidations.static_tiles.insert(tile.pos()); }
                     Ok(())
@@ -101,14 +102,14 @@ impl super::Application {
             }
             MapProcessorsCommand::Delete(reference) => {
                 let (tile, block) = context::deletion_tile(&self.logic.world, &self.logic.units, &reference);
-                self.with_simulation(|logic, services| {
+                self.with_editor_simulation(|editor, logic, services| {
                     let mut frame = UnitFrameContext {
                         state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
                         players: &mut logic.players, effects: &mut logic.effects, spawner: &mut logic.spawner,
                         unit_physics: &mut logic.physics, services,
                     };
                     let mut access = UnitCombatAccess::new(&mut logic.units);
-                    context::set_net_tile(&mut logic.world, &tile, block, context::DELETE_TEAM,
+                    context::set_net_tile(&mut editor.editor, &mut logic.world, &tile, block, context::DELETE_TEAM,
                         &mut logic.combat, &mut access, &mut frame)
                 })?;
                 self.ui.editor.processors.remove(&reference);

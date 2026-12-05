@@ -345,6 +345,7 @@ impl MapProcessorsDialog {
 
     /// ScrollPane's original horizontal-wheel path, for native two-axis input.
     pub fn scroll_horizontal(&mut self, amount: f32) {
+        if !matches!(self.page, Page::Main) { return; }
         let width = self.pane().width;
         self.scroll_x += width.min(width * 0.9 / 4.0) * amount;
         self.clamp_scroll();

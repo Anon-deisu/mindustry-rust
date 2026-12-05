@@ -306,16 +306,18 @@ impl VisualEffects {
                                 view,
                                 enabled,
                             );
-                            let item = match content.content_type {
-                                mindustry::ctype::ContentType::Block => {
-                                    PayloadEffectContent::Block(content.id)
+                            let item = match content {
+                                mindustry::world::blocks::payloads::PayloadContent::Block(block) => {
+                                    PayloadEffectContent::Block(block)
                                 }
-                                mindustry::ctype::ContentType::Unit => {
+                                mindustry::world::blocks::payloads::PayloadContent::Unit(unit) => {
                                     PayloadEffectContent::UnitType(
-                                        logic.units.unit_types[&content.id].clone(),
+                                        logic.units.unit_types[&unit].clone(),
                                     )
                                 }
-                                _ => unreachable!("Payload.content is a Block or UnitType"),
+                                mindustry::world::blocks::payloads::PayloadContent::Other(_) => {
+                                    unreachable!("Payload.content is a Block or UnitType")
+                                }
                             };
                             let mut e = PendingEffect::plain(
                                 "payloadDeposit",
@@ -386,7 +388,7 @@ impl VisualEffects {
                 PayloadEvent::ProducedBlock {
                     block, x, y, size, ..
                 } => {
-                    let name = logic.world.block(block).place_effect.clone();
+                    let name = logic.world.resolve_block(&block).place_effect.clone();
                     self.emit(
                         PendingEffect::plain(name, x, y, size, Color::WHITE),
                         logic,
@@ -395,7 +397,7 @@ impl VisualEffects {
                     );
                 }
                 PayloadEvent::Deconstruct { block, x, y, size } => {
-                    let name = logic.world.block(block).break_effect.clone();
+                    let name = logic.world.resolve_block(&block).break_effect.clone();
                     self.emit(
                         PendingEffect::plain(name, x, y, size, Color::WHITE),
                         logic,
@@ -446,8 +448,8 @@ impl VisualEffects {
                     y,
                     ..
                 } => {
-                    let tile = logic.world.tile_at(tile).unwrap();
-                    let color = logic.world.block(tile.block).map_color;
+                    let tile = logic.world.resolve_tile(&tile);
+                    let color = logic.world.resolve_block(&tile.block).map_color;
                     self.emit(
                         PendingEffect::plain(effect_name, x, y, 0.0, color),
                         logic,
@@ -756,11 +758,15 @@ impl VisualEffects {
                     team,
                     block,
                 } => {
-                    let DefenseBlock::Force(config) = &logic.world.defense.blocks[&block] else {
-                        unreachable!("ShieldBreak event is emitted by ForceProjector");
+                    let effect = {
+                        let definition = logic.world.defense.blocks[&block.object_id()].borrow();
+                        let DefenseBlock::Force(config) = &*definition else {
+                            unreachable!("ShieldBreak event is emitted by ForceProjector");
+                        };
+                        config.shield_break_effect.clone()
                     };
                     let mut e = PendingEffect::plain(
-                        config.shield_break_effect.clone(),
+                        effect,
                         x,
                         y,
                         radius,

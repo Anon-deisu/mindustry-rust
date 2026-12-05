@@ -15,32 +15,29 @@ use crate::{
 };
 use std::io::{Read, Write};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct BaseShield {
-    pub block: Block,
     pub radius: f32,
     pub sides: i32,
     pub shield_color: Option<Color>,
 }
 impl BaseShield {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.has_power = true;
         block.update = true;
         block.solid = true;
         block.rebuildable = false;
         block.allowed_in_payloads = false;
         Self {
-            block,
             radius: 200.0,
             sides: 24,
             shield_color: None,
         }
     }
-    pub fn init(&mut self) {
-        self.block.clip_size = Mathf::max(
-            self.block.clip_size,
-            self.block.size as f32 * 8.0 + self.radius * 2.0,
+    pub fn init(&mut self, block: &mut Block) {
+        block.clip_size = Mathf::max(
+            block.clip_size,
+            block.size as f32 * 8.0 + self.radius * 2.0,
         );
     }
 }
@@ -79,13 +76,13 @@ impl BaseShieldBuild {
     pub fn update_tile(
         &mut self,
         building: &Building,
-        block: &BaseShield,
+        definition: &crate::world::Definition<super::runtime::DefenseBlock>,
         delta: f32,
         context: &mut impl BaseShieldContext,
     ) -> std::io::Result<()> {
         self.smooth_radius = lerp_delta(
             self.smooth_radius,
-            block.radius * building.efficiency,
+            definition.with_base_shield(|config| config.radius) * building.efficiency,
             0.05,
             delta,
         );

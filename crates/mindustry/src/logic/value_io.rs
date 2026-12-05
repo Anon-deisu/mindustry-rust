@@ -4,10 +4,10 @@
 use super::{LAccess, LVar, LogicObject, l_var::LogicData};
 use crate::{
     ContentId, EntityId, TilePosition,
-    ctype::ContentType,
+    ctype::{ContentRef, ContentType},
     io::{
         data::{Reads, Writes},
-        type_io::{self, Object},
+        type_io::{self, Object, WireObject},
     },
 };
 use std::{
@@ -19,7 +19,7 @@ use std::{
 pub enum SavedValue {
     Number(f64),
     String(Vec<u16>),
-    Object(Object),
+    Object(WireObject),
 }
 impl SavedValue {
     pub fn read_memory<R: Read>(input: &mut Reads<R>) -> io::Result<Self> {
@@ -58,6 +58,7 @@ impl SavedValue {
     pub fn resolve(
         &self,
         content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
+        block: &impl Fn(ContentId) -> Option<ContentRef>,
         building: &impl Fn(TilePosition) -> Option<EntityId>,
         unit: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> ResolvedValue {
@@ -67,7 +68,7 @@ impl SavedValue {
                 ResolvedValue::Object(Some(LogicObject::String(value.clone().into())))
             }
             Self::Object(object) => {
-                ResolvedValue::Object(resolve_object(object, content, building, unit))
+                ResolvedValue::Object(resolve_object(object, content, block, building, unit))
             }
         }
     }
@@ -91,8 +92,9 @@ impl ResolvedValue {
     }
 }
 fn resolve_object(
-    object: &Object,
+    object: &WireObject,
     content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
+    block: &impl Fn(ContentId) -> Option<ContentRef>,
     building: &impl Fn(TilePosition) -> Option<EntityId>,
     unit: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
 ) -> Option<LogicObject> {
@@ -104,6 +106,7 @@ fn resolve_object(
         Object::Building(position) => return building(*position).map(LogicObject::Building),
         Object::Unit(id) => return unit(*id).map(LogicObject::Unit),
         Object::Team(id) => LogicObject::Team(*id),
+        Object::Block(id) => return block(*id).map(LogicObject::Block),
         Object::Content(kind, id) => {
             return content(*kind, *id).map(|id| LogicObject::Content {
                 kind: *kind as u8,
@@ -119,11 +122,17 @@ fn resolve_object(
             });
         }
         Object::LAccess(id) => LogicObject::Access(LAccess::ALL[*id as usize]),
+        Object::BlockTechNode(id) => {
+            return block(*id)
+                .map(|reference| LogicObject::Data(Rc::new(LogicData(Object::BlockTechNode(reference)))));
+        }
         Object::TechNode(kind, id) => {
             return content(*kind, *id)
                 .map(|id| LogicObject::Data(Rc::new(LogicData(Object::TechNode(*kind, id)))));
         }
-        object => LogicObject::Data(Rc::new(LogicData(object.clone()))),
+        object => LogicObject::Data(Rc::new(LogicData(
+            object.clone().map_blocks(&mut |id| block(id)),
+        ))),
     })
 }
 pub fn write_var<W: Write>(
@@ -166,6 +175,11 @@ pub fn write_object<W: Write>(
         Some(LogicObject::Team(id)) => {
             output.write_u8(20)?;
             output.write_u8(*id)
+        }
+        Some(LogicObject::Block(reference)) => {
+            output.write_u8(5)?;
+            output.write_u8(ContentType::Block as u8)?;
+            output.write_i16(reference.id())
         }
         Some(LogicObject::Content { kind, id }) => {
             output.write_u8(5)?;

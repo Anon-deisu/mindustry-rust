@@ -58,14 +58,14 @@ impl LogisticsRuntime {
         draw: &mut DrawList,
         player_team: Option<TeamId>,
     ) -> bool {
-        let block = world.block(plan.block.unwrap());
-        let Some(definition) = world.logistics.definitions.get(&block.id) else {
+        let block = world.resolve_block(plan.block.as_ref().unwrap());
+        let Some(definition) = world.logistics.definition(&block.reference()) else {
             return false;
         };
         let x = plan.draw_x(world);
         let y = plan.draw_y(world);
         let rotation = plan.rotation as f32 * 90.0;
-        match definition {
+        match &*definition {
             LogisticsBlock::Conveyor(_) | LogisticsBlock::ArmoredConveyor(_) => {
                 if let Some(bits) = plan_autotiler::get_tiling(world, plan, plans) {
                     let region = regions.region(&format!("{}-{}-0", block.name, bits[0]));
@@ -292,7 +292,7 @@ impl LogisticsRuntime {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) -> bool {
-        let (region, cross) = match world.logistics.definitions.get(&plan.block.unwrap()) {
+        let (region, cross) = match world.logistics.definition(plan.block.as_ref().unwrap()).as_deref() {
             Some(LogisticsBlock::Sorter(_) | LogisticsBlock::ItemSource(_) | LogisticsBlock::LiquidSource(_)) => ("center", true),
             Some(LogisticsBlock::Unloader(_)) => ("unloader-center", false),
             Some(LogisticsBlock::DirectionalUnloader(_)) => ("duct-unloader-center", false),
@@ -357,8 +357,8 @@ impl LogisticsRuntime {
         bridge_opacity: f32,
         laser_opacity: f32,
     ) -> bool {
-        let block = world.block(plan.block.unwrap());
-        match world.logistics.definitions.get(&block.id) {
+        let block = world.resolve_block(plan.block.as_ref().unwrap());
+        match world.logistics.definition(&block.reference()).as_deref() {
             Some(LogisticsBlock::ItemBridge(config)) => {
                 item_bridge_top(
                     world,
@@ -505,7 +505,7 @@ fn draw_plan_drawer(
     drawer.draw_plan(
         &PlanContext {
             world,
-            block: world.block(plan.block.unwrap()),
+            block: world.resolve_block(plan.block.as_ref().unwrap()),
             x: plan.draw_x(world),
             y: plan.draw_y(world),
             rotation: plan.rotation,
@@ -743,13 +743,13 @@ fn power_node_top(
         .lerp(config.laser_color2, Mathf::absin(world.time, 3.0, 0.1));
     draw.color.a = opacity * if config.use_lod { lod.alpha2 } else { 1.0 };
     let (laser, end) = crate::world::blocks::power::render::power_node_regions(
-        &world.logistics.definitions[&block.id], block, regions,
+        &world.logistics.definitions[&block.reference().object_id()].borrow(), block, regions,
     );
     for point in points {
         let target_x = plan.x.wrapping_add(point.x);
         let target_y = plan.y.wrapping_add(point.y);
         let other = plans.iter().find(|other| {
-            let Some(other_block) = other.block.map(|id| world.block(id)) else {
+            let Some(other_block) = other.block.as_ref().map(|reference| world.resolve_block(reference)) else {
                 return false;
             };
             target_x >= other.x - (other_block.size - 1) / 2
@@ -768,7 +768,7 @@ fn power_node_top(
             other.draw_x(world),
             other.draw_y(world),
             block.size,
-            world.block(other.block.unwrap()).size,
+            world.resolve_block(other.block.as_ref().unwrap()).size,
         );
         Drawf::laser_full(
             draw,

@@ -162,7 +162,7 @@ impl RouterBuild {
             {
                 if self.time >= 1.0
                     || !(world.kind(target) == TransportKind::Router
-                        || world.block(world.building(target).block).instant_transfer)
+                        || world.block(&world.building(target).block).instant_transfer)
                 {
                     self.tile_target(world, position, item, true, control, item_context);
                     world.handle_item(target, position, item, item_context);

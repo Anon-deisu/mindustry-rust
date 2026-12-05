@@ -92,22 +92,23 @@ impl Unit {
             };
             let build = tile.build_id().and_then(|id| world.buildings.get(&id));
             let same_derelict = build.is_some_and(|b| {
-                Some(tile.block) == plan.block
+                plan.block.as_ref() == Some(&tile.block)
                     && b.tile_x() == plan.x
                     && b.tile_y() == plan.y
                     && b.team == 0
             });
             if plan.breaking {
-                return tile.block != 0;
+                return tile.block != world.block_ref(crate::content::Blocks::AIR);
             }
-            let block = world.block(plan.block.unwrap());
+            let reference = plan.block.as_ref().unwrap();
+            let block = world.resolve_block(reference);
             let same_rotation = build
                 .is_some_and(|b| b.rotation == plan.rotation && !same_derelict)
                 || !block.rotate;
             !(same_rotation
-                && ((tile.block == block.id && !same_derelict)
-                    || (block.is_overlay() && tile.overlay == block.id)
-                    || (block.is_floor() && tile.floor == block.id)))
+                && ((&tile.block == reference && !same_derelict)
+                    || (block.is_overlay() && &tile.overlay == reference)
+                    || (block.is_floor() && &tile.floor == reference)))
         });
     }
     pub fn should_skip_build(
@@ -126,7 +127,7 @@ impl Unit {
             return false;
         }
         let items = world.buildings[&core.unwrap()].items.as_ref().unwrap();
-        let block = world.block(plan.block.unwrap());
+        let block = world.resolve_block(plan.block.as_ref().unwrap());
         plan.stuck && !items.has_stacks(&block.requirements, 1.0)
             || block.requirements.iter().any(|stack| {
                 !items.has_amount(stack.item, stack.amount.min(15))
@@ -265,7 +266,7 @@ impl Unit {
             let tile = world.tile(current.x, current.y).unwrap();
             self.build_alpha = 1.0;
             if current.breaking {
-                self.last_build_size = world.block(tile.block).size;
+                self.last_build_size = world.resolve_block(&tile.block).size;
             }
             if !self.within(tile.worldx(), tile.worldy(), range) {
                 continue;
@@ -277,8 +278,8 @@ impl Unit {
                     volume: 1.3,
                 });
             }
-            let allow = current.block.is_some_and(|id| {
-                let block = world.block(id);
+            let allow = current.block.as_ref().is_some_and(|reference| {
+                let block = world.resolve_block(reference);
                 frame.state.is_editor()
                     || (frame.state.rules.waves
                         && self.team == frame.state.rules.wave_team
@@ -305,13 +306,14 @@ impl Unit {
                     .construction
                     .states
                     .get(&id)
-                    .map(|state| (id, state.current))
+                    .map(|state| (id, &state.current))
             });
             if let Some((id, target)) = construction {
                 let building = &world.buildings[&id];
                 if (building.team != self.team && building.team != 0)
                     || (!current.breaking
-                        && (Some(target) != current.block || building.tile != tile.pos()))
+                        && (current.block.as_ref() != Some(target)
+                            || building.tile_ref() != &tile.object_ref()))
                 {
                     self.plans.pop_front();
                     continue;
@@ -328,7 +330,7 @@ impl Unit {
                         sun_id: crate::content::Planets::SUN,
                     }
                     .context(world, units),
-                    current.block.unwrap(),
+                    current.block.as_ref().unwrap(),
                     self.team,
                     current.x,
                     current.y,
@@ -337,7 +339,7 @@ impl Unit {
                     true,
                 )
             {
-                let block = world.block(current.block.unwrap());
+                let block = world.resolve_block(current.block.as_ref().unwrap());
                 if Build::check_no_unit_overlap_with(
                     block,
                     current.x,
@@ -348,7 +350,7 @@ impl Unit {
                 ) {
                     let derelict = world.build(current.x, current.y).is_some_and(|build| {
                         build.team == 0
-                            && build.block == block.id
+                            && current.block.as_ref() == Some(&build.block)
                             && block.allow_derelict_repair
                             && frame.state.rules.derelict_repair
                     });
@@ -375,7 +377,7 @@ impl Unit {
                             current.x,
                             current.y,
                             current.rotation,
-                            current.block.unwrap(),
+                            current.block.as_ref().unwrap().clone(),
                             if instant_block {
                                 current.config.clone()
                             } else {
@@ -398,7 +400,11 @@ impl Unit {
                             Some(self),
                         )?;
                         current = current_handle.borrow_mut();
-                        if !network_client && instant_block {
+                        if !network_client
+                            && world
+                                .resolve_block(current.block.as_ref().unwrap())
+                                .instant_build
+                        {
                             self.plans.pop_front();
                             continue;
                         }
@@ -500,12 +506,13 @@ impl Unit {
                 current = current_handle.borrow_mut();
                 finished
             } else if allow {
-                let block = world.block(current.block.unwrap());
+                let reference = current.block.as_ref().unwrap();
+                let block = world.resolve_block(reference);
                 let placed = frame
                     .state
                     .teams
                     .get(self.team)
-                    .map_or(0, |data| data.get_count(block.id));
+                    .map_or(0, |data| data.get_count(reference));
                 let over = block.is_over_placement_limit(
                     self.team,
                     &frame.state.rules,
@@ -602,12 +609,12 @@ impl Unit {
         }
         let size = if plan.breaking {
             if active {
-                world.block(tile.block).size
+                world.resolve_block(&tile.block).size
             } else {
                 self.last_build_size
             }
         } else {
-            world.block(plan.block.unwrap()).size
+            world.resolve_block(plan.block.as_ref().unwrap()).size
         };
         let (tx, ty) = (plan.draw_x(world), plan.draw_y(world));
         draw.stroke = 1.0;

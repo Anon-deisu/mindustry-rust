@@ -7,15 +7,15 @@
 - 上游跟踪文件：4265
 - 本地源码状态：{'matching': 4265}
 - Java 源文件：871（包括平台入口、工具和上游测试源码）
-- Rust 源文件：1157
-- Rust 盘点范围：`explicit_snapshot`（`docs/snapshots/snapshot105-src.json`）
-- 未移植：99；部分移植：772；逐文件验收通过：0
+- Rust 源文件：1176
+- Rust 盘点范围：`explicit_snapshot`（`docs/snapshots/snapshot109b-src.json`）
+- 未移植：97；部分移植：774；逐文件验收通过：0
 
 `partial` 仅表示 Rust 文件通过 `// Source: ...` 声明了对应实现，不代表完整功能或编译通过。
 Rust 文件来源关联不等于被 Cargo 编译：未接入 `mod` 树的文件也只记录为 `partial`。
 `ported` 必须有绑定上游及 Rust 文件 SHA256 的人工验收记录；不由文件存在、编译或映射数量推断。
 非 Java 文件保留为 `reference_only`，不计入 Rust 源码完成率。
-包级/通配来源说明：3 条，单列为 `non_file_source_references`，不展开为逐文件映射。
+包级/通配来源说明：4 条，单列为 `non_file_source_references`，不展开为逐文件映射。
 
 | 上游模块 | Java 文件 | 未移植 | 部分移植 | 验收通过 |
 | --- | ---: | ---: | ---: | ---: |
@@ -30,7 +30,7 @@ Rust 文件来源关联不等于被 Cargo 编译：未接入 `mod` 树的文件�
 | core/editor | 28 | 2 | 26 | 0 |
 | core/entities | 139 | 19 | 120 | 0 |
 | core/game | 21 | 0 | 21 | 0 |
-| core/graphics | 40 | 6 | 34 | 0 |
+| core/graphics | 40 | 4 | 36 | 0 |
 | core/input | 6 | 1 | 5 | 0 |
 | core/io | 28 | 2 | 26 | 0 |
 | core/logic | 36 | 0 | 36 | 0 |

@@ -1,4 +1,8 @@
 pub mod consume;
+pub mod consumption_inputs;
+pub use consumption_inputs::ConsumptionInputs;
+pub mod requirement_array;
+pub use requirement_array::{RequirementArray, RequirementRef, empty_item_requirements, empty_liquid_requirements, empty_payload_requirements};
 pub mod consume_coolant;
 pub mod consume_item_efficiency;
 pub mod consume_item_explosive;

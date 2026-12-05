@@ -28,7 +28,7 @@ use mindustry::{
 };
 use std::{collections::BTreeMap, error::Error, path::Path};
 
-struct GpuMesh {
+pub(crate) struct GpuMesh {
     vao: glow::VertexArray,
     vertices: glow::Buffer,
     indices: glow::Buffer,
@@ -37,7 +37,7 @@ struct GpuMesh {
     primitive: u32,
 }
 impl GpuMesh {
-    fn new(gl: &glow::Context, mesh: &MeshData) -> Result<Self, String> {
+    pub(crate) fn new(gl: &glow::Context, mesh: &MeshData) -> Result<Self, String> {
         unsafe {
             let vao = gl.create_vertex_array()?;
             let vertices = gl.create_buffer()?;
@@ -100,7 +100,7 @@ impl GpuMesh {
             gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, bytes(&mesh.indices), usage);
         }
     }
-    fn draw(&self, gl: &glow::Context) {
+    pub(crate) fn draw(&self, gl: &glow::Context) {
         unsafe {
             gl.bind_vertex_array(Some(self.vao));
             if self.indexed {
@@ -110,7 +110,7 @@ impl GpuMesh {
             }
         }
     }
-    fn dispose(&self, gl: &glow::Context) {
+    pub(crate) fn dispose(&self, gl: &glow::Context) {
         unsafe {
             gl.delete_vertex_array(self.vao);
             gl.delete_buffer(self.vertices);

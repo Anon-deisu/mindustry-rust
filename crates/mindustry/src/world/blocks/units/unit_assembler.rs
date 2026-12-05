@@ -3,14 +3,14 @@ use crate::{
     ContentId, EntityId, TeamId,
     arc::math::{Vec2, geom::Rect},
     core::World,
-    ctype::{ContentKey, ContentType},
+    ctype::ContentType,
     entities::unit_world::UnitWorld,
     game::{GameState, Rules},
     io::data::{Reads, Writes},
     type_::{ItemStack, LiquidStack, PayloadSeq, PayloadStack},
     world::{
         Block, Building, TILE_SIZE, Tile,
-        blocks::payloads::{Payload, PayloadBlock, PayloadBlockState},
+        blocks::payloads::{Payload, PayloadBlock, PayloadBlockState, PayloadContent, PayloadDefinition},
         consumers::{ConsumeItems, ConsumeLiquids, ConsumeMultiplier, Consumer},
         meta::{BlockFlag, BlockGroup},
     },
@@ -20,9 +20,9 @@ use std::io::{self, Read, Write};
 #[derive(Clone, Debug)]
 pub struct AssemblerUnitPlan {
     pub unit: ContentId,
-    pub requirements: Vec<PayloadStack>,
-    pub item_req: Vec<ItemStack>,
-    pub liquid_req: Vec<LiquidStack>,
+    pub requirements: crate::world::consumers::RequirementArray<PayloadStack>,
+    pub item_req: crate::world::consumers::RequirementArray<ItemStack>,
+    pub liquid_req: crate::world::consumers::RequirementArray<LiquidStack>,
     pub time: f32,
 }
 impl AssemblerUnitPlan {
@@ -30,9 +30,9 @@ impl AssemblerUnitPlan {
         Self {
             unit,
             time,
-            requirements,
-            item_req: Vec::new(),
-            liquid_req: Vec::new(),
+            requirements: requirements.into(),
+            item_req: crate::world::consumers::empty_item_requirements(),
+            liquid_req: crate::world::consumers::empty_liquid_requirements(),
         }
     }
 }
@@ -49,9 +49,8 @@ pub struct UnitAssembler {
     pub create_sound_volume: f32,
 }
 impl UnitAssembler {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut payload = PayloadBlock::new(id, name);
-        let block = &mut payload.block;
+    pub fn new(block: &mut Block) -> Self {
+        let payload = PayloadBlock::new(block);
         block.update = true;
         block.solid = true;
         block.rotate = true;
@@ -80,14 +79,14 @@ impl UnitAssembler {
             create_sound_volume: 1.0,
         }
     }
-    pub fn spawn_position(&self, building: &Building) -> Vec2 {
-        let distance = TILE_SIZE * (self.area_size + self.payload.block.size) as f32 / 2.0;
+    pub fn spawn_position(&self, base: &Block, building: &Building) -> Vec2 {
+        let distance = TILE_SIZE * (self.area_size + base.size) as f32 / 2.0;
         let (dx, dy) =
             [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][building.rotation as usize];
         Vec2::new(building.x + dx * distance, building.y + dy * distance)
     }
-    pub fn get_rect(&self, x: f32, y: f32, rotation: i32) -> Rect {
-        let distance = TILE_SIZE * (self.area_size + self.payload.block.size) as f32 / 2.0;
+    pub fn get_rect(&self, base: &Block, x: f32, y: f32, rotation: i32) -> Rect {
+        let distance = TILE_SIZE * (self.area_size + base.size) as f32 / 2.0;
         let (dx, dy) = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][rotation as usize];
         let size = self.area_size as f32 * TILE_SIZE;
         Rect::new(
@@ -99,13 +98,14 @@ impl UnitAssembler {
     }
     pub fn module_fits(
         &self,
+        base: &Block,
         building: &Building,
         other: &Block,
         x: f32,
         y: f32,
         rotation: i32,
     ) -> bool {
-        let spawn = self.spawn_position(building);
+        let spawn = self.spawn_position(base, building);
         if Tile::relative_float(x, y, spawn.x, spawn.y) as i32 != rotation {
             return false;
         }
@@ -121,6 +121,7 @@ impl UnitAssembler {
     }
     pub fn can_place_on(
         &self,
+        base: &Block,
         world: &World,
         team: TeamId,
         x: f32,
@@ -128,56 +129,59 @@ impl UnitAssembler {
         rotation: i32,
         replacing: Option<EntityId>,
     ) -> bool {
-        let mut rect = self.get_rect(x, y, rotation);
+        let mut rect = self.get_rect(base, x, y, rotation);
         rect.grow(0.1);
+        let overlaps = |building: &Building, target: &crate::ctype::ContentRef| {
+            world.payloads.definitions.get(&target.object_id()).is_some_and(|definition| {
+                match &*definition.borrow() {
+                    PayloadDefinition::Units(super::UnitDefinition::Assembler(config)) => config
+                        .get_rect(world.resolve_block(target), building.x, building.y, building.rotation)
+                        .overlaps(rect),
+                    _ => false,
+                }
+            })
+        };
+        if world.block_indexer.flagged(team, BlockFlag::UnitAssembler).iter().any(|id| {
+            let building = &world.buildings[id];
+            replacing != Some(building.id) && overlaps(building, &building.block)
+        }) {
+            return false;
+        }
+        let constructing = crate::world::blocks::construct_block::ConstructBlock::get(world, base.size);
         !world.buildings.values().any(|building| {
-            if building.team != team || replacing == Some(building.id) {
-                return false;
-            }
-            let target = world
-                .construction
-                .states
-                .get(&building.id)
-                .map_or(building.block, |state| state.current);
-            if world.construction.states.contains_key(&building.id)
-                && world.block(building.block).size != self.payload.block.size
-            {
-                return false;
-            }
-            match world.payloads.definitions.get(&target) {
-                Some(crate::world::blocks::payloads::PayloadDefinition::Units(
-                    super::UnitDefinition::Assembler(config),
-                )) => config
-                    .get_rect(building.x, building.y, building.rotation)
-                    .overlaps(rect),
-                _ => false,
-            }
+            building.team == team
+                && replacing != Some(building.id)
+                && building.block == constructing
+                && overlaps(building, &world.construction.states[&building.id].current)
         })
     }
-    pub fn prepare_init(&mut self) {
-        self.payload.block.clip_size = self.payload.block.clip_size.max(
-            self.payload.block.size as f32 * TILE_SIZE
+
+    pub fn prepare_init(&mut self, block: &mut Block) {
+        block.clip_size = block.clip_size.max(
+            block.size as f32 * TILE_SIZE
                 + (self.area_size + 1) as f32 * TILE_SIZE * 2.0,
         );
-        self.payload.block.has_consumers = true;
-        self.payload.block.has_liquids = true;
+        block.has_consumers = true;
+        block.has_liquids = true;
     }
     pub fn check_content_array_capacity(&mut self, items: usize) {
         self.capacities.resize(items, 0);
     }
-    pub fn init_capacities(&mut self, item_count: usize) {
+    pub fn init_capacities(&mut self, block: &mut Block, item_count: usize) {
         self.capacities = vec![0; item_count];
-        self.payload.block.item_capacity = 10;
+        block.item_capacity = 10;
         for plan in &self.plans {
-            for stack in &plan.item_req {
+            for stack in plan.item_req.borrow().iter() {
+                let stack = stack.borrow();
                 self.capacities[stack.item as usize] =
                     self.capacities[stack.item as usize].max(stack.amount * 2);
-                self.payload.block.item_capacity =
-                    self.payload.block.item_capacity.max(stack.amount * 2);
+                block.item_capacity =
+                    block.item_capacity.max(stack.amount * 2);
             }
-            for stack in &plan.liquid_req {
-                if (stack.liquid as usize) < self.payload.block.liquid_filter.len() {
-                    self.payload.block.liquid_filter[stack.liquid as usize] = true;
+            for stack in plan.liquid_req.borrow().iter() {
+                let stack = stack.borrow();
+                if (stack.liquid as usize) < block.liquid_filter.len() {
+                    block.liquid_filter[stack.liquid as usize] = true;
                 }
             }
         }
@@ -185,25 +189,9 @@ impl UnitAssembler {
     pub fn maximum_accepted(&self, item: ContentId, team: TeamId, rules: &Rules) -> i32 {
         (self.capacities[item as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
     }
-    pub fn consumption_block(
-        &self,
-        state: &UnitAssemblerBuild,
-        rules: &Rules,
-        team: TeamId,
-    ) -> Block {
-        let mut block = self.payload.block.clone();
+    pub fn consumption_inputs(&self, state: &UnitAssemblerBuild, rules: &Rules, team: TeamId) -> crate::world::consumers::ConsumptionInputs {
         let plan = state.plan(self);
-        block
-            .consumers
-            .push(Consumer::Items(ConsumeItems::new(plan.item_req.clone())));
-        block.consumers.push(Consumer::Liquids(ConsumeLiquids::new(
-            plan.liquid_req.clone(),
-        )));
-        for consumer in &mut block.consumers {
-            consumer.base_mut().multiplier = ConsumeMultiplier::Constant(rules.unit_cost(team));
-        }
-        block.has_consumers = true;
-        block
+        crate::world::consumers::ConsumptionInputs { items: Some(plan.item_req.clone()), liquids: Some(plan.liquid_req.clone()), multiplier: Some(rules.unit_cost(team)) }
     }
 }
 
@@ -269,8 +257,9 @@ impl UnitAssemblerBuild {
         self.current_tier = max;
     }
     pub fn payload_efficiency(&self, config: &UnitAssembler, team: TeamId, rules: &Rules) -> f32 {
-        if self.plan(config).requirements.iter().all(|stack| {
-            self.blocks.get(stack.item)
+        if self.plan(config).requirements.borrow().iter().all(|stack| {
+            let stack = stack.borrow();
+            self.blocks.get(&stack.item)
                 >= (stack.amount as f32 * rules.unit_cost(team) + 0.5).floor() as i32
         }) {
             1.0
@@ -290,10 +279,12 @@ impl UnitAssemblerBuild {
         building.enabled
             && !self.was_occupied
             && units.can_create_payload_unit(game, building.team, plan.unit)
-            && plan.requirements.iter().all(|stack| {
-                self.blocks.get(stack.item) >= (stack.amount as f32 * cost + 0.5).floor() as i32
+            && plan.requirements.borrow().iter().all(|stack| {
+            let stack = stack.borrow();
+                self.blocks.get(&stack.item) >= (stack.amount as f32 * cost + 0.5).floor() as i32
             })
-            && plan.item_req.iter().all(|stack| {
+            && plan.item_req.borrow().iter().all(|stack| {
+                let stack = stack.borrow();
                 building.items.as_ref().unwrap().get(stack.item)
                     >= (stack.amount as f32 * cost + 0.5).floor() as i32
             })
@@ -303,13 +294,14 @@ impl UnitAssemblerBuild {
         &self,
         config: &UnitAssembler,
         building: &Building,
-        content: ContentKey,
+        content: &PayloadContent,
         from_module: bool,
         rules: &Rules,
     ) -> bool {
         (self.payload.payload.is_none() || from_module)
-            && self.plan(config).requirements.iter().any(|stack| {
-                stack.item == content
+            && self.plan(config).requirements.borrow().iter().any(|stack| {
+                let stack = stack.borrow();
+                &stack.item == content
                     && self.blocks.get(content)
                         < (stack.amount as f32 * rules.unit_cost(building.team) + 0.5).floor()
                             as i32
@@ -318,7 +310,7 @@ impl UnitAssemblerBuild {
                                     .payload
                                     .payload
                                     .as_ref()
-                                    .is_some_and(|payload| payload_key(payload) == content)
+                                    .is_some_and(|payload| &payload_key(payload) == content)
                             {
                                 1
                             } else {
@@ -338,8 +330,9 @@ impl UnitAssemblerBuild {
             && self
                 .plan(config)
                 .item_req
+                .borrow()
                 .iter()
-                .any(|stack| stack.item == item)
+                .any(|stack| stack.borrow().item == item)
     }
     pub fn ready(&self, building: &Building) -> bool {
         building.efficiency > 0.0 && !self.was_occupied
@@ -360,7 +353,7 @@ impl UnitAssemblerBuild {
         detached: Option<&crate::entities::Unit>,
     ) -> bool {
         let output = units.unit_type(self.plan(config).unit);
-        let spawn = config.spawn_position(building);
+        let spawn = config.spawn_position(world.resolve_block(&building.block), building);
         if !output.flying {
             let size = output.hit_size;
             let rect = Rect::new(spawn.x - size / 2.0, spawn.y - size / 2.0, size, size);
@@ -405,7 +398,7 @@ impl UnitAssemblerBuild {
         &mut self,
         input: &mut dyn Read,
         revision: u8,
-        map: &mut dyn FnMut(ContentType, ContentId) -> Option<ContentId>,
+        map: &mut dyn FnMut(ContentType, ContentId) -> Option<PayloadContent>,
     ) -> io::Result<()> {
         let mut input = Reads::new(input);
         self.progress = input.read_f32()?;
@@ -415,9 +408,7 @@ impl UnitAssemblerBuild {
             self.read_units.push(input.read_i32()?);
         }
         self.when_synced_units.clear();
-        self.blocks.read(&mut input, |content_type, id| {
-            map(content_type, id).map(|id| ContentKey { content_type, id })
-        })?;
+        self.blocks.read(&mut input, map)?;
         if revision >= 1 {
             let x = input.read_f32()?;
             let y = input.read_f32()?;
@@ -430,12 +421,9 @@ impl UnitAssemblerBuild {
         Ok(())
     }
 }
-pub fn payload_key(payload: &Payload) -> ContentKey {
-    ContentKey {
-        content_type: match payload {
-            Payload::Unit(_) => ContentType::Unit,
-            Payload::Build(_) => ContentType::Block,
-        },
-        id: payload.content_id(),
+pub fn payload_key(payload: &Payload) -> PayloadContent {
+    match payload {
+        Payload::Unit(unit) => PayloadContent::Unit(unit.unit.type_id),
+        Payload::Build(building) => PayloadContent::Block(building.build.block.clone()),
     }
 }

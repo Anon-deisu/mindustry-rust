@@ -1,13 +1,12 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadDeconstructor.java
-use super::{Payload, PayloadBlock, PayloadBlockState};
+use super::{Payload, PayloadBlock, PayloadBlockState, PayloadContent};
 use crate::{
-    ContentId,
     arc::{
         graphics::Color,
         math::{Interp, Mathf},
     },
     core::World,
-    ctype::{ContentKey, ContentType, ModOrigin},
+    ctype::ModOrigin,
     entities::comp::unit_comp::Unit,
     graphics::{
         draw::{DrawList, RegionSource, TextureRegion},
@@ -16,7 +15,7 @@ use crate::{
         pal::Pal,
     },
     type_::{UnitType, unit_requirements::UnitRequirementSource},
-    world::{Building, TILE_SIZE, draw::sprite},
+    world::{Block, Building, TILE_SIZE, draw::sprite},
 };
 use std::io::{self, Read, Write};
 
@@ -30,9 +29,8 @@ pub struct PayloadDeconstructor {
 }
 
 impl PayloadDeconstructor {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut payload = PayloadBlock::new(id, name);
-        let block = &mut payload.block;
+    pub fn new(block: &mut Block) -> Self {
+        let mut payload = PayloadBlock::new(block);
         block.outputs_payload = false;
         block.accepts_payload = true;
         block.update = true;
@@ -53,19 +51,19 @@ impl PayloadDeconstructor {
         }
     }
 
-    pub fn icons(&self, regions: &impl RegionSource) -> Vec<TextureRegion> {
+    pub fn icons(&self, base: &Block, regions: &impl RegionSource) -> Vec<TextureRegion> {
         vec![
-            regions.region(&self.payload.block.name),
-            self.region("-top", regions),
+            regions.region(&base.name),
+            self.region(base, "-top", regions),
         ]
     }
 
-    fn region(&self, suffix: &str, regions: &impl RegionSource) -> TextureRegion {
-        let mod_name = match &self.payload.block.minfo.origin {
+    fn region(&self, base: &Block, suffix: &str, regions: &impl RegionSource) -> TextureRegion {
+        let mod_name = match &base.minfo.origin {
             Some(ModOrigin::Mod { name, .. }) => Some(name.as_str()),
             _ => None,
         };
-        self.payload.factory_region(suffix, mod_name, regions)
+        self.payload.factory_region(base, suffix, mod_name, regions)
     }
 }
 
@@ -123,27 +121,22 @@ impl PayloadDeconstructorState {
         &mut self,
         block: &PayloadDeconstructor,
         building: &Building,
+        base: &Block,
         source_position: (f32, f32),
         payload: Payload,
     ) {
         self.base
-            .handle_payload(building, &block.payload, source_position, payload);
+            .handle_payload(building, base, &block.payload, source_position, payload);
         self.accum = None;
     }
     pub fn should_consume(&self, building: &Building) -> bool {
         self.deconstructing.is_some() && building.enabled
     }
-    pub fn sense_content(&self, content: ContentKey) -> Option<f64> {
-        self.deconstructing.as_ref().map(|payload| {
-            let kind = match payload {
-                Payload::Unit(_) => ContentType::Unit,
-                Payload::Build(_) => ContentType::Block,
-            };
-            if kind == content.content_type && payload.content_id() == content.id {
-                1.0
-            } else {
-                0.0
-            }
+    pub fn sense_content(&self, content: &PayloadContent) -> Option<f64> {
+        self.deconstructing.as_ref().map(|payload| match (payload, content) {
+            (Payload::Build(value), PayloadContent::Block(reference)) => if &value.build.block == reference { 1.0 } else { 0.0 },
+            (Payload::Unit(value), PayloadContent::Unit(id)) => if value.unit.type_id == *id { 1.0 } else { 0.0 },
+            _ => 0.0,
         })
     }
 
@@ -158,13 +151,14 @@ impl PayloadDeconstructorState {
         renderer: &mut impl super::render::PayloadDraw,
         delta: f32,
     ) {
+        let base = world.resolve_block(&building.block);
         let (x, y) = (building.x, building.y);
-        sprite(draw, &regions.region(&block.payload.block.name), x, y, 0.0);
+        sprite(draw, &regions.region(&base.name), x, y, 0.0);
         for direction in 0..4 {
-            if super::render::blends(world, building, &block.payload.block, direction) {
+            if super::render::blends(world, building, base, direction) {
                 sprite(
                     draw,
-                    &block.region("-in", regions),
+                    &block.region(base, "-in", regions),
                     x,
                     y,
                     (direction * 90 - 180) as f32,
@@ -207,9 +201,9 @@ impl PayloadDeconstructorState {
             let line_x = x + Mathf::sin_scaled(
                 self.time,
                 20.0,
-                TILE_SIZE / 2.0 * block.payload.block.size as f32 - 3.0,
+                TILE_SIZE / 2.0 * base.size as f32 - 3.0,
             );
-            let half = (block.payload.block.size as f32 * TILE_SIZE - 6.0) / 2.0;
+            let half = (base.size as f32 * TILE_SIZE - 6.0) / 2.0;
             draw.line([line_x, y - half], [line_x, y + half]);
             draw.reset();
         }
@@ -223,7 +217,7 @@ impl PayloadDeconstructorState {
             self.overlay_time = (self.overlay_time - delta / Self::OVERLAY_DURATION).max(0.0);
             draw.z = z;
         }
-        sprite(draw, &block.region("-top", regions), x, y, 0.0);
+        sprite(draw, &block.region(base, "-top", regions), x, y, 0.0);
     }
 
     pub fn write_extra(

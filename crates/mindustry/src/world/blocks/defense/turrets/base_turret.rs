@@ -1,10 +1,9 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/BaseTurret.java
 use crate::{
-    ContentId,
     entities::target_priority,
     type_::Liquid,
     world::{
-        Block, Building,
+        Building,
         consumers::{ConsumeCoolant, ConsumeLiquid, ConsumeLiquidFilter},
         meta::{BlockFlag, BlockGroup},
     },
@@ -75,9 +74,8 @@ impl TurretCoolant {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct BaseTurret {
-    pub block: Block,
     pub range: f32,
     pub place_overlap_margin: f32,
     pub rotate_speed: f32,
@@ -89,8 +87,7 @@ pub struct BaseTurret {
     pub coolant: Option<TurretCoolant>,
 }
 impl BaseTurret {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut crate::world::Block) -> Self {
         block.update = true;
         block.solid = true;
         block.outline_icon = true;
@@ -99,7 +96,6 @@ impl BaseTurret {
         block.group = BlockGroup::Turrets;
         block.flags = vec![BlockFlag::Turret];
         Self {
-            block,
             range: 80.0,
             place_overlap_margin: 56.0,
             rotate_speed: 5.0,
@@ -111,8 +107,8 @@ impl BaseTurret {
             coolant: None,
         }
     }
-    pub fn init(&mut self) {
-        for consumer in &mut self.block.consumers {
+    pub fn init(&mut self, block: &mut crate::world::Block) {
+        for consumer in &mut block.consumers {
             if let crate::world::consumers::Consumer::Coolant(value) = consumer {
                 value.base.update = false;
                 value.base.booster = true;
@@ -124,16 +120,14 @@ impl BaseTurret {
         }
         if let Some(coolant) = &mut self.coolant {
             coolant.prepare();
-            self.block.has_liquids = true;
+            block.has_liquids = true;
         }
         if !self.disable_overlap_check {
-            self.block.place_overlap_range = self
-                .block
+            block.place_overlap_range = block
                 .place_overlap_range
                 .max(self.range + self.place_overlap_margin);
         }
-        self.block.fog_radius = self
-            .block
+        block.fog_radius = block
             .fog_radius
             .max((self.range / 8.0 * self.fog_radius_multiplier + 0.5).floor() as i32);
     }

@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{
     ContentId, EntityId, TilePosition,
+    ctype::ContentRef,
     ai::types::command_ai::CommandError,
     core::{World, runtime_context::UnitFrameContext},
     entities::{
@@ -15,7 +16,7 @@ use crate::{
     },
     type_::UnitEntityKind,
     world::{
-        Block, Building, BuildingRef,
+        Block, Building, BuildingRef, Definition,
         blocks::{defense::block_unit_world::resolve_building, distribution::transfer_refs},
     },
 };
@@ -33,18 +34,7 @@ pub enum CargoDefinition {
     UnloadPoint(UnitCargoUnloadPoint),
 }
 impl CargoDefinition {
-    pub fn block(&self) -> &Block {
-        match self {
-            Self::Loader(config) => &config.block,
-            Self::UnloadPoint(config) => &config.block,
-        }
-    }
-    pub fn block_mut(&mut self) -> &mut Block {
-        match self {
-            Self::Loader(config) => &mut config.block,
-            Self::UnloadPoint(config) => &mut config.block,
-        }
-    }
+    pub fn visit_block_refs(&self, _: &mut dyn FnMut(&ContentRef)) {}
     pub fn create_state(&self) -> CargoStateRef {
         Rc::new(RefCell::new(match self {
             Self::Loader(_) => CargoState::Loader(UnitTransportSourceBuild::default()),
@@ -101,7 +91,7 @@ impl std::error::Error for CargoRuntimeError {}
 
 #[derive(Default)]
 pub struct CargoRuntime {
-    pub definitions: BTreeMap<ContentId, CargoDefinition>,
+    pub definitions: BTreeMap<u64, Definition<CargoDefinition>>,
     pub states: BTreeMap<EntityId, CargoStateRef>,
     pub state_refs: RefCell<BTreeMap<u64, Weak<RefCell<CargoState>>>>,
 }
@@ -125,11 +115,11 @@ impl CargoRuntime {
     pub fn remove_state(&mut self, reference: &BuildingRef) -> Option<CargoStateRef> {
         self.states.remove(&reference.id())
     }
-    pub fn state_revision(&self, block: ContentId) -> Option<i8> {
-        self.definitions.contains_key(&block).then_some(0)
+    pub fn state_revision(&self, block: &ContentRef) -> Option<i8> {
+        self.definitions.contains_key(&block.object_id()).then_some(0)
     }
     pub fn write_state(&self, building: &Building, output: &mut dyn Write) -> io::Result<bool> {
-        if !self.definitions.contains_key(&building.block) {
+        if !self.definitions.contains_key(&building.block.object_id()) {
             return Ok(false);
         }
         self.state_ref(&building.object_ref())
@@ -143,7 +133,7 @@ impl CargoRuntime {
         input: &mut dyn Read,
         map_item: &mut dyn FnMut(ContentId) -> Option<ContentId>,
     ) -> io::Result<bool> {
-        if !self.definitions.contains_key(&building.block) {
+        if !self.definitions.contains_key(&building.block.object_id()) {
             return Ok(false);
         }
         self.state_ref(&building.object_ref())
@@ -151,27 +141,27 @@ impl CargoRuntime {
             .read(input, map_item)?;
         Ok(true)
     }
-    pub fn create_state(&self, block: ContentId) -> Option<CargoStateRef> {
+    pub fn create_state(&self, block: &ContentRef) -> Option<CargoStateRef> {
         self.definitions
-            .get(&block)
-            .map(CargoDefinition::create_state)
+            .get(&block.object_id())
+            .map(|definition| definition.borrow().create_state())
     }
-    pub fn accept_item(&self, building: &Building) -> Option<bool> {
-        match self.definitions.get(&building.block)? {
-            CargoDefinition::Loader(config) => Some(config.accept_item(building)),
+    pub fn accept_item(&self, base: &Block, building: &Building) -> Option<bool> {
+        match &*self.definitions.get(&building.block.object_id())?.borrow() {
+            CargoDefinition::Loader(config) => Some(config.accept_item(base, building)),
             CargoDefinition::UnloadPoint(_) => None,
         }
     }
-    pub fn accept_stack(&self, building: &Building, amount: i32) -> Option<i32> {
-        match self.definitions.get(&building.block)? {
-            CargoDefinition::UnloadPoint(config) => Some(config.accept_stack(building, amount)),
+    pub fn accept_stack(&self, base: &Block, building: &Building, amount: i32) -> Option<i32> {
+        match &*self.definitions.get(&building.block.object_id())?.borrow() {
+            CargoDefinition::UnloadPoint(config) => Some(config.accept_stack(base, building, amount)),
             CargoDefinition::Loader(_) => None,
         }
     }
-    pub fn outputs_items(&self, block: ContentId) -> Option<bool> {
-        match self.definitions.get(&block)? {
+    pub fn outputs_items(&self, base: &Block) -> Option<bool> {
+        match &*self.definitions.get(&base.reference().object_id())?.borrow() {
             CargoDefinition::Loader(config) => Some(config.outputs_items()),
-            CargoDefinition::UnloadPoint(config) => Some(config.block.has_items),
+            CargoDefinition::UnloadPoint(config) => Some(base.has_items),
         }
     }
     pub fn configure_ref(&self, reference: &BuildingRef, item: Option<ContentId>) {
@@ -211,9 +201,9 @@ impl CargoRuntime {
             &world.buildings[&occupant.id()]
         };
         let (reference, block, x, y) =
-            (building.object_ref(), building.block, building.x, building.y);
-        let cargo = matches!(world.cargo.definitions.get(&block), Some(CargoDefinition::Loader(_)));
-        let dummy = matches!(world.defense.blocks.get(&block), Some(DefenseBlock::TargetDummy(_)));
+            (building.object_ref(), building.block.clone(), building.x, building.y);
+        let cargo = world.cargo.definitions.get(&block.object_id()).is_some_and(|definition| matches!(&*definition.borrow(), CargoDefinition::Loader(_)));
+        let dummy = world.defense.blocks.get(&block.object_id()).is_some_and(|definition| matches!(&*definition.borrow(), DefenseBlock::TargetDummy(_)));
         if !cargo && !dummy {
             return false;
         }
@@ -275,11 +265,12 @@ impl CargoRuntime {
     ) -> Result<(), CargoRuntimeError> {
         let receiver = world.buildings[&id].object_ref();
         let body = world.cargo.state_ref(&receiver);
-        match world.cargo.definitions[&world.buildings[&id].block] {
-            CargoDefinition::Loader(_) => {
+        let loader = matches!(&*world.cargo.definitions[&world.buildings[&id].block.object_id()].borrow(), CargoDefinition::Loader(_));
+        match loader {
+            true => {
                 Self::update_loader(world, units, frame, &receiver, &body, delta, None, None)
             }
-            CargoDefinition::UnloadPoint(_) => {
+            false => {
                 let mut access = UnitCombatAccess::new(units);
                 Self::update_unload_point_ref(
                     world,
@@ -314,19 +305,20 @@ impl CargoRuntime {
         consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
         consumption.should_consume = body.borrow().should_consume(building);
         building.update_consumption(
-            world.block(building.block),
+            world.resolve_block(&building.block),
             delta,
             consumption,
             ConsumerContext { items: &world.items, liquids: &world.liquids },
         );
-        if building.enabled || !world.block(building.block).no_update_disabled {
+        if building.enabled || !world.resolve_block(&building.block).no_update_disabled {
             let receiver = building.object_ref();
-            match world.cargo.definitions[&building.block] {
-                CargoDefinition::Loader(_) => Self::update_loader(
+            let loader = matches!(&*world.cargo.definitions[&building.block.object_id()].borrow(), CargoDefinition::Loader(_));
+            match loader {
+                true => Self::update_loader(
                     world, units, frame, &receiver, body, delta,
                     detached_unit.as_deref(), Some(building),
                 ),
-                CargoDefinition::UnloadPoint(_) => Self::update_unload_point_ref(
+                false => Self::update_unload_point_ref(
                     world, combat, &mut UnitCombatAccess::new(units), frame,
                     &receiver, body, delta, detached_unit, Some(building),
                 ).map_err(CargoRuntimeError::Network),
@@ -347,7 +339,8 @@ impl CargoRuntime {
     ) -> Result<(), CargoRuntimeError> {
         let access = UnitCombatAccess::new(units);
         let building = resolve_building(world, &access, receiver, detached_unit, detached_building);
-        let CargoDefinition::Loader(config) = &world.cargo.definitions[&building.block] else {
+        let definition = world.cargo.definitions[&building.block.object_id()].borrow();
+        let CargoDefinition::Loader(config) = &*definition else {
             unreachable!("loader dispatch uses UnitCargoLoader");
         };
         let unit_type = config.unit_type;
@@ -361,6 +354,7 @@ impl CargoRuntime {
             state.advance(config, building, can_create, delta)
         };
         let (team, x, y) = (building.team, building.x, building.y);
+        drop(definition);
         drop(access);
         if ready && !frame.services.net.client() {
             let mut created = units
@@ -418,7 +412,8 @@ impl CargoRuntime {
                 detached_unit.as_deref(),
                 detached_building.as_deref(),
             );
-            let CargoDefinition::UnloadPoint(config) = &world.cargo.definitions[&building.block]
+            let definition = world.cargo.definitions[&building.block.object_id()].borrow();
+            let CargoDefinition::UnloadPoint(config) = &*definition
             else {
                 unreachable!("unload point dispatch uses UnitCargoUnloadPoint");
             };
@@ -426,7 +421,7 @@ impl CargoRuntime {
             let CargoState::UnloadPoint(state) = &mut *body else {
                 unreachable!("unload point owns UnitCargoUnloadPointBuild");
             };
-            state.before_dump(config, building);
+            state.before_dump(world.resolve_block(&building.block), building);
         }
         // The one BuildingComp dump implementation preserves canDump, item
         // iteration, cdump and re-resolution of the receiver after each callback.
@@ -448,14 +443,15 @@ impl CargoRuntime {
             detached_unit.as_deref(),
             detached_building.as_deref(),
         );
-        let CargoDefinition::UnloadPoint(config) = &world.cargo.definitions[&building.block] else {
+        let definition = world.cargo.definitions[&building.block.object_id()].borrow();
+        let CargoDefinition::UnloadPoint(config) = &*definition else {
             unreachable!("unload point dispatch uses UnitCargoUnloadPoint");
         };
         let mut body = body.borrow_mut();
         let CargoState::UnloadPoint(state) = &mut *body else {
             unreachable!("unload point owns UnitCargoUnloadPointBuild");
         };
-        state.after_dump(config, building, dumped, delta);
+        state.after_dump(config, world.resolve_block(&building.block), building, dumped, delta);
         Ok(())
     }
 }

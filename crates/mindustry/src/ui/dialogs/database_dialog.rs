@@ -1,9 +1,9 @@
 // Source: core/src/mindustry/ui/dialogs/DatabaseDialog.java
-//! Ordered database presentation. Rows retain content keys; definitions stay in the canonical registry.
+//! Ordered database presentation. Block rows retain their original content references.
 use super::{database_context::DatabaseContext, network_widgets::DialogFrame};
 use crate::{
     arc::scene::ui::text_field::{TextField, TextFieldCommand, TextFieldStyle},
-    ctype::ContentKey,
+    ctype::{ContentValue, UnlockableContent},
     graphics::{
         Pal,
         draw::{DrawList, FontKind, align},
@@ -16,24 +16,24 @@ use crate::{
     },
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{HashMap, HashSet},
     io,
 };
 
 struct Category {
     name: String,
-    tags: Vec<(String, Vec<ContentKey>)>,
+    tags: Vec<(String, Vec<ContentValue>)>,
 }
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Hit {
     Close,
-    Tab(ContentKey),
-    Content(ContentKey),
+    Tab(ContentValue),
+    Content(ContentValue),
 }
 enum Row {
     Category(String),
     Tag(String),
-    Contents(Vec<ContentKey>),
+    Contents(Vec<ContentValue>),
 }
 
 pub struct DatabaseDialog {
@@ -42,13 +42,13 @@ pub struct DatabaseDialog {
     frame: DialogFrame,
     search: TextField,
     search_text: String,
-    all_tabs: Option<Vec<ContentKey>>,
-    tab: Option<ContentKey>,
+    all_tabs: Option<Vec<ContentValue>>,
+    tab: Option<ContentValue>,
     sorted_contents: Vec<Category>,
     rows: Vec<Row>,
     scroll: f32,
     pressed: Option<Hit>,
-    brightness: BTreeMap<ContentKey, f32>,
+    brightness: HashMap<ContentValue, f32>,
     rebuild_pending: bool,
 }
 impl Default for DatabaseDialog {
@@ -65,7 +65,7 @@ impl Default for DatabaseDialog {
             rows: Vec::new(),
             scroll: 0.0,
             pressed: None,
-            brightness: BTreeMap::new(),
+            brightness: HashMap::new(),
             rebuild_pending: false,
         }
     }
@@ -81,23 +81,28 @@ impl DatabaseDialog {
 
     fn check_tabs(&mut self, context: &DatabaseContext<'_>) {
         if self.all_tabs.is_none() {
-            let mut tabs = BTreeSet::new();
+            let mut tabs = Vec::new();
+            let mut seen = HashSet::new();
             for key in context.keys() {
-                tabs.extend(context.content(key).database_tabs.iter().copied());
+                for tab in &context.content(key).database_tabs {
+                    if seen.insert(tab.clone()) {
+                        tabs.push(tab.clone());
+                    }
+                }
             }
-            let mut tabs: Vec<_> = tabs.into_iter().collect();
             // Content.compareTo compares only IDs, not ContentType ordinals.
-            tabs.sort_by_key(|key| key.id);
-            tabs.insert(0, context.sun());
+            tabs.sort_by_key(|value| value.key().id);
+            tabs.insert(0, ContentValue::Other(context.sun()));
             self.all_tabs = Some(tabs);
-            self.tab = Some(context.sun());
+            self.tab = Some(ContentValue::Other(context.sun()));
         }
     }
     pub fn show(&mut self, context: &DatabaseContext<'_>) {
         self.check_tabs(context);
         self.sorted_contents.clear();
         for key in context.keys() {
-            let content = context.content(key);
+            let value = context.bind(key);
+            let content = context.content_value(&value);
             // These null defaults are explicitly part of DatabaseDialog.sortContents.
             let category = content
                 .database_category
@@ -126,9 +131,10 @@ impl DatabaseDialog {
                     tags.len() - 1
                 }
             };
-            tags[index].1.push(key);
+            tags[index].1.push(value);
         }
         if let Some(planet) = context.active_planet() {
+            let planet = ContentValue::Other(planet);
             if self.all_tabs.as_ref().unwrap().contains(&planet) {
                 self.tab = Some(planet);
             }
@@ -146,36 +152,38 @@ impl DatabaseDialog {
         self.rows.clear();
         self.brightness.clear();
         let text = self.search_text.to_lowercase();
-        let tab = self.tab.unwrap();
+        let tab = self.tab.as_ref().unwrap();
         for category in &self.sorted_contents {
             let mut rows = Vec::new();
             for (tag, keys) in &category.tags {
                 let mut selected: Vec<_> = keys
                     .iter()
-                    .copied()
-                    .filter(|&key| {
-                        let content = context.content(key);
-                        !context.hidden(key)
+                    .filter(|value| {
+                        let content = context.content_value(value);
+                        !context.hidden_value(value)
                             && !content.hide_database
-                            && (tab == context.sun()
+                            && (tab == &ContentValue::Other(context.sun())
                                 || content.all_database_tabs
-                                || content.database_tabs.contains(&tab))
+                                || content.database_tabs.contains(tab))
                             && (text.is_empty()
                                 || content.localized_name.to_lowercase().contains(&text))
                     })
+                    .cloned()
                     .collect();
                 if selected.is_empty() {
                     continue;
                 }
                 if context.is_game() {
-                    selected.sort_by_key(|&key| (context.banned(key), key.id));
+                    selected.sort_by_key(|value| {
+                        (context.banned_value(value), context.content_value(value).id)
+                    });
                 }
                 if tag != "default" {
                     rows.push(Row::Tag(format!("database-tag.{tag}")));
                 }
-                for &key in &selected {
+                for value in &selected {
                     self.brightness
-                        .insert(key, if self.mobile { 1.0 } else { 0.75 });
+                        .insert(value.clone(), if self.mobile { 1.0 } else { 0.75 });
                 }
                 rows.push(Row::Contents(selected));
             }
@@ -271,18 +279,18 @@ impl DatabaseDialog {
         if !self.pane().contains(x, y) {
             return None;
         }
-        for (index, &key) in self.all_tabs.as_ref().unwrap().iter().enumerate() {
+        for (index, value) in self.all_tabs.as_ref().unwrap().iter().enumerate() {
             if self.tab_bounds(index).contains(x, y) {
-                return Some(Hit::Tab(key));
+                return Some(Hit::Tab(value.clone()));
             }
         }
         let pane = self.pane();
         let mut top = pane.y + pane.height + self.scroll - self.tabs_height();
         for row in &self.rows {
             if let Row::Contents(keys) = row {
-                for (index, &key) in keys.iter().enumerate() {
+                for (index, value) in keys.iter().enumerate() {
                     if self.content_bounds(index, top).contains(x, y) {
-                        return Some(Hit::Content(key));
+                        return Some(Hit::Content(value.clone()));
                     }
                 }
             }
@@ -299,7 +307,7 @@ impl DatabaseDialog {
     pub fn hand_cursor_at(&self, context: &DatabaseContext<'_>, pointer: [f32; 2]) -> bool {
         self.shown
             && !self.mobile
-            && matches!(self.hit_at(pointer), Some(Hit::Content(key)) if context.unlocked(key))
+            && matches!(self.hit_at(pointer), Some(Hit::Content(value)) if context.unlocked_value(&value))
     }
     pub fn input(
         &mut self,
@@ -363,14 +371,14 @@ impl DatabaseDialog {
                             self.tab = Some(key);
                             self.rebuild(context);
                         }
-                        Some(Hit::Content(key)) if context.unlocked(key) => {
+                        Some(Hit::Content(value)) if context.unlocked_value(&value) => {
                             if let Some(character) = icons
-                                .unicode(&context.content(key).name)
+                                .unicode(&context.content_value(&value).name)
                                 .filter(|_| shift_left)
                             {
                                 actions.push(UiAction::CopyToClipboard(character.to_string()));
                             } else {
-                                actions.push(UiAction::ShowContentInfo(key));
+                                actions.push(UiAction::ShowContentInfo(value));
                             }
                         }
                         _ => {}
@@ -424,10 +432,10 @@ impl DatabaseDialog {
         let pane = self.pane();
         list.push_clip(pane.rect());
         let mut tooltip = None;
-        for (index, &key) in self.all_tabs.as_ref().unwrap().iter().enumerate() {
+        for (index, value) in self.all_tabs.as_ref().unwrap().iter().enumerate() {
             let b = self.tab_bounds(index);
             let over = b.contains(self.frame.pointer[0], self.frame.pointer[1]);
-            let state = if self.tab == Some(key) {
+            let state = if self.tab.as_ref() == Some(value) {
                 "checked"
             } else if over {
                 "over"
@@ -438,7 +446,11 @@ impl DatabaseDialog {
                 background.draw(list, b, s, 1.0);
             }
             let center = [b.x + b.width / 2.0, b.y + b.height / 2.0];
-            if key == context.sun() {
+            let planet_icon = match value {
+                ContentValue::Other(key) => context.planet_icon(*key),
+                ContentValue::Block(_) => None,
+            };
+            if value == &ContentValue::Other(context.sun()) {
                 list.color = WHITE;
                 crate::ui::icon_draw::centered_font(
                     list,
@@ -446,7 +458,7 @@ impl DatabaseDialog {
                     icon_font("eyeSmall"),
                     center,
                 );
-            } else if let Some((icon, color)) = context.planet_icon(key) {
+            } else if let Some((icon, color)) = planet_icon {
                 list.color = color;
                 // Icon.icons.get(p.icon, Icon.commandRally) selects the whole
                 // drawable, including the font used by its generated glyph.
@@ -457,13 +469,13 @@ impl DatabaseDialog {
                 crate::ui::icon_draw::centered_font(list, glyph, font, center);
             } else {
                 list.color = WHITE;
-                Self::draw_content_icon(list, context, key, b);
+                Self::draw_unlockable_icon(list, context.content_value(value), b);
             }
             if over && pane.contains(self.frame.pointer[0], self.frame.pointer[1]) {
-                tooltip = Some(if key == context.sun() {
+                tooltip = Some(if value == &ContentValue::Other(context.sun()) {
                     bundle.resolve("@all").to_owned()
                 } else {
-                    context.content(key).localized_name.clone()
+                    context.content_value(value).localized_name.clone()
                 });
             }
         }
@@ -509,12 +521,12 @@ impl DatabaseDialog {
                     );
                 }
                 Row::Contents(keys) => {
-                    for (index, &key) in keys.iter().enumerate() {
+                    for (index, value) in keys.iter().enumerate() {
                         let b = self.content_bounds(index, top);
-                        let unlocked = context.unlocked(key);
-                        let over = hovered == Some(Hit::Content(key));
+                        let unlocked = context.unlocked_value(value);
+                        let over = matches!(&hovered, Some(Hit::Content(hovered)) if hovered == value);
                         if unlocked {
-                            let brightness = self.brightness.get_mut(&key).unwrap();
+                            let brightness = self.brightness.get_mut(value).unwrap();
                             if !self.mobile {
                                 *brightness += ((if over { 1.0 } else { 0.75 }) - *brightness)
                                     * (0.4 * delta_ticks).clamp(0.0, 1.0);
@@ -525,7 +537,7 @@ impl DatabaseDialog {
                                 *brightness,
                                 1.0,
                             );
-                            Self::draw_content_icon(list, context, key, b);
+                            Self::draw_content_icon(list, context, value, b);
                         } else {
                             list.color = Pal::GRAY;
                             crate::ui::icon_draw::centered(
@@ -535,7 +547,7 @@ impl DatabaseDialog {
                             );
                         }
                         if context.is_game() {
-                            if context.patched(key) {
+                            if context.patched_value(value) {
                                 list.color = rgba(0xffffff80);
                                 crate::ui::icon_draw::centered_font(
                                     list,
@@ -544,7 +556,7 @@ impl DatabaseDialog {
                                     [b.x + b.width - 6.0 * s, b.y + 6.0 * s],
                                 );
                             }
-                            if context.banned(key) {
+                            if context.banned_value(value) {
                                 list.color = rgba(0xff341c99);
                                 crate::ui::icon_draw::centered(
                                     list,
@@ -554,7 +566,7 @@ impl DatabaseDialog {
                             }
                         }
                         if over && unlocked {
-                            let c = context.content(key);
+                            let c = context.content_value(value);
                             tooltip = Some(if console {
                                 format!("{}\n[gray]{}", c.localized_name, c.name)
                             } else {
@@ -604,10 +616,14 @@ impl DatabaseDialog {
     fn draw_content_icon(
         list: &mut DrawList,
         context: &DatabaseContext<'_>,
-        key: ContentKey,
+        value: &ContentValue,
         b: Bounds,
     ) {
-        let icon = context.content(key).ui_icon.as_ref().unwrap();
+        Self::draw_unlockable_icon(list, context.content_value(value), b);
+    }
+
+    fn draw_unlockable_icon(list: &mut DrawList, content: &UnlockableContent, b: Bounds) {
+        let icon = content.ui_icon.as_ref().unwrap();
         let fit = (b.width / icon.width).min(b.height / icon.height);
         list.sprite(
             &icon.name,

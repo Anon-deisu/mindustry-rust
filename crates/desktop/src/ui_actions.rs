@@ -83,6 +83,7 @@ struct CommunityFetch {
 }
 
 pub(super) enum EditorLoadTask {
+    EditInGame,
     Resize(mindustry::editor::map_resize_dialog::MapResizeValues),
     SectorGenerateStart { sector: mindustry::type_::SectorId, seed: i32 },
     GenerateSector { sector: mindustry::type_::SectorId, seed: i32 },
@@ -148,7 +149,7 @@ impl super::Application {
             workshop_schematics,
             &mod_files,
             &context,
-            |id| SchematicBlockKind::for_block(&blocks[id as usize]),
+            |reference| SchematicBlockKind::for_block(blocks.resolve(reference)),
         )?;
         for (path, error) in report.failures {
             eprintln!("[Schematics] {}: {error}", path.display());
@@ -335,6 +336,7 @@ impl super::Application {
 
     pub(super) fn editor_command(&mut self, command: EditorCommand) -> Result<(), Box<dyn Error>> {
         match command {
+            EditorCommand::EditInGame => self.schedule_editor_in_game(),
             EditorCommand::SectorGenerate => self.show_sector_generate(),
             EditorCommand::Assets => self.show_editor_assets()?,
             EditorCommand::Resize => self.show_map_resize(),
@@ -451,7 +453,7 @@ impl super::Application {
                 self.map_render_dirty = true;
             }
             EditorCommand::CopyFilters => {
-                let text = self.ui.editor.generate.copy_text(&self.content)?;
+                let text = self.ui.editor.generate.copy_text(&self.content, &self.logic.world.blocks)?;
                 self.copy_text(&text)?;
                 self.ui.show_info_fade("@copied");
             }
@@ -480,7 +482,11 @@ impl super::Application {
             self.logic.state.stats = mindustry::game::GameStats::default();
             self.ui.editor.editor.tags.insert(
                 "rules".into(),
-                mindustry::io::json_io::write(&self.logic.state.rules, &self.content)?,
+                mindustry::io::json_io::write(
+                    &self.logic.state.rules,
+                    &self.content,
+                    &self.logic.world.blocks,
+                )?,
             );
             self.ui.editor.editor.tags.remove("width");
             self.ui.editor.editor.tags.remove("height");
@@ -546,9 +552,10 @@ impl super::Application {
             map.workshop = workshop.is_some();
             let previous = self.ui.custom.list.maps.iter()
                 .find(|previous| previous.name() == map.name()).map(|map| map.reference());
-            if let Some(previous) = previous {
-                self.dispose_editor_map_preview(&previous);
+            if let Some(previous) = &previous {
+                self.dispose_editor_map_preview(previous);
             }
+            self.publish_editor_saved_map_preview(&map, previous.as_ref())?;
             mindustry::maps::maps::finish_save(&mut self.ui.custom.list.maps, map.clone());
             self.ui.editor.saved_map(&map);
             self.ui.show_info_fade("@editor.saved");
@@ -587,7 +594,8 @@ impl super::Application {
                 spawner: &mut logic.spawner, unit_physics: &mut logic.physics, services,
             };
             let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
-            editor.editor.begin_edit_map(&mut logic.world, registry, map, mindustry::content::Blocks::STONE,
+            let stone = logic.world.block_ref(mindustry::content::Blocks::STONE);
+            editor.editor.begin_edit_map(&mut logic.world, registry, map, stone,
                 &mut logic.combat, &mut access, &mut frame)
         })?;
         self.map_render_dirty = true;
@@ -608,8 +616,9 @@ impl super::Application {
                 spawner: &mut logic.spawner, unit_physics: &mut logic.physics, services,
             };
             let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
+            let stone = logic.world.block_ref(mindustry::content::Blocks::STONE);
             editor.editor.begin_edit_map(&mut logic.world, registry, &map,
-                mindustry::content::Blocks::STONE, &mut logic.combat, &mut access, &mut frame)
+                stone, &mut logic.combat, &mut access, &mut frame)
         })?;
         self.map_render_dirty = true;
         Ok(())
@@ -670,8 +679,8 @@ impl super::Application {
             SchematicCommand::ImportClipboard => {
                 let text = self.clipboard_text()?.ok_or("@schematic.invalid")?;
                 let blocks = &self.logic.world.blocks;
-                let schematic = Schematics::read_base64(&text, &self.content, |id| {
-                    SchematicBlockKind::for_block(&blocks[id as usize])
+                let schematic = Schematics::read_base64(&text, &self.content, blocks, |reference| {
+                    SchematicBlockKind::for_block(blocks.resolve(reference))
                 })?;
                 let schematic = self.add_imported_schematic(schematic);
                 self.schematic_imported(&schematic);
@@ -685,7 +694,11 @@ impl super::Application {
             SchematicCommand::ExportClipboard(index) => {
                 let text = self
                     .schematics
-                    .export_base64(&self.schematics.all()[*index], &self.content)?;
+                    .export_base64(
+                        &self.schematics.all()[*index],
+                        &self.content,
+                        &self.logic.world.blocks,
+                    )?;
                 self.copy_text(&text)?;
                 self.ui.show_info_fade("@copied");
             }
@@ -777,7 +790,11 @@ impl super::Application {
     }
 
     fn save_schematic_changes(&mut self, schematic: &SchematicHandle) {
-        if let Err(error) = self.schematics.save_changes(schematic, &self.content) {
+        if let Err(error) = self.schematics.save_changes(
+            schematic,
+            &self.content,
+            &self.logic.world.blocks,
+        ) {
             self.ui.show_error_message(error.to_string());
         }
     }
@@ -902,8 +919,8 @@ impl super::Application {
                 NativeUiFileRequest::SchematicImport => {
                     for file in files {
                         let blocks = &self.logic.world.blocks;
-                        let schematic = Schematics::read_file(&file, &self.content, |id| {
-                            SchematicBlockKind::for_block(&blocks[id as usize])
+                        let schematic = Schematics::read_file(&file, &self.content, blocks, |reference| {
+                            SchematicBlockKind::for_block(blocks.resolve(reference))
                         });
                         match schematic {
                             Ok(schematic) => {
@@ -916,7 +933,7 @@ impl super::Application {
                 }
                 NativeUiFileRequest::SchematicExport { schematic, index } => {
                     self.schematics
-                        .export_file(&schematic, &files[0], &self.content)?;
+                        .export_file(&schematic, &files[0], &self.content, &self.logic.world.blocks)?;
                     self.ui
                         .schematics
                         .command_succeeded(&SchematicCommand::ExportFile(index));
@@ -1312,10 +1329,10 @@ impl super::Application {
                     },
                 );
                 if planet.is_none_or(|id| {
-                    content.database_tabs.contains(&ContentKey {
+                    content.database_tabs.contains(&mindustry::ctype::ContentValue::Other(ContentKey {
                         content_type: ContentType::Planet,
                         id,
-                    })
+                    }))
                 }) {
                     content.clear_unlock(&mut context);
                 }
@@ -1588,6 +1605,7 @@ impl super::Application {
             if self.ui_actions.editor_loads[index].0 > now { index += 1; continue; }
             let (_, task) = self.ui_actions.editor_loads.remove(index);
             let result: Result<(), Box<dyn Error>> = match task {
+                EditorLoadTask::EditInGame => self.edit_in_game().map_err(Into::into),
                 EditorLoadTask::SectorGenerateStart { sector, seed } => {
                     // Original button loadAnd calls apply(), which schedules a
                     // second loadAnd, then hides the options dialog.

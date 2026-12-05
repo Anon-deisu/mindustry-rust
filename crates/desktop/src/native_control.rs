@@ -116,6 +116,7 @@ impl ControlEventHandler for NativeControlHost<'_> {
                     }
                 }
             }
+            drop(config);
             self.launch.show_core_landing(
                 scope.world,
                 scope.units,

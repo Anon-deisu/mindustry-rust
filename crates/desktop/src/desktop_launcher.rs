@@ -15,6 +15,7 @@ pub struct DesktopConfig {
     pub visible: bool,
     pub frame_limit: Option<u64>,
     pub capture: Option<PathBuf>,
+    pub capture_loading: Option<PathBuf>,
     pub map: Option<PathBuf>,
     pub input_script: Option<PathBuf>,
 }
@@ -34,6 +35,7 @@ impl Default for DesktopConfig {
             visible: true,
             frame_limit: None,
             capture: None,
+            capture_loading: None,
             map: None,
             input_script: None,
         }
@@ -68,6 +70,7 @@ impl DesktopConfig {
                 "--hidden" => result.visible = false,
                 "--frames" => result.frame_limit = Some(value()?.parse()?),
                 "--capture" => result.capture = Some(value()?.into()),
+                "--capture-loading" => result.capture_loading = Some(value()?.into()),
                 _ => return Err(format!("Unknown launcher option: {arg}").into()),
             }
         }

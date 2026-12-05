@@ -213,7 +213,7 @@ impl LeafRuntimeContext<'_, '_, '_, '_> {
         });
     }
     pub fn check_suppression(&mut self, building: &Building) -> bool {
-        let block = self.core.world.block(building.block);
+        let block = self.core.world.resolve_block(&building.block);
         if !building.is_heal_suppressed(block.suppressable, self.core.world.time) {
             return false;
         }
@@ -451,6 +451,9 @@ impl ShockwaveContext for LeafRuntimeContext<'_, '_, '_, '_> {
 }
 
 impl RadarContext for LeafRuntimeContext<'_, '_, '_, '_> {
+    fn block_fog_radius(&self, building: &Building) -> i32 {
+        self.core.world.resolve_block(&building.block).fog_radius
+    }
     fn force_fog_update(&mut self, building: &Building, radius: f32) {
         self.core.frame.force_fog_update(building, radius);
     }
@@ -489,7 +492,7 @@ impl RegenContext for LeafRuntimeContext<'_, '_, '_, '_> {
             self.core
                 .world
                 .resolve_building_ref(self.core.units, reference, Some(source));
-        let block = self.core.world.block(building.block);
+        let block = self.core.world.resolve_block(&building.block);
         RegenTarget {
             pos: building.pos(),
             x: building.x,
@@ -506,7 +509,7 @@ impl RegenContext for LeafRuntimeContext<'_, '_, '_, '_> {
     }
     fn consume(&mut self, building: &mut Building) {
         building.consume(
-            self.core.world.block(building.block),
+            self.core.world.resolve_block(&building.block),
             ConsumerContext {
                 items: &self.core.world.items,
                 liquids: &self.core.world.liquids,
@@ -529,13 +532,13 @@ impl RegenContext for LeafRuntimeContext<'_, '_, '_, '_> {
         source: &mut Building,
     ) -> std::io::Result<()> {
         // Source world.build(pos) resolves the actual tile occupant, including an active detached self.
-        let Some(id) = self.core.world.tile_at(pos).and_then(|tile| tile.build_id()) else {
+        let Some(reference) = self
+            .core
+            .world
+            .tile_at(pos)
+            .and_then(|tile| tile.build.clone())
+        else {
             return Ok(());
-        };
-        let reference = if id == source.id {
-            source.object_ref()
-        } else {
-            self.core.world.buildings[&id].object_ref()
         };
         super::block_unit_world::heal_building_ref(
             self.core.world,

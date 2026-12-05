@@ -24,9 +24,9 @@ impl LogisticsRuntime {
         state: &mut LogisticsState,
         delta: f32,
     ) -> bool {
-        let config = world.logistics.definitions[&build.block].clone();
+        let definition = world.logistics.definitions[&build.block.object_id()].clone();
         if !matches!(
-            config,
+            &*definition.borrow(),
             LogisticsBlock::SolarGenerator(_)
                 | LogisticsBlock::ThermalGenerator(_)
                 | LogisticsBlock::ConsumeGenerator(_)
@@ -38,7 +38,7 @@ impl LogisticsRuntime {
         ) {
             return false;
         }
-        let block = &world.blocks[build.block as usize];
+        let block = world.resolve_block(&build.block);
         build.update_time_scale(delta);
         let mut consumption = ConsumptionState::base(build);
         consumption.cheating = world.logistics.cheating_teams.contains(&build.team);
@@ -76,7 +76,10 @@ impl LogisticsRuntime {
         if !build.enabled && block.no_update_disabled {
             return true;
         }
-        match (config, state) {
+        // This payload phase only updates local state and queues effects; it
+        // does not dispatch listeners or invoke another building's callbacks.
+        let config = definition.borrow();
+        match (&*config, state) {
             (LogisticsBlock::SolarGenerator(config), LogisticsState::SolarGenerator(state)) => {
                 config.update(state, build.enabled, &world.logistics.power_environment)
             }
@@ -93,7 +96,7 @@ impl LogisticsRuntime {
                     effect(world, build, &config.generate_effect, 3.0);
                 }
                 if let Some(output) = config.output_liquid {
-                    let capacity = world.block(build.block).liquid_capacity;
+                    let capacity = world.resolve_block(&build.block).liquid_capacity;
                     let added = (state.generator.production_efficiency
                         * build.delta(delta)
                         * output.amount)
@@ -117,7 +120,7 @@ impl LogisticsRuntime {
                         config.generate_effect_range,
                     );
                 }
-                let block = &world.blocks[build.block as usize];
+                let block = world.resolve_block(&build.block);
                 if valid && !config.item_duration_multipliers.is_empty() {
                     if let Some(filter) = block.consumers.iter().find(|c| c.is_item_filter()) {
                         if let Some(item) = filter.consumed_item(build, &world.items) {
@@ -146,7 +149,7 @@ impl LogisticsRuntime {
                     state.generator.generate_time = 1.0;
                 }
                 if let Some(output) = config.output_liquid {
-                    let capacity = world.block(build.block).liquid_capacity;
+                    let capacity = world.resolve_block(&build.block).liquid_capacity;
                     let added = (state.generator.production_efficiency
                         * build.delta(delta)
                         * output.amount)

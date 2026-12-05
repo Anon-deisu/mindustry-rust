@@ -107,19 +107,32 @@ impl LandingPad {
         let Some(building) = world.build_at(position) else {
             return;
         };
-        let Some(LogisticsBlock::LandingPad(config)) =
-            world.logistics.definitions.get(&building.block)
+        let Some(definition) =
+            world.logistics.definitions.get(&building.block.object_id())
         else {
             return;
         };
-        let config = config.clone();
+        let definition = definition.borrow();
+        let LogisticsBlock::LandingPad(config) = &*definition else {
+            return;
+        };
+        let land_sound = config.land_sound.clone();
+        let land_sound_volume = config.land_sound_volume;
+        drop(definition);
         let id = building.id;
         let position = building.tile;
         let LogisticsState::LandingPad(pad) = world.logistics.states.get_mut(&position).unwrap()
         else {
             unreachable!()
         };
-        pad.handle_landing(&config, &world.buildings[&id], state, planets, context);
+        pad.handle_landing(
+            &land_sound,
+            land_sound_volume,
+            &world.buildings[&id],
+            state,
+            planets,
+            context,
+        );
     }
 }
 
@@ -320,7 +333,8 @@ impl LandingPadBuild {
     }
     pub fn handle_landing(
         &mut self,
-        config: &LandingPad,
+        land_sound: &str,
+        land_sound_volume: f32,
         building: &Building,
         state: &GameState,
         planets: &mut [Planet],
@@ -334,11 +348,11 @@ impl LandingPadBuild {
         self.arriving_timer = 0.0;
         self.liquid_removed = 0.0;
         context.sound(
-            &config.land_sound,
+            land_sound,
             building.x,
             building.y,
             1.0,
-            config.land_sound_volume,
+            land_sound_volume,
         );
         if state.is_campaign() && !Self::is_fake(building, state) {
             let sector = state.rules.sector.unwrap();
@@ -385,7 +399,7 @@ impl LandingPadBuild {
         regions: &(impl RegionSource + ?Sized),
         draw: &mut DrawList,
     ) {
-        let block = world.block(building.block);
+        let block = world.resolve_block(&building.block);
         let liquid = &world.liquids[config.consume_liquid as usize];
         let half = block.size as f32 * TILE_SIZE / 2.0 - config.liquid_pad;
         draw.color = config.bottom_color;

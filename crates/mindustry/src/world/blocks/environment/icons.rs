@@ -3,13 +3,13 @@
 // Source: tools/src/mindustry/tools/Generators.java
 use super::{EnvironmentBlock, EnvironmentRuntime};
 use crate::{
+    ContentId,
     core::World,
     graphics::{
         block_icons::MissingIconRegion,
         draw::{RegionSource, TextureRegion},
-        unit_icons::{blend, RgbaImage},
+        unit_icons::{RgbaImage, blend},
     },
-    ContentId,
 };
 #[derive(Default)]
 pub struct GeneratedEnvironmentImages {
@@ -22,11 +22,11 @@ impl EnvironmentRuntime {
     /// its first variant. StaticWall inherits Block.icons and is not changed.
     pub fn generated_icons(
         world: &World,
-        id: ContentId,
+        reference: &crate::ctype::ContentRef,
         regions: &impl RegionSource,
     ) -> Option<Vec<TextureRegion>> {
-        let floor = world.floors.get(&id)?;
-        let name = &floor.block.name;
+        let _floor = world.floor(reference)?;
+        let name = &world.resolve_block(reference).name;
         Some(vec![regions.region(&if regions.has_region(name) {
             name.clone()
         } else {
@@ -40,15 +40,17 @@ impl EnvironmentRuntime {
         read: impl Fn(&str) -> Option<RgbaImage>,
     ) -> Result<GeneratedEnvironmentImages, MissingIconRegion> {
         let mut output = GeneratedEnvironmentImages::default();
-        for block in &world.blocks {
-            let floor = world.floors.get(&block.id);
-            let autotile = floor.is_some_and(|floor| floor.autotile)
+        for block in world.blocks.active() {
+            let reference = block.reference();
+            let floor = world.floor(&reference);
+            let autotile = floor.as_ref().is_some_and(|floor| floor.autotile)
                 || world
-                    .static_walls
-                    .get(&block.id)
+                    .static_wall(&reference)
                     .is_some_and(|wall| wall.autotile);
             if autotile {
-                let variants = floor.map_or(1, |floor| floor.autotile_variants.max(1));
+                let variants = floor
+                    .as_ref()
+                    .map_or(1, |floor| floor.autotile_variants.max(1));
                 let source = format!(
                     "{}-autotile{}",
                     block.name,
@@ -65,38 +67,46 @@ impl EnvironmentRuntime {
                 output.gens.insert(block.id, cropped);
             }
         }
-        for definition in world.environment.definitions.values() {
-            let EnvironmentBlock::ShallowLiquid(shallow) = definition else {
+        for block in world.blocks.active() {
+            let reference = block.reference();
+            let Some(definition) = world.environment.definitions.get(&reference.object_id()) else {
                 continue;
             };
-            // Original runtime createIcons has the same nullable base guard.
-            let (Some(liquid), Some(floor)) = (shallow.liquid_base, shallow.floor_base) else {
+            let definition = definition.borrow();
+            let EnvironmentBlock::ShallowLiquid(shallow) = &*definition else {
                 continue;
             };
-            let liquid = &world.floors[&liquid];
-            let floor = &world.floors[&floor];
-            let liquid_name = if liquid.block.variants > 0 && !liquid.autotile {
-                format!("{}1", liquid.block.name)
+            // The source allows either base to remain null until configured.
+            let (Some(liquid_ref), Some(floor_ref)) = (&shallow.liquid_base, &shallow.floor_base)
+            else {
+                continue;
+            };
+            let liquid = world.floor(liquid_ref).unwrap();
+            let floor = world.floor(floor_ref).unwrap();
+            let liquid_block = world.resolve_block(liquid_ref);
+            let floor_block = world.resolve_block(floor_ref);
+            let liquid_name = if liquid_block.variants > 0 && !liquid.autotile {
+                format!("{}1", liquid_block.name)
             } else {
-                liquid.block.name.clone()
+                liquid_block.name.clone()
             };
             let overlay = read(&liquid_name).ok_or_else(|| MissingIconRegion {
-                block: shallow.floor.block.name.clone(),
+                block: block.name.clone(),
                 region: liquid_name,
             })?;
             let variants = if floor.autotile {
                 0
             } else {
-                floor.block.variants
+                floor_block.variants
             };
             for index in 0..variants.max(1) {
                 let name = if variants > 0 {
-                    format!("{}{}", floor.block.name, index + 1)
+                    format!("{}{}", floor_block.name, index + 1)
                 } else {
-                    floor.block.name.clone()
+                    floor_block.name.clone()
                 };
                 let mut image = read(&name).ok_or_else(|| MissingIconRegion {
-                    block: shallow.floor.block.name.clone(),
+                    block: block.name.clone(),
                     region: name,
                 })?;
                 for x in 0..image.width {
@@ -106,10 +116,10 @@ impl EnvironmentRuntime {
                         image.set_raw(x, y, blend(color, image.get_raw(x, y)));
                     }
                 }
-                output.gens.insert(shallow.floor.block.id, image.clone());
+                output.gens.insert(block.id, image.clone());
                 output
                     .images
-                    .push((format!("{}{}", shallow.floor.block.name, index + 1), image));
+                    .push((format!("{}{}", block.name, index + 1), image));
             }
         }
         Ok(output)

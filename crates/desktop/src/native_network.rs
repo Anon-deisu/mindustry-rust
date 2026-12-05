@@ -598,6 +598,22 @@ impl DesktopClientContext<'_> {
         net: &mut Net,
         run: impl FnOnce(&mut Logic, &mut RuntimeServices<'_>) -> io::Result<T>,
     ) -> io::Result<T> {
+        self.with_editor_services(client, logic, net, |logic, services, _editor| {
+            run(logic, services)
+        })
+    }
+
+    fn with_editor_services<T>(
+        &mut self,
+        client: &mut NetClient,
+        logic: &mut Logic,
+        net: &mut Net,
+        run: impl FnOnce(
+            &mut Logic,
+            &mut RuntimeServices<'_>,
+            &mut mindustry::editor::MapEditor,
+        ) -> io::Result<T>,
+    ) -> io::Result<T> {
         let size = self.native.as_deref().unwrap().window.inner_size();
         let viewport = self.camera.view(size.width, size.height);
         let (regions, minimap) = self
@@ -633,7 +649,7 @@ impl DesktopClientContext<'_> {
             headless: false,
             effect_viewport: Some(viewport),
         };
-        run(logic, &mut services)
+        run(logic, &mut services, &mut self.ui.editor.editor)
     }
 }
 
@@ -1416,6 +1432,7 @@ impl super::Application {
                     })?;
                     Ok((target, action, type_io::read_object(input)?))
                 })?;
+                let params = params.resolve_blocks(&self.logic.world.blocks, Some);
                 let actor = self.net.connections[&connection].player.unwrap();
                 let target = self
                     .logic
@@ -1878,6 +1895,29 @@ fn receive_client_rpc(
             .map(UiAction::MenuCommand),
     );
     match packet.id {
+        RpcId::SetTile => {
+            context.with_editor_services(client, logic, net, |logic, services, editor| {
+                let mut frame = UnitFrameContext {
+                    state: &mut logic.state,
+                    paths: &mut logic.pathfinder,
+                    fog: &mut logic.fog,
+                    players: &mut logic.players,
+                    effects: &mut logic.effects,
+                    spawner: &mut logic.spawner,
+                    unit_physics: &mut logic.physics,
+                    services,
+                };
+                let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
+                mindustry::net::tile_calls::read_set_tile(
+                    editor,
+                    &mut logic.world,
+                    &mut logic.combat,
+                    &mut access,
+                    &mut frame,
+                    &packet,
+                )
+            })?;
+        }
         RpcId::Menu | RpcId::FollowUpMenu => {
             let (id, title, message, options) = packet.read(|input| {
                 Ok((

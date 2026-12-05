@@ -1,27 +1,29 @@
 // Source: core/src/mindustry/world/blocks/heat/HeatProducer.java
 use super::HeatBlock;
 use crate::world::blocks::production::{
-    CrafterModifiers, GenericCrafter, GenericCrafterBuild, ProductionContext, approach, read_f32,
+    CrafterModifiers, GenericCrafter, GenericCrafterBuild, ProductionBlock, ProductionContext,
+    approach, read_f32,
 };
+use crate::world::{Block, Definition};
 use std::io::{Read, Write};
 
-#[derive(Clone)]
 pub struct HeatProducer {
     pub crafter: GenericCrafter,
     pub heat_output: f32,
     pub warmup_rate: f32,
 }
 impl HeatProducer {
-    pub fn new(mut crafter: GenericCrafter) -> Self {
+    pub fn new(block: &mut Block) -> Self {
+        let mut crafter = GenericCrafter::new(block);
         crafter.drawer = crate::world::draw::Drawer::multi(vec![
             crate::world::draw::Drawer::default(),
             crate::world::draw::DrawHeatOutput::default().into(),
         ]);
-        crafter.block.rotate_draw = false;
-        crafter.block.rotate = true;
-        crafter.block.can_overdrive = false;
-        crafter.block.draw_arrow = true;
-        crafter.block.flags.clear();
+        block.rotate_draw = false;
+        block.rotate = true;
+        block.can_overdrive = false;
+        block.draw_arrow = true;
+        block.flags.clear();
         Self {
             crafter,
             heat_output: 10.0,
@@ -44,12 +46,16 @@ impl HeatProducerBuild {
     }
     pub fn update_tile(
         &mut self,
-        block: &HeatProducer,
+        definition: &Definition<ProductionBlock>,
         delta: f32,
         context: &mut impl ProductionContext,
     ) -> std::io::Result<()> {
         self.crafter
-            .update_tile(&block.crafter, delta, CrafterModifiers::default(), context)?;
+            .update_tile(definition, delta, CrafterModifiers::default(), context)?;
+        let definition = definition.borrow();
+        let ProductionBlock::HeatProducer(block) = &*definition else {
+            unreachable!()
+        };
         self.heat_output = block.heat_output;
         self.heat = approach(
             self.heat,

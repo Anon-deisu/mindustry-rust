@@ -3,10 +3,9 @@ use super::Prop;
 use crate::{
     arc::math::{Angles, Mathf, Rand},
     graphics::draw::{DrawList, Primitive, RegionSource},
-    world::{draw::sprite, Tile},
-    ContentId,
+    world::{draw::sprite, Block, Tile},
 };
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct SeaBush {
     pub prop: Prop,
     pub lobes_min: i32,
@@ -21,10 +20,10 @@ pub struct SeaBush {
     pub spread: f32,
 }
 impl SeaBush {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut prop = Prop::new(id, name);
-        prop.block.variants = 0;
-        prop.block.obstructs_light = false;
+    pub fn new(block: &mut Block) -> Self {
+        let prop = Prop::new(block);
+        block.variants = 0;
+        block.obstructs_light = false;
         Self {
             prop,
             lobes_min: 7,
@@ -41,6 +40,7 @@ impl SeaBush {
     }
     pub fn draw_base(
         &self,
+        block: &Block,
         tile: &Tile,
         time: f32,
         regions: &impl RegionSource,
@@ -50,8 +50,8 @@ impl SeaBush {
         let mut random = Rand::new(tile.pos() as i64);
         let offset = random.random_max(180.0);
         let lobes = random.random_int(self.lobes_min, self.lobes_max);
-        let region = regions.region(&self.prop.block.name);
-        let bot_name = format!("{}-bot", self.prop.block.name);
+        let region = regions.region(&block.name);
+        let bot_name = format!("{}-bot", block.name);
         let bottom = if regions.has_region(&bot_name) {
             regions.region(&bot_name)
         } else {
@@ -82,7 +82,7 @@ impl SeaBush {
                 rotation: angle,
             });
         }
-        let center = format!("{}-center", self.prop.block.name);
+        let center = format!("{}-center", block.name);
         if regions.has_region(&center) {
             sprite(
                 draw,

@@ -1,13 +1,13 @@
 // Source: core/src/mindustry/world/blocks/environment/Floor.java
 use crate::{
-    arc::math::Mathf,
-    world::{Block, BlockKind},
     ContentId,
+    arc::math::Mathf,
+    ctype::ContentRef,
+    world::{Block, BlockKind},
 };
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Floor {
-    pub block: Block,
     pub edge: String,
     pub speed_multiplier: f32,
     pub drag_multiplier: f32,
@@ -28,12 +28,12 @@ pub struct Floor {
     pub supports_overlay: bool,
     pub supports_being_overlaid: bool,
     pub shallow: bool,
-    pub blend_group: ContentId,
+    pub blend_group: ContentRef,
     pub ore_default: bool,
     pub ore_scale: f32,
     pub ore_threshold: f32,
-    pub wall: ContentId,
-    pub decoration: Option<ContentId>,
+    pub wall: Option<ContentRef>,
+    pub decoration: Option<ContentRef>,
     pub can_shadow: bool,
     pub force_draw_light: bool,
     pub needs_surface: bool,
@@ -48,11 +48,10 @@ pub struct Floor {
     pub draw_edge_out: bool,
 }
 impl Floor {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        Self::with_variants(id, name, 3)
+    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
+        Self::with_variants(block, air, 3)
     }
-    pub fn with_variants(id: ContentId, name: impl Into<String>, variants: i32) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn with_variants(block: &mut Block, air: &ContentRef, variants: i32) -> Self {
         block.kind = BlockKind::Floor;
         block.variants = variants;
         block.placeable_liquid = true;
@@ -62,7 +61,6 @@ impl Floor {
         block.obstructs_light = false;
         block.place_effect = "rotateBlock".into();
         Self {
-            block,
             edge: "stone".into(),
             speed_multiplier: 1.0,
             drag_multiplier: 1.0,
@@ -83,12 +81,12 @@ impl Floor {
             supports_overlay: false,
             supports_being_overlaid: true,
             shallow: false,
-            blend_group: id,
+            blend_group: block.reference(),
             ore_default: false,
             ore_scale: 24.0,
             ore_threshold: 0.828,
-            wall: 0,
-            decoration: Some(0),
+            wall: Some(air.clone()),
+            decoration: Some(air.clone()),
             can_shadow: true,
             force_draw_light: false,
             needs_surface: true,
@@ -103,20 +101,25 @@ impl Floor {
             draw_edge_out: true,
         }
     }
-    pub fn init(&mut self, mut lookup_block: impl FnMut(&str) -> Option<ContentId>) {
-        self.blend_id = self.blend_group as i32;
-        if self.wall == 0 {
-            self.wall = match lookup_block(&format!("{}-wall", self.block.name)) {
-                Some(id) => id,
-                None => lookup_block(&format!(
-                    "{}-wall",
-                    self.block.name.replace("darksand", "dune")
-                ))
-                .unwrap_or(0),
-            };
+    pub fn init(
+        &mut self,
+        block: &Block,
+        air: &ContentRef,
+        mut lookup_block: impl FnMut(&str) -> Option<ContentRef>,
+        mut resolve_id: impl FnMut(&ContentRef) -> ContentId,
+    ) {
+        self.blend_id = resolve_id(&self.blend_group) as i32;
+        if self.wall.as_ref() == Some(air) {
+            self.wall = lookup_block(&format!("{}-wall", block.name)).or_else(|| {
+                lookup_block(&format!("{}-wall", block.name.replace("darksand", "dune")))
+            });
+        }
+        // Floor.init normalizes an explicitly null or unresolved wall to AIR.
+        if self.wall.is_none() {
+            self.wall = Some(air.clone());
         }
         if self.decoration.is_none() {
-            self.decoration = lookup_block(&format!("{}-boulder", self.block.name));
+            self.decoration = lookup_block(&format!("{}-boulder", block.name));
         }
         if self.is_liquid && self.walk_effect == "none" {
             self.walk_effect = "ripple".into();
@@ -125,8 +128,8 @@ impl Floor {
             self.walk_sound = "stepWater".into();
         }
     }
-    pub fn has_surface(&self) -> bool {
-        !self.is_liquid && !self.block.solid
+    pub fn has_surface(&self, block: &Block) -> bool {
+        !self.is_liquid && !block.solid
     }
     pub fn is_deep(&self) -> bool {
         self.drown_time > 0.0
@@ -141,10 +144,16 @@ impl Floor {
         let position = ((x as i16 as i32) << 16) | ((y as i16 as u16) as i32);
         Mathf::random_seed_i32(position as i64, 0, (max - 1).max(0))
     }
-    pub fn real_blend_id(&self, tile_floor: &Floor, overlay: &Floor) -> i32 {
+    pub fn real_blend_id(
+        &self,
+        tile_floor: &Floor,
+        overlay: &Floor,
+        overlay_block: &Block,
+        air: &ContentRef,
+    ) -> i32 {
         if tile_floor.is_liquid
-            && overlay.block.id != 0
-            && overlay.block.kind != BlockKind::OreBlock
+            && &overlay_block.reference() != air
+            && overlay_block.kind != BlockKind::OreBlock
         {
             -(overlay.blend_id | (tile_floor.blend_id << 15))
         } else {

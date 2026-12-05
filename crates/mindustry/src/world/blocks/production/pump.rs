@@ -1,22 +1,19 @@
 // Source: core/src/mindustry/world/blocks/production/Pump.java
-use super::{BuildingLease, ProductionContext, approach};
+use super::{BuildingLease, ProductionBlock, ProductionContext, approach};
 use crate::{
     ContentId,
-    world::{Block, Building},
+    world::{Block, Building, Definition},
 };
 
-#[derive(Clone)]
 pub struct Pump {
     pub drawer: crate::world::draw::Drawer,
-    pub block: Block,
     pub pump_amount: f32,
     pub consume_time: f32,
     pub warmup_speed: f32,
 }
 
 impl Pump {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.update = true;
         block.solid = true;
         block.has_liquids = true;
@@ -29,7 +26,6 @@ impl Pump {
                 crate::world::draw::Drawer::default(),
                 crate::world::draw::DrawPumpLiquid::default().into(),
             ]),
-            block,
             pump_amount: 0.2,
             consume_time: 300.0,
             warmup_speed: 0.019,
@@ -87,36 +83,53 @@ impl PumpBuild {
             }
         }
     }
-    pub fn should_consume(&self, block: &Pump) -> bool {
+    pub fn should_consume(&self, definition: &Block) -> bool {
         self.liquid_drop.is_some_and(|liquid| {
-            self.base.liquids.as_ref().unwrap().get(liquid) < block.block.liquid_capacity - 0.01
+            self.base.liquids.as_ref().unwrap().get(liquid) < definition.liquid_capacity - 0.01
                 && self.base.enabled
         })
     }
     pub fn update_tile(
         &mut self,
-        block: &Pump,
+        definition: &Definition<ProductionBlock>,
         delta: f32,
         context: &mut impl ProductionContext,
     ) -> std::io::Result<()> {
         if self.base.efficiency > 0.0 && self.liquid_drop.is_some() {
             let liquid = self.liquid_drop.unwrap();
-            let maximum = (block.block.liquid_capacity
-                - self.base.liquids.as_ref().unwrap().get(liquid))
-            .min(self.amount * block.pump_amount * self.base.edelta(delta));
+            let (maximum, consume_time) = {
+                let config = definition.borrow();
+                let ProductionBlock::Pump(block) = &*config else { unreachable!() };
+                let capacity = context.block(definition.content_ref()).liquid_capacity;
+                (
+                    (capacity - self.base.liquids.as_ref().unwrap().get(liquid))
+                        .min(self.amount * block.pump_amount * self.base.edelta(delta)),
+                    block.consume_time,
+                )
+            };
             self.base.liquids.as_mut().unwrap().add(liquid, maximum);
             self.cons_timer += self.base.delta(delta);
-            if self.cons_timer >= block.consume_time {
+            if self.cons_timer >= consume_time {
                 context.consume(&mut self.base);
                 self.cons_timer %= 1.0;
             }
+            let speed = {
+                let config = definition.borrow();
+                let ProductionBlock::Pump(block) = &*config else { unreachable!() };
+                block.warmup_speed
+            };
             self.warmup = approach(
                 self.warmup,
                 if maximum > 0.001 { 1.0 } else { 0.0 },
-                block.warmup_speed * delta,
+                speed * delta,
             );
         } else {
-            self.warmup = approach(self.warmup, 0.0, block.warmup_speed * delta);
+            let speed = {
+                let config = definition.borrow();
+                let ProductionBlock::Pump(block) = &*config else { unreachable!() };
+                block.warmup_speed
+            };
+            self.warmup = approach(self.warmup, 0.0, speed * delta);
         }
         self.total_progress += self.warmup * delta;
         if let Some(liquid) = self.liquid_drop {
@@ -127,8 +140,8 @@ impl PumpBuild {
     pub fn progress(&self, block: &Pump) -> f32 {
         (self.cons_timer / block.consume_time).clamp(0.0, 1.0)
     }
-    pub fn sensed_efficiency(&self, block: &Pump) -> f64 {
-        if self.should_consume(block) {
+    pub fn sensed_efficiency(&self, definition: &Block) -> f64 {
+        if self.should_consume(definition) {
             self.base.efficiency as f64
         } else {
             0.0

@@ -843,6 +843,7 @@ impl super::Application {
                 &mut self.planets.all,
                 &mut self.ui.settings.settings,
                 &self.content,
+                &self.logic.world.blocks,
             )?;
             let mut any = false;
             let count = self.planets.all[planet_id as usize].sectors.len();
@@ -854,6 +855,7 @@ impl super::Application {
                     planet_name,
                     self.logic.world.items.len(),
                     &mut self.ui.settings.settings,
+                    self.content.block_reference(mindustry::content::Blocks::CORE_SHARD),
                 );
                 let slot = sector.save;
                 if let Some(id) = slot {

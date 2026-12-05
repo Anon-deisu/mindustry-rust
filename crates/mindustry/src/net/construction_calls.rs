@@ -1,8 +1,9 @@
 // Source: core/src/mindustry/world/blocks/ConstructBlock.java
 // Source: annotations/src/main/java/mindustry/annotations/remote/CallGenerator.java
 use crate::{
-    ContentId, TeamId,
+    TeamId,
     core::{World, runtime_context::UnitFrameContext},
+    ctype::ContentRef,
     entities::{CombatWorld, Unit, UnitCombatAccess, UnitRef, UnitWorld},
     io::{
         player_serialization,
@@ -24,7 +25,7 @@ pub fn construct_finish(
     combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     tile: Option<&TileRef>,
-    block: Option<ContentId>,
+    block: Option<ContentRef>,
     builder: Option<&UnitRef>,
     rotation: i8,
     team: TeamId,
@@ -38,7 +39,7 @@ pub fn construct_finish(
             combat,
             frame,
             tile,
-            block,
+            block.clone(),
             builder,
             rotation,
             team,
@@ -49,7 +50,7 @@ pub fn construct_finish(
     if frame.services.net.transmits(RpcId::ConstructFinish) {
         let packet = RpcPacket::new(RpcId::ConstructFinish, |output| {
             output.write_i32(tile.map_or(-1, TileRef::pos))?;
-            output.write_i16(block.unwrap_or(-1))?;
+            output.write_i16(block.as_ref().map_or(-1, ContentRef::id))?;
             player_serialization::write_unit_reference_with_detached(
                 output,
                 builder,
@@ -73,7 +74,7 @@ pub fn deconstruct_finish(
     combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     tile: Option<&TileRef>,
-    block: Option<ContentId>,
+    block: Option<ContentRef>,
     builder: Option<&UnitRef>,
     mut detached: Option<&mut Unit>,
 ) -> io::Result<()> {
@@ -84,7 +85,7 @@ pub fn deconstruct_finish(
             combat,
             frame,
             tile,
-            block,
+            block.clone(),
             builder,
             detached.as_deref_mut(),
         )?;
@@ -92,7 +93,7 @@ pub fn deconstruct_finish(
     if frame.services.net.transmits(RpcId::DeconstructFinish) {
         let packet = RpcPacket::new(RpcId::DeconstructFinish, |output| {
             output.write_i32(tile.map_or(-1, TileRef::pos))?;
-            output.write_i16(block.unwrap_or(-1))?;
+            output.write_i16(block.as_ref().map_or(-1, ContentRef::id))?;
             player_serialization::write_unit_reference_with_detached(
                 output,
                 builder,
@@ -129,7 +130,7 @@ pub fn read_call(
                 let block = world
                     .blocks
                     .get(input.read_i16()? as usize)
-                    .map(|block| block.id);
+                    .map(|block| block.reference());
                 let builder = player_serialization::read_unit_reference(
                     input,
                     world,
@@ -172,7 +173,7 @@ pub fn read_call(
                 let block = world
                     .blocks
                     .get(input.read_i16()? as usize)
-                    .map(|block| block.id);
+                    .map(|block| block.reference());
                 let builder = player_serialization::read_unit_reference(
                     input,
                     world,

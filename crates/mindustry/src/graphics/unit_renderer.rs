@@ -308,14 +308,15 @@ impl UnitRenderer {
         let extension = unit.walk_extend(def, false) * (1.0 - elevation);
         let boost = elevation * 2.0;
         let floor = if unit.is_flying() {
-            crate::content::Blocks::AIR
+            world.block_ref(crate::content::Blocks::AIR)
         } else {
-            world
-                .tile_world(unit.x, unit.y)
-                .map_or(crate::content::Blocks::AIR, |tile| tile.floor)
+            world.tile_world(unit.x, unit.y).map_or_else(
+                || world.block_ref(crate::content::Blocks::AIR),
+                |tile| tile.floor.clone(),
+            )
         };
-        if world.floors[&floor].is_liquid {
-            draw.color.lerp(world.block(floor).map_color, 0.5);
+        if world.floor(&floor).unwrap().is_liquid {
+            draw.color.lerp(world.resolve_block(&floor).map_color, 0.5);
         }
         let leg = def
             .leg_region
@@ -344,8 +345,8 @@ impl UnitRenderer {
             ..Color::WHITE
         };
         draw.color = Color::WHITE;
-        if let Some(floor) = unit.last_drown_floor {
-            let mut color = world.block(floor).map_color;
+        if let Some(floor) = &unit.last_drown_floor {
+            let mut color = world.resolve_block(floor).map_color;
             color.mul(0.83);
             draw.color.lerp(color, unit.drown_time * 0.9);
         }
@@ -416,7 +417,9 @@ impl UnitRenderer {
             let weapon = &def.weapons[mount.weapon_index];
             Self::draw_weapon(unit, def, weapon, mount, regions, draw, time);
             match &weapon.behavior {
-                WeaponBehavior::Base | WeaponBehavior::PointDefense(_) | WeaponBehavior::PointDefenseBullet(_) => {}
+                WeaponBehavior::Base
+                | WeaponBehavior::PointDefense(_)
+                | WeaponBehavior::PointDefenseBullet(_) => {}
                 WeaponBehavior::RepairBeam(repair) => {
                     let target = mount.target.and_then(|target| match target {
                         WeaponTargetId::Unit(id) => unit_targets.get(&id).copied(),
@@ -425,7 +428,7 @@ impl UnitRenderer {
                                 id,
                                 x: building.x,
                                 y: building.y,
-                                hit_size: world.block(building.block).size as f32 * 8.0,
+                                hit_size: world.resolve_block(&building.block).size as f32 * 8.0,
                                 rotation: 0.0,
                             })
                         }
@@ -502,8 +505,11 @@ impl UnitRenderer {
             * (1.0 - unit.drown_time);
         let x = unit.x + UnitType::SHADOW_TX * e;
         let y = unit.y + UnitType::SHADOW_TY * e;
-        let floor = world.tile_world(x, y).map_or(0, |tile| tile.floor);
-        let dest = if world.floors[&floor].can_shadow {
+        let floor = world.tile_world(x, y).map_or_else(
+            || world.block_ref(crate::content::Blocks::AIR),
+            |tile| tile.floor.clone(),
+        );
+        let dest = if world.floor(&floor).unwrap().can_shadow {
             1.0
         } else {
             0.0

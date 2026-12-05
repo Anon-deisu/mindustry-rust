@@ -11,13 +11,11 @@ use std::io::{self, Read, Write};
 
 #[derive(Clone, Debug)]
 pub struct UnitCargoUnloadPoint {
-    pub block: Block,
     pub stale_time_duration: f32,
     pub top_region: String,
 }
 impl UnitCargoUnloadPoint {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.update = true;
         block.solid = true;
         block.has_items = true;
@@ -27,12 +25,11 @@ impl UnitCargoUnloadPoint {
         block.flags = vec![BlockFlag::UnitCargoUnloadPoint];
         Self {
             top_region: format!("{}-top", block.name),
-            block,
             stale_time_duration: 60.0 * 6.0,
         }
     }
-    pub fn accept_stack(&self, building: &Building, amount: i32) -> i32 {
-        (self.block.item_capacity - building.items.as_ref().unwrap().total()).min(amount)
+    pub fn accept_stack(&self, base: &Block, building: &Building, amount: i32) -> i32 {
+        (base.item_capacity - building.items.as_ref().unwrap().total()).min(amount)
     }
 }
 
@@ -46,8 +43,8 @@ impl UnitCargoUnloadPointBuild {
     pub fn configure(&mut self, item: Option<ContentId>) {
         self.item = item;
     }
-    pub fn before_dump(&mut self, config: &UnitCargoUnloadPoint, building: &Building) {
-        if building.items.as_ref().unwrap().total() < config.block.item_capacity {
+    pub fn before_dump(&mut self, base: &Block, building: &Building) {
+        if building.items.as_ref().unwrap().total() < base.item_capacity {
             self.stale_timer = 0.0;
             self.stale = false;
         }
@@ -55,6 +52,7 @@ impl UnitCargoUnloadPointBuild {
     pub fn after_dump(
         &mut self,
         config: &UnitCargoUnloadPoint,
+        base: &Block,
         building: &Building,
         dumped: bool,
         delta: f32,
@@ -62,7 +60,7 @@ impl UnitCargoUnloadPointBuild {
         if dumped {
             self.stale_timer = 0.0;
             self.stale = false;
-        } else if building.items.as_ref().unwrap().total() >= config.block.item_capacity {
+        } else if building.items.as_ref().unwrap().total() >= base.item_capacity {
             self.stale_timer += delta;
             if self.stale_timer >= config.stale_time_duration {
                 self.stale = true;
@@ -94,13 +92,14 @@ impl UnitCargoUnloadPointBuild {
     pub fn draw_item_selection(
         &self,
         config: &UnitCargoUnloadPoint,
+        base: &Block,
         building: &Building,
         items: &[Item],
         draw: &mut DrawList,
     ) {
         if let Some(item) = self.item {
             let icon = items[item as usize].unlockable.full_icon.as_ref().unwrap();
-            let half_size = config.block.size as f32 * crate::world::TILE_SIZE / 2.0;
+            let half_size = base.size as f32 * crate::world::TILE_SIZE / 2.0;
             let x = building.x - half_size;
             let y = building.y + half_size;
             let height = 24.0 / 4.0;

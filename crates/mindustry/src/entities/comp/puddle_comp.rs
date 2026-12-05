@@ -178,7 +178,10 @@ impl Puddle {
             for (dx, dy) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
                 let other = world
                     .tile(tile.x() as i32 + dx, tile.y() as i32 + dy)
-                    .filter(|other| other.block == 0 || liquid.move_through_blocks)
+                    .filter(|other| {
+                        other.block == world.block_ref(crate::content::Blocks::AIR)
+                            || liquid.move_through_blocks
+                    })
                     .map(|other| other.pos());
                 if let Some(other) = other {
                     targets += 1;
@@ -308,7 +311,7 @@ impl Puddle {
         let tile = world.tile_at(self.tile).unwrap();
         let liquid = &world.liquids[self.liquid as usize];
         let fraction = Mathf::clamp(self.amount / (Puddles::MAX_LIQUID / 1.5));
-        let magnitude = if world.floors[&tile.floor].is_liquid {
+        let magnitude = if world.floor(&tile.floor).unwrap().is_liquid {
             0.8
         } else {
             0.0
@@ -350,7 +353,7 @@ impl Puddle {
             );
         }
         if let Some(cell) = &liquid.cell {
-            let base_layer = if world.block(tile.block).solid || tile.build.is_some() {
+            let base_layer = if world.resolve_block(&tile.block).solid || tile.build.is_some() {
                 Layer::BLOCK_OVER
             } else {
                 Layer::DEBRIS - 0.5

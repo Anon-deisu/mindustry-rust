@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadMassDriver.java
 use super::{Payload, PayloadBlock, PayloadBlockState};
 use crate::{
-    ContentId, EntityId, TilePosition,
+    EntityId, TilePosition,
     arc::math::{Angles, Interp, Mathf, Vec2},
     core::World,
     ctype::ModOrigin,
@@ -12,7 +12,7 @@ use crate::{
         layer::Layer,
         pal::Pal,
     },
-    world::{Building, BuildingRef, TILE_SIZE, draw::sprite, meta::BlockGroup},
+    world::{Block, Building, BuildingRef, TILE_SIZE, draw::sprite, meta::BlockGroup},
 };
 use std::{
     collections::VecDeque,
@@ -41,9 +41,8 @@ pub struct PayloadMassDriver {
     pub transfer_lifetime: f32,
 }
 impl PayloadMassDriver {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut payload = PayloadBlock::new(id, name);
-        let block = &mut payload.block;
+    pub fn new(block: &mut Block) -> Self {
+        let payload = PayloadBlock::new(block);
         block.update = true;
         block.solid = true;
         block.configurable = true;
@@ -75,12 +74,8 @@ impl PayloadMassDriver {
             transfer_lifetime: 11.0,
         }
     }
-    pub fn init(&mut self) {
-        self.payload.block.clip_size = self
-            .payload
-            .block
-            .clip_size
-            .max(self.payload.block.size as f32 * TILE_SIZE + (self.range + 4.0) * 2.0);
+    pub fn init(&mut self, base: &mut Block) {
+        base.clip_size = base.clip_size.max(base.size as f32 * TILE_SIZE + (self.range + 4.0) * 2.0);
     }
     pub fn add_stats(&self, stats: &mut crate::world::meta::Stats) {
         use crate::world::meta::{Stat, StatUnit, StatValue};
@@ -98,53 +93,55 @@ impl PayloadMassDriver {
         );
         stats.add_number(Stat::SHOOT_RANGE, self.range / TILE_SIZE, StatUnit::BLOCKS);
     }
-    pub fn icons(&self, regions: &impl RegionSource) -> Vec<TextureRegion> {
+    pub fn icons(&self, base: &Block, regions: &impl RegionSource) -> Vec<TextureRegion> {
         vec![
-            self.part("-base", regions),
-            self.factory_region("-out", regions),
-            self.part("", regions),
+            self.part(base, "-base", regions),
+            self.factory_region(base, "-out", regions),
+            self.part(base, "", regions),
         ]
     }
-    pub fn regions_to_outline(&self, regions: &impl RegionSource) -> Vec<TextureRegion> {
+    pub fn regions_to_outline(&self, base: &Block, regions: &impl RegionSource) -> Vec<TextureRegion> {
         ["-left", "-right", "-cap"]
             .iter()
-            .map(|suffix| self.part(suffix, regions))
+            .map(|suffix| self.part(base, suffix, regions))
             .collect()
     }
-    fn part(&self, suffix: &str, regions: &impl RegionSource) -> TextureRegion {
-        regions.region(&format!("{}{suffix}", self.payload.block.name))
+    fn part(&self, base: &Block, suffix: &str, regions: &impl RegionSource) -> TextureRegion {
+        regions.region(&format!("{}{suffix}", base.name))
     }
-    fn factory_region(&self, suffix: &str, regions: &impl RegionSource) -> TextureRegion {
-        let mod_name = match &self.payload.block.minfo.origin {
+    fn factory_region(&self, base: &Block, suffix: &str, regions: &impl RegionSource) -> TextureRegion {
+        let mod_name = match &base.minfo.origin {
             Some(ModOrigin::Mod { name, .. }) => Some(name.as_str()),
             _ => None,
         };
-        self.payload.factory_region(suffix, mod_name, regions)
+        self.payload.factory_region(base, suffix, mod_name, regions)
     }
     pub fn draw_plan(
         &self,
+        base: &Block,
         x: f32,
         y: f32,
         rotation: i32,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        sprite(draw, &self.part("-base", regions), x, y, 0.0);
-        sprite(draw, &self.factory_region("-top", regions), x, y, 0.0);
+        sprite(draw, &self.part(base, "-base", regions), x, y, 0.0);
+        sprite(draw, &self.factory_region(base, "-top", regions), x, y, 0.0);
         sprite(
             draw,
-            &self.factory_region("-out", regions),
+            &self.factory_region(base, "-out", regions),
             x,
             y,
             rotation as f32 * 90.0,
         );
-        sprite(draw, &self.part("", regions), x, y, 0.0);
+        sprite(draw, &self.part(base, "", regions), x, y, 0.0);
     }
     pub fn accept_unit_payload(&self, unit: &crate::entities::comp::unit_comp::Unit) -> bool {
         unit.hit_size <= self.max_payload_size * TILE_SIZE
     }
     pub fn draw_place(
         &self,
+        base: &Block,
         x: i32,
         y: i32,
         selected: Option<&Building>,
@@ -154,15 +151,15 @@ impl PayloadMassDriver {
         let (x, y) = (x as f32 * TILE_SIZE, y as f32 * TILE_SIZE);
         Drawf::dash_circle(draw, x, y, self.range, Pal::ACCENT);
         if let Some(selected) = selected.filter(|selected| {
-            selected.block == self.payload.block.id
+            selected.block == base.reference()
                 && (selected.x - x).powi(2) + (selected.y - y).powi(2) <= self.range * self.range
         }) {
             let sin = Mathf::absin(time, 6.0, 1.0);
             let mut vector = Vec2::new(
-                x + self.payload.block.offset - selected.x,
-                y + self.payload.block.offset - selected.y,
+                x + base.offset - selected.x,
+                y + base.offset - selected.y,
             );
-            vector.limit((self.payload.block.size as f32 / 2.0 + 1.0) * TILE_SIZE + sin + 0.5);
+            vector.limit((base.size as f32 / 2.0 + 1.0) * TILE_SIZE + sin + 0.5);
             let (x1, y1, x2, y2) = (
                 selected.x + vector.x,
                 selected.y + vector.y,
@@ -326,6 +323,7 @@ impl PayloadDriverStateData {
         draw: &mut DrawList,
         renderer: &mut impl super::render::PayloadDraw,
     ) {
+        let base = world.resolve_block(&building.block);
         let (x, y) = (building.x, building.y);
         let (tx, ty) = (
             x + Angles::trnsx(
@@ -338,14 +336,14 @@ impl PayloadDriverStateData {
             ),
         );
         let rotation = self.turret_rotation - 90.0;
-        sprite(draw, &block.part("-base", regions), x, y, 0.0);
+        sprite(draw, &block.part(base, "-base", regions), x, y, 0.0);
         for direction in 0..4 {
-            if super::render::blends(world, building, &block.payload.block, direction)
+            if super::render::blends(world, building, base, direction)
                 && direction != building.rotation
             {
                 sprite(
                     draw,
-                    &block.factory_region("-in", regions),
+                    &block.factory_region(base, "-in", regions),
                     x,
                     y,
                     (direction * 90 - 180) as f32,
@@ -354,7 +352,7 @@ impl PayloadDriverStateData {
         }
         sprite(
             draw,
-            &block.factory_region("-out", regions),
+            &block.factory_region(base, "-out", regions),
             x,
             y,
             building.rotation as f32 * 90.0,
@@ -390,13 +388,13 @@ impl PayloadDriverStateData {
             );
         }
         draw.z = Layer::BLOCK_OVER + 0.1;
-        sprite(draw, &block.factory_region("-top", regions), x, y, 0.0);
+        sprite(draw, &block.factory_region(base, "-top", regions), x, y, 0.0);
         draw.z = Layer::TURRET;
         Drawf::shadow_region(
             draw,
-            &block.part("", regions),
-            tx - block.payload.block.size as f32 / 2.0,
-            ty - block.payload.block.size as f32 / 2.0,
+            &block.part(base, "", regions),
+            tx - base.size as f32 / 2.0,
+            ty - base.size as f32 / 2.0,
             rotation,
         );
         let side = transformed(
@@ -419,7 +417,7 @@ impl PayloadDriverStateData {
             ("-right", rx, ry),
             ("-cap", tx, ty),
         ] {
-            sprite(draw, &block.part(suffix, regions), px, py, rotation);
+            sprite(draw, &block.part(base, suffix, regions), px, py, rotation);
         }
         draw.z = Layer::EFFECT;
         if self.charge > 0.0 {
@@ -465,9 +463,10 @@ impl PayloadDriverStateData {
         time: f32,
         draw: &mut DrawList,
     ) {
+        let base = world.resolve_block(&building.block);
         let sin = Mathf::absin(time, 6.0, 1.0);
-        let radius = (block.payload.block.size as f32 / 2.0 + 1.0) * TILE_SIZE + sin - 2.0;
-        let arrow_length = block.payload.block.size as f32 * TILE_SIZE + sin;
+        let radius = (base.size as f32 / 2.0 + 1.0) * TILE_SIZE + sin - 2.0;
+        let arrow_length = base.size as f32 * TILE_SIZE + sin;
         draw.color = Pal::ACCENT;
         draw.stroke = 1.0;
         Drawf::circles(draw, building.x, building.y, radius, Pal::ACCENT);
@@ -491,7 +490,7 @@ impl PayloadDriverStateData {
                 draw,
                 target.x,
                 target.y,
-                (world.block(target.block).size as f32 / 2.0 + 1.0) * TILE_SIZE + sin - 2.0,
+                (world.resolve_block(&target.block).size as f32 / 2.0 + 1.0) * TILE_SIZE + sin - 2.0,
                 Pal::PLACE,
             );
             Drawf::arrow(

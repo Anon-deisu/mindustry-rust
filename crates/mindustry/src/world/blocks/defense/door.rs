@@ -1,9 +1,9 @@
-﻿// Source: core/src/mindustry/world/blocks/defense/Door.java
-use super::wall::Wall;
+// Source: core/src/mindustry/world/blocks/defense/Door.java
+use super::{wall::Wall, runtime::DefenseBlock};
 use crate::{
     ContentId,
     graphics::draw::{DrawList, TextureRegion},
-    world::{Building, BuildingRef},
+    world::{Block, Building, BuildingRef, Definition},
 };
 use std::{
     cell::RefCell,
@@ -12,7 +12,7 @@ use std::{
     rc::Rc,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Door {
     pub wall: Wall,
     pub timer_toggle: i32,
@@ -22,13 +22,13 @@ pub struct Door {
     pub chain_effect: bool,
 }
 impl Door {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut wall = Wall::new(id, name);
-        let timer_toggle = wall.block.timers;
-        wall.block.timers += 1;
-        wall.block.solid = false;
-        wall.block.solidifes = true;
-        wall.block.consumes_tap = true;
+    pub fn new(block: &mut Block) -> Self {
+        let wall = Wall::new(block);
+        let timer_toggle = block.timers;
+        block.timers += 1;
+        block.solid = false;
+        block.solidifes = true;
+        block.consumes_tap = true;
         Self {
             wall,
             timer_toggle,
@@ -38,9 +38,10 @@ impl Door {
             chain_effect: false,
         }
     }
-    pub fn configure(&self, id: &BuildingRef, open: bool, context: &mut impl DoorContext) {
+    pub fn configure(definition: &Definition<DefenseBlock>, id: &BuildingRef, open: bool, context: &mut impl DoorContext) {
         if !context.generating() {
-            context.door_sound(id, &self.door_sound);
+            let sound = definition.with_door(|config| config.door_sound.clone());
+            context.door_sound(id, &sound);
             context.effect(id);
         }
         let chain = if context.door(id).chained.borrow().is_empty() {
@@ -55,7 +56,7 @@ impl Door {
             if (!open && context.any_entities(&other)) || context.door(&other).open == open {
                 continue;
             }
-            if self.chain_effect {
+            if definition.with_door(|config| config.chain_effect) {
                 context.effect(&other);
             }
             context.door_mut(&other).open = open;
@@ -66,7 +67,7 @@ impl Door {
         }
     }
     pub fn control_enabled(
-        &self,
+        definition: &Definition<DefenseBlock>,
         id: &BuildingRef,
         enabled: f64,
         context: &mut impl DoorContext,
@@ -77,15 +78,15 @@ impl Door {
             return Ok(());
         }
         let origin = context.door(id).origin(id);
-        if !context.timer(&origin, self.timer_toggle, 80.0) {
+        if !context.timer(&origin, definition.with_door(|config| config.timer_toggle), 80.0) {
             return Ok(());
         }
         context.configure(id, open, true)
     }
-    pub fn tapped(&self, id: &BuildingRef, context: &mut impl DoorContext) -> std::io::Result<()> {
+    pub fn tapped(definition: &Definition<DefenseBlock>, id: &BuildingRef, context: &mut impl DoorContext) -> std::io::Result<()> {
         let open = context.door(id).open;
         if (open && context.any_entities(id))
-            || !context.timer(&context.door(id).origin(id), self.timer_toggle, 60.0)
+            || !context.timer(&context.door(id).origin(id), definition.with_door(|config| config.timer_toggle), 60.0)
         {
             return Ok(());
         }

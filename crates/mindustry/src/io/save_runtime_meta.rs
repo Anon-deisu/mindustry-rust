@@ -14,7 +14,7 @@ use crate::{
     game::{GameState, GameStats, Rules, Waves, team::DERELICT},
     maps::Map,
     type_::{MapLocales, SectorId},
-    world::meta::env,
+    world::{BlockStore, meta::env},
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -63,9 +63,10 @@ pub fn write_metadata<W: Write>(
     output: &mut Writes<W>,
     state: &mut GameState,
     registry: &ContentRegistry,
+    blocks: &BlockStore,
     context: &MetaWriteContext<'_>,
 ) -> io::Result<BTreeMap<String, String>> {
-    let tags = build_metadata(state, registry, context)?;
+    let tags = build_metadata(state, registry, blocks, context)?;
     write_string_map(output, &tags)?;
     Ok(tags)
 }
@@ -74,6 +75,7 @@ pub fn write_metadata<W: Write>(
 pub fn build_metadata(
     state: &GameState,
     registry: &ContentRegistry,
+    blocks: &BlockStore,
     context: &MetaWriteContext<'_>,
 ) -> io::Result<BTreeMap<String, String>> {
     let mut result = context.extra_tags.cloned().unwrap_or_default();
@@ -117,12 +119,12 @@ pub fn build_metadata(
         ("wavetime", state.wavetime.to_string()),
         (
             "stats",
-            serde_json::to_string(&state.stats.to_json(registry).map_err(invalid)?)
+            serde_json::to_string(&state.stats.to_json(registry, blocks).map_err(invalid)?)
                 .map_err(invalid)?,
         ),
         (
             "rules",
-            serde_json::to_string(&state.rules.to_json(registry).map_err(invalid)?)
+            serde_json::to_string(&state.rules.to_json(registry, blocks).map_err(invalid)?)
                 .map_err(invalid)?,
         ),
         (

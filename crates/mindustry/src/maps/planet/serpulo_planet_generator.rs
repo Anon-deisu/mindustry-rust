@@ -483,11 +483,17 @@ impl SerpuloPlanetGenerator {
             .a(1.0 - world.blocks[block as usize].albedo);
     }
     pub fn gen_tile(&mut self, position: Vec3, tile: &mut TileGen, world: &World) {
-        tile.floor = self.terrain_block(position).0;
-        if tile.floor == Blocks::DARK_PANEL6 {
-            tile.floor = Blocks::DARK_PANEL3;
+        tile.floor = world.block_ref(self.terrain_block(position).0);
+        if tile.floor == world.block_ref(Blocks::DARK_PANEL6) {
+            tile.floor = world.block_ref(Blocks::DARK_PANEL3);
         }
-        tile.block = world.floors[&tile.floor].wall;
+        tile.block = world
+            .floor(&tile.floor)
+            .unwrap()
+            .wall
+            .as_ref()
+            .unwrap()
+            .clone();
         if Ridged::noise3d(
             self.base.seed.wrapping_add(1),
             position.x as f64,
@@ -497,7 +503,7 @@ impl SerpuloPlanetGenerator {
             22.0,
         ) > 0.31
         {
-            tile.block = Blocks::AIR;
+            tile.block = world.block_ref(Blocks::AIR);
         }
     }
     pub fn allow_numbered_launch(
@@ -509,7 +515,7 @@ impl SerpuloPlanetGenerator {
     ) -> bool {
         sector.has_base(state)
             && !sector.is_attacked(state, network_client)
-            && (world.blocks[sector.info.best_core_type as usize].size >= 4
+            && (world.resolve_block(&sector.info.best_core_type).size >= 4
                 || sector.is_being_played(state, network_client)
                     && state
                         .teams
@@ -517,7 +523,7 @@ impl SerpuloPlanetGenerator {
                         .iter()
                         .any(|reference| {
                             let building = world.resolve_building_ref(units, reference, None);
-                            world.blocks[building.block as usize].size >= 4
+                            world.resolve_block(&building.block).size >= 4
                         }))
     }
     pub fn allow_landing(
@@ -868,7 +874,7 @@ impl Room {
             end,
             |tile| {
                 let obstructed = world.solid(tile.x as i32, tile.y as i32)
-                    || (liquid && !world.floors[&tile.floor].is_liquid);
+                    || (liquid && !world.floor(&tile.floor).unwrap().is_liquid);
                 (if obstructed {
                     if liquid { 70.0 } else { 50.0 }
                 } else {
@@ -901,15 +907,18 @@ impl Room {
                     if world.tiles.in_bounds(wx, wy)
                         && Mathf::within(x as f32, y as f32, 0.0, 0.0, radius as f32)
                     {
-                        world.set_block_static(wx, wy, Blocks::AIR, combat, access, frame)?;
-                        let floor = world.tiles.getn(wx, wy).floor;
+                        let air = world.block_ref(Blocks::AIR);
+                        world.set_block_static(wx, wy, air, combat, access, frame)?;
+                        let floor = world.tiles.getn(wx, wy).floor.clone();
                         if Mathf::within(x as f32, y as f32, 0.0, 0.0, (radius - 1) as f32)
-                            && !world.floors[&floor].is_liquid
+                            && !world.floor(&floor).unwrap().is_liquid
                         {
                             world.set_floor(
                                 wx,
                                 wy,
-                                if floor == Blocks::SAND || floor == Blocks::SALT {
+                                if floor == world.block_ref(Blocks::SAND)
+                                    || floor == world.block_ref(Blocks::SALT)
+                                {
                                     Blocks::SAND_WATER
                                 } else {
                                     Blocks::DARKSAND_TAINTED_WATER
@@ -1024,10 +1033,10 @@ impl SerpuloPlanetGenerator {
         let mut rect = sector.rect.clone();
         let threat = sector.threat;
         let sector_position = sector.tile.v;
-        let mut generated = TileGen::new();
+        let mut generated = TileGen::new(&world.blocks);
         for y in 0..height {
             for x in 0..width {
-                generated.reset();
+                generated.reset(&world.blocks);
                 self.gen_tile(
                     rect.project(x as f32 / width as f32, y as f32 / height as f32),
                     &mut generated,
@@ -1036,7 +1045,13 @@ impl SerpuloPlanetGenerator {
                 world.tiles.set(
                     x,
                     y,
-                    Tile::with_blocks(x, y, generated.floor, generated.overlay, generated.block),
+                    Tile::with_blocks(
+                        x,
+                        y,
+                        generated.floor.clone(),
+                        generated.overlay.clone(),
+                        generated.block.clone(),
+                    ),
                 );
             }
         }
@@ -1078,7 +1093,7 @@ impl SerpuloPlanetGenerator {
                 for ry in -5..=5 {
                     if world
                         .tile(cx + rx, cy + ry)
-                        .is_none_or(|tile| world.floors[&tile.floor].liquid_drop.is_some())
+                        .is_none_or(|tile| world.floor(&tile.floor).unwrap().liquid_drop.is_some())
                     {
                         water_tiles += 1;
                     }
@@ -1156,9 +1171,9 @@ impl SerpuloPlanetGenerator {
         BasicGenerator::cells(world, combat, access, frame, 1, 16, 16, 3)?;
         let (mut total, mut waters) = (0, 0);
         for tile in &world.tiles {
-            if tile.block == Blocks::AIR {
+            if tile.block == world.block_ref(Blocks::AIR) {
                 total += 1;
-                if world.floors[&tile.floor].liquid_drop == Some(Liquids::WATER) {
+                if world.floor(&tile.floor).unwrap().liquid_drop == Some(Liquids::WATER) {
                     waters += 1;
                 }
             }
@@ -1192,7 +1207,7 @@ impl SerpuloPlanetGenerator {
             frame,
             &mut self.base.rand,
             |world, _, x, y, tile| {
-                if world.blocks[tile.block as usize].solid {
+                if world.resolve_block(&tile.block).solid {
                     return;
                 }
                 let position = rect.clone().project(x as f32, y as f32);
@@ -1230,22 +1245,27 @@ impl SerpuloPlanetGenerator {
                             spawn.y as f32,
                             15.0 + river_scale,
                         );
-                    let spore = tile.floor != Blocks::SAND && tile.floor != Blocks::SALT;
-                    if !matches!(tile.floor, Blocks::ICE | Blocks::ICE_SNOW | Blocks::SNOW)
-                        && !world.floors[&tile.floor].is_liquid
+                    let spore = tile.floor != world.block_ref(Blocks::SAND)
+                        && tile.floor != world.block_ref(Blocks::SALT);
+                    if ![Blocks::ICE, Blocks::ICE_SNOW, Blocks::SNOW]
+                        .into_iter()
+                        .any(|block| tile.floor == world.block_ref(block))
+                        && !world.floor(&tile.floor).unwrap().is_liquid
                     {
                         tile.floor = if spore {
                             if deep {
-                                Blocks::TAINTED_WATER
+                                world.block_ref(Blocks::TAINTED_WATER)
                             } else {
-                                Blocks::DARKSAND_TAINTED_WATER
+                                world.block_ref(Blocks::DARKSAND_TAINTED_WATER)
                             }
                         } else if deep {
-                            Blocks::WATER
-                        } else if tile.floor == Blocks::SAND || tile.floor == Blocks::SALT {
-                            Blocks::SAND_WATER
+                            world.block_ref(Blocks::WATER)
+                        } else if tile.floor == world.block_ref(Blocks::SAND)
+                            || tile.floor == world.block_ref(Blocks::SALT)
+                        {
+                            world.block_ref(Blocks::SAND_WATER)
                         } else {
-                            Blocks::DARKSAND_WATER
+                            world.block_ref(Blocks::DARKSAND_WATER)
                         };
                     }
                 }
@@ -1258,23 +1278,25 @@ impl SerpuloPlanetGenerator {
             frame,
             &mut self.base.rand,
             |world, _, x, y, tile| {
-                if world.floors[&tile.floor].is_liquid && world.floors[&tile.floor].shallow {
+                if world.floor(&tile.floor).unwrap().is_liquid
+                    && world.floor(&tile.floor).unwrap().shallow
+                {
                     for cx in -3..=3 {
                         for cy in -3..=3 {
                             if cx * cx + cy * cy <= 9
                                 && world.tile(x + cx, y + cy).is_some_and(|tile| {
-                                    !world.floors[&tile.floor].is_liquid
-                                        || tile.block != Blocks::AIR
+                                    !world.floor(&tile.floor).unwrap().is_liquid
+                                        || tile.block != world.block_ref(Blocks::AIR)
                                 })
                             {
                                 return;
                             }
                         }
                     }
-                    tile.floor = if tile.floor == Blocks::DARKSAND_TAINTED_WATER {
-                        Blocks::TAINTED_WATER
+                    tile.floor = if tile.floor == world.block_ref(Blocks::DARKSAND_TAINTED_WATER) {
+                        world.block_ref(Blocks::TAINTED_WATER)
                     } else {
-                        Blocks::WATER
+                        world.block_ref(Blocks::WATER)
                     };
                 }
             },
@@ -1287,36 +1309,39 @@ impl SerpuloPlanetGenerator {
                 frame,
                 &mut self.base.rand,
                 |world, _, x, y, tile| {
-                    let floor = &world.floors[&tile.floor];
+                    let floor = &world.floor(&tile.floor).unwrap();
                     if floor.is_liquid && !floor.is_deep() && !floor.shallow {
                         for cx in -2..=2 {
                             for cy in -2..=2 {
                                 if cx * cx + cy * cy <= 4
                                     && world.tile(x + cx, y + cy).is_some_and(|tile| {
-                                        world.floors[&tile.floor].shallow
-                                            || !world.floors[&tile.floor].is_liquid
+                                        world.floor(&tile.floor).unwrap().shallow
+                                            || !world.floor(&tile.floor).unwrap().is_liquid
                                     })
                                 {
                                     return;
                                 }
                             }
                         }
-                        tile.floor = if tile.floor == Blocks::WATER {
-                            Blocks::DEEPWATER
+                        tile.floor = if tile.floor == world.block_ref(Blocks::WATER) {
+                            world.block_ref(Blocks::DEEPWATER)
                         } else {
-                            Blocks::TAINTED_WATER
+                            world.block_ref(Blocks::TAINTED_WATER)
                         };
                     }
                 },
             )?;
         }
-        let mut ores = vec![Blocks::ORE_COPPER, Blocks::ORE_LEAD];
+        let mut ores = vec![
+            world.block_ref(Blocks::ORE_COPPER),
+            world.block_ref(Blocks::ORE_LEAD),
+        ];
         let poles = sector_position.y.abs();
         let v = sector_position;
         if Simplex::noise3d(seed, 2.0, 0.5, 1.0, v.x as f64, v.y as f64, v.z as f64) * 0.5 + poles
             > 0.25 * 1.3
         {
-            ores.push(Blocks::ORE_COAL);
+            ores.push(world.block_ref(Blocks::ORE_COAL));
         }
         if Simplex::noise3d(
             seed,
@@ -1330,7 +1355,7 @@ impl SerpuloPlanetGenerator {
             + poles
             > 0.5 * 1.3
         {
-            ores.push(Blocks::ORE_TITANIUM);
+            ores.push(world.block_ref(Blocks::ORE_TITANIUM));
         }
         if Simplex::noise3d(
             seed,
@@ -1345,10 +1370,10 @@ impl SerpuloPlanetGenerator {
             > 0.7 * 1.3
             && key.id != 218
         {
-            ores.push(Blocks::ORE_THORIUM);
+            ores.push(world.block_ref(Blocks::ORE_THORIUM));
         }
         if self.base.rand.chance(0.25) {
-            ores.push(Blocks::ORE_SCRAP);
+            ores.push(world.block_ref(Blocks::ORE_SCRAP));
         }
         let frequencies: Vec<_> = (0..ores.len())
             .map(|i| self.base.rand.random(-0.1, 0.01) - i as f32 * 0.01 + poles * 0.04)
@@ -1360,7 +1385,11 @@ impl SerpuloPlanetGenerator {
             frame,
             &mut self.base.rand,
             |world, random, x, y, tile| {
-                if !world.floors[&tile.floor].has_surface() {
+                if !world
+                    .floor(&tile.floor)
+                    .unwrap()
+                    .has_surface(world.resolve_block(&tile.floor))
+                {
                     return;
                 }
                 let (ox, oy) = (x - 4, y + 23);
@@ -1388,27 +1417,30 @@ impl SerpuloPlanetGenerator {
                         .abs()
                             > 0.37 + frequencies[i]
                     {
-                        tile.overlay = ores[i];
+                        tile.overlay = ores[i].clone();
                         break;
                     }
                 }
-                if tile.overlay == Blocks::ORE_SCRAP && random.chance(0.33) {
-                    tile.floor = Blocks::METAL_FLOOR_DAMAGED;
+                if tile.overlay == world.block_ref(Blocks::ORE_SCRAP) && random.chance(0.33) {
+                    tile.floor = world.block_ref(Blocks::METAL_FLOOR_DAMAGED);
                 }
             },
         )?;
         BasicGenerator::trim_dark(world, combat, access, frame, darkness)?;
         BasicGenerator::median(world, combat, access, frame, 2, 0.5, None)?;
         BasicGenerator::inverse_flood_fill(world, combat, access, frame, (spawn.x, spawn.y))?;
+        let dark_panel3 = world.block_ref(Blocks::DARK_PANEL3);
+        let dark_panel4 = world.block_ref(Blocks::DARK_PANEL4);
+        let dark_metal = world.block_ref(Blocks::DARK_METAL);
         BasicGenerator::tech(
             world,
             combat,
             access,
             frame,
             &mut self.base.rand,
-            Blocks::DARK_PANEL3,
-            Blocks::DARK_PANEL4,
-            Blocks::DARK_METAL,
+            &dark_panel3,
+            &dark_panel4,
+            &dark_metal,
             &noise,
         )?;
         let lakes = GEN_LAKES.load(Ordering::Relaxed);
@@ -1419,13 +1451,13 @@ impl SerpuloPlanetGenerator {
             frame,
             &mut self.base.rand,
             |world, random, x, y, tile| {
-                if tile.floor == Blocks::SPORE_MOSS
+                if tile.floor == world.block_ref(Blocks::SPORE_MOSS)
                     && (0.5 - noise((x - 90) as f32, y as f32, 4.0, 0.8, 65.0, 1.0)).abs() as f64
                         > 0.02
                 {
-                    tile.floor = Blocks::MOSS;
+                    tile.floor = world.block_ref(Blocks::MOSS);
                 }
-                if tile.floor == Blocks::DARKSAND
+                if tile.floor == world.block_ref(Blocks::DARKSAND)
                     && (0.5 - noise((x - 40) as f32, y as f32, 2.0, 0.7, 80.0, 1.0)).abs() > 0.25
                     && (0.5 - noise(x as f32, (y + key.id * 10) as f32, 1.0, 1.0, 60.0, 1.0)).abs()
                         > 0.41
@@ -1433,27 +1465,32 @@ impl SerpuloPlanetGenerator {
                         Mathf::within(x as f32, y as f32, room.x as f32, room.y as f32, 30.0)
                     })
                 {
-                    tile.floor = Blocks::TAR;
+                    tile.floor = world.block_ref(Blocks::TAR);
                 }
-                if tile.floor == Blocks::HOTROCK {
+                if tile.floor == world.block_ref(Blocks::HOTROCK) {
                     if (0.5 - noise((x - 90) as f32, y as f32, 4.0, 0.8, 80.0, 1.0)).abs() as f64
                         > 0.035
                     {
-                        tile.floor = Blocks::BASALT;
+                        tile.floor = world.block_ref(Blocks::BASALT);
                     } else {
-                        tile.overlay = Blocks::AIR;
+                        tile.overlay = world.block_ref(Blocks::AIR);
                         if Geometry::D4.iter().all(|p| {
                             world.tile(x + p.x, y + p.y).is_some_and(|other| {
-                                matches!(other.floor, Blocks::HOTROCK | Blocks::MAGMAROCK)
+                                [Blocks::HOTROCK, Blocks::MAGMAROCK]
+                                    .into_iter()
+                                    .any(|block| other.floor == world.block_ref(block))
                             })
                         }) {
-                            tile.floor = Blocks::MAGMAROCK;
+                            tile.floor = world.block_ref(Blocks::MAGMAROCK);
                         }
                     }
                 } else if lakes
-                    && tile.floor != Blocks::BASALT
-                    && tile.floor != Blocks::ICE
-                    && world.floors[&tile.floor].has_surface()
+                    && tile.floor != world.block_ref(Blocks::BASALT)
+                    && tile.floor != world.block_ref(Blocks::ICE)
+                    && world
+                        .floor(&tile.floor)
+                        .unwrap()
+                        .has_surface(world.resolve_block(&tile.floor))
                 {
                     let value = noise((x + 782) as f32, y as f32, 5.0, 0.75f32 as f64, 260.0, 1.0);
                     if value > 0.67
@@ -1463,16 +1500,16 @@ impl SerpuloPlanetGenerator {
                     {
                         tile.floor = if value > 0.72 {
                             if value > 0.78 {
-                                Blocks::TAINTED_WATER
-                            } else if tile.floor == Blocks::SAND {
-                                Blocks::SAND_WATER
+                                world.block_ref(Blocks::TAINTED_WATER)
+                            } else if tile.floor == world.block_ref(Blocks::SAND) {
+                                world.block_ref(Blocks::SAND_WATER)
                             } else {
-                                Blocks::DARKSAND_TAINTED_WATER
+                                world.block_ref(Blocks::DARKSAND_TAINTED_WATER)
                             }
-                        } else if tile.floor == Blocks::SAND {
-                            tile.floor
+                        } else if tile.floor == world.block_ref(Blocks::SAND) {
+                            tile.floor.clone()
                         } else {
-                            Blocks::DARKSAND
+                            world.block_ref(Blocks::DARKSAND)
                         };
                     }
                 }
@@ -1482,7 +1519,7 @@ impl SerpuloPlanetGenerator {
                     for p in Geometry::D4 {
                         if world
                             .tile(x + p.x, y + p.y)
-                            .is_some_and(|other| other.block == Blocks::AIR)
+                            .is_some_and(|other| other.block == world.block_ref(Blocks::AIR))
                         {
                             any = true;
                         } else {
@@ -1490,34 +1527,48 @@ impl SerpuloPlanetGenerator {
                         }
                     }
                     if any
-                        && (matches!(tile.block, Blocks::SNOW_WALL | Blocks::ICE_WALL)
+                        && ([Blocks::SNOW_WALL, Blocks::ICE_WALL]
+                            .into_iter()
+                            .any(|block| tile.block == world.block_ref(block))
                             || (all
-                                && tile.block == Blocks::AIR
-                                && tile.floor == Blocks::SNOW
+                                && tile.block == world.block_ref(Blocks::AIR)
+                                && tile.floor == world.block_ref(Blocks::SNOW)
                                 && random.chance(0.03)))
                     {
                         tile.block = if random.chance(0.5) {
-                            Blocks::WHITE_TREE
+                            world.block_ref(Blocks::WHITE_TREE)
                         } else {
-                            Blocks::WHITE_TREE_DEAD
+                            world.block_ref(Blocks::WHITE_TREE_DEAD)
                         };
                     }
                 }
                 if !Geometry::D4.iter().any(|p| {
                     world
                         .tile(x + p.x, y + p.y)
-                        .is_some_and(|other| other.block != Blocks::AIR)
+                        .is_some_and(|other| other.block != world.block_ref(Blocks::AIR))
                 }) && random.chance(0.01)
-                    && world.floors[&tile.floor].has_surface()
-                    && tile.block == Blocks::AIR
+                    && world
+                        .floor(&tile.floor)
+                        .unwrap()
+                        .has_surface(world.resolve_block(&tile.floor))
+                    && tile.block == world.block_ref(Blocks::AIR)
                 {
-                    tile.block = match tile.floor {
-                        Blocks::SPORE_MOSS | Blocks::MOSS => Blocks::SPORE_CLUSTER,
-                        Blocks::TAINTED_WATER => Blocks::WATER,
-                        Blocks::DARKSAND_TAINTED_WATER => Blocks::DARKSAND_WATER,
-                        floor => world.floors[&floor]
+                    tile.block = if tile.floor == world.block_ref(Blocks::SPORE_MOSS)
+                        || tile.floor == world.block_ref(Blocks::MOSS)
+                    {
+                        world.block_ref(Blocks::SPORE_CLUSTER)
+                    } else if tile.floor == world.block_ref(Blocks::TAINTED_WATER) {
+                        world.block_ref(Blocks::WATER)
+                    } else if tile.floor == world.block_ref(Blocks::DARKSAND_TAINTED_WATER) {
+                        world.block_ref(Blocks::DARKSAND_WATER)
+                    } else {
+                        world
+                            .floor(&tile.floor)
+                            .unwrap()
                             .decoration
-                            .expect("Floor decoration is initialized"),
+                            .as_ref()
+                            .expect("Floor decoration is initialized")
+                            .clone()
                     };
                 }
             },
@@ -1537,7 +1588,11 @@ impl SerpuloPlanetGenerator {
         )?;
         for index in 0..world.tiles.array.len() {
             let tile = world.tiles.geti(index);
-            if world.floors[&tile.overlay].needs_surface && !world.floors[&tile.floor].has_surface()
+            if world.floor(&tile.overlay).unwrap().needs_surface
+                && !world
+                    .floor(&tile.floor)
+                    .unwrap()
+                    .has_surface(world.resolve_block(&tile.floor))
             {
                 world.set_overlay(tile.x as i32, tile.y as i32, Blocks::AIR);
             }
@@ -1622,15 +1677,15 @@ impl SerpuloPlanetGenerator {
         for x in 25..world.width() - 25 {
             for y in 25..world.height() - 25 {
                 let tile = world.tiles.getn(x, y);
-                let drop = if tile.overlay == Blocks::AIR
-                    || world.blocks[tile.overlay as usize].item_drop.is_none()
+                let drop = if tile.overlay == world.block_ref(Blocks::AIR)
+                    || world.resolve_block(&tile.overlay).item_drop.is_none()
                 {
-                    world.blocks[tile.floor as usize].item_drop
+                    world.resolve_block(&tile.floor).item_drop
                 } else {
-                    world.blocks[tile.overlay as usize].item_drop
+                    world.resolve_block(&tile.overlay).item_drop
                 };
                 if !world.solid(x, y)
-                    && (drop.is_some() || world.floors[&tile.floor].liquid_drop.is_some())
+                    && (drop.is_some() || world.floor(&tile.floor).unwrap().liquid_drop.is_some())
                 {
                     locations.push((x, y));
                 }
@@ -1650,7 +1705,7 @@ impl SerpuloPlanetGenerator {
             }
             let fraction = difficulty + self.base.rand.random_max(0.4);
             let tile = world.tiles.getn(x, y);
-            let part = if let Some(item) = world.blocks[tile.overlay as usize].item_drop {
+            let part = if let Some(item) = world.resolve_block(&tile.overlay).item_drop {
                 part_fraction(
                     bases.for_resource(ContentKey {
                         content_type: ContentType::Item,
@@ -1658,7 +1713,9 @@ impl SerpuloPlanetGenerator {
                     }),
                     fraction,
                 )
-            } else if let Some(liquid) = world.floors[&tile.floor]
+            } else if let Some(liquid) = world
+                .floor(&tile.floor)
+                .unwrap()
                 .liquid_drop
                 .filter(|_| self.base.rand.chance(0.05))
             {
@@ -1678,17 +1735,23 @@ impl SerpuloPlanetGenerator {
                 let mut random = GenerationRandom::Local(&mut self.base.rand);
                 let mut ore_callback =
                     |world: &mut World, random: &mut GenerationRandom<'_>, cx: i32, cy: i32| {
-                        let floor = world.tiles.getn(cx, cy).floor;
-                        if world.floors[&floor].has_surface() {
+                        let floor = world.tiles.getn(cx, cy).floor.clone();
+                        if world
+                            .floor(&floor)
+                            .unwrap()
+                            .has_surface(world.resolve_block(&floor))
+                        {
                             world.set_overlay(cx, cy, Blocks::ORE_SCRAP);
                             for distance in 1..=2 {
                                 for point in Geometry::D8 {
                                     let (x, y) = (cx + point.x * distance, cy + point.y * distance);
-                                    if world
-                                        .tile(x, y)
-                                        .is_some_and(|tile| world.floors[&tile.floor].has_surface())
-                                        && random
-                                            .chance(world, if distance == 1 { 0.4 } else { 0.2 })
+                                    if world.tile(x, y).is_some_and(|tile| {
+                                        world
+                                            .floor(&tile.floor)
+                                            .unwrap()
+                                            .has_surface(world.resolve_block(&tile.floor))
+                                    }) && random
+                                        .chance(world, if distance == 1 { 0.4 } else { 0.2 })
                                     {
                                         world.set_overlay(x, y, Blocks::ORE_SCRAP);
                                     }

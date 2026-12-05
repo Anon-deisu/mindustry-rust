@@ -1,0 +1,16 @@
+[LoadingCapture] stage_index=0 stage=settings completed=0/31 image=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-00-settings.png metadata=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-00-settings.json
+[LoadingCapture] stage_index=2 stage=tech completed=2/31 image=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-02-tech.png metadata=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-02-tech.json
+[LoadingCapture] stage_index=7 stage=runtime completed=7/31 image=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-07-runtime.png metadata=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-07-runtime.json
+[Audio] CPAL output: UGREEN (5- NVIDIA High Definition Audio) / 48000 Hz / 2 channels; 16 music, 205 sounds
+[LoadingCapture] stage_index=14 stage=control completed=14/31 image=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-14-control.png metadata=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-14-control.json
+[LoadingCapture] stage_index=15 stage=renderer completed=15/31 image=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-15-renderer.png metadata=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-15-renderer.json
+[GL] Total available VRAM: 11.5 GB
+[LoadingCapture] stage_index=16 stage=mod-atlas completed=16/31 image=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-16-mod-atlas.png metadata=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-16-mod-atlas.json
+[LoadingCapture] stage_index=23 stage=contentload completed=23/31 image=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-23-contentload.png metadata=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-23-contentload.json
+[LoadingCapture] stage_index=25 stage=modpatches completed=25/31 image=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-25-modpatches.png metadata=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-25-modpatches.json
+[LoadingCapture] stage_index=29 stage=map-previews completed=29/31 image=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-29-map-previews.png metadata=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-29-map-previews.json
+[LoadingCapture] stage_index=30 stage=launch completed=30/31 image=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-30-launch.png metadata=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-30-launch.json
+[Desktop] OpenGL window, original fonts, sprites and menu cache initialized; visible=false
+[LoadingCapture] stage_index=31 stage=complete completed=31/31 image=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-31-complete.png metadata=D:\MDT\mindustryrust\target\verification\native109a-loading\loading-31-complete.json
+Total time to load: 4551ms
+[Desktop] First native frame rendered: 1350x1050

@@ -5,7 +5,7 @@ use crate::{
     core::World,
     entities::unit_world::UnitWorld,
     world::{
-        Building, BuildingRef, TILE_SIZE,
+        Block, Building, BuildingRef, TILE_SIZE,
         blocks::payloads::{PayloadBlock, PayloadBlockState, PayloadDefinition, PayloadState},
         building_ref::{self, BuildingRefTarget},
     },
@@ -16,16 +16,17 @@ pub struct UnitAssemblerModule {
     pub tier: i32,
 }
 impl UnitAssemblerModule {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut payload = PayloadBlock::new(id, name);
-        payload.block.rotate = true;
-        payload.block.rotate_draw = false;
-        payload.block.accepts_payload = true;
+    pub fn new(block: &mut Block) -> Self {
+        let payload = PayloadBlock::new(block);
+        block.rotate = true;
+        block.rotate_draw = false;
+        block.accepts_payload = true;
         Self { payload, tier: 1 }
     }
     pub fn get_link(
         &self,
         world: &World,
+        base: &Block,
         team: TeamId,
         x: f32,
         y: f32,
@@ -41,9 +42,18 @@ impl UnitAssemblerModule {
                 if build.team != team {
                     return None;
                 }
-                match world.payloads.definitions.get(&build.block) {
-                    Some(PayloadDefinition::Units(UnitDefinition::Assembler(config)))
-                        if config.module_fits(build, &self.payload.block, x, y, rotation) =>
+                let definition = world.payloads.definitions.get(&build.block.object_id())?;
+                let config = definition.borrow();
+                match &*config {
+                    PayloadDefinition::Units(UnitDefinition::Assembler(config))
+                        if config.module_fits(
+                            world.resolve_block(&build.block),
+                            build,
+                            base,
+                            x,
+                            y,
+                            rotation,
+                        ) =>
                     {
                         Some(build.reference.clone())
                     }
@@ -51,12 +61,21 @@ impl UnitAssemblerModule {
                 }
             })
     }
-    pub fn can_place_on(&self, world: &World, team: TeamId, x: i32, y: i32, rotation: i32) -> bool {
+    pub fn can_place_on(
+        &self,
+        base: &Block,
+        world: &World,
+        team: TeamId,
+        x: i32,
+        y: i32,
+        rotation: i32,
+    ) -> bool {
         self.get_link(
             world,
+            base,
             team,
-            x as f32 * TILE_SIZE + self.payload.block.offset,
-            y as f32 * TILE_SIZE + self.payload.block.offset,
+            x as f32 * TILE_SIZE + base.offset,
+            y as f32 * TILE_SIZE + base.offset,
             rotation,
         )
         .is_some()
@@ -91,9 +110,12 @@ impl UnitAssemblerModuleBuild {
         let building = &world.buildings[&id];
         self.link = config.get_link(
             world,
+            world.resolve_block(&building.block),
             building.team,
-            building.x,
-            building.y,
+            building.tile_ref().x() as f32 * TILE_SIZE
+                + world.resolve_block(&building.block).offset,
+            building.tile_ref().y() as f32 * TILE_SIZE
+                + world.resolve_block(&building.block).offset,
             building.rotation,
         );
         if let Some(link) = &self.link {
@@ -260,8 +282,8 @@ pub(super) fn check_tier_access(
         .into_iter()
         .map(|reference| {
             let building = parts.resolve(&reference, &[], detached.as_deref().as_slice(), &[]);
-            let PayloadDefinition::Units(UnitDefinition::AssemblerModule(config)) =
-                &world.payloads.definitions[&building.block]
+            let definition = world.payloads.definitions[&building.block.object_id()].borrow();
+            let PayloadDefinition::Units(UnitDefinition::AssemblerModule(config)) = &*definition
             else {
                 unreachable!("assembler owns module list");
             };

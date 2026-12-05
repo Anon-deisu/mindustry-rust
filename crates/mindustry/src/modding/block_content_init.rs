@@ -6,38 +6,18 @@
 use crate::{
     ContentId,
     core::World,
+    ctype::ContentRef,
     world::{
-        Block,
+        Block, BlockClass,
         blocks::distribution::{Junction, OverflowGate, Router, Sorter, runtime::LogisticsBlock},
     },
 };
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum BlockClass {
-    Block,
-    Router,
-    Junction,
-    Sorter,
-    OverflowGate,
-    Conveyor,
-    ArmoredConveyor,
-    LiquidBlock,
-    Conduit,
-    ArmoredConduit,
-    LiquidRouter,
-    LiquidJunction,
-    LongPowerNode,
-    HeaterGenerator,
-    LegacyBlock,
-    LegacyMechPad,
-    LegacyUnitFactory,
-    LegacyCommandCenter,
-}
 
 pub(crate) fn construct(
     class: BlockClass,
     id: ContentId,
     name: &str,
+    world: &World,
 ) -> (Block, Option<LogisticsBlock>) {
     let liquid_class = match class {
         BlockClass::LiquidBlock => Some("LiquidBlock"),
@@ -68,7 +48,7 @@ pub(crate) fn construct(
         }
         BlockClass::LegacyUnitFactory => {
             crate::world::blocks::legacy::LegacyDefinition::UnitFactory {
-                replacement: Some(crate::content::blocks::Blocks::AIR),
+                replacement: Some(world.block_ref(crate::content::blocks::Blocks::AIR)),
             }.apply(&mut base);
             return (base, None);
         }
@@ -101,6 +81,7 @@ pub(crate) fn construct(
         BlockClass::Conveyor | BlockClass::ArmoredConveyor => unreachable!("handled above"),
         BlockClass::LiquidBlock | BlockClass::Conduit | BlockClass::ArmoredConduit
         | BlockClass::LiquidRouter | BlockClass::LiquidJunction => unreachable!("handled above"),
+        _ => unreachable!("resolve_class only accepts concrete classes with a constructor"),
     };
     base.subclass = Some(class_name.into());
     if let Some(definition) = &logistics {
@@ -109,55 +90,78 @@ pub(crate) fn construct(
     (base, logistics)
 }
 
-pub(crate) fn initialize(world: &mut World, id: ContentId) -> Result<(), String> {
-    if world.blocks[id as usize].legacy.is_some() {
+pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<(), String> {
+    if world.blocks.resolve(reference).legacy.is_some() {
         // All four original Legacy classes inherit Block.init unchanged.
-        world.blocks[id as usize].initialize_content(&world.items, &world.liquids, false);
+        world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, false);
         return Ok(());
     }
-    if let Some(LogisticsBlock::HeaterGenerator(config)) = world.logistics.definitions.get_mut(&id) {
-        let base = &mut world.blocks[id as usize];
+    // A built-in anonymous subclass still runs its concrete parent's virtual
+    // initializer. Read the actual subtype owner, not the mutable subclass name
+    // or an equality test against its distinct anonymous class identity.
+    let class = if let Some(definition) = world.logistics.definitions.get(&reference.object_id()) {
+        match &*definition.borrow() {
+            LogisticsBlock::HeaterGenerator(_) => BlockClass::HeaterGenerator,
+            LogisticsBlock::LongPowerNode(_) => BlockClass::LongPowerNode,
+            LogisticsBlock::LiquidBlock => BlockClass::LiquidBlock,
+            LogisticsBlock::Conduit(_) => BlockClass::Conduit,
+            LogisticsBlock::ArmoredConduit(_) => BlockClass::ArmoredConduit,
+            LogisticsBlock::LiquidRouter(_) => BlockClass::LiquidRouter,
+            LogisticsBlock::LiquidJunction => BlockClass::LiquidJunction,
+            LogisticsBlock::Conveyor(_) => BlockClass::Conveyor,
+            LogisticsBlock::ArmoredConveyor(_) => BlockClass::ArmoredConveyor,
+            LogisticsBlock::Router(_) => BlockClass::Router,
+            LogisticsBlock::Junction(_) => BlockClass::Junction,
+            LogisticsBlock::Sorter(_) => BlockClass::Sorter,
+            LogisticsBlock::OverflowGate(_) => BlockClass::OverflowGate,
+            _ => return Err(format!(
+                "Block class '{:?}' does not yet have a declaration init adapter",
+                world.blocks.class(reference)
+            )),
+        }
+    } else {
+        world.blocks.class(reference)
+    };
+    if class == BlockClass::HeaterGenerator {
+        let definition = world.logistics.definitions[&reference.object_id()].clone();
+        let mut definition = definition.borrow_mut();
+        let LogisticsBlock::HeaterGenerator(config) = &mut *definition else { unreachable!() };
+        let base = world.blocks.resolve_mut(reference);
         // ConsumeGenerator.init sets outputs, consumer duration maps and light
         // before invoking the inherited Block.init.
         config.init(base);
         base.initialize_content(&world.items, &world.liquids, false);
         return Ok(());
     }
-    if let Some(LogisticsBlock::LongPowerNode(config)) = world.logistics.definitions.get(&id) {
-        let base = &mut world.blocks[id as usize];
+    if class == BlockClass::LongPowerNode {
+        let definition = world.logistics.definitions[&reference.object_id()].clone();
+        let definition = definition.borrow();
+        let LogisticsBlock::LongPowerNode(config) = &*definition else { unreachable!() };
+        let base = world.blocks.resolve_mut(reference);
         base.initialize_content(&world.items, &world.liquids, false);
         config.node.init(base);
         return Ok(());
     }
-    if matches!(world.logistics.definitions.get(&id), Some(
-        LogisticsBlock::LiquidBlock | LogisticsBlock::Conduit(_) | LogisticsBlock::ArmoredConduit(_)
-        | LogisticsBlock::LiquidRouter(_) | LogisticsBlock::LiquidJunction
-    )) {
-        super::liquid_content::initialize(world, id);
+    if matches!(class, BlockClass::LiquidBlock | BlockClass::Conduit | BlockClass::ArmoredConduit
+        | BlockClass::LiquidRouter | BlockClass::LiquidJunction) {
+        super::liquid_content::initialize(world, reference);
         return Ok(());
     }
-    if matches!(world.logistics.definitions.get(&id), Some(LogisticsBlock::Conveyor(_) | LogisticsBlock::ArmoredConveyor(_))) {
-        super::conveyor_content::initialize(world, id);
+    if matches!(class, BlockClass::Conveyor | BlockClass::ArmoredConveyor) {
+        super::conveyor_content::initialize(world, reference);
         return Ok(());
     }
-    let configuration = matches!(
-        world.logistics.definitions.get(&id),
-        Some(LogisticsBlock::Sorter(_))
-    );
+    let configuration = class == BlockClass::Sorter;
     // First-family subclasses have no extra init override. Other existing
     // concrete subclasses need their own original virtual init path.
-    let class = world.blocks[id as usize]
-        .subclass
-        .as_deref()
-        .unwrap_or("Block");
     if !matches!(
         class,
-        "Block" | "Router" | "Junction" | "Sorter" | "OverflowGate"
+        BlockClass::Block | BlockClass::Router | BlockClass::Junction | BlockClass::Sorter | BlockClass::OverflowGate
     ) {
         return Err(format!(
-            "Block class '{class}' does not yet have a declaration init adapter"
+            "Block class '{class:?}' does not yet have a declaration init adapter"
         ));
     }
-    world.blocks[id as usize].initialize_content(&world.items, &world.liquids, configuration);
+    world.blocks.resolve_mut(reference).initialize_content(&world.items, &world.liquids, configuration);
     Ok(())
 }

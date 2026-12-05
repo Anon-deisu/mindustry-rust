@@ -18,7 +18,7 @@ use crate::{
 };
 use std::io::{Read, Write};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Turret {
     pub drawer: crate::world::draw::Drawer,
     pub base: ReloadTurret,
@@ -96,22 +96,22 @@ impl std::ops::DerefMut for Turret {
 }
 impl Turret {
     pub const LOGIC_CONTROL_COOLDOWN: f32 = 120.0;
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut base = ReloadTurret::new(id, name);
-        let timer_target = base.block.timers;
-        base.block.timers += 1;
-        base.block.liquid_capacity = 20.0;
-        base.block.outlined_icon = 1;
-        base.block.draw_liquid_light = false;
-        base.block.sync = true;
-        base.block.rotate = true;
-        base.block.quick_rotate = false;
-        base.block.draw_arrow = false;
-        base.block.ignore_line_rotation = true;
-        base.block.rotate_draw_editor = false;
-        base.block.visual_rotation_offset = -90.0;
-        base.block.region_rotated1 = 1;
-        base.block.region_rotated2 = 2;
+    pub fn new(block: &mut crate::world::Block) -> Self {
+        let base = ReloadTurret::new(block);
+        let timer_target = block.timers;
+        block.timers += 1;
+        block.liquid_capacity = 20.0;
+        block.outlined_icon = 1;
+        block.draw_liquid_light = false;
+        block.sync = true;
+        block.rotate = true;
+        block.quick_rotate = false;
+        block.draw_arrow = false;
+        block.ignore_line_rotation = true;
+        block.rotate_draw_editor = false;
+        block.visual_rotation_offset = -90.0;
+        block.region_rotated1 = 1;
+        block.region_rotated2 = 2;
         Self {
             drawer: crate::world::draw::DrawTurret::default().into(),
             base,
@@ -177,12 +177,12 @@ impl Turret {
             shake: 0.0,
         }
     }
-    pub fn init(&mut self) {
+    pub fn init(&mut self, block: &mut crate::world::Block) {
         if self.shoot_y == f32::NEG_INFINITY {
-            self.shoot_y = self.block.size as f32 * 4.0;
+            self.shoot_y = block.size as f32 * 4.0;
         }
         if self.elevation < 0.0 {
-            self.elevation = self.block.size as f32 / 2.0;
+            self.elevation = block.size as f32 / 2.0;
         }
         if self.recoil_time < 0.0 {
             self.recoil_time = self.reload;
@@ -196,7 +196,7 @@ impl Turret {
         if !self.target_ground {
             self.disable_overlap_check = true;
         }
-        self.base.base.init();
+        self.base.base.init(block);
         self.tracking_range = self.range.max(self.tracking_range);
     }
     pub fn limit_range(&self, bullet: &mut BulletType, margin: f32) {
@@ -209,7 +209,7 @@ impl Turret {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum TurretDefinition {
     Base(Turret),
     Item(ItemTurret),
@@ -246,6 +246,14 @@ impl std::ops::DerefMut for TurretDefinition {
             Self::ContinuousLiquid(v) => &mut v.continuous.turret,
             Self::Laser(v) => &mut v.power.turret,
             Self::PayloadAmmo(v) => &mut v.turret,
+        }
+    }
+}
+impl TurretDefinition {
+    pub fn visit_block_refs(&self, visitor: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        self.drawer.visit_block_refs(visitor);
+        if let Self::PayloadAmmo(config) = self {
+            config.visit_block_refs(visitor);
         }
     }
 }
@@ -323,7 +331,6 @@ pub enum TurretEvent {
 #[derive(Clone)]
 pub struct TurretBuild {
     pub special: TurretSpecialState,
-    pub block: ContentId,
     pub control_unit_id: EntityId,
     pub base: ReloadTurretBuild,
     pub recoil_offset: Vec2,
@@ -354,7 +361,6 @@ impl Default for TurretBuild {
     fn default() -> Self {
         Self {
             special: TurretSpecialState::Base,
-            block: -1,
             control_unit_id: crate::entities::entity_group::next_id(),
             base: ReloadTurretBuild::default(),
             recoil_offset: Vec2::ZERO,
@@ -426,15 +432,14 @@ impl TurretBuild {
         config: &TurretDefinition,
         input: &mut impl Read,
         revision: i8,
-        mut resolve: impl FnMut(
+        resolve_item: impl FnMut(ContentId) -> Option<ContentId>,
+        resolve_payload: impl FnMut(
             crate::ctype::ContentType,
             ContentId,
-        ) -> Option<crate::ctype::ContentKey>,
+        ) -> Option<crate::world::blocks::payloads::PayloadContent>,
     ) -> std::io::Result<()> {
         if let TurretDefinition::Item(config) = config {
-            return config.read_state_mapped(self, input, revision, |id| {
-                resolve(crate::ctype::ContentType::Item, id).map(|content| content.id)
-            });
+            return config.read_state_mapped(self, input, revision, resolve_item);
         }
         self.read_base(input, revision)?;
         match (&mut self.special, config) {
@@ -443,21 +448,20 @@ impl TurretBuild {
                 state.continuous.read_state(input, revision)?
             }
             (TurretSpecialState::PayloadAmmo(state), TurretDefinition::PayloadAmmo(config)) => {
-                state.read_state(config, input, resolve)?
+                state.read_state(config, input, resolve_payload)?
             }
             _ => {}
         }
         Ok(())
     }
-    pub fn new(config: &TurretDefinition) -> Self {
+    pub fn new(config: &TurretDefinition, block: &crate::world::Block) -> Self {
         Self {
-            block: config.block.id,
             special: match config {
-                TurretDefinition::Continuous(config) => {
-                    TurretSpecialState::Continuous(ContinuousState::new(config))
+                TurretDefinition::Continuous(_) => {
+                    TurretSpecialState::Continuous(ContinuousState::new(block))
                 }
-                TurretDefinition::ContinuousLiquid(config) => {
-                    TurretSpecialState::ContinuousLiquid(ContinuousLiquidState::new(config))
+                TurretDefinition::ContinuousLiquid(_) => {
+                    TurretSpecialState::ContinuousLiquid(ContinuousLiquidState::new(block))
                 }
                 TurretDefinition::Laser(_) => TurretSpecialState::Laser(LaserState::default()),
                 TurretDefinition::PayloadAmmo(_) => {

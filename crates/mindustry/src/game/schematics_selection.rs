@@ -6,7 +6,7 @@ use crate::{
     entities::units::build_plan::{BuildPlan, BuildPlanRef},
     input::placement::Placement,
     io::type_io::Object,
-    world::{Block, build::BuildEnvironment, meta::BlockFlag},
+    world::{Block, BlockStore, Building, build::BuildEnvironment, meta::BlockFlag},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -43,7 +43,7 @@ impl Schematics {
                 {
                     continue;
                 }
-                let block = real_block(world, building.id);
+                let block = real_block(world, building);
                 if !visible(block, environment) {
                     continue;
                 }
@@ -81,7 +81,7 @@ impl Schematics {
                 {
                     continue;
                 }
-                let block = real_block(world, building.id);
+                let block = real_block(world, building);
                 if counted.contains(&building.tile) || !visible(block, environment) {
                     continue;
                 }
@@ -94,7 +94,7 @@ impl Schematics {
                     None => world.building_configuration(building.id)?,
                 };
                 tiles.push(Stile::new(
-                    block.id,
+                    block.reference(),
                     building.tile_x() - min_x,
                     building.tile_y() - min_y,
                     config,
@@ -113,18 +113,18 @@ impl Schematics {
 
     pub fn to_plans(
         schematic: &Schematic,
-        blocks: &[Block],
+        blocks: &BlockStore,
         environment: &BuildEnvironment<'_>,
         network_client: bool,
         x: i32,
         y: i32,
         check_hidden: bool,
     ) -> Vec<BuildPlanRef> {
-        let mut plans: Vec<_> = schematic
+        let mut plans: Vec<BuildPlan> = schematic
             .tiles
             .iter()
             .filter(|tile| {
-                let block = &blocks[tile.block as usize];
+                let block = blocks.resolve(&tile.block);
                 (!check_hidden || visible(block, environment))
                     && block.unlocked_now_rules(
                         environment.state.is_campaign(),
@@ -137,7 +137,7 @@ impl Schematics {
                     tile.x as i32 + x - schematic.width / 2,
                     tile.y as i32 + y - schematic.height / 2,
                     tile.rotation as i32,
-                    &blocks[tile.block as usize],
+                    blocks.resolve(&tile.block),
                     if matches!(tile.config, Object::Null) {
                         None
                     } else {
@@ -147,7 +147,7 @@ impl Schematics {
             })
             .collect();
         plans.sort_by_key(|plan| {
-            blocks[plan.block.unwrap() as usize]
+            blocks.resolve(plan.block.as_ref().unwrap())
                 .schematic_priority
                 .wrapping_neg()
         });
@@ -161,11 +161,11 @@ fn visible(block: &Block, environment: &BuildEnvironment<'_>) -> bool {
         environment.advanced_launch_pad_unlocked,
     ) || block.flags.contains(&BlockFlag::Core)
 }
-fn real_block(world: &World, id: crate::EntityId) -> &Block {
+fn real_block<'a>(world: &'a World, building: &Building) -> &'a Block {
     let block = world
         .construction
         .states
-        .get(&id)
-        .map_or(world.buildings[&id].block, |construct| construct.current);
-    world.block(block)
+        .get(&building.id)
+        .map_or(&building.block, |construct| &construct.current);
+    world.resolve_block(block)
 }

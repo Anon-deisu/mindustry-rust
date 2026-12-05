@@ -26,7 +26,7 @@ use crate::{
         building_ref::{self, BuildingRefTarget},
     },
 };
-use std::io;
+use std::{cell::Ref, io};
 
 pub fn register_reset_listener(events: &crate::core::simulation_events::SimulationEventBus) {
     events.on(&crate::arc::events::EventListener::<
@@ -47,11 +47,17 @@ pub fn landed(
     let Some(building) = position.and_then(|position| world.build_at(position)) else {
         return Ok(());
     };
-    let Some(LogisticsBlock::LandingPad(config)) = world.logistics.definitions.get(&building.block)
+    let Some(definition) = world.logistics.definitions.get(&building.block.object_id())
     else {
         return Ok(());
     };
-    let config = config.clone();
+    let definition = definition.borrow();
+    let LogisticsBlock::LandingPad(config) = &*definition else {
+        return Ok(());
+    };
+    let land_sound = config.land_sound.clone();
+    let land_sound_volume = config.land_sound_volume;
+    drop(definition);
     let (reference, x, y, team) = (
         building.reference.clone(),
         building.x,
@@ -70,11 +76,11 @@ pub fn landed(
     pad.arriving_timer = 0.0;
     pad.liquid_removed = 0.0;
     combat.events.push(CombatEvent::Sound {
-        name: config.land_sound,
+        name: land_sound,
         x,
         y,
         pitch: 1.0,
-        volume: config.land_sound_volume,
+        volume: land_sound_volume,
     });
     if frame.state.is_campaign() && team == frame.state.rules.default_team {
         let sector = frame.state.rules.sector.unwrap();
@@ -208,21 +214,20 @@ pub fn update(
 ) -> io::Result<()> {
     let building = world.build_at(position).unwrap();
     let source = building.object_ref();
-    let capacity = world.block(building.block).item_capacity;
+    let capacity = world.resolve_block(&building.block).item_capacity;
     update_timers(world, combat, access, frame, capacity, delta)?;
-    let config = definition(world, access.world, &source).clone();
     if state_for_ref(world, access.world, &source)
         .arriving
         .is_some()
     {
         if !frame.services.headless {
-            let emit = with_pad(world, access.world, &source, |_, pad| {
+            let emit = with_pad(world, access.world, &source, |_, pad, _| {
                 pad.land_particle_timer += Interp::POW5_OUT.apply(pad.arriving_timer) * delta / 2.0;
                 pad.land_particle_timer >= 1.0
             });
             if emit {
                 let building = world.resolve_building_ref(access.world, &source, None);
-                let block = world.block(building.block);
+                let block = world.resolve_block(&building.block);
                 let (x, y, tx, ty, size, offset) = (
                     building.x,
                     building.y,
@@ -237,7 +242,7 @@ pub fn update(
                             let (wx, wy, color) = (
                                 tile.x as f32 * TILE_SIZE,
                                 tile.y as f32 * TILE_SIZE,
-                                world.block(tile.floor).map_color,
+                                world.resolve_block(&tile.floor).map_color,
                             );
                             if Mathf::chance(&mut world.rng, 0.1) {
                                 let angle = Angles::angle_between(x, y, wx, wy)
@@ -254,7 +259,7 @@ pub fn update(
                 });
             }
         }
-        let arriving_timer = with_pad(world, access.world, &source, |building, pad| {
+        let arriving_timer = with_pad(world, access.world, &source, |building, pad, config| {
             pad.arriving_timer += delta / config.arrival_duration;
             let amount = Mathf::min(
                 config.consume_liquid_amount / config.arrival_duration * delta,
@@ -268,15 +273,16 @@ pub fn update(
                 .remove(config.consume_liquid, amount);
             pad.arriving_timer
         });
+        let cooling_chance = definition(world, access.world, &source).cooling_effect_chance;
         if Mathf::chance_delta(
             &mut world.rng,
-            (config.cooling_effect_chance * Interp::POW5_OUT.apply(arriving_timer)) as f64,
+            (cooling_chance * Interp::POW5_OUT.apply(arriving_timer)) as f64,
             delta,
         ) {
             let building = world.resolve_building_ref(access.world, &source, None);
             effect(
                 combat,
-                &config.cooling_effect,
+                &definition(world, access.world, &source).cooling_effect,
                 building.x,
                 building.y,
                 0.0,
@@ -284,14 +290,21 @@ pub fn update(
             );
         }
         if arriving_timer >= 1.0 {
-            let (x, y) = with_pad(world, access.world, &source, |building, pad| {
+            let (x, y) = with_pad(world, access.world, &source, |building, pad, config| {
                 building.liquids.as_mut().unwrap().remove(
                     config.consume_liquid,
                     config.consume_liquid_amount - pad.liquid_removed,
                 );
                 (building.x, building.y)
             });
-            effect(combat, &config.land_effect, x, y, 0.0, Color::WHITE);
+            effect(
+                combat,
+                &definition(world, access.world, &source).land_effect,
+                x,
+                y,
+                0.0,
+                Color::WHITE,
+            );
             combat.events.push(CombatEvent::Shake {
                 x,
                 y,
@@ -302,7 +315,11 @@ pub fn update(
                 let building = world.resolve_building_ref(access.world, &source, None);
                 LandingPadBuild::is_fake(building, frame.state)
             };
-            let arriving = with_pad(world, access.world, &source, |building, pad| {
+            let capacity = {
+                let building = world.resolve_building_ref(access.world, &source, None);
+                world.resolve_block(&building.block).item_capacity
+            };
+            let arriving = with_pad(world, access.world, &source, |building, pad, _| {
                 let item = pad.arriving.unwrap();
                 building.items.as_mut().unwrap().set(item, capacity);
                 item
@@ -321,7 +338,7 @@ pub fn update(
                     .arriving
                     .unwrap();
                 let building = world.resolve_building_ref(access.world, &source, None);
-                let capacity = world.block(building.block).item_capacity;
+                let capacity = world.resolve_block(&building.block).item_capacity;
                 let sector = frame.state.rules.sector.unwrap();
                 frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
                     .info
@@ -343,8 +360,7 @@ pub fn update(
             world, combat, access, frame, &source, item, delta, None, None,
         )?;
     }
-    let config = definition(world, access.world, &source).clone();
-    with_pad(world, access.world, &source, |building, pad| {
+    with_pad(world, access.world, &source, |building, pad, config| {
         if pad.arriving.is_none() {
             pad.cooldown =
                 Mathf::clamp(pad.cooldown - building.delta(delta) / config.cooldown_time);
@@ -421,19 +437,23 @@ pub fn unlock_item(
     Ok(())
 }
 
-fn definition<'a>(world: &'a World, units: &UnitWorld, source: &BuildingRef) -> &'a LandingPad {
-    let block = world.resolve_building_ref(units, source, None).block;
-    let LogisticsBlock::LandingPad(config) = &world.logistics.definitions[&block] else {
-        unreachable!()
-    };
-    config
+fn definition<'a>(world: &'a World, units: &UnitWorld, source: &BuildingRef) -> Ref<'a, LandingPad> {
+    let object_id = world.resolve_building_ref(units, source, None).block.object_id();
+    Ref::map(world.logistics.definitions[&object_id].borrow(), |definition| {
+        let LogisticsBlock::LandingPad(config) = definition else {
+            unreachable!()
+        };
+        config
+    })
 }
 fn with_pad<R>(
     world: &mut World,
     units: &mut UnitWorld,
     source: &BuildingRef,
-    action: impl FnOnce(&mut Building, &mut LandingPadBuild) -> R,
+    action: impl FnOnce(&mut Building, &mut LandingPadBuild, &LandingPad) -> R,
 ) -> R {
+    // The callback only receives the original building, state and definition.
+    // World/service callbacks run outside this short definition borrow.
     building_ref::with_building_ref(world, units, source, |target, world, _| {
         let (building, state) = match target {
             BuildingRefTarget::Live(id) => {
@@ -453,7 +473,12 @@ fn with_pad<R>(
         let LogisticsState::LandingPad(pad) = state else {
             unreachable!()
         };
-        action(building, pad)
+        let definition = world.logistics.definitions[&building.block.object_id()].borrow();
+        let LogisticsBlock::LandingPad(config) = &*definition
+        else {
+            unreachable!()
+        };
+        action(building, pad, config)
     })
 }
 fn effect(combat: &mut CombatWorld, name: &str, x: f32, y: f32, rotation: f32, color: Color) {

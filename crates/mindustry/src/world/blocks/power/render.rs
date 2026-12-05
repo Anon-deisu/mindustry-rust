@@ -37,14 +37,14 @@ impl LogisticsRuntime {
         lod: &Lod,
     ) -> bool {
         let building = &world.buildings[&id];
-        if !matches!(
-            world.logistics.definitions.get(&building.block),
-            Some(LogisticsBlock::NuclearReactor(_) | LogisticsBlock::ImpactReactor(_) | LogisticsBlock::VariableReactor(_))
-        ) {
+        if !world.logistics.definitions.get(&building.block.object_id())
+            .is_some_and(|definition| matches!(&*definition.borrow(),
+                LogisticsBlock::NuclearReactor(_) | LogisticsBlock::ImpactReactor(_) | LogisticsBlock::VariableReactor(_))) {
             return false;
         }
         let tile = building.tile;
-        let mut state = world.logistics.states.remove(&tile).unwrap();
+        let reference = building.object_ref();
+        let mut state = world.logistics.states.remove_ref(&reference).unwrap();
         draw.z = Layer::BLOCK;
         let handled = Self::draw_reactor_state(
             world,
@@ -57,7 +57,7 @@ impl LogisticsRuntime {
             random,
             lod,
         );
-        world.logistics.states.insert(tile, state);
+        world.logistics.states.insert_for(&reference, tile, state);
         handled
     }
     pub(crate) fn draw_reactor_state(
@@ -71,8 +71,8 @@ impl LogisticsRuntime {
         random: &mut Rand,
         lod: &Lod,
     ) -> bool {
-        let definition = &world.logistics.definitions[&building.block];
-        let (drawer, context) = match (definition, &*state) {
+        let definition = world.logistics.definitions[&building.block.object_id()].borrow();
+        let (drawer, context) = match (&*definition, &*state) {
             (LogisticsBlock::NuclearReactor(config), LogisticsState::NuclearReactor(state)) => (
                 &config.generator.drawer,
                 reactor_draw_context(
@@ -109,8 +109,7 @@ impl LogisticsRuntime {
         draw.z = Layer::BLOCK;
         drawer.draw(&context, regions, draw, random);
 
-        if let LogisticsBlock::NuclearReactor(config) =
-            &world.logistics.definitions[&building.block]
+        if let LogisticsBlock::NuclearReactor(config) = &*definition
         {
             let LogisticsState::NuclearReactor(state) = &mut *state else {
                 unreachable!();
@@ -118,7 +117,7 @@ impl LogisticsRuntime {
             state.draw_overlay(
                 config,
                 building,
-                &world.blocks[building.block as usize],
+                world.blocks.resolve(&building.block),
                 &world.liquids,
                 regions,
                 draw,
@@ -126,7 +125,7 @@ impl LogisticsRuntime {
             );
         }
         if let (LogisticsBlock::VariableReactor(config), LogisticsState::VariableReactor(state)) =
-            (&world.logistics.definitions[&building.block], state)
+            (&*definition, state)
         {
             if state.instability > config.flash_threshold {
                 if !paused {
@@ -162,10 +161,12 @@ impl LogisticsRuntime {
         lod: &Lod,
     ) -> bool {
         let building = &world.buildings[&id];
-        match world.logistics.definitions.get(&building.block) {
+        let definition = world.logistics.definitions.get(&building.block.object_id())
+            .map(|definition| definition.borrow());
+        match definition.as_deref() {
             Some(LogisticsBlock::NuclearReactor(config)) => {
                 let LogisticsState::NuclearReactor(state) =
-                    world.logistics.states.get_mut(&building.tile).unwrap()
+                    world.logistics.states.get_ref_mut(&building.reference).unwrap()
                 else {
                     unreachable!();
                 };
@@ -174,7 +175,7 @@ impl LogisticsRuntime {
             }
             Some(LogisticsBlock::HeaterGenerator(config)) => {
                 let LogisticsState::HeaterGenerator(state) =
-                    &world.logistics.states[&building.tile]
+                    world.logistics.states.get_ref(&building.reference).unwrap()
                 else {
                     unreachable!();
                 };
@@ -184,7 +185,7 @@ impl LogisticsRuntime {
                     draw,
                     building.x,
                     building.y,
-                    (60.0 + Mathf::absin(world.time, 10.0, 5.0)) * world.block(building.block).size as f32,
+                    (60.0 + Mathf::absin(world.time, 10.0, 5.0)) * world.resolve_block(&building.block).size as f32,
                     Color::ORANGE,
                     0.5 * state.consumer.warmup,
                 );
@@ -193,7 +194,7 @@ impl LogisticsRuntime {
             Some(LogisticsBlock::ImpactReactor(_) | LogisticsBlock::VariableReactor(_)) => {
                 // PowerGenerator.drawLight calls BuildingComp.drawLight first.
                 let building = world.buildings.get_mut(&id).unwrap();
-                let block = &world.blocks[building.block as usize];
+                let block = world.blocks.resolve(&building.block);
                 if block.has_liquids && block.draw_liquid_light {
                     let module = building.liquids.as_ref().unwrap();
                     let liquid = &world.liquids
@@ -223,8 +224,8 @@ impl LogisticsRuntime {
                 }
                 let building = &world.buildings[&id];
                 let (drawer, context) = match (
-                    &world.logistics.definitions[&building.block],
-                    &world.logistics.states[&building.tile],
+                    definition.as_deref().unwrap(),
+                    world.logistics.states.get_ref(&building.reference).unwrap(),
                 ) {
                     (LogisticsBlock::ImpactReactor(config), LogisticsState::ImpactReactor(state)) => (
                         &config.generator.drawer,
@@ -257,16 +258,17 @@ impl LogisticsRuntime {
         lod: &Lod,
         laser_opacity: f32,
     ) -> bool {
-        let Some(definition) = world.logistics.definitions.get(&building.block) else {
+        let Some(definition) = world.logistics.definitions.get(&building.block.object_id()) else {
             return false;
         };
-        let state = &world.logistics.states[&building.tile];
+        let definition = definition.borrow();
+        let state = world.logistics.states.get_ref(&building.reference).unwrap();
         draw.z = Layer::BLOCK;
         Self::draw_power_state(
             world,
             units,
             building,
-            definition,
+            &definition,
             state,
             regions,
             draw,
@@ -291,7 +293,7 @@ impl LogisticsRuntime {
         phase: crate::world::blocks::distribution::payload_render::PayloadDrawPhase,
         carried: bool,
     ) -> bool {
-        let block = world.block(building.block);
+        let block = world.resolve_block(&building.block);
         match (definition, state) {
             (LogisticsBlock::PowerDiode(_), LogisticsState::PowerDiode) => {
                 for (name, rotation) in [
@@ -339,7 +341,9 @@ impl LogisticsRuntime {
                     let Some(destination) = state.dests[i].as_ref() else { continue; };
                     let other = world.resolve_building_ref(units, state.links[i].as_ref().unwrap(), Some(building));
                     if !other.was_visible { continue; }
-                    if let Some(LogisticsBlock::BeamNode(other_config)) = world.logistics.definitions.get(&other.block) {
+                    let other_definition = world.logistics.definitions.get(&other.block.object_id())
+                        .map(|definition| definition.borrow());
+                    if let Some(LogisticsBlock::BeamNode(other_config)) = other_definition.as_deref() {
                         if !((other.tile_x() != building.tile_x() && other.tile_y() != building.tile_y())
                             || (other.id > building.id && config.range >= other_config.range)
                             || config.range > other_config.range) {
@@ -404,7 +408,7 @@ impl LogisticsRuntime {
                             building,
                             other,
                             block.size,
-                            world.block(other.block).size,
+                            world.resolve_block(&other.block).size,
                         );
                         Drawf::laser_full(
                             draw,
@@ -578,13 +582,17 @@ impl PowerNode {
         Drawf::circles(draw, source_x, source_y,
             self.laser_range * crate::world::TILE_SIZE, crate::graphics::Pal::ACCENT);
 
-        let (laser, end) = power_node_regions(&world.logistics.definitions[&block.id], block, regions);
+        let block_ref = block.reference();
+        let (laser, end) = {
+            let definition = world.logistics.definitions[&block_ref.object_id()].borrow();
+            power_node_regions(&definition, block, regions)
+        };
         super::placement_callbacks::preview_links(
-            world, access, &tile.object_ref(), block.id, team, |reference| {
+            world, access, &tile.object_ref(), &block_ref, team, |reference| {
                 let other = crate::world::blocks::defense::block_unit_world::resolve_building(
                     world, access, reference, None, None,
                 );
-                let other_block = world.block(other.block);
+                let other_block = world.resolve_block(&other.block);
                 draw.color = self.laser_color1;
                 draw.color.a = laser_opacity * 0.5;
                 let [[x1, y1], [x2, y2]] = Self::laser_endpoints_at(
@@ -614,7 +622,7 @@ impl PowerNode {
     pub fn draw_configure(&self, world: &World, building: &Building, draw: &mut DrawList) {
         let tile = world.resolve_tile(building.tile_ref());
         Drawf::circles(draw, building.x, building.y,
-            world.block(tile.block).size as f32 * crate::world::TILE_SIZE / 2.0
+            world.resolve_block(&tile.block).size as f32 * crate::world::TILE_SIZE / 2.0
                 + 1.0 + Mathf::absin(world.time, 4.0, 1.0),
             crate::graphics::Pal::ACCENT);
 
@@ -656,7 +664,7 @@ fn draw_link_square(world: &World, building: &Building, draw: &mut DrawList) {
     let mut background = crate::graphics::Pal::GRAY;
     background.a = color.a;
     Drawf::square(draw, building.x, building.y,
-        world.block(building.block).size as f32 * crate::world::TILE_SIZE / 2.0 + 1.0,
+        world.resolve_block(&building.block).size as f32 * crate::world::TILE_SIZE / 2.0 + 1.0,
         45.0, color, background, 1.0);
 }
 
@@ -719,7 +727,7 @@ fn draw_generator(
     let context = DrawContext {
         world,
         building,
-        block: world.block(building.block),
+        block: world.resolve_block(&building.block),
         warmup,
         total_progress,
         progress: 0.0,
@@ -748,7 +756,7 @@ fn reactor_draw_context<'a>(
     DrawContext {
         world,
         building,
-        block: world.block(building.block),
+        block: world.resolve_block(&building.block),
         warmup,
         total_progress,
         progress: 0.0,

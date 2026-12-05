@@ -4,14 +4,14 @@ use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::world::{Block, Building, BuildingRef};
-use crate::ContentId;
+use crate::ctype::ContentRef;
 
 /// Resolves the original buildings retained by each graph, including retired
 /// and carried owners. Coordinates are not graph member identities.
 pub trait PowerWorld {
     fn building(&self, reference: &BuildingRef) -> &Building;
     fn building_mut(&mut self, reference: &BuildingRef) -> &mut Building;
-    fn block(&self, id: ContentId) -> &Block;
+    fn block(&self, reference: &ContentRef) -> &Block;
     fn power_production(&self, reference: &BuildingRef) -> f32;
     fn requested_power(&self, reference: &BuildingRef) -> f32;
     fn cheating(&self, reference: &BuildingRef) -> bool;
@@ -157,7 +157,7 @@ impl PowerGraph {
             let b = world.building(id);
             if b.enabled {
                 total += b.power.as_ref().unwrap().status
-                    * world.block(b.block).cons_power.as_ref().unwrap().capacity;
+                    * world.block(&b.block).cons_power.as_ref().unwrap().capacity;
             }
         }
         total
@@ -169,7 +169,7 @@ impl PowerGraph {
             let b = world.building(id);
             if b.enabled {
                 total += (1.0 - b.power.as_ref().unwrap().status)
-                    * world.block(b.block).cons_power.as_ref().unwrap().capacity;
+                    * world.block(&b.block).cons_power.as_ref().unwrap().capacity;
             }
         }
         total
@@ -180,7 +180,7 @@ impl PowerGraph {
         for id in &self.batteries {
             let b = world.building(id);
             if b.enabled {
-                total += world.block(b.block).cons_power.as_ref().unwrap().capacity;
+                total += world.block(&b.block).cons_power.as_ref().unwrap().capacity;
             }
         }
         total
@@ -210,7 +210,7 @@ impl PowerGraph {
         }
         for id in &self.batteries {
             let b = world.building(id);
-            if b.enabled && world.block(b.block).cons_power.as_ref().unwrap().capacity > 0.0 {
+            if b.enabled && world.block(&b.block).cons_power.as_ref().unwrap().capacity > 0.0 {
                 let status = &mut world.building_mut(id).power.as_mut().unwrap().status;
                 *status += (1.0 - *status) * charged_fraction;
             }
@@ -245,7 +245,7 @@ impl PowerGraph {
         };
         for id in &self.consumers {
             let b = world.building(id);
-            let cons = world.block(b.block).cons_power.as_ref().unwrap();
+            let cons = world.block(&b.block).cons_power.as_ref().unwrap();
             let status = if cons.buffered {
                 if zero(cons.capacity) {
                     continue;
@@ -304,7 +304,7 @@ impl PowerGraph {
     }
 
     pub fn add(&mut self, world: &mut impl PowerWorld, id: &BuildingRef) {
-        let block = world.block(world.building(id).block);
+        let block = world.block(&world.building(id).block);
         let produces = block.outputs_power;
         let consumes = block.consumes_power;
         let buffered = block.cons_power.as_ref().is_some_and(|p| p.buffered);

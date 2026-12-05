@@ -111,11 +111,12 @@ impl MemoryBuild {
     pub fn finish_read(
         &mut self,
         content: &impl Fn(crate::ctype::ContentType, i16) -> Option<i16>,
+        block: &impl Fn(crate::ContentId) -> Option<crate::ctype::ContentRef>,
         building: &impl Fn(crate::TilePosition) -> Option<crate::EntityId>,
         unit: &impl Fn(crate::EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) {
         for (index, value) in self.pending_load.drain(..) {
-            self.memory[index] = match value.resolve(content, building, unit) {
+            self.memory[index] = match value.resolve(content, block, building, unit) {
                 crate::logic::value_io::ResolvedValue::Number(value) => MemoryValue::Number(value),
                 crate::logic::value_io::ResolvedValue::Object(value) => MemoryValue::Object(value),
             };

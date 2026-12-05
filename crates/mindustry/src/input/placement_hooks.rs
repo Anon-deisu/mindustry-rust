@@ -1,11 +1,12 @@
 // Sources: Conveyor.java, Duct.java, Conduit.java, ItemBridge.java and Placement.java.
 use crate::{
-    ContentId,
     arc::math::geom::Point2,
     core::World,
+    ctype::ContentRef,
     entities::units::BuildPlanRef,
     io::type_io::Object,
     world::{
+        Definition,
         blocks::{
             autotiler::direction,
             distribution::{DirectionBridge, ItemBridge, runtime::LogisticsBlock},
@@ -15,9 +16,10 @@ use crate::{
 };
 use std::rc::Rc;
 
-enum BridgeDefinition<'a> {
-    Item(&'a ItemBridge),
-    Direction(&'a DirectionBridge),
+#[derive(Clone, Copy)]
+enum BridgeKind {
+    Item,
+    Direction,
 }
 
 #[derive(Clone, Copy)]
@@ -28,18 +30,20 @@ enum Avoid {
     Conduit,
 }
 
-/// Borrows the selected canonical bridge definition; the plans retain their
-/// original reference identities when a bridge changes their block/config.
-pub struct BridgeSpec<'a> {
-    pub block: ContentId,
+/// Retains the selected original configuration allocation. Each operation
+/// borrows its current fields; no bridge configuration body is copied.
+pub struct BridgeSpec {
+    pub block: ContentRef,
     pub has_junction: bool,
-    definition: BridgeDefinition<'a>,
+    definition: Definition<LogisticsBlock>,
+    kind: BridgeKind,
     avoid: Avoid,
 }
 
-impl BridgeSpec<'_> {
-    pub fn avoids(&self, world: &World, block: ContentId) -> bool {
-        let definition = world.logistics.definitions.get(&block);
+impl BridgeSpec {
+    pub fn avoids(&self, world: &World, block: &ContentRef) -> bool {
+        let definition = world.logistics.definition(block);
+        let definition = definition.as_deref();
         match self.avoid {
             Avoid::Conveyor => is_conveyor(definition),
             Avoid::DuctOrConveyor => is_duct(definition) || is_conveyor(definition),
@@ -53,20 +57,24 @@ impl BridgeSpec<'_> {
     }
 
     pub fn positions_valid(&self, x: i32, y: i32, other_x: i32, other_y: i32) -> bool {
-        match self.definition {
-            BridgeDefinition::Item(bridge) => {
+        let definition = self.definition.borrow();
+        match self.kind {
+            BridgeKind::Item => {
+                let bridge = item_bridge_config(&definition).unwrap();
                 ItemBridge::positions_valid(x, y, other_x, other_y, bridge.range)
             }
-            BridgeDefinition::Direction(bridge) => bridge.positions_valid(x, y, other_x, other_y),
+            BridgeKind::Direction => direction_bridge_config(&definition)
+                .unwrap()
+                .positions_valid(x, y, other_x, other_y),
         }
     }
 
     pub fn apply_to_plans(&self, cur: &BuildPlanRef, other: &BuildPlanRef) {
         let mut cur = cur.borrow_mut();
         let mut other = other.borrow_mut();
-        cur.block = Some(self.block);
-        other.block = Some(self.block);
-        if matches!(self.definition, BridgeDefinition::Item(_)) {
+        cur.block = Some(self.block.clone());
+        other.block = Some(self.block.clone());
+        if matches!(self.kind, BridgeKind::Item) {
             other.config = Some(Rc::new(Object::Point2(Point2::new(
                 cur.x - other.x,
                 cur.y - other.y,
@@ -93,25 +101,37 @@ fn is_conduit(definition: Option<&LogisticsBlock>) -> bool {
     )
 }
 
-fn item_bridge(world: &World, block: ContentId) -> Option<&ItemBridge> {
-    match world.logistics.definitions.get(&block) {
-        Some(LogisticsBlock::ItemBridge(bridge)) => Some(bridge),
-        Some(LogisticsBlock::BufferedItemBridge(bridge)) => Some(&bridge.bridge),
-        Some(LogisticsBlock::LiquidBridge(bridge)) => Some(&bridge.bridge),
+fn item_bridge_config(definition: &LogisticsBlock) -> Option<&ItemBridge> {
+    match definition {
+        LogisticsBlock::ItemBridge(bridge) => Some(bridge),
+        LogisticsBlock::BufferedItemBridge(bridge) => Some(&bridge.bridge),
+        LogisticsBlock::LiquidBridge(bridge) => Some(&bridge.bridge),
         _ => None,
     }
 }
 
-fn direction_bridge(world: &World, block: ContentId) -> Option<&DirectionBridge> {
-    match world.logistics.definitions.get(&block) {
-        Some(LogisticsBlock::DuctBridge(bridge)) => Some(&bridge.bridge),
-        Some(LogisticsBlock::DirectionLiquidBridge(bridge)) => Some(&bridge.bridge),
+fn direction_bridge_config(definition: &LogisticsBlock) -> Option<&DirectionBridge> {
+    match definition {
+        LogisticsBlock::DuctBridge(bridge) => Some(&bridge.bridge),
+        LogisticsBlock::DirectionLiquidBridge(bridge) => Some(&bridge.bridge),
         _ => None,
     }
 }
 
-fn duct_junction_available(context: &BuildContext<'_>, block: ContentId) -> bool {
-    let block = context.world.block(block);
+fn item_bridge(world: &World, block: &ContentRef) -> Option<Definition<LogisticsBlock>> {
+    let definition = world.logistics.definition_handle(block)?;
+    let is_item = item_bridge_config(&definition.borrow()).is_some();
+    is_item.then_some(definition)
+}
+
+fn direction_bridge(world: &World, block: &ContentRef) -> Option<Definition<LogisticsBlock>> {
+    let definition = world.logistics.definition_handle(block)?;
+    let is_direction = direction_bridge_config(&definition.borrow()).is_some();
+    is_direction.then_some(definition)
+}
+
+fn duct_junction_available(context: &BuildContext<'_>, block: &ContentRef) -> bool {
+    let block = context.world.resolve_block(block);
     block.content.unlocked_now_rules(
         context.state.is_campaign(),
         context.units.network_client,
@@ -129,30 +149,31 @@ pub fn get_replacement(
     context: &BuildContext<'_>,
     plan: &BuildPlanRef,
     plans: &[BuildPlanRef],
-) -> ContentId {
+) -> ContentRef {
     let req = plan.borrow();
-    let block = req.block.unwrap();
+    let block = req.block.as_ref().unwrap();
     let world = context.world;
-    let definition = world.logistics.definitions.get(&block);
-    let (junction, same_transport): (Option<ContentId>, fn(Option<&LogisticsBlock>) -> bool) =
-        match definition {
+    let definition = world.logistics.definition(block);
+    let (junction, same_transport): (Option<ContentRef>, fn(Option<&LogisticsBlock>) -> bool) =
+        match definition.as_deref() {
             Some(LogisticsBlock::Conveyor(config) | LogisticsBlock::ArmoredConveyor(config)) => {
-                (config.junction_replacement, is_conveyor)
+                (config.junction_replacement.clone(), is_conveyor)
             }
             Some(LogisticsBlock::Duct(config)) => {
-                let junction = config.junction_replacement;
-                if junction.is_none_or(|id| !duct_junction_available(context, id)) {
-                    return block;
+                let junction = config.junction_replacement.as_ref();
+                if junction.is_none_or(|reference| !duct_junction_available(context, reference)) {
+                    return block.clone();
                 }
-                (junction, is_duct)
+                (junction.cloned(), is_duct)
             }
             Some(LogisticsBlock::Conduit(config) | LogisticsBlock::ArmoredConduit(config)) => {
-                (config.junction_replacement, is_conduit)
+                (config.junction_replacement.clone(), is_conduit)
             }
-            _ => return block,
+            _ => return block.clone(),
         };
+    drop(definition);
     let Some(junction) = junction else {
-        return block;
+        return block.clone();
     };
 
     // The pinned Java predicate checks req.block, not the neighboring o.block.
@@ -167,77 +188,81 @@ pub fn get_replacement(
     };
     if continued(req.rotation)
         && continued(req.rotation - 2)
-        && req
-            .tile(world)
-            .is_some_and(|tile| same_transport(world.logistics.definitions.get(&tile.block)))
+        && req.tile(world).is_some_and(|tile| {
+            same_transport(world.logistics.definition(&tile.block).as_deref())
+        })
         && (req.build(world).unwrap().rotation - req.rotation).rem_euclid(2) == 1
     {
         junction
     } else {
-        block
+        block.clone()
     }
 }
 
 /// Transport handlePlacementLine dispatch. The common bridge placement
 /// algorithm owns orthogonality, side-place and bridge unlock checks.
-pub fn bridge_spec<'a>(context: &BuildContext<'a>, block: ContentId) -> Option<BridgeSpec<'a>> {
+pub fn bridge_spec(context: &BuildContext<'_>, block: &ContentRef) -> Option<BridgeSpec> {
     let world = context.world;
-    match world.logistics.definitions.get(&block)? {
+    let selected = world.logistics.definition(block)?;
+    match &*selected {
         LogisticsBlock::Conveyor(config) | LogisticsBlock::ArmoredConveyor(config) => {
-            let block = config.bridge_replacement?;
-            let (definition, avoid) = match world.logistics.definitions.get(&block) {
-                Some(LogisticsBlock::DuctBridge(bridge)) => (
-                    BridgeDefinition::Direction(&bridge.bridge),
+            let block = config.bridge_replacement.as_ref()?;
+            let (definition, kind, avoid) = match world.logistics.definition(block).as_deref() {
+                Some(LogisticsBlock::DuctBridge(_)) => (
+                    world.logistics.definition_handle(block).unwrap(),
+                    BridgeKind::Direction,
                     Avoid::DuctOrConveyor,
                 ),
-                _ => (
-                    BridgeDefinition::Item(item_bridge(world, block)?),
-                    Avoid::Conveyor,
-                ),
+                _ => (item_bridge(world, block)?, BridgeKind::Item, Avoid::Conveyor),
             };
             Some(BridgeSpec {
-                block,
+                block: block.clone(),
                 has_junction: config.junction_replacement.is_some(),
                 definition,
+                kind,
                 avoid,
             })
         }
         LogisticsBlock::Duct(config) => {
-            let block = config.bridge_replacement?;
-            let definition = match world.logistics.definitions.get(&block) {
-                Some(LogisticsBlock::DuctBridge(bridge)) => {
-                    BridgeDefinition::Direction(&bridge.bridge)
-                }
-                _ => BridgeDefinition::Item(item_bridge(world, block)?),
+            let block = config.bridge_replacement.as_ref()?;
+            let (definition, kind) = match world.logistics.definition(block).as_deref() {
+                Some(LogisticsBlock::DuctBridge(_)) => (
+                    world.logistics.definition_handle(block).unwrap(),
+                    BridgeKind::Direction,
+                ),
+                _ => (item_bridge(world, block)?, BridgeKind::Item),
             };
             Some(BridgeSpec {
-                block,
+                block: block.clone(),
                 has_junction: config
                     .junction_replacement
-                    .is_some_and(|id| duct_junction_available(context, id)),
+                    .as_ref()
+                    .is_some_and(|reference| duct_junction_available(context, reference)),
                 definition,
+                kind,
                 avoid: Avoid::DuctStackOrConveyor,
             })
         }
         LogisticsBlock::Conduit(config) | LogisticsBlock::ArmoredConduit(config) => {
-            let item = config.bridge_replacement?;
-            let (block, definition) = match config
+            let item = config.bridge_replacement.as_ref()?;
+            let (block, definition, kind) = match config
                 .rot_bridge_replacement
+                .as_ref()
                 .and_then(|block| direction_bridge(world, block).map(|bridge| (block, bridge)))
             {
-                Some((block, bridge)) => (block, BridgeDefinition::Direction(bridge)),
+                Some((block, bridge)) => (block, bridge, BridgeKind::Direction),
                 None => (
                     item,
-                    BridgeDefinition::Item(
-                        item_bridge(world, item)
-                            .expect("Conduit.bridgeReplacement is an ItemBridge after init"),
-                    ),
+                    item_bridge(world, item)
+                        .expect("Conduit.bridgeReplacement is an ItemBridge after init"),
+                    BridgeKind::Item,
                 ),
             };
             Some(BridgeSpec {
-                block,
+                block: block.clone(),
                 has_junction: true,
                 definition,
+                kind,
                 avoid: Avoid::Conduit,
             })
         }
@@ -247,14 +272,19 @@ pub fn bridge_spec<'a>(context: &BuildContext<'a>, block: ContentId) -> Option<B
 
 /// Direct ItemBridge lines link each plan to its following reachable plan.
 /// This is the selected bridge's hook, not the transport auto-bridge DP.
-pub fn handle_direct_placement_line(world: &World, block: ContentId, plans: &[BuildPlanRef]) {
-    let Some(bridge) = item_bridge(world, block) else {
+pub fn handle_direct_placement_line(world: &World, block: &ContentRef, plans: &[BuildPlanRef]) {
+    let Some(definition) = item_bridge(world, block) else {
         return;
     };
     for pair in plans.windows(2) {
         let mut cur = pair[0].borrow_mut();
         let next = pair[1].borrow();
-        if ItemBridge::positions_valid(cur.x, cur.y, next.x, next.y, bridge.range) {
+        let valid = {
+            let definition = definition.borrow();
+            let bridge = item_bridge_config(&definition).unwrap();
+            ItemBridge::positions_valid(cur.x, cur.y, next.x, next.y, bridge.range)
+        };
+        if valid {
             cur.config = Some(Rc::new(Object::Point2(Point2::new(
                 next.x - cur.x,
                 next.y - cur.y,

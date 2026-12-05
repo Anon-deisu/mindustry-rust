@@ -1,7 +1,8 @@
 // Source: core/src/mindustry/world/blocks/power/PowerNode.java
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
 use crate::{
-    ContentId, TeamId,
+    TeamId,
+    ctype::ContentRef,
     arc::math::Rect,
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, Unit, UnitCombatAccess},
@@ -14,7 +15,7 @@ use crate::{
         edges,
     },
 };
-use std::{cell::RefCell, collections::BTreeSet, io};
+use std::{cell::{Ref, RefCell}, collections::BTreeSet, io};
 
 // The original PowerNode static scratch is shared across nested callbacks. Each
 // borrow ends before configureAny, so a reentrant placed call sees the same data.
@@ -38,8 +39,8 @@ pub(crate) fn visit_retained_graphs(mut visit: impl FnMut(i32)) {
 }
 
 /// PowerNodeBuild.created: called before Building.created, including loaded nodes.
-pub fn created(world: &World, block: ContentId) {
-    if let Some(node) = world.logistics.definitions.get(&block).and_then(LogisticsBlock::power_node) {
+pub fn created(world: &World, block: &ContentRef) {
+    if let Some(node) = node_definition(world, block) {
         SCRATCH.with(|value| {
             let mut value = value.borrow_mut();
             if node.autolink && node.laser_range > value.max_range {
@@ -49,12 +50,17 @@ pub fn created(world: &World, block: ContentId) {
     }
 }
 
-fn is_node(world: &World, block: ContentId) -> bool {
-    world.logistics.definitions.get(&block).and_then(LogisticsBlock::power_node).is_some()
+fn node_definition<'a>(world: &'a World, block: &ContentRef) -> Option<Ref<'a, super::PowerNode>> {
+    let definition = world.logistics.definitions.get(&block.object_id())?;
+    Ref::filter_map(definition.borrow(), LogisticsBlock::power_node).ok()
 }
-fn overlaps(world: &World, x: f32, y: f32, tile: &TileRef, block: ContentId, range: f32) -> bool {
+
+fn is_node(world: &World, block: &ContentRef) -> bool {
+    node_definition(world, block).is_some()
+}
+fn overlaps(world: &World, x: f32, y: f32, tile: &TileRef, block: &ContentRef, range: f32) -> bool {
     let tile = world.resolve_tile(tile);
-    let block = world.block(block);
+    let block = world.resolve_block(block);
     let cx = tile.worldx() + block.offset;
     let cy = tile.worldy() + block.offset;
     let width = block.size as f32 * TILE_SIZE;
@@ -83,12 +89,12 @@ fn insulated(world: &World, a: &TileRef, b: &TileRef) -> bool {
     World::raycast(a.x as i32, a.y as i32, b.x as i32, b.y as i32, |x, y| {
         world
             .build(x, y)
-            .is_some_and(|building| world.block(building.block).insulated)
+            .is_some_and(|building| world.resolve_block(&building.block).insulated)
     })
 }
-fn adjacent(world: &World, tile: &TileRef, block: ContentId, other: &BuildingRef) -> bool {
+fn adjacent(world: &World, tile: &TileRef, block: &ContentRef, other: &BuildingRef) -> bool {
     let tile = world.resolve_tile(tile);
-    edges::get_edges(world.block(block).size).iter().any(|p| {
+    edges::get_edges(world.resolve_block(block).size).iter().any(|p| {
         world
             .tile(tile.x as i32 + p.x, tile.y as i32 + p.y)
             .is_some_and(|tile| tile.build.as_ref() == Some(other))
@@ -98,7 +104,7 @@ fn valid(
     world: &World,
     access: &UnitCombatAccess<'_>,
     tile: &TileRef,
-    block: ContentId,
+    block: &ContentRef,
     team: TeamId,
     reference: &BuildingRef,
     potential: bool,
@@ -108,21 +114,21 @@ fn valid(
     if other.tile_ref() == tile {
         return false;
     }
-    let other_block = world.block(other.block);
+    let other_block = world.resolve_block(&other.block);
     let source = world.resolve_tile(tile);
     if potential {
-        let node = world.logistics.definitions[&block].power_node().unwrap();
+        let node = node_definition(world, block).unwrap();
         if !other_block.connected_power
             || other.power.is_none()
             || !(other_block.outputs_power
                 || other_block.consumes_power
-                || is_node(world, other.block))
+                || is_node(world, &other.block))
             || !overlaps(
                 world,
-                source.worldx() + world.block(block).offset,
-                source.worldy() + world.block(block).offset,
+                source.worldx() + world.resolve_block(block).offset,
+                source.worldy() + world.resolve_block(block).offset,
                 other.tile_ref(),
-                world.resolve_tile(other.tile_ref()).block,
+                &world.resolve_tile(other.tile_ref()).block,
                 node.laser_range * TILE_SIZE,
             )
             || other.team != team
@@ -130,7 +136,7 @@ fn valid(
             return false;
         }
     } else {
-        let Some(node) = world.logistics.definitions.get(&other.block).and_then(LogisticsBlock::power_node)
+        let Some(node) = node_definition(world, &other.block)
         else {
             return false;
         };
@@ -158,7 +164,7 @@ fn valid(
         return false;
     }
     if potential {
-        if let Some(node) = world.logistics.definitions.get(&other.block).and_then(LogisticsBlock::power_node)
+        if let Some(node) = node_definition(world, &other.block)
         {
             if other.power.as_ref().unwrap().links.len() as i32 >= node.max_nodes {
                 return false;
@@ -172,13 +178,13 @@ fn prepare_links(
     world: &World,
     access: &UnitCombatAccess<'_>,
     tile: &TileRef,
-    block: ContentId,
+    block: &ContentRef,
     team: TeamId,
     potential: bool,
     detached: Option<&Unit>,
 ) -> bool {
     if potential {
-        let node = world.logistics.definitions[&block].power_node().unwrap();
+        let node = node_definition(world, block).unwrap();
         if !node.autolink {
             return false;
         }
@@ -190,7 +196,7 @@ fn prepare_links(
     });
     let source = world.resolve_tile(tile);
     let (x, y) = (source.x as i32, source.y as i32);
-    let source_block = world.block(block);
+    let source_block = world.resolve_block(block);
     for edge in edges::get_edges(source_block.size) {
         if let Some(other) = world
             .tile(x + edge.x, y + edge.y)
@@ -199,7 +205,7 @@ fn prepare_links(
             let other = resolve_building(world, access, other, detached.as_deref(), None);
             if other.team == team {
                 if let Some(power) = &other.power {
-                    let other_block = world.block(other.block);
+                    let other_block = world.resolve_block(&other.block);
                     if potential
                         || !(source_block.consumes_power
                             && other_block.consumes_power
@@ -224,7 +230,7 @@ fn prepare_links(
         }
     }
     let range = if potential {
-        let node = world.logistics.definitions[&block].power_node().unwrap();
+        let node = node_definition(world, block).unwrap();
         node.laser_range
     } else {
         SCRATCH.with(|s| s.borrow().max_range)
@@ -262,8 +268,8 @@ fn prepare_links(
         s.borrow_mut().builds.sort_by(|a, b| {
             let a = resolve_building(world, access, a, detached.as_deref(), None);
             let b = resolve_building(world, access, b, detached.as_deref(), None);
-            is_node(world, b.block)
-                .cmp(&is_node(world, a.block))
+            is_node(world, &b.block)
+                .cmp(&is_node(world, &a.block))
                 .then_with(|| {
                     let tile = world.resolve_tile(tile);
                     let (x, y) = (tile.worldx(), tile.worldy());
@@ -287,7 +293,7 @@ fn next_link(
     world: &World,
     access: &UnitCombatAccess<'_>,
     tile: &TileRef,
-    block: ContentId,
+    block: &ContentRef,
     team: TeamId,
     potential: bool,
     detached: Option<&Unit>,
@@ -309,7 +315,7 @@ fn next_link(
             continue;
         }
         if potential {
-            let node = world.logistics.definitions[&block].power_node().unwrap();
+            let node = node_definition(world, block).unwrap();
             let accept = SCRATCH.with(|s| {
                 let mut s = s.borrow_mut();
                 let before = s.returned;
@@ -335,7 +341,7 @@ pub fn preview_links(
     world: &World,
     access: &UnitCombatAccess<'_>,
     tile: &TileRef,
-    block: ContentId,
+    block: &ContentRef,
     team: TeamId,
     mut each: impl FnMut(&BuildingRef),
 ) {
@@ -355,7 +361,7 @@ fn links(
     frame: &mut UnitFrameContext<'_, '_>,
     receiver: &BuildingRef,
     tile: &TileRef,
-    block: ContentId,
+    block: &ContentRef,
     team: TeamId,
     potential: bool,
     mut detached: Option<&mut Unit>,
@@ -421,8 +427,8 @@ pub fn placed(
     mut detached: Option<&mut Unit>,
 ) -> io::Result<()> {
     let building = resolve_building(world, access, receiver, detached.as_deref(), None);
-    let block = building.block;
-    if is_node(world, block) {
+    let block = building.block.clone();
+    if is_node(world, &block) {
         if frame.services.net.client() || !building.power.as_ref().unwrap().links.is_empty() {
             return Ok(());
         }
@@ -434,7 +440,7 @@ pub fn placed(
             frame,
             receiver,
             &tile,
-            block,
+            &block,
             team,
             true,
             detached.as_deref_mut(),
@@ -444,11 +450,11 @@ pub fn placed(
         return Ok(());
     }
     let building = resolve_building(world, access, receiver, detached.as_deref(), None);
-    let block = world.block(building.block);
+    let block = world.resolve_block(&building.block);
     if (block.consumes_power || block.outputs_power) && block.has_power && block.connected_power {
-        let (tile, block, team) = (building.tile_ref().clone(), building.block, building.team);
+        let (tile, block, team) = (building.tile_ref().clone(), building.block.clone(), building.team);
         links(
-            world, combat, access, frame, receiver, &tile, block, team, false, detached,
+            world, combat, access, frame, receiver, &tile, &block, team, false, detached,
         )?;
     }
     Ok(())

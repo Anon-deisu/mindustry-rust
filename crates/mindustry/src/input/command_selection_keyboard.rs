@@ -147,7 +147,7 @@ pub fn update_keyboard_selection(
                 let reference = &desktop.handler.command_buildings[index];
                 let building = world.resolve_building_ref(units, reference, None);
                 let tile = world.resolve_tile(building.tile_ref());
-                let hit_size = world.block(tile.block).size as f32 * TILE_SIZE;
+                let hit_size = world.blocks.resolve(&tile.block).size as f32 * TILE_SIZE;
                 if bounds.overlaps_xy(
                     building.x - hit_size / 2.0,
                     building.y - hit_size / 2.0,

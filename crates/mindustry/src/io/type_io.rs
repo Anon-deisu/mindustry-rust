@@ -1,11 +1,11 @@
 // Source: core/src/mindustry/io/TypeIO.java
-//! Wire values preserve unresolved content/entity references; world lookup is explicit.
+//! Wire content ordinals bind to original Block objects at the runtime boundary.
 use super::data::{Reads, Writes};
 use crate::arc::{
     graphics::Color,
     math::{Vec2, geom::Point2},
 };
-use crate::ctype::ContentType;
+use crate::ctype::{ContentRef, ContentType};
 use crate::type_::{ItemStack, LiquidStack};
 use crate::{ContentId, EntityId, TeamId, TilePosition};
 use std::io::{self, Read, Write};
@@ -16,17 +16,19 @@ pub const MAX_SYNCED_PLANS: usize = 20;
 pub const MAX_PLAYER_PREVIEW_PLANS: i16 = 1000;
 
 #[derive(Clone, Debug)]
-pub enum Object {
+pub enum Object<B = ContentRef> {
     Null,
     Integer(i32),
     Long(i64),
     Float(f32),
     String(String),
     StringUtf16(Vec<u16>),
+    Block(B),
     Content(ContentType, ContentId),
     IntSeq(Vec<i32>),
     Point2(Point2),
     Point2Array(Vec<Point2>),
+    BlockTechNode(B),
     TechNode(ContentType, ContentId),
     Boolean(bool),
     Double(f64),
@@ -39,10 +41,13 @@ pub enum Object {
     Vec2(Vec2),
     Team(TeamId),
     Ints(Vec<i32>),
-    Objects(Vec<Object>),
+    Objects(Vec<Object<B>>),
     UnitCommand(u16),
 }
-impl Object {
+/// Serialized Block ordinals are decoded values, never runtime configuration objects.
+pub type WireObject = Object<ContentId>;
+
+impl<B> Object<B> {
     /// Rust strings cover well-formed UTF-16; the second representation retains
     /// Java strings containing unpaired surrogate code units without alteration.
     pub fn from_utf16(units: Vec<u16>) -> Self {
@@ -50,6 +55,100 @@ impl Object {
             Ok(text) => Self::String(text),
             Err(_) => Self::StringUtf16(units),
         }
+    }
+
+    /// Consumes a decoded value and binds each Block exactly once. Nested arrays
+    /// move their other values unchanged; only actual content handles are cloned
+    /// by callers that deliberately share an already resolved runtime object.
+    pub fn map_blocks<C>(self, bind: &mut impl FnMut(B) -> Option<C>) -> Object<C> {
+        match self {
+            Self::Null => Object::Null,
+            Self::Integer(value) => Object::Integer(value),
+            Self::Long(value) => Object::Long(value),
+            Self::Float(value) => Object::Float(value),
+            Self::String(value) => Object::String(value),
+            Self::StringUtf16(value) => Object::StringUtf16(value),
+            Self::Block(value) => bind(value).map_or(Object::Null, Object::Block),
+            Self::Content(kind, id) => Object::Content(kind, id),
+            Self::IntSeq(value) => Object::IntSeq(value),
+            Self::Point2(value) => Object::Point2(value),
+            Self::Point2Array(value) => Object::Point2Array(value),
+            Self::BlockTechNode(value) => bind(value).map_or(Object::Null, Object::BlockTechNode),
+            Self::TechNode(kind, id) => Object::TechNode(kind, id),
+            Self::Boolean(value) => Object::Boolean(value),
+            Self::Double(value) => Object::Double(value),
+            Self::Building(value) => Object::Building(value),
+            Self::LAccess(value) => Object::LAccess(value),
+            Self::Bytes(value) => Object::Bytes(value),
+            Self::Booleans(value) => Object::Booleans(value),
+            Self::Unit(value) => Object::Unit(value),
+            Self::Vec2Array(value) => Object::Vec2Array(value),
+            Self::Vec2(value) => Object::Vec2(value),
+            Self::Team(value) => Object::Team(value),
+            Self::Ints(value) => Object::Ints(value),
+            Self::Objects(values) => Object::Objects(
+                values.into_iter().map(|value| value.map_blocks(bind)).collect(),
+            ),
+            Self::UnitCommand(value) => Object::UnitCommand(value),
+        }
+    }
+}
+
+impl WireObject {
+    pub fn resolve_blocks(
+        self,
+        blocks: &crate::world::BlockStore,
+        mut map_block: impl FnMut(ContentId) -> Option<ContentId>,
+    ) -> Object {
+        self.map_blocks(&mut |id| {
+            map_block(id).and_then(|id| blocks.get(id as usize).map(|block| block.reference()))
+        })
+    }
+
+    fn validate_block_tech_nodes(&self, blocks: &crate::world::BlockStore) -> io::Result<()> {
+        match self {
+            Self::BlockTechNode(id) if blocks.get(*id as usize).is_none() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "TechNode content is not a live UnlockableContent",
+                ));
+            }
+            Self::Objects(values) => {
+                for value in values {
+                    value.validate_block_tech_nodes(blocks)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// Save and schematic dictionaries remap decoded ordinals before any Block
+/// reference is bound. An already resolved runtime object never enters here.
+pub fn map_wire_content(
+    object: &mut WireObject,
+    map: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
+) {
+    match object {
+        Object::Block(id) | Object::BlockTechNode(id) => match map(ContentType::Block, *id) {
+            Some(mapped) => *id = mapped,
+            None => *object = Object::Null,
+        },
+        Object::Content(kind, id) | Object::TechNode(kind, id) => match map(*kind, *id) {
+            Some(mapped) => *id = mapped,
+            None => *object = Object::Null,
+        },
+        Object::UnitCommand(id) => {
+            *object = map(ContentType::UnitCommand, *id as ContentId)
+                .map_or(Object::Null, |id| Object::UnitCommand(id as u16));
+        }
+        Object::Objects(values) => {
+            for value in values {
+                map_wire_content(value, map);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -77,6 +176,7 @@ pub fn resolve_object_entities(
 pub fn resolve_object_content(
     object: &mut Object,
     registry: &crate::content::ContentRegistry,
+    blocks: &crate::world::BlockStore,
     tech_node_exists: &impl Fn(crate::ctype::ContentKey) -> io::Result<bool>,
 ) -> io::Result<()> {
     match object {
@@ -118,9 +218,14 @@ pub fn resolve_object_content(
                 *object = Object::Null;
             }
         }
+        Object::BlockTechNode(reference) => {
+            if blocks.resolve(reference).tech_node.is_none() {
+                *object = Object::Null;
+            }
+        }
         Object::Objects(values) => {
             for value in values {
-                resolve_object_content(value, registry, tech_node_exists)?;
+                resolve_object_content(value, registry, blocks, tech_node_exists)?;
             }
         }
         _ => {}
@@ -135,8 +240,10 @@ pub fn read_object_net<R: Read>(
     registry: &crate::content::ContentRegistry,
     tech_node_exists: &impl Fn(crate::ctype::ContentKey) -> io::Result<bool>,
 ) -> io::Result<Object> {
-    let mut object = read_object(input)?;
-    resolve_object_content(&mut object, registry, tech_node_exists)?;
+    let object = read_object(input)?;
+    object.validate_block_tech_nodes(&world.blocks)?;
+    let mut object = object.resolve_blocks(&world.blocks, Some);
+    resolve_object_content(&mut object, registry, &world.blocks, tech_node_exists)?;
     resolve_object_entities(
         &mut object,
         &|position| world.build_at(position).is_some(),
@@ -199,6 +306,10 @@ pub fn write_object<W: Write>(output: &mut Writes<W>, object: &Object) -> io::Re
             output.write_u8(5)?;
             write_content(output, *kind, *id)
         }
+        Object::Block(reference) => {
+            output.write_u8(5)?;
+            write_content(output, ContentType::Block, reference.id())
+        }
         Object::IntSeq(values) => {
             limit(values.len(), MAX_ARRAY_SIZE)?;
             output.write_u8(6)?;
@@ -221,6 +332,10 @@ pub fn write_object<W: Write>(output: &mut Writes<W>, object: &Object) -> io::Re
         Object::TechNode(kind, id) => {
             output.write_u8(9)?;
             write_content(output, *kind, *id)
+        }
+        Object::BlockTechNode(reference) => {
+            output.write_u8(9)?;
+            write_content(output, ContentType::Block, reference.id())
         }
         Object::Boolean(value) => {
             output.write_u8(10)?;
@@ -297,17 +412,17 @@ pub fn write_object<W: Write>(output: &mut Writes<W>, object: &Object) -> io::Re
     }
 }
 
-pub fn read_object<R: Read>(input: &mut Reads<R>) -> io::Result<Object> {
+pub fn read_object<R: Read>(input: &mut Reads<R>) -> io::Result<WireObject> {
     read_object_with_options(input, false, true)
 }
-pub fn read_object_safe<R: Read>(input: &mut Reads<R>) -> io::Result<Object> {
+pub fn read_object_safe<R: Read>(input: &mut Reads<R>) -> io::Result<WireObject> {
     read_object_with_options(input, true, true)
 }
 pub fn read_object_with_options<R: Read>(
     input: &mut Reads<R>,
     safe: bool,
     allow_arrays: bool,
-) -> io::Result<Object> {
+) -> io::Result<WireObject> {
     let kind = input.read_u8()?;
     read_object_type(input, kind, safe, allow_arrays)
 }
@@ -316,7 +431,7 @@ pub fn read_object_type<R: Read>(
     kind: u8,
     safe: bool,
     allow_arrays: bool,
-) -> io::Result<Object> {
+) -> io::Result<WireObject> {
     // This intentionally follows upstream's safe ? 1000 : 200 limit.
     let max = if safe { MAX_ARRAY_SIZE } else { 200 };
     Ok(match kind {
@@ -333,7 +448,9 @@ pub fn read_object_type<R: Read>(
         }
         5 => {
             let (kind, id) = read_content(input)?;
-            if kind == ContentType::UnitCommand {
+            if kind == ContentType::Block {
+                Object::Block(id)
+            } else if kind == ContentType::UnitCommand {
                 Object::UnitCommand(id as u16)
             } else {
                 Object::Content(kind, id)
@@ -361,7 +478,11 @@ pub fn read_object_type<R: Read>(
         }
         9 => {
             let (kind, id) = read_content(input)?;
-            Object::TechNode(kind, id)
+            if kind == ContentType::Block {
+                Object::BlockTechNode(id)
+            } else {
+                Object::TechNode(kind, id)
+            }
         }
         10 => Object::Boolean(input.read_bool()?),
         11 => Object::Double(input.read_f64()?),
@@ -644,8 +765,9 @@ pub fn write_rules<W: Write>(
     output: &mut Writes<W>,
     rules: &crate::game::Rules,
     registry: &crate::content::ContentRegistry,
+    blocks: &crate::world::BlockStore,
 ) -> io::Result<()> {
-    let string = super::json_io::write(rules, registry)
+    let string = super::json_io::write(rules, registry, blocks)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     output.write_i32(string.len() as i32)?;
     output.write_all(string.as_bytes())
@@ -685,7 +807,8 @@ pub fn read_plan<R: Read>(
         let rotation = input.read_i8()? as i32;
         let has_config = input.read_u8()? == 1;
         let mut config = read_object_safe(input)?;
-        header.map_object(registry, &mut config);
+        map_wire_content(&mut config, &|kind, id| header.map_id(registry, kind, id));
+        let mut config = config.resolve_blocks(&world.blocks, Some);
         resolve_object_entities(
             &mut config,
             &|position| world.build_at(position).is_some(),
@@ -718,7 +841,7 @@ pub fn write_plan<W: Write>(
     out.write_u8(u8::from(plan.breaking))?;
     out.write_i32(crate::arc::math::geom::Point2::pack(plan.x, plan.y))?;
     if !plan.breaking {
-        out.write_i16(plan.block.unwrap())?;
+        out.write_i16(plan.block.as_ref().unwrap().id())?;
         out.write_i8(plan.rotation as i8)?;
         out.write_u8(1)?;
         write_object(out, plan.config.as_deref().unwrap_or(&Object::Null))?;
@@ -773,7 +896,7 @@ pub fn write_client_plans<W: Write>(
             ));
         }
         output.write_i32(Point2::pack(plan.x, plan.y))?;
-        let block = &world.blocks[plan.block.unwrap() as usize];
+        let block = world.resolve_block(plan.block.as_ref().unwrap());
         output.write_i16(block.id)?;
         if block.rotate {
             output.write_i8(plan.rotation as i8)?;
@@ -786,6 +909,7 @@ pub fn write_client_plans<W: Write>(
                 | Object::Integer(_)
                 | Object::Long(_)
                 | Object::Float(_)
+                | Object::Block(_)
                 | Object::Content(_, _)
                 | Object::UnitCommand(_)
                 | Object::Boolean(_)
@@ -836,7 +960,8 @@ pub fn read_client_plans<R: Read>(
                 format!("Unknown plan config object type: {kind}"),
             ));
         }
-        let mut config = read_object_type(input, kind, false, false)?;
+        let mut config = read_object_type(input, kind, false, false)?
+            .resolve_blocks(&world.blocks, Some);
         if let Object::Content(kind, id) = config {
             if id < 0 || id as usize >= registry.count(kind) {
                 config = Object::Null;

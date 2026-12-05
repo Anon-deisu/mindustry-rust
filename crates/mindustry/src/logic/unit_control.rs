@@ -217,14 +217,11 @@ pub fn control(
             }
         }
         LUnitControl::Build => {
-            let Some(LogicObject::Content {
-                kind: 1,
-                id: block_id,
-            }) = p3.obj()
+            let Some(LogicObject::Block(block_reference)) = p3.obj()
             else {
                 return Ok(());
             };
-            let block = world.block(*block_id);
+            let block = world.resolve_block(block_reference);
             let unit = &units.units[&id];
             let definition = units.unit_types[&unit.type_id].clone();
             if !(frame.state.rules.logic_unit_build || access.privileged)
@@ -252,13 +249,22 @@ pub fn control(
             let ai = logic_ai(units, id);
             {
                 let mut plan = ai.plan.borrow_mut();
-                if plan.x != tx || plan.y != ty || plan.block != Some(block.id) || empty {
+                if plan.x != tx
+                    || plan.y != ty
+                    || plan.block.as_ref() != Some(block_reference)
+                    || empty
+                {
                     plan.progress = 0.0;
                     plan.initialized = false;
                     plan.stuck = false;
                 }
                 plan.set(tx, ty, rotation, block);
                 plan.config = match p5.obj() {
+                    Some(LogicObject::Block(reference)) => {
+                        Some(std::rc::Rc::new(crate::io::type_io::Object::Block(
+                            reference.clone(),
+                        )))
+                    }
                     Some(LogicObject::Content { kind, id }) => {
                         Some(std::rc::Rc::new(crate::io::type_io::Object::Content(
                             crate::ctype::ContentType::ALL[*kind as usize],
@@ -276,7 +282,7 @@ pub fn control(
             let unit = units.units.get_mut(&id).unwrap();
             unit.clear_building();
             if world.tile(tx, ty).is_some_and(|tile| {
-                !(tile.block == block.id
+                !(&tile.block == block_reference
                     && tile
                         .build_id()
                         .and_then(|id| world.buildings.get(&id))
@@ -335,21 +341,19 @@ pub fn control(
                 None
             };
             if let Some(tile) = tile {
-                params[2].borrow_mut().setobj(Some(LogicObject::Content {
-                    kind: 1,
-                    id: tile.block,
-                }));
+                params[2]
+                    .borrow_mut()
+                    .setobj(Some(LogicObject::Block(tile.block.clone())));
                 params[3]
                     .borrow_mut()
                     .setobj(tile.build_id().map(LogicObject::Building));
-                params[4].borrow_mut().setobj(Some(LogicObject::Content {
-                    kind: 1,
-                    id: if tile.overlay == 0 {
-                        tile.floor
+                params[4].borrow_mut().setobj(Some(LogicObject::Block(
+                    if tile.overlay == world.block_ref(crate::content::Blocks::AIR) {
+                        tile.floor.clone()
                     } else {
-                        tile.overlay
+                        tile.overlay.clone()
                     },
-                }));
+                )));
             } else {
                 for output in &params[2..5] {
                     output.borrow_mut().setobj(None);
@@ -357,7 +361,7 @@ pub fn control(
             }
         }
         LUnitControl::ItemDrop => {
-            if matches!(p1.obj(), Some(LogicObject::Content { kind: 1, id: 0 })) {
+            if matches!(p1.obj(), Some(LogicObject::Block(block)) if block == &world.block_ref(crate::content::Blocks::AIR)) {
                 if !frame.services.net.client() {
                     units.units.get_mut(&id).unwrap().clear_item();
                 }
@@ -371,7 +375,7 @@ pub fn control(
                 return Ok(());
             };
             let dropped = unit.stack.amount.min(p2.numi());
-            let block = world.block(target.block);
+            let block = world.resolve_block(&target.block);
             if target.team == unit.team
                 && !target.dead
                 && (block.always_allow_deposit || !frame.state.rules.only_deposit_core)
@@ -450,7 +454,7 @@ pub fn control(
                 && unit.within(
                     target.x,
                     target.y,
-                    45.0 + world.block(target.block).size as f32 * 4.0,
+                    45.0 + world.resolve_block(&target.block).size as f32 * 4.0,
                 )
             {
                 let taken = items

@@ -9,17 +9,18 @@ use crate::{
         },
         settings::Settings,
     },
-    content::{Blocks, ContentRegistry},
+    content::ContentRegistry,
     core::World,
+    ctype::ContentRef,
     entities::UnitWorld,
     game::{GameState, Universe},
     graphics::{
         DrawList, Drawf, Layer, Pal,
         draw::{BlendMode, Primitive, RegionSource, TextureRegion},
     },
-    type_::{ItemSeq, Planet, SectorId},
+    type_::{ItemSeq, ItemStack, Planet, SectorId},
     world::{
-        Block, Building, BuildingRef, TILE_SIZE,
+        Block, Building, BuildingRef, Definition, TILE_SIZE,
         blocks::{
             distribution::runtime::{LogisticsBlock, LogisticsState},
             storage::CoreBlock,
@@ -32,7 +33,7 @@ use std::io::{self, Read, Write};
 
 #[derive(Clone, Debug)]
 pub struct Accelerator {
-    pub launch_block: ContentId,
+    pub launch_block: ContentRef,
     pub power_buffer_requirement: f32,
     pub launch_candidates: Option<Vec<ContentId>>,
     pub lightning_sounds: Vec<String>,
@@ -68,10 +69,10 @@ pub struct Accelerator {
     pub lightning_launch_chance: f64,
     pub capacities: Vec<i32>,
 }
-impl Default for Accelerator {
-    fn default() -> Self {
+impl Accelerator {
+    pub fn new(launch_block: ContentRef) -> Self {
         Self {
-            launch_block: Blocks::CORE_NUCLEUS,
+            launch_block,
             power_buffer_requirement: 0.0,
             launch_candidates: None,
             lightning_sounds: vec![
@@ -127,15 +128,15 @@ impl Accelerator {
     }
     /// Runs before Block.init: the launched core's real build requirements are
     /// both the consumer and the per-item construction capacity.
-    pub fn init(&mut self, block: &mut Block, launch_block: &Block, item_count: usize) {
+    pub fn init(&mut self, block: &mut Block, launch_requirements: &[ItemStack], item_count: usize) {
         block.item_capacity = 0;
         self.capacities = vec![0; item_count];
-        for stack in &launch_block.requirements {
+        for stack in launch_requirements {
             self.capacities[stack.item as usize] = stack.amount;
             block.item_capacity += stack.amount;
         }
         block.consumers.push(Consumer::Items(ConsumeItems::new(
-            launch_block.requirements.clone(),
+            launch_requirements.to_vec(),
         )));
     }
     pub fn check_content_array_capacity(&mut self, items: usize) {
@@ -174,7 +175,7 @@ pub trait AcceleratorLaunchContext {
         world: &mut World,
         source: BuildingRef,
         state: &mut AcceleratorBuild,
-        config: &Accelerator,
+        definition: &Definition<LogisticsBlock>,
     );
     /// Time.runTask uses the application timer, not the game Time.run queue.
     fn schedule_transition(&mut self, delay: f32, task: AcceleratorTransition);
@@ -219,7 +220,7 @@ impl AcceleratorTransition {
                         else {
                             unreachable!()
                         };
-                        (world.buildings[&id].block, state)
+                        (world.buildings[&id].block.clone(), state)
                     }
                     BuildingRefTarget::Payload(payload) => {
                         let LogisticsState::Accelerator(state) =
@@ -227,7 +228,7 @@ impl AcceleratorTransition {
                         else {
                             unreachable!()
                         };
-                        (payload.build.block, state)
+                        (payload.build.block.clone(), state)
                     }
                 };
                 state.launching = false;
@@ -236,11 +237,12 @@ impl AcceleratorTransition {
         context.unlock_on_land(self.destination.planet, settings);
         universe.clear_loadout_info(settings, world.item_count);
         universe.update_launch_resources(self.resources, settings, registry)?;
-        let LogisticsBlock::Accelerator(config) = &world.logistics.definitions[&block_id] else {
-            unreachable!()
-        };
-        let core = world.block(config.launch_block);
-        universe.update_loadout_core(core.id, core.size, &core.name, settings);
+        let config = super::accelerator_runtime::borrow_definition(
+            &world.logistics.definitions[&block_id.object_id()],
+        );
+        let core = world.resolve_block(&config.launch_block);
+        universe.update_loadout_core(core.reference(), core.size, &core.name, settings);
+        drop(config);
         context.play_sector(world, units, universe, settings, registry, self.destination)
     }
 }
@@ -319,13 +321,12 @@ impl AcceleratorCharge {
         context: &mut impl AcceleratorAnimationContext,
     ) -> io::Result<()> {
         let building = world.resolve_building_ref(units, &self.source, None);
-        let LogisticsBlock::Accelerator(config) = &world.logistics.definitions[&building.block]
-        else {
-            unreachable!()
-        };
-        let config = config.clone();
+        let config = super::accelerator_runtime::borrow_definition(
+            &world.logistics.definitions[&building.block.object_id()],
+        );
         let (x, y, team) = (building.x, building.y, building.team);
-        let launch_size = world.block(config.launch_block).size;
+        let launch_size = world.resolve_block(&config.launch_block).size;
+        drop(config);
         context.effect(
             "coreLaunchConstruct",
             x,
@@ -335,9 +336,13 @@ impl AcceleratorCharge {
         );
         context.effect("launchAccelerator", x, y, 0.0, Color::WHITE);
         context.shake(x, y, 10.0, 14.0);
-        context.sound(&config.launch_sound, x, y, 1.0, 1.0);
-        for _ in 0..config.launch_lightning {
-            create_lightning(&config, world, units, team, x, y, context)?;
+        let launch_sound = super::accelerator_runtime::definition(world, units, &self.source)
+            .launch_sound.clone();
+        context.sound(&launch_sound, x, y, 1.0, 1.0);
+        let mut index = 0;
+        while index < super::accelerator_runtime::definition(world, units, &self.source).launch_lightning {
+            create_lightning(&self.source, world, units, team, x, y, context)?;
+            index += 1;
         }
         for ring in 0..13 {
             context.schedule_dust(
@@ -359,7 +364,7 @@ impl AcceleratorDust {
         context: &mut impl AcceleratorAnimationContext,
     ) {
         let building = world.resolve_building_ref(units, &self.source, None);
-        let radius = world.block(building.block).size as f32 / 2.0 + 1.0 + 12.0 * self.ring as f32;
+        let radius = world.resolve_block(&building.block).size as f32 / 2.0 + 1.0 + 12.0 * self.ring as f32;
         let rays = Mathf::ceil(radius * Mathf::PI * 2.0 / 6.0);
         for ray in 0..rays {
             if Mathf::chance(context.random(), (0.7 - self.ring as f32 * 0.02) as f64) {
@@ -369,7 +374,7 @@ impl AcceleratorDust {
                 if let Some(tile) = world.tile(World::to_tile(x), World::to_tile(y)) {
                     let rotation = angle + context.random().range(30.0);
                     let scale = 1.7 + context.random().range(0.15);
-                    let mut color = world.block(tile.floor).map_color;
+                    let mut color = world.resolve_block(&tile.floor).map_color;
                     color.mul(scale);
                     context.effect(
                         "coreLandDust",
@@ -487,7 +492,7 @@ impl AcceleratorBuild {
     /// costs, retains remaining cargo and drains the real connected batteries.
     pub fn launch_to(
         &mut self,
-        config: &Accelerator,
+        definition: &Definition<LogisticsBlock>,
         world: &mut World,
         source: BuildingRef,
         state: &GameState,
@@ -503,14 +508,18 @@ impl AcceleratorBuild {
             return false;
         };
         let position = building.tile;
-        if !self.can_launch(config, world, position, state, network_client) {
+        let can_launch = {
+            let config = super::accelerator_runtime::borrow_definition(definition);
+            self.can_launch(&config, world, position, state, network_client)
+        };
+        if !can_launch {
             return false;
         }
         let id = world.build_at(position).unwrap().id;
-        let block_id = world.buildings[&id].block;
+        let block_id = world.buildings[&id].block.clone();
         let building = world.buildings.get_mut(&id).unwrap();
         building.consume(
-            &world.blocks[block_id as usize],
+            world.blocks.resolve(&block_id),
             ConsumerContext {
                 items: &world.items,
                 liquids: &world.liquids,
@@ -521,12 +530,16 @@ impl AcceleratorBuild {
         building.items.as_mut().unwrap().clear();
         let graph_id = building.power.as_ref().unwrap().graph;
         let mut graph = world.logistics.graphs.remove(&graph_id).unwrap();
-        graph.use_batteries(world, config.power_buffer_requirement);
+        let requirement = super::accelerator_runtime::borrow_definition(definition)
+            .power_buffer_requirement;
+        graph.use_batteries(world, requirement);
         world.logistics.graphs.insert(graph_id, graph);
         self.progress = 0.0;
-        context.show_launch(world, source.clone(), self, config);
+        context.show_launch(world, source.clone(), self, definition);
+        let delay = super::accelerator_runtime::borrow_definition(definition)
+            .launch_duration() - 6.0;
         context.schedule_transition(
-            config.launch_duration() - 6.0,
+            delay,
             AcceleratorTransition {
                 source,
                 destination,
@@ -537,7 +550,7 @@ impl AcceleratorBuild {
     }
     pub fn begin_launch(
         &mut self,
-        config: &Accelerator,
+        definition: &Definition<LogisticsBlock>,
         building: &Building,
         launch_block: &Block,
         launching: bool,
@@ -555,11 +568,19 @@ impl AcceleratorBuild {
             Color::WHITE,
         );
         self.cloud_seed = context.random().random_max(1.0);
-        context.launch_overlay(config.launch_duration(), 30.0, 6.0);
-        context.sound(&config.charge_sound, building.x, building.y, 1.0, 1.0);
-        context.sound(&config.construct_sound, building.x, building.y, 1.0, 1.0);
+        let launch_duration = super::accelerator_runtime::borrow_definition(definition)
+            .launch_duration();
+        context.launch_overlay(launch_duration, 30.0, 6.0);
+        let charge_sound = super::accelerator_runtime::borrow_definition(definition)
+            .charge_sound.clone();
+        context.sound(&charge_sound, building.x, building.y, 1.0, 1.0);
+        let construct_sound = super::accelerator_runtime::borrow_definition(definition)
+            .construct_sound.clone();
+        context.sound(&construct_sound, building.x, building.y, 1.0, 1.0);
+        let charge_duration = super::accelerator_runtime::borrow_definition(definition)
+            .charge_duration;
         context.schedule_charge(
-            config.charge_duration,
+            charge_duration,
             AcceleratorCharge {
                 source: building.reference.clone(),
             },
@@ -574,7 +595,7 @@ impl AcceleratorBuild {
     }
     pub fn update_launch(
         &mut self,
-        config: &Accelerator,
+        definition: &Definition<LogisticsBlock>,
         world: &mut World,
         units: &mut UnitWorld,
         source: &BuildingRef,
@@ -584,39 +605,55 @@ impl AcceleratorBuild {
     ) -> io::Result<()> {
         let building = world.resolve_building_ref(units, source, None);
         let (x, y, team) = (building.x, building.y, building.team);
-        let remaining = land_time_in * config.launch_duration();
-        self.launch_time = config.launch_duration() - remaining;
-        let charge_fin = 1.0
-            - Mathf::clamp(
+        let (remaining, launch_duration, chance) = {
+            let config = super::accelerator_runtime::borrow_definition(definition);
+            let remaining = land_time_in * config.launch_duration();
+            self.launch_time = config.launch_duration() - remaining;
+            let charge_fin = 1.0 - Mathf::clamp(
                 (1.0 - land_time_in) / (config.charge_duration / config.launch_duration()),
             );
-        if remaining > config.launch_duration
+            (
+                remaining,
+                config.launch_duration,
+                config.lightning_launch_chance * Interp::POW3_IN.apply(1.0 - charge_fin) as f64,
+            )
+        };
+        if remaining > launch_duration
             && Mathf::chance_delta(
                 context.random(),
-                config.lightning_launch_chance * Interp::POW3_IN.apply(1.0 - charge_fin) as f64,
+                chance,
                 delta,
             )
         {
             let angle = context.random().random_max(360.0);
             let pitch = 1.0 + context.random().range(0.1);
+            let (sounds, volume) = {
+                let config = super::accelerator_runtime::borrow_definition(definition);
+                (config.lightning_sounds.clone(), config.lightning_sound_volume)
+            };
             context.random_sound(
-                &config.lightning_sounds,
+                &sounds,
                 x,
                 y,
                 pitch,
-                config.lightning_sound_volume,
+                volume,
             );
+            let (color, damage, offset, length_min, length_max) = {
+                let config = super::accelerator_runtime::borrow_definition(definition);
+                (config.lightning_color, config.lightning_damage, config.lightning_offset,
+                    config.lightning_length_min, config.lightning_length_max)
+            };
             let length = context
                 .random()
-                .random_int(config.lightning_length_min, config.lightning_length_max);
+                .random_int(length_min, length_max);
             context.lightning(
                 world,
                 units,
                 team,
-                config.lightning_color,
-                config.lightning_damage,
-                x + Angles::trnsx(angle, config.lightning_offset),
-                y + Angles::trnsy(angle, config.lightning_offset),
+                color,
+                damage,
+                x + Angles::trnsx(angle, offset),
+                y + Angles::trnsy(angle, offset),
                 angle,
                 length,
             )?;
@@ -853,8 +890,7 @@ impl AcceleratorBuild {
         frame: AcceleratorLaunchFrame,
         draw: &mut DrawList,
         random: &mut Rand,
-        mut cloud_draw: impl FnMut(&mut DrawList, AcceleratorCloud),
-    ) {
+    ) -> Option<AcceleratorCloud> {
         let fraction = config.charge_duration / config.launch_duration();
         let fin = 1.0 - Mathf::clamp((1.0 - frame.land_time_in) - fraction) / (1.0 - fraction);
         let raw_time = config.launch_duration() - frame.land_time;
@@ -918,18 +954,15 @@ impl AcceleratorBuild {
                 fin + CoreBlock::C_ALPHA_FIN_OFFSET,
             ) * CoreBlock::CLOUD_ALPHA;
             draw.mix = frame.cloud_color;
-            cloud_draw(
-                draw,
-                AcceleratorCloud {
-                    texture_path: "sprites/clouds.png",
-                    uv,
-                    scroll: [10.0 * self.cloud_seed; 2],
-                    center: [x, y],
-                    size: [width, height],
-                },
-            );
-            draw.reset();
+            return Some(AcceleratorCloud {
+                texture_path: "sprites/clouds.png",
+                uv,
+                scroll: [10.0 * self.cloud_seed; 2],
+                center: [x, y],
+                size: [width, height],
+            });
         }
+        None
     }
     fn draw_landing(
         &self,
@@ -1113,7 +1146,7 @@ impl AcceleratorBuild {
 }
 
 fn create_lightning(
-    config: &Accelerator,
+    source: &BuildingRef,
     world: &mut World,
     units: &mut UnitWorld,
     team: TeamId,
@@ -1122,17 +1155,24 @@ fn create_lightning(
     context: &mut impl AcceleratorAnimationContext,
 ) -> io::Result<()> {
     let angle = context.random().random_max(360.0);
-    let length = context
-        .random()
-        .random_int(config.lightning_length_min, config.lightning_length_max);
+    let config = super::accelerator_runtime::definition(world, units, source);
+    let (color, damage, offset, length_min, length_max) = (
+        config.lightning_color,
+        config.lightning_damage,
+        config.lightning_offset,
+        config.lightning_length_min,
+        config.lightning_length_max,
+    );
+    drop(config);
+    let length = context.random().random_int(length_min, length_max);
     context.lightning(
         world,
         units,
         team,
-        config.lightning_color,
-        config.lightning_damage,
-        x + Angles::trnsx(angle, config.lightning_offset),
-        y + Angles::trnsy(angle, config.lightning_offset),
+        color,
+        damage,
+        x + Angles::trnsx(angle, offset),
+        y + Angles::trnsy(angle, offset),
         angle,
         length,
     )

@@ -5,7 +5,10 @@ use crate::{
     ctype::ModOrigin,
     entities::units::BuildPlan,
     graphics::draw::{DrawList, RegionSource},
-    world::draw::{sprite, DrawBehavior, DrawDefault, PlanContext},
+    world::{
+        Block,
+        draw::{sprite, DrawBehavior, DrawDefault, PlanContext},
+    },
     TeamId,
 };
 impl PayloadRuntime {
@@ -18,19 +21,20 @@ impl PayloadRuntime {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) -> bool {
-        let Some(id) = plan.block else {
+        let Some(reference) = plan.block.as_ref() else {
             return false;
         };
-        let Some(definition) = self.definitions.get(&id) else {
+        let Some(handle) = self.definitions.get(&reference.object_id()) else {
             return false;
         };
-        let block = definition.block();
+        let definition = handle.borrow();
+        let block = world.resolve_block(reference);
         let (x, y, rotation) = (
             plan.draw_x(world),
             plan.draw_y(world),
             plan.rotation as f32 * 90.0,
         );
-        match definition {
+        match &*definition {
             PayloadDefinition::Extra(
                 super::extra_runtime::PayloadExtraDefinition::Deconstructor(_),
             ) => {
@@ -50,7 +54,7 @@ impl PayloadRuntime {
                 );
             }
             PayloadDefinition::Extra(config) => {
-                config.draw_plan(x, y, plan.rotation, regions, draw);
+                config.draw_plan(block, x, y, plan.rotation, regions, draw);
             }
             PayloadDefinition::Units(config) => config.draw_plan(
                 &PlanContext {
@@ -67,6 +71,7 @@ impl PayloadRuntime {
                 draw,
             ),
             PayloadDefinition::Constructor(config) => draw_factory(
+                block,
                 &config.producer.payload,
                 false,
                 x,
@@ -76,6 +81,7 @@ impl PayloadRuntime {
                 draw,
             ),
             PayloadDefinition::SingleBlockProducer(config) => draw_factory(
+                block,
                 &config.producer.payload,
                 false,
                 x,
@@ -85,10 +91,10 @@ impl PayloadRuntime {
                 draw,
             ),
             PayloadDefinition::Loader(config) => {
-                draw_factory(&config.payload, true, x, y, rotation, regions, draw)
+                draw_factory(block, &config.payload, true, x, y, rotation, regions, draw)
             }
             PayloadDefinition::Unloader(config) => {
-                draw_factory(&config.loader.payload, true, x, y, rotation, regions, draw)
+                draw_factory(block, &config.loader.payload, true, x, y, rotation, regions, draw)
             }
             PayloadDefinition::Router(_) => {
                 DrawDefault.draw_plan(
@@ -119,6 +125,7 @@ impl PayloadRuntime {
     }
 }
 fn draw_factory(
+    block: &Block,
     config: &PayloadBlock,
     input: bool,
     x: f32,
@@ -127,15 +134,15 @@ fn draw_factory(
     regions: &impl RegionSource,
     draw: &mut DrawList,
 ) {
-    let mod_name = match &config.block.minfo.origin {
+    let mod_name = match &block.minfo.origin {
         Some(ModOrigin::Mod { name, .. }) => Some(name.as_str()),
         _ => None,
     };
-    sprite(draw, &regions.region(&config.block.name), x, y, 0.0);
+    sprite(draw, &regions.region(&block.name), x, y, 0.0);
     if input {
         sprite(
             draw,
-            &config.factory_region("-in", mod_name, regions),
+            &config.factory_region(block, "-in", mod_name, regions),
             x,
             y,
             rotation,
@@ -143,14 +150,14 @@ fn draw_factory(
     }
     sprite(
         draw,
-        &config.factory_region("-out", mod_name, regions),
+        &config.factory_region(block, "-out", mod_name, regions),
         x,
         y,
         rotation,
     );
     sprite(
         draw,
-        &config.factory_region("-top", mod_name, regions),
+        &config.factory_region(block, "-top", mod_name, regions),
         x,
         y,
         0.0,

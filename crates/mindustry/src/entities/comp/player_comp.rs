@@ -33,7 +33,7 @@ pub struct Player {
     pub typing: bool,
     pub shooting: bool,
     pub boosting: bool,
-    pub selected_block: Option<ContentId>,
+    pub selected_block: Option<crate::ctype::ContentRef>,
     pub selected_rotation: i32,
     pub mouse_x: f32,
     pub mouse_y: f32,
@@ -188,9 +188,12 @@ impl Player {
             .iter()
             .filter_map(|reference| {
                 let building = world.resolve_building_ref(units, reference, None);
-                let Some(LogisticsBlock::Core(core)) =
-                    world.logistics.definitions.get(&building.block)
-                else {
+                let definition = world
+                    .logistics
+                    .definitions
+                    .get(&building.block.object_id())?;
+                let config = definition.borrow();
+                let LogisticsBlock::Core(core) = &*config else {
                     return None;
                 };
                 if cores.len() != 1
@@ -202,7 +205,7 @@ impl Player {
                 }
                 Some((
                     reference.clone(),
-                    world.block(building.block).size,
+                    world.resolve_block(&building.block).size,
                     (building.x - self.x).powi(2) + (building.y - self.y).powi(2),
                 ))
             })

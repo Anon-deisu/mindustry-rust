@@ -5,7 +5,7 @@ use crate::graphics::building_cache_layer::BuildingCacheLayer;
 use crate::world::blocks::environment::{
     AirBlock, CharacterOverlay, Cliff, ColoredFloor, ColoredWall, EmptyFloor, EnvironmentBlock,
     EnvironmentRuntime, OverlayFloor, RemoveOre, RemoveWall, RuneOverlay, SeaBush, Seaweed,
-    ShallowLiquid, SpawnBlock, StaticTree, StaticWall, SteamVent, TallBlock, TreeBlock, WobbleProp,
+    ShallowLiquid, SpawnBlock, StaticTree, StaticWall, SteamVent, TallBlock, TreeBlock, WobbleProp, OreBlock, Prop, StaticProp,
 };
 use crate::world::blocks::logic::{
     CanvasBlock, LogicBlock, LogicDisplay, MemoryBlock, MessageBlock, TileableLogicDisplay,
@@ -43,7 +43,7 @@ use crate::{
     ctype::ContentType,
     type_::{Category, Item, ItemStack, Liquid, LiquidStack},
     world::{
-        Block, BlockKind,
+        Block, BlockClass, BlockKind, BlockStore, Definition,
         blocks::{
             defense::{
                 ForceProjector, MendProjector, OverdriveProjector, ShieldWall, Wall,
@@ -83,11 +83,9 @@ use crate::{graphics::layer::Layer, world::draw::*};
 use std::collections::BTreeMap;
 
 pub struct Blocks {
-    pub all: Vec<Block>,
-    pub floors: BTreeMap<ContentId, Floor>,
-    pub static_walls: BTreeMap<ContentId, StaticWall>,
+    pub all: BlockStore,
     pub environment: EnvironmentRuntime,
-    pub logic_definitions: BTreeMap<ContentId, LogicDefinition>,
+    pub logic_definitions: BTreeMap<u64, Definition<LogicDefinition>>,
     pub payloads: PayloadRuntime,
     pub logistics: LogisticsRuntime,
     pub production: ProductionRuntime,
@@ -548,9 +546,7 @@ impl Blocks {
         items: &[Item],
         liquids: &[Liquid],
     ) -> Result<Self, DuplicateContentName> {
-        let mut all = Vec::with_capacity(Self::COUNT);
-        let mut floors: BTreeMap<ContentId, Floor> = BTreeMap::new();
-        let mut static_walls: BTreeMap<ContentId, StaticWall> = BTreeMap::new();
+        let mut all = BlockStore::default();
         let mut environment = EnvironmentRuntime::default();
         let mut logic_definitions = BTreeMap::new();
         let mut payloads = PayloadRuntime::default();
@@ -562,99 +558,105 @@ impl Blocks {
         // Blocks.java:191 — AirBlock
         {
             let id = registry.register(ContentType::Block, "air")?;
-            let mut config = AirBlock::new(id, "air").floor;
-            config.block.always_replace = true;
-            config.block.has_shadow = false;
-            config.block.use_color = false;
-            config.block.generate_icons = false;
-            config.block.draw_cached = false;
-            config.block.draw_dynamic = false;
-            config.block.subclass = Some("AirBlock".into());
-            config.needs_surface = false;
-            config.can_shadow = false;
-            config.decoration = Some(id);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "air");
+            let mut config = AirBlock::new(&mut b);
+            b.always_replace = true;
+            b.has_shadow = false;
+            b.use_color = false;
+            b.generate_icons = false;
+            b.draw_cached = false;
+            b.draw_dynamic = false;
+            b.subclass = Some("AirBlock".into());
+            config.floor.needs_surface = false;
+            config.floor.can_shadow = false;
+            config.floor.decoration = Some(b.reference());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::AirBlock);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Air(config)));
         }
 
         // Blocks.java:193 — SpawnBlock
         {
             let id = registry.register(ContentType::Block, "spawn")?;
-            let mut config = SpawnBlock::new(id, "spawn").overlay.floor;
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.use_color = false;
-            config.block.variants = 0;
-            config.block.subclass = Some("SpawnBlock".into());
-            config.needs_surface = false;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "spawn");
+            let air = all.current_ref(Self::AIR);
+            let mut config = SpawnBlock::new(&mut b, &air);
+            b.kind = BlockKind::OverlayFloor;
+            b.use_color = false;
+            b.variants = 0;
+            b.subclass = Some("SpawnBlock".into());
+            config.overlay.floor.needs_surface = false;
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::SpawnBlock);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SpawnBlock(config)));
         }
 
         // Blocks.java:195 — RemoveWall
         {
             let id = registry.register(ContentType::Block, "remove-wall")?;
-            let mut config = RemoveWall::new(id, "remove-wall");
-            config.block.allow_rectangle_placement = true;
-            config.block.place_effect = "rotateBlock".into();
-            config.block.instant_build = true;
-            config.block.ignore_build_darkness = true;
-            config.block.placeable_liquid = true;
-            config.block.in_editor = false;
-            config.block.subclass = Some("RemoveWall".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::RemoveWall(config));
+            let mut b = Block::new(id, "remove-wall");
+            let mut config = RemoveWall::new(&mut b);
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.in_editor = false;
+            b.subclass = Some("RemoveWall".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::RemoveWall);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::RemoveWall(config)));
         }
 
         // Blocks.java:197 — RemoveOre
         {
             let id = registry.register(ContentType::Block, "remove-ore")?;
-            let mut config = RemoveOre::new(id, "remove-ore");
-            config.overlay.floor.block.use_color = false;
-            config.overlay.floor.block.allow_rectangle_placement = true;
-            config.overlay.floor.block.place_effect = "rotateBlock".into();
-            config.overlay.floor.block.instant_build = true;
-            config.overlay.floor.block.ignore_build_darkness = true;
-            config.overlay.floor.block.placeable_liquid = true;
-            config.overlay.floor.block.in_editor = false;
-            config.overlay.floor.block.variants = 0;
-            config.overlay.floor.block.subclass = Some("RemoveOre".into());
-            initialize(&mut config.overlay.floor.block, items, liquids);
-            all.push(config.overlay.floor.block.clone());
-            floors.insert(id, config.overlay.floor.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::RemoveOre(config));
+            let mut b = Block::new(id, "remove-ore");
+            let air = all.current_ref(Self::AIR);
+            let mut config = RemoveOre::new(&mut b, &air);
+            b.use_color = false;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.in_editor = false;
+            b.variants = 0;
+            b.subclass = Some("RemoveOre".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::RemoveOre);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::RemoveOre(config)));
         }
 
         // Blocks.java:199 — Cliff
         {
             let id = registry.register(ContentType::Block, "cliff")?;
-            let mut config = Cliff::new(id, "cliff");
-            config.block.breakable = false;
-            config.block.always_replace = false;
-            config.block.solid = true;
-            config.block.cache_layer = 8;
-            config.block.fills_tile = false;
-            config.block.has_shadow = false;
-            config.block.in_editor = false;
-            config.block.save_data = true;
-            config.block.subclass = Some("Cliff".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::Cliff(config));
+            let mut b = Block::new(id, "cliff");
+            let mut config = Cliff::new(&mut b);
+            b.breakable = false;
+            b.always_replace = false;
+            b.solid = true;
+            b.cache_layer = 8;
+            b.fills_tile = false;
+            b.has_shadow = false;
+            b.in_editor = false;
+            b.save_data = true;
+            b.subclass = Some("Cliff".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:199:17"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Cliff(config)));
         }
 
         // Blocks.java:207 — ConstructBlock
         {
             let id = registry.register(ContentType::Block, "build1")?;
             let mut b = Block::new(id, "build1");
+            crate::world::blocks::construct_block::ConstructBlock::new(&mut b, 1);
             b.update = true;
             b.health = 10;
             b.consumes_tap = true;
@@ -665,13 +667,15 @@ impl Blocks {
             b.size = 1;
             b.subclass = Some("ConstructBlock".into());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::ConstructBlock);
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:207 — ConstructBlock
         {
             let id = registry.register(ContentType::Block, "build2")?;
             let mut b = Block::new(id, "build2");
+            crate::world::blocks::construct_block::ConstructBlock::new(&mut b, 2);
             b.update = true;
             b.health = 10;
             b.consumes_tap = true;
@@ -682,13 +686,15 @@ impl Blocks {
             b.size = 2;
             b.subclass = Some("ConstructBlock".into());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::ConstructBlock);
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:207 — ConstructBlock
         {
             let id = registry.register(ContentType::Block, "build3")?;
             let mut b = Block::new(id, "build3");
+            crate::world::blocks::construct_block::ConstructBlock::new(&mut b, 3);
             b.update = true;
             b.health = 10;
             b.consumes_tap = true;
@@ -699,13 +705,15 @@ impl Blocks {
             b.size = 3;
             b.subclass = Some("ConstructBlock".into());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::ConstructBlock);
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:207 — ConstructBlock
         {
             let id = registry.register(ContentType::Block, "build4")?;
             let mut b = Block::new(id, "build4");
+            crate::world::blocks::construct_block::ConstructBlock::new(&mut b, 4);
             b.update = true;
             b.health = 10;
             b.consumes_tap = true;
@@ -716,13 +724,15 @@ impl Blocks {
             b.size = 4;
             b.subclass = Some("ConstructBlock".into());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::ConstructBlock);
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:207 — ConstructBlock
         {
             let id = registry.register(ContentType::Block, "build5")?;
             let mut b = Block::new(id, "build5");
+            crate::world::blocks::construct_block::ConstructBlock::new(&mut b, 5);
             b.update = true;
             b.health = 10;
             b.consumes_tap = true;
@@ -733,13 +743,15 @@ impl Blocks {
             b.size = 5;
             b.subclass = Some("ConstructBlock".into());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::ConstructBlock);
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:207 — ConstructBlock
         {
             let id = registry.register(ContentType::Block, "build6")?;
             let mut b = Block::new(id, "build6");
+            crate::world::blocks::construct_block::ConstructBlock::new(&mut b, 6);
             b.update = true;
             b.health = 10;
             b.consumes_tap = true;
@@ -750,13 +762,15 @@ impl Blocks {
             b.size = 6;
             b.subclass = Some("ConstructBlock".into());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::ConstructBlock);
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:207 — ConstructBlock
         {
             let id = registry.register(ContentType::Block, "build7")?;
             let mut b = Block::new(id, "build7");
+            crate::world::blocks::construct_block::ConstructBlock::new(&mut b, 7);
             b.update = true;
             b.health = 10;
             b.consumes_tap = true;
@@ -767,13 +781,15 @@ impl Blocks {
             b.size = 7;
             b.subclass = Some("ConstructBlock".into());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::ConstructBlock);
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:207 — ConstructBlock
         {
             let id = registry.register(ContentType::Block, "build8")?;
             let mut b = Block::new(id, "build8");
+            crate::world::blocks::construct_block::ConstructBlock::new(&mut b, 8);
             b.update = true;
             b.health = 10;
             b.consumes_tap = true;
@@ -784,13 +800,15 @@ impl Blocks {
             b.size = 8;
             b.subclass = Some("ConstructBlock".into());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::ConstructBlock);
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:207 — ConstructBlock
         {
             let id = registry.register(ContentType::Block, "build9")?;
             let mut b = Block::new(id, "build9");
+            crate::world::blocks::construct_block::ConstructBlock::new(&mut b, 9);
             b.update = true;
             b.health = 10;
             b.consumes_tap = true;
@@ -801,13 +819,15 @@ impl Blocks {
             b.size = 9;
             b.subclass = Some("ConstructBlock".into());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::ConstructBlock);
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:207 — ConstructBlock
         {
             let id = registry.register(ContentType::Block, "build10")?;
             let mut b = Block::new(id, "build10");
+            crate::world::blocks::construct_block::ConstructBlock::new(&mut b, 10);
             b.update = true;
             b.health = 10;
             b.consumes_tap = true;
@@ -818,13 +838,15 @@ impl Blocks {
             b.size = 10;
             b.subclass = Some("ConstructBlock".into());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::ConstructBlock);
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:207 — ConstructBlock
         {
             let id = registry.register(ContentType::Block, "build11")?;
             let mut b = Block::new(id, "build11");
+            crate::world::blocks::construct_block::ConstructBlock::new(&mut b, 11);
             b.update = true;
             b.health = 10;
             b.consumes_tap = true;
@@ -835,13 +857,15 @@ impl Blocks {
             b.size = 11;
             b.subclass = Some("ConstructBlock".into());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::ConstructBlock);
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:207 — ConstructBlock
         {
             let id = registry.register(ContentType::Block, "build12")?;
             let mut b = Block::new(id, "build12");
+            crate::world::blocks::construct_block::ConstructBlock::new(&mut b, 12);
             b.update = true;
             b.health = 10;
             b.consumes_tap = true;
@@ -852,13 +876,15 @@ impl Blocks {
             b.size = 12;
             b.subclass = Some("ConstructBlock".into());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::ConstructBlock);
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:207 — ConstructBlock
         {
             let id = registry.register(ContentType::Block, "build13")?;
             let mut b = Block::new(id, "build13");
+            crate::world::blocks::construct_block::ConstructBlock::new(&mut b, 13);
             b.update = true;
             b.health = 10;
             b.consumes_tap = true;
@@ -869,13 +895,15 @@ impl Blocks {
             b.size = 13;
             b.subclass = Some("ConstructBlock".into());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::ConstructBlock);
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:207 — ConstructBlock
         {
             let id = registry.register(ContentType::Block, "build14")?;
             let mut b = Block::new(id, "build14");
+            crate::world::blocks::construct_block::ConstructBlock::new(&mut b, 14);
             b.update = true;
             b.health = 10;
             b.consumes_tap = true;
@@ -886,13 +914,15 @@ impl Blocks {
             b.size = 14;
             b.subclass = Some("ConstructBlock".into());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::ConstructBlock);
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:207 — ConstructBlock
         {
             let id = registry.register(ContentType::Block, "build15")?;
             let mut b = Block::new(id, "build15");
+            crate::world::blocks::construct_block::ConstructBlock::new(&mut b, 15);
             b.update = true;
             b.health = 10;
             b.consumes_tap = true;
@@ -903,13 +933,15 @@ impl Blocks {
             b.size = 15;
             b.subclass = Some("ConstructBlock".into());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::ConstructBlock);
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:207 — ConstructBlock
         {
             let id = registry.register(ContentType::Block, "build16")?;
             let mut b = Block::new(id, "build16");
+            crate::world::blocks::construct_block::ConstructBlock::new(&mut b, 16);
             b.update = true;
             b.health = 10;
             b.consumes_tap = true;
@@ -920,17 +952,20 @@ impl Blocks {
             b.size = 16;
             b.subclass = Some("ConstructBlock".into());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::ConstructBlock);
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:210 — Floor
         {
             let id = registry.register(ContentType::Block, "deep-water")?;
-            let mut config = Floor::with_variants(id, "deep-water", 3);
-            config.block.variants = 0;
-            config.block.cache_layer = 0;
-            config.block.albedo = 0.9;
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "deep-water");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 0;
+            b.cache_layer = 0;
+            b.albedo = 0.9;
+            b.subclass = Some("Floor".into());
             config.speed_multiplier = 0.2;
             config.liquid_drop = Some(Liquids::WATER);
             config.liquid_multiplier = 1.5;
@@ -939,58 +974,67 @@ impl Blocks {
             config.status_duration = 120.0;
             config.drown_time = 200.0;
             config.supports_overlay = true;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:210:21"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:224 — Floor
         {
             let id = registry.register(ContentType::Block, "shallow-water")?;
-            let mut config = Floor::with_variants(id, "shallow-water", 3);
-            config.block.variants = 0;
-            config.block.cache_layer = 0;
-            config.block.albedo = 0.9;
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "shallow-water");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 0;
+            b.cache_layer = 0;
+            b.albedo = 0.9;
+            b.subclass = Some("Floor".into());
             config.speed_multiplier = 0.5;
             config.status = Some(StatusEffects::WET);
             config.status_duration = 90.0;
             config.liquid_drop = Some(Liquids::WATER);
             config.is_liquid = true;
             config.supports_overlay = true;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:224:17"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:236 — Floor
         {
             let id = registry.register(ContentType::Block, "tainted-water")?;
-            let mut config = Floor::with_variants(id, "tainted-water", 3);
-            config.block.variants = 0;
-            config.block.cache_layer = 0;
-            config.block.albedo = 0.9;
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "tainted-water");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 0;
+            b.cache_layer = 0;
+            b.albedo = 0.9;
+            b.subclass = Some("Floor".into());
             config.speed_multiplier = 0.5;
             config.status = Some(StatusEffects::WET);
             config.status_duration = 90.0;
             config.liquid_drop = Some(Liquids::WATER);
             config.is_liquid = true;
             config.supports_overlay = true;
-            config.block.attributes.set(Attribute::SPORES, 0.15);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            b.attributes.set(Attribute::SPORES, 0.15);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:236:24"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:249 — Floor
         {
             let id = registry.register(ContentType::Block, "deep-tainted-water")?;
-            let mut config = Floor::with_variants(id, "deep-tainted-water", 3);
-            config.block.variants = 0;
-            config.block.cache_layer = 0;
-            config.block.albedo = 0.9;
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "deep-tainted-water");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 0;
+            b.cache_layer = 0;
+            b.albedo = 0.9;
+            b.subclass = Some("Floor".into());
             config.speed_multiplier = 0.18;
             config.status = Some(StatusEffects::WET);
             config.status_duration = 140.0;
@@ -999,98 +1043,104 @@ impl Blocks {
             config.liquid_multiplier = 1.5;
             config.is_liquid = true;
             config.supports_overlay = true;
-            config.block.attributes.set(Attribute::SPORES, 0.15);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            b.attributes.set(Attribute::SPORES, 0.15);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:249:28"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:264 — ShallowLiquid
         {
             let id = registry.register(ContentType::Block, "darksand-tainted-water")?;
-            let mut config = ShallowLiquid::new(id, "darksand-tainted-water");
-            config.floor.block.albedo = 0.9;
-            config.floor.block.subclass = Some("ShallowLiquid".into());
+            let mut b = Block::new(id, "darksand-tainted-water");
+            let air = all.current_ref(Self::AIR);
+            let mut config = ShallowLiquid::new(&mut b, &air);
+            b.albedo = 0.9;
+            b.subclass = Some("ShallowLiquid".into());
             config.floor.speed_multiplier = 0.75;
             config.floor.status_duration = 60.0;
             config.floor.supports_overlay = true;
-            config.floor.block.attributes.set(Attribute::SPORES, 0.1);
-            initialize(&mut config.floor.block, items, liquids);
-            all.push(config.floor.block.clone());
-            floors.insert(id, config.floor.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::ShallowLiquid(config));
+            b.attributes.set(Attribute::SPORES, 0.1);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:264:32"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::ShallowLiquid(config)));
         }
 
         // Blocks.java:272 — ShallowLiquid
         {
             let id = registry.register(ContentType::Block, "sand-water")?;
-            let mut config = ShallowLiquid::new(id, "sand-water");
-            config.floor.block.albedo = 0.9;
-            config.floor.block.subclass = Some("ShallowLiquid".into());
+            let mut b = Block::new(id, "sand-water");
+            let air = all.current_ref(Self::AIR);
+            let mut config = ShallowLiquid::new(&mut b, &air);
+            b.albedo = 0.9;
+            b.subclass = Some("ShallowLiquid".into());
             config.floor.speed_multiplier = 0.8;
             config.floor.status_duration = 50.0;
             config.floor.supports_overlay = true;
-            initialize(&mut config.floor.block, items, liquids);
-            all.push(config.floor.block.clone());
-            floors.insert(id, config.floor.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::ShallowLiquid(config));
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:272:21"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::ShallowLiquid(config)));
         }
 
         // Blocks.java:279 — ShallowLiquid
         {
             let id = registry.register(ContentType::Block, "darksand-water")?;
-            let mut config = ShallowLiquid::new(id, "darksand-water");
-            config.floor.block.albedo = 0.9;
-            config.floor.block.subclass = Some("ShallowLiquid".into());
+            let mut b = Block::new(id, "darksand-water");
+            let air = all.current_ref(Self::AIR);
+            let mut config = ShallowLiquid::new(&mut b, &air);
+            b.albedo = 0.9;
+            b.subclass = Some("ShallowLiquid".into());
             config.floor.speed_multiplier = 0.8;
             config.floor.status_duration = 50.0;
             config.floor.supports_overlay = true;
-            initialize(&mut config.floor.block, items, liquids);
-            all.push(config.floor.block.clone());
-            floors.insert(id, config.floor.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::ShallowLiquid(config));
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:279:25"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::ShallowLiquid(config)));
         }
 
         // Blocks.java:286 — Floor
         {
             let id = registry.register(ContentType::Block, "tar")?;
-            let mut config = Floor::with_variants(id, "tar", 3);
-            config.block.variants = 0;
-            config.block.cache_layer = 2;
-            config.block.obstructs_light = true;
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "tar");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 0;
+            b.cache_layer = 2;
+            b.obstructs_light = true;
+            b.subclass = Some("Floor".into());
             config.drown_time = 230.0;
             config.status = Some(StatusEffects::TARRED);
             config.status_duration = 240.0;
             config.speed_multiplier = 0.19;
             config.liquid_drop = Some(Liquids::OIL);
             config.is_liquid = true;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:286:15"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:298 — Floor
         {
             let id = registry.register(ContentType::Block, "pooled-cryofluid")?;
-            let mut config = Floor::with_variants(id, "pooled-cryofluid", 3);
-            config.block.variants = 0;
-            config.block.cache_layer = 5;
-            config.block.emit_light = true;
-            config.block.light_radius = 25.0;
-            config.block.light_color = {
+            let mut b = Block::new(id, "pooled-cryofluid");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 0;
+            b.cache_layer = 5;
+            b.emit_light = true;
+            b.light_radius = 25.0;
+            b.light_color = {
                 let mut color = Color::CYAN;
                 color.a(0.19);
                 color
             };
-            config.block.obstructs_light = true;
-            config.block.subclass = Some("Floor".into());
+            b.obstructs_light = true;
+            b.subclass = Some("Floor".into());
             config.supports_overlay = true;
             config.overlay_alpha = 0.35;
             config.drown_time = 150.0;
@@ -1101,26 +1151,29 @@ impl Blocks {
             config.liquid_multiplier = 0.5;
             config.is_liquid = true;
             config.force_draw_light = true;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:298:21"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:318 — Floor
         {
             let id = registry.register(ContentType::Block, "molten-slag")?;
-            let mut config = Floor::with_variants(id, "molten-slag", 3);
-            config.block.variants = 0;
-            config.block.cache_layer = 3;
-            config.block.emit_light = true;
-            config.block.light_radius = 40.0;
-            config.block.light_color = {
+            let mut b = Block::new(id, "molten-slag");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 0;
+            b.cache_layer = 3;
+            b.emit_light = true;
+            b.light_radius = 40.0;
+            b.light_color = {
                 let mut color = Color::ORANGE;
                 color.a(0.38);
                 color
             };
-            config.block.obstructs_light = true;
-            config.block.subclass = Some("Floor".into());
+            b.obstructs_light = true;
+            b.subclass = Some("Floor".into());
             config.drown_time = 230.0;
             config.status = Some(StatusEffects::MELTING);
             config.status_duration = 240.0;
@@ -1128,173 +1181,209 @@ impl Blocks {
             config.liquid_drop = Some(Liquids::SLAG);
             config.is_liquid = true;
             config.force_draw_light = true;
-            config.block.attributes.set(Attribute::HEAT, 0.85);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            b.attributes.set(Attribute::HEAT, 0.85);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:318:16"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:336 — Floor
         {
             let id = registry.register(ContentType::Block, "space")?;
-            let mut config = Floor::with_variants(id, "space", 3);
-            config.block.cache_layer = 6;
-            config.block.placeable_on = false;
-            config.block.solid = true;
-            config.block.variants = 0;
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "space");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.cache_layer = 6;
+            b.placeable_on = false;
+            b.solid = true;
+            b.variants = 0;
+            b.subclass = Some("Floor".into());
             config.can_shadow = false;
             config.draw_edge_out = false;
             config.supports_being_overlaid = false;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:336:17"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:346 — EmptyFloor
         {
             let id = registry.register(ContentType::Block, "empty")?;
-            let mut config = EmptyFloor::new(id, "empty").floor;
-            config.block.variants = 0;
-            config.block.placeable_on = false;
-            config.block.solid = true;
-            config.block.subclass = Some("EmptyFloor".into());
-            config.can_shadow = false;
-            config.draw_edge_out = false;
-            config.supports_being_overlaid = false;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "empty");
+            let air = all.current_ref(Self::AIR);
+            let mut config = EmptyFloor::new(&mut b, &air);
+            b.variants = 0;
+            b.placeable_on = false;
+            b.solid = true;
+            b.subclass = Some("EmptyFloor".into());
+            config.floor.can_shadow = false;
+            config.floor.draw_edge_out = false;
+            config.floor.supports_being_overlaid = false;
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::EmptyFloor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::EmptyFloor(config)));
         }
 
         // Blocks.java:348 — Floor
         {
             let id = registry.register(ContentType::Block, "stone")?;
-            let mut config = Floor::with_variants(id, "stone", 3);
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "stone");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Floor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:350 — Floor
         {
             let id = registry.register(ContentType::Block, "crater-stone")?;
-            let mut config = Floor::with_variants(id, "crater-stone", 3);
-            config.block.variants = 3;
-            config.block.subclass = Some("Floor".into());
-            config.blend_group = Self::STONE;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "crater-stone");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 3;
+            b.subclass = Some("Floor".into());
+            config.blend_group = all.current_ref(Self::STONE);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:350:19"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:355 — Floor
         {
             let id = registry.register(ContentType::Block, "char")?;
-            let mut config = Floor::with_variants(id, "char", 3);
-            config.block.subclass = Some("Floor".into());
-            config.blend_group = Self::STONE;
-            config.block.attributes.set(Attribute::WATER, -0.25);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "char");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
+            config.blend_group = all.current_ref(Self::STONE);
+            b.attributes.set(Attribute::WATER, -0.25);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:355:17"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:360 — Floor
         {
             let id = registry.register(ContentType::Block, "basalt")?;
-            let mut config = Floor::with_variants(id, "basalt", 3);
-            config.block.subclass = Some("Floor".into());
-            config.block.attributes.set(Attribute::WATER, -0.25);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "basalt");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
+            b.attributes.set(Attribute::WATER, -0.25);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:360:18"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:364 — Floor
         {
             let id = registry.register(ContentType::Block, "hotrock")?;
-            let mut config = Floor::with_variants(id, "hotrock", 3);
-            config.block.emit_light = true;
-            config.block.light_radius = 30.0;
-            config.block.light_color = {
+            let mut b = Block::new(id, "hotrock");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.emit_light = true;
+            b.light_radius = 30.0;
+            b.light_color = {
                 let mut color = Color::ORANGE;
                 color.a(0.15);
                 color
             };
-            config.block.subclass = Some("Floor".into());
-            config.blend_group = Self::BASALT;
-            config.block.attributes.set(Attribute::HEAT, 0.5);
-            config.block.attributes.set(Attribute::WATER, -0.5);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            b.subclass = Some("Floor".into());
+            config.blend_group = all.current_ref(Self::BASALT);
+            b.attributes.set(Attribute::HEAT, 0.5);
+            b.attributes.set(Attribute::WATER, -0.5);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:364:19"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:374 — Floor
         {
             let id = registry.register(ContentType::Block, "magmarock")?;
-            let mut config = Floor::with_variants(id, "magmarock", 3);
-            config.block.emit_light = true;
-            config.block.light_radius = 50.0;
-            config.block.light_color = {
+            let mut b = Block::new(id, "magmarock");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.emit_light = true;
+            b.light_radius = 50.0;
+            b.light_color = {
                 let mut color = Color::ORANGE;
                 color.a(0.3);
                 color
             };
-            config.block.subclass = Some("Floor".into());
-            config.blend_group = Self::BASALT;
-            config.block.attributes.set(Attribute::HEAT, 0.75);
-            config.block.attributes.set(Attribute::WATER, -0.75);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            b.subclass = Some("Floor".into());
+            config.blend_group = all.current_ref(Self::BASALT);
+            b.attributes.set(Attribute::HEAT, 0.75);
+            b.attributes.set(Attribute::WATER, -0.75);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:374:21"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:384 — Floor
         {
             let id = registry.register(ContentType::Block, "sand-floor")?;
-            let mut config = Floor::with_variants(id, "sand-floor", 3);
-            config.block.item_drop = Some(Items::SAND);
-            config.block.player_unmineable = true;
-            config.block.subclass = Some("Floor".into());
-            config.block.attributes.set(Attribute::OIL, 0.7);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "sand-floor");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.item_drop = Some(Items::SAND);
+            b.player_unmineable = true;
+            b.subclass = Some("Floor".into());
+            b.attributes.set(Attribute::OIL, 0.7);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:384:16"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:390 — Floor
         {
             let id = registry.register(ContentType::Block, "darksand")?;
-            let mut config = Floor::with_variants(id, "darksand", 3);
-            config.block.item_drop = Some(Items::SAND);
-            config.block.player_unmineable = true;
-            config.block.subclass = Some("Floor".into());
-            config.block.attributes.set(Attribute::OIL, 1.5);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "darksand");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.item_drop = Some(Items::SAND);
+            b.player_unmineable = true;
+            b.subclass = Some("Floor".into());
+            b.attributes.set(Attribute::OIL, 1.5);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:390:20"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:396 — Floor
         {
             let id = registry.register(ContentType::Block, "dirt")?;
-            let mut config = Floor::with_variants(id, "dirt", 3);
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "dirt");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Floor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:398 — Floor
         {
             let id = registry.register(ContentType::Block, "mud")?;
-            let mut config = Floor::with_variants(id, "mud", 3);
-            config.block.variants = 3;
-            config.block.cache_layer = 1;
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "mud");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 3;
+            b.cache_layer = 1;
+            b.subclass = Some("Floor".into());
             config.speed_multiplier = 0.6;
             config.status = Some(StatusEffects::MUDDY);
             config.status_duration = 30.0;
@@ -1302,1271 +1391,1398 @@ impl Blocks {
             config.walk_sound_volume = 0.08;
             config.walk_sound_pitch_min = 0.4;
             config.walk_sound_pitch_max = 0.5;
-            config.block.attributes.set(Attribute::WATER, 1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            b.attributes.set(Attribute::WATER, 1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:398:15"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:415 — Floor
         {
             let id = registry.register(ContentType::Block, "dacite")?;
-            let mut config = Floor::with_variants(id, "dacite", 3);
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "dacite");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Floor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:417 — Floor
         {
             let id = registry.register(ContentType::Block, "rhyolite")?;
-            let mut config = Floor::with_variants(id, "rhyolite", 3);
-            config.block.subclass = Some("Floor".into());
-            config.block.attributes.set(Attribute::WATER, -1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "rhyolite");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
+            b.attributes.set(Attribute::WATER, -1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:417:20"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:421 — Floor
         {
             let id = registry.register(ContentType::Block, "rhyolite-crater")?;
-            let mut config = Floor::with_variants(id, "rhyolite-crater", 3);
-            config.block.subclass = Some("Floor".into());
-            config.blend_group = Self::RHYOLITE;
-            config.block.attributes.set(Attribute::WATER, -1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "rhyolite-crater");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
+            config.blend_group = all.current_ref(Self::RHYOLITE);
+            b.attributes.set(Attribute::WATER, -1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:421:26"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:426 — Floor
         {
             let id = registry.register(ContentType::Block, "rough-rhyolite")?;
-            let mut config = Floor::with_variants(id, "rough-rhyolite", 3);
-            config.block.variants = 3;
-            config.block.subclass = Some("Floor".into());
-            config.block.attributes.set(Attribute::WATER, -1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "rough-rhyolite");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 3;
+            b.subclass = Some("Floor".into());
+            b.attributes.set(Attribute::WATER, -1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:426:25"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:431 — Floor
         {
             let id = registry.register(ContentType::Block, "regolith")?;
-            let mut config = Floor::with_variants(id, "regolith", 3);
-            config.block.subclass = Some("Floor".into());
-            config.block.attributes.set(Attribute::WATER, -1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "regolith");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
+            b.attributes.set(Attribute::WATER, -1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:431:20"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:435 — Floor
         {
             let id = registry.register(ContentType::Block, "yellow-stone")?;
-            let mut config = Floor::with_variants(id, "yellow-stone", 3);
-            config.block.subclass = Some("Floor".into());
-            config.block.attributes.set(Attribute::WATER, -1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "yellow-stone");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
+            b.attributes.set(Attribute::WATER, -1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:435:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:439 — Floor
         {
             let id = registry.register(ContentType::Block, "carbon-stone")?;
-            let mut config = Floor::with_variants(id, "carbon-stone", 3);
-            config.block.variants = 4;
-            config.block.subclass = Some("Floor".into());
-            config.block.attributes.set(Attribute::WATER, -1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "carbon-stone");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 4;
+            b.subclass = Some("Floor".into());
+            b.attributes.set(Attribute::WATER, -1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:439:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:444 — Floor
         {
             let id = registry.register(ContentType::Block, "ferric-stone")?;
-            let mut config = Floor::with_variants(id, "ferric-stone", 3);
-            config.block.subclass = Some("Floor".into());
-            config.block.attributes.set(Attribute::WATER, -1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "ferric-stone");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
+            b.attributes.set(Attribute::WATER, -1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:444:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:448 — Floor
         {
             let id = registry.register(ContentType::Block, "ferric-craters")?;
-            let mut config = Floor::with_variants(id, "ferric-craters", 3);
-            config.block.variants = 3;
-            config.block.subclass = Some("Floor".into());
-            config.blend_group = Self::FERRIC_STONE;
-            config.block.attributes.set(Attribute::WATER, -1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "ferric-craters");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 3;
+            b.subclass = Some("Floor".into());
+            config.blend_group = all.current_ref(Self::FERRIC_STONE);
+            b.attributes.set(Attribute::WATER, -1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:448:25"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:454 — Floor
         {
             let id = registry.register(ContentType::Block, "beryllic-stone")?;
-            let mut config = Floor::with_variants(id, "beryllic-stone", 3);
-            config.block.variants = 4;
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "beryllic-stone");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 4;
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:454:25"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:458 — Floor
         {
             let id = registry.register(ContentType::Block, "crystalline-stone")?;
-            let mut config = Floor::with_variants(id, "crystalline-stone", 3);
-            config.block.variants = 5;
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "crystalline-stone");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 5;
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:458:28"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:462 — Floor
         {
             let id = registry.register(ContentType::Block, "crystal-floor")?;
-            let mut config = Floor::with_variants(id, "crystal-floor", 3);
-            config.block.variants = 4;
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "crystal-floor");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 4;
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:462:24"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:466 — Floor
         {
             let id = registry.register(ContentType::Block, "yellow-stone-plates")?;
-            let mut config = Floor::with_variants(id, "yellow-stone-plates", 3);
-            config.block.variants = 3;
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "yellow-stone-plates");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 3;
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:466:29"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:470 — Floor
         {
             let id = registry.register(ContentType::Block, "red-stone")?;
-            let mut config = Floor::with_variants(id, "red-stone", 3);
-            config.block.variants = 4;
-            config.block.subclass = Some("Floor".into());
-            config.block.attributes.set(Attribute::WATER, -1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "red-stone");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 4;
+            b.subclass = Some("Floor".into());
+            b.attributes.set(Attribute::WATER, -1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:470:20"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:475 — Floor
         {
             let id = registry.register(ContentType::Block, "dense-red-stone")?;
-            let mut config = Floor::with_variants(id, "dense-red-stone", 3);
-            config.block.variants = 4;
-            config.block.subclass = Some("Floor".into());
-            config.block.attributes.set(Attribute::WATER, -1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "dense-red-stone");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 4;
+            b.subclass = Some("Floor".into());
+            b.attributes.set(Attribute::WATER, -1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:475:25"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:480 — Floor
         {
             let id = registry.register(ContentType::Block, "red-ice")?;
-            let mut config = Floor::with_variants(id, "red-ice", 3);
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "red-ice");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
             config.drag_multiplier = 0.4;
             config.speed_multiplier = 0.9;
-            config.block.attributes.set(Attribute::WATER, 0.4);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            b.attributes.set(Attribute::WATER, 0.4);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:480:18"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:486 — Floor
         {
             let id = registry.register(ContentType::Block, "arkycite-floor")?;
-            let mut config = Floor::with_variants(id, "arkycite-floor", 3);
-            config.block.variants = 0;
-            config.block.cache_layer = 4;
-            config.block.albedo = 0.9;
-            config.block.obstructs_light = true;
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "arkycite-floor");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 0;
+            b.cache_layer = 4;
+            b.albedo = 0.9;
+            b.obstructs_light = true;
+            b.subclass = Some("Floor".into());
             config.speed_multiplier = 0.3;
             config.liquid_drop = Some(Liquids::ARKYCITE);
             config.is_liquid = true;
             config.drown_time = 200.0;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:486:25"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:500 — Floor
         {
             let id = registry.register(ContentType::Block, "arkyic-stone")?;
-            let mut config = Floor::with_variants(id, "arkyic-stone", 3);
-            config.block.variants = 3;
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "arkyic-stone");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 3;
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:500:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:504 — SteamVent
         {
             let id = registry.register(ContentType::Block, "rhyolite-vent")?;
-            let mut config = SteamVent::new(id, "rhyolite-vent");
-            config.floor.block.variants = 2;
-            config.floor.block.flags = vec![BlockFlag::SteamVent];
-            config.floor.block.subclass = Some("SteamVent".into());
-            config.parent = Self::RHYOLITE;
-            config.floor.blend_group = Self::RHYOLITE;
-            config.floor.block.attributes.set(Attribute::STEAM, 1.0);
-            initialize(&mut config.floor.block, items, liquids);
-            all.push(config.floor.block.clone());
-            floors.insert(id, config.floor.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::SteamVent(config));
+            let mut b = Block::new(id, "rhyolite-vent");
+            let air = all.current_ref(Self::AIR);
+            let mut config = SteamVent::new(&mut b, &air);
+            b.variants = 2;
+            b.flags = vec![BlockFlag::SteamVent];
+            b.subclass = Some("SteamVent".into());
+            config.parent = Some(all.current_ref(Self::RHYOLITE));
+            config.floor.blend_group = all.current_ref(Self::RHYOLITE);
+            b.attributes.set(Attribute::STEAM, 1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:504:24"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SteamVent(config)));
         }
 
         // Blocks.java:509 — SteamVent
         {
             let id = registry.register(ContentType::Block, "carbon-vent")?;
-            let mut config = SteamVent::new(id, "carbon-vent");
-            config.floor.block.variants = 2;
-            config.floor.block.flags = vec![BlockFlag::SteamVent];
-            config.floor.block.subclass = Some("SteamVent".into());
-            config.parent = Self::CARBON_STONE;
-            config.floor.blend_group = Self::CARBON_STONE;
-            config.floor.block.attributes.set(Attribute::STEAM, 1.0);
-            initialize(&mut config.floor.block, items, liquids);
-            all.push(config.floor.block.clone());
-            floors.insert(id, config.floor.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::SteamVent(config));
+            let mut b = Block::new(id, "carbon-vent");
+            let air = all.current_ref(Self::AIR);
+            let mut config = SteamVent::new(&mut b, &air);
+            b.variants = 2;
+            b.flags = vec![BlockFlag::SteamVent];
+            b.subclass = Some("SteamVent".into());
+            config.parent = Some(all.current_ref(Self::CARBON_STONE));
+            config.floor.blend_group = all.current_ref(Self::CARBON_STONE);
+            b.attributes.set(Attribute::STEAM, 1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:509:22"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SteamVent(config)));
         }
 
         // Blocks.java:514 — SteamVent
         {
             let id = registry.register(ContentType::Block, "arkyic-vent")?;
-            let mut config = SteamVent::new(id, "arkyic-vent");
-            config.floor.block.variants = 2;
-            config.floor.block.flags = vec![BlockFlag::SteamVent];
-            config.floor.block.subclass = Some("SteamVent".into());
-            config.parent = Self::ARKYIC_STONE;
-            config.floor.blend_group = Self::ARKYIC_STONE;
-            config.floor.block.attributes.set(Attribute::STEAM, 1.0);
-            initialize(&mut config.floor.block, items, liquids);
-            all.push(config.floor.block.clone());
-            floors.insert(id, config.floor.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::SteamVent(config));
+            let mut b = Block::new(id, "arkyic-vent");
+            let air = all.current_ref(Self::AIR);
+            let mut config = SteamVent::new(&mut b, &air);
+            b.variants = 2;
+            b.flags = vec![BlockFlag::SteamVent];
+            b.subclass = Some("SteamVent".into());
+            config.parent = Some(all.current_ref(Self::ARKYIC_STONE));
+            config.floor.blend_group = all.current_ref(Self::ARKYIC_STONE);
+            b.attributes.set(Attribute::STEAM, 1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:514:22"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SteamVent(config)));
         }
 
         // Blocks.java:519 — SteamVent
         {
             let id = registry.register(ContentType::Block, "yellow-stone-vent")?;
-            let mut config = SteamVent::new(id, "yellow-stone-vent");
-            config.floor.block.variants = 2;
-            config.floor.block.flags = vec![BlockFlag::SteamVent];
-            config.floor.block.subclass = Some("SteamVent".into());
-            config.parent = Self::YELLOW_STONE;
-            config.floor.blend_group = Self::YELLOW_STONE;
-            config.floor.block.attributes.set(Attribute::STEAM, 1.0);
-            initialize(&mut config.floor.block, items, liquids);
-            all.push(config.floor.block.clone());
-            floors.insert(id, config.floor.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::SteamVent(config));
+            let mut b = Block::new(id, "yellow-stone-vent");
+            let air = all.current_ref(Self::AIR);
+            let mut config = SteamVent::new(&mut b, &air);
+            b.variants = 2;
+            b.flags = vec![BlockFlag::SteamVent];
+            b.subclass = Some("SteamVent".into());
+            config.parent = Some(all.current_ref(Self::YELLOW_STONE));
+            config.floor.blend_group = all.current_ref(Self::YELLOW_STONE);
+            b.attributes.set(Attribute::STEAM, 1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:519:27"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SteamVent(config)));
         }
 
         // Blocks.java:524 — SteamVent
         {
             let id = registry.register(ContentType::Block, "red-stone-vent")?;
-            let mut config = SteamVent::new(id, "red-stone-vent");
-            config.floor.block.variants = 2;
-            config.floor.block.flags = vec![BlockFlag::SteamVent];
-            config.floor.block.subclass = Some("SteamVent".into());
-            config.parent = Self::DENSE_RED_STONE;
-            config.floor.blend_group = Self::DENSE_RED_STONE;
-            config.floor.block.attributes.set(Attribute::STEAM, 1.0);
-            initialize(&mut config.floor.block, items, liquids);
-            all.push(config.floor.block.clone());
-            floors.insert(id, config.floor.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::SteamVent(config));
+            let mut b = Block::new(id, "red-stone-vent");
+            let air = all.current_ref(Self::AIR);
+            let mut config = SteamVent::new(&mut b, &air);
+            b.variants = 2;
+            b.flags = vec![BlockFlag::SteamVent];
+            b.subclass = Some("SteamVent".into());
+            config.parent = Some(all.current_ref(Self::DENSE_RED_STONE));
+            config.floor.blend_group = all.current_ref(Self::DENSE_RED_STONE);
+            b.attributes.set(Attribute::STEAM, 1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:524:24"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SteamVent(config)));
         }
 
         // Blocks.java:529 — SteamVent
         {
             let id = registry.register(ContentType::Block, "crystalline-vent")?;
-            let mut config = SteamVent::new(id, "crystalline-vent");
-            config.floor.block.variants = 2;
-            config.floor.block.flags = vec![BlockFlag::SteamVent];
-            config.floor.block.subclass = Some("SteamVent".into());
-            config.parent = Self::CRYSTALLINE_STONE;
-            config.floor.blend_group = Self::CRYSTALLINE_STONE;
-            config.floor.block.attributes.set(Attribute::STEAM, 1.0);
-            initialize(&mut config.floor.block, items, liquids);
-            all.push(config.floor.block.clone());
-            floors.insert(id, config.floor.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::SteamVent(config));
+            let mut b = Block::new(id, "crystalline-vent");
+            let air = all.current_ref(Self::AIR);
+            let mut config = SteamVent::new(&mut b, &air);
+            b.variants = 2;
+            b.flags = vec![BlockFlag::SteamVent];
+            b.subclass = Some("SteamVent".into());
+            config.parent = Some(all.current_ref(Self::CRYSTALLINE_STONE));
+            config.floor.blend_group = all.current_ref(Self::CRYSTALLINE_STONE);
+            b.attributes.set(Attribute::STEAM, 1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:529:27"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SteamVent(config)));
         }
 
         // Blocks.java:534 — SteamVent
         {
             let id = registry.register(ContentType::Block, "stone-vent")?;
-            let mut config = SteamVent::new(id, "stone-vent");
-            config.floor.block.variants = 2;
-            config.floor.block.flags = vec![BlockFlag::SteamVent];
-            config.floor.block.subclass = Some("SteamVent".into());
-            config.parent = Self::STONE;
-            config.floor.blend_group = Self::STONE;
-            config.floor.block.attributes.set(Attribute::STEAM, 1.0);
-            initialize(&mut config.floor.block, items, liquids);
-            all.push(config.floor.block.clone());
-            floors.insert(id, config.floor.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::SteamVent(config));
+            let mut b = Block::new(id, "stone-vent");
+            let air = all.current_ref(Self::AIR);
+            let mut config = SteamVent::new(&mut b, &air);
+            b.variants = 2;
+            b.flags = vec![BlockFlag::SteamVent];
+            b.subclass = Some("SteamVent".into());
+            config.parent = Some(all.current_ref(Self::STONE));
+            config.floor.blend_group = all.current_ref(Self::STONE);
+            b.attributes.set(Attribute::STEAM, 1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:534:21"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SteamVent(config)));
         }
 
         // Blocks.java:539 — SteamVent
         {
             let id = registry.register(ContentType::Block, "basalt-vent")?;
-            let mut config = SteamVent::new(id, "basalt-vent");
-            config.floor.block.variants = 2;
-            config.floor.block.flags = vec![BlockFlag::SteamVent];
-            config.floor.block.subclass = Some("SteamVent".into());
-            config.parent = Self::BASALT;
-            config.floor.blend_group = Self::BASALT;
-            config.floor.block.attributes.set(Attribute::STEAM, 1.0);
-            initialize(&mut config.floor.block, items, liquids);
-            all.push(config.floor.block.clone());
-            floors.insert(id, config.floor.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::SteamVent(config));
+            let mut b = Block::new(id, "basalt-vent");
+            let air = all.current_ref(Self::AIR);
+            let mut config = SteamVent::new(&mut b, &air);
+            b.variants = 2;
+            b.flags = vec![BlockFlag::SteamVent];
+            b.subclass = Some("SteamVent".into());
+            config.parent = Some(all.current_ref(Self::BASALT));
+            config.floor.blend_group = all.current_ref(Self::BASALT);
+            b.attributes.set(Attribute::STEAM, 1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:539:22"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SteamVent(config)));
         }
 
         // Blocks.java:544 — Floor
         {
             let id = registry.register(ContentType::Block, "redmat")?;
-            let mut config = Floor::with_variants(id, "redmat", 3);
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "redmat");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Floor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:545 — Floor
         {
             let id = registry.register(ContentType::Block, "bluemat")?;
-            let mut config = Floor::with_variants(id, "bluemat", 3);
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "bluemat");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Floor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:547 — Floor
         {
             let id = registry.register(ContentType::Block, "grass")?;
-            let mut config = Floor::with_variants(id, "grass", 3);
-            config.block.subclass = Some("Floor".into());
-            config.block.attributes.set(Attribute::WATER, 0.1);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "grass");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
+            b.attributes.set(Attribute::WATER, 0.1);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:547:17"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:552 — Floor
         {
             let id = registry.register(ContentType::Block, "salt")?;
-            let mut config = Floor::with_variants(id, "salt", 3);
-            config.block.variants = 0;
-            config.block.subclass = Some("Floor".into());
-            config.block.attributes.set(Attribute::WATER, -0.3);
-            config.block.attributes.set(Attribute::OIL, 0.3);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "salt");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 0;
+            b.subclass = Some("Floor".into());
+            b.attributes.set(Attribute::WATER, -0.3);
+            b.attributes.set(Attribute::OIL, 0.3);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:552:16"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:558 — Floor
         {
             let id = registry.register(ContentType::Block, "snow")?;
-            let mut config = Floor::with_variants(id, "snow", 3);
-            config.block.albedo = 0.7;
-            config.block.subclass = Some("Floor".into());
-            config.block.attributes.set(Attribute::WATER, 0.2);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "snow");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.albedo = 0.7;
+            b.subclass = Some("Floor".into());
+            b.attributes.set(Attribute::WATER, 0.2);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:558:16"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:563 — Floor
         {
             let id = registry.register(ContentType::Block, "ice")?;
-            let mut config = Floor::with_variants(id, "ice", 3);
-            config.block.albedo = 0.65;
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "ice");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.albedo = 0.65;
+            b.subclass = Some("Floor".into());
             config.drag_multiplier = 0.35;
             config.speed_multiplier = 0.9;
-            config.block.attributes.set(Attribute::WATER, 0.4);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            b.attributes.set(Attribute::WATER, 0.4);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:563:15"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:570 — Floor
         {
             let id = registry.register(ContentType::Block, "ice-snow")?;
-            let mut config = Floor::with_variants(id, "ice-snow", 3);
-            config.block.variants = 3;
-            config.block.albedo = 0.6;
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "ice-snow");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 3;
+            b.albedo = 0.6;
+            b.subclass = Some("Floor".into());
             config.drag_multiplier = 0.6;
-            config.block.attributes.set(Attribute::WATER, 0.3);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            b.attributes.set(Attribute::WATER, 0.3);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:570:19"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:577 — Floor
         {
             let id = registry.register(ContentType::Block, "shale")?;
-            let mut config = Floor::with_variants(id, "shale", 3);
-            config.block.variants = 3;
-            config.block.subclass = Some("Floor".into());
-            config.block.attributes.set(Attribute::OIL, 2.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "shale");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 3;
+            b.subclass = Some("Floor".into());
+            b.attributes.set(Attribute::OIL, 2.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:577:17"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:582 — Floor
         {
             let id = registry.register(ContentType::Block, "moss")?;
-            let mut config = Floor::with_variants(id, "moss", 3);
-            config.block.variants = 3;
-            config.block.subclass = Some("Floor".into());
-            config.block.attributes.set(Attribute::SPORES, 0.15);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "moss");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 3;
+            b.subclass = Some("Floor".into());
+            b.attributes.set(Attribute::SPORES, 0.15);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:582:16"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:587 — Floor
         {
             let id = registry.register(ContentType::Block, "core-zone")?;
-            let mut config = Floor::with_variants(id, "core-zone", 3);
-            config.block.variants = 0;
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "core-zone");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 0;
+            b.subclass = Some("Floor".into());
             config.allow_core_placement = true;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:587:20"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:592 — Floor
         {
             let id = registry.register(ContentType::Block, "spore-moss")?;
-            let mut config = Floor::with_variants(id, "spore-moss", 3);
-            config.block.variants = 3;
-            config.block.subclass = Some("Floor".into());
-            config.block.attributes.set(Attribute::SPORES, 0.3);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "spore-moss");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.variants = 3;
+            b.subclass = Some("Floor".into());
+            b.attributes.set(Attribute::SPORES, 0.3);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:592:21"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:597 — StaticWall
         {
             let id = registry.register(ContentType::Block, "stone-wall")?;
-            let mut config = StaticWall::new(id, "stone-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            config.prop.block.attributes.set(Attribute::SAND, 1.0);
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "stone-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            b.attributes.set(Attribute::SAND, 1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:597:21"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:601 — StaticWall
         {
             let id = registry.register(ContentType::Block, "spore-wall")?;
-            let mut config = StaticWall::new(id, "spore-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            floors.get_mut(&Self::TAINTED_WATER).unwrap().wall = id;
-            floors.get_mut(&Self::DEEP_TAINTED_WATER).unwrap().wall = id;
-            floors.get_mut(&Self::SPORE_MOSS).unwrap().wall = id;
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "spore-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            environment.floor_mut(&all.current_ref(Self::TAINTED_WATER)).unwrap().wall = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::DEEP_TAINTED_WATER)).unwrap().wall = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::SPORE_MOSS)).unwrap().wall = Some(b.reference());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:601:21"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:605 — StaticWall
         {
             let id = registry.register(ContentType::Block, "dirt-wall")?;
-            let mut config = StaticWall::new(id, "dirt-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "dirt-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::StaticWall);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:607 — StaticWall
         {
             let id = registry.register(ContentType::Block, "dacite-wall")?;
-            let mut config = StaticWall::new(id, "dacite-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "dacite-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::StaticWall);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:609 — StaticWall
         {
             let id = registry.register(ContentType::Block, "ice-wall")?;
-            let mut config = StaticWall::new(id, "ice-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.albedo = 0.6;
-            config.prop.block.subclass = Some("StaticWall".into());
-            floors.get_mut(&Self::ICE_SNOW).unwrap().wall = id;
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "ice-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.albedo = 0.6;
+            b.subclass = Some("StaticWall".into());
+            environment.floor_mut(&all.current_ref(Self::ICE_SNOW)).unwrap().wall = Some(b.reference());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:609:19"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:614 — StaticWall
         {
             let id = registry.register(ContentType::Block, "snow-wall")?;
-            let mut config = StaticWall::new(id, "snow-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "snow-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::StaticWall);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:616 — StaticWall
         {
             let id = registry.register(ContentType::Block, "dune-wall")?;
-            let mut config = StaticWall::new(id, "dune-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            floors.get_mut(&Self::HOTROCK).unwrap().wall = id;
-            floors.get_mut(&Self::MAGMAROCK).unwrap().wall = id;
-            floors.get_mut(&Self::BASALT).unwrap().wall = id;
-            floors.get_mut(&Self::DARKSAND_WATER).unwrap().wall = id;
-            floors.get_mut(&Self::DARKSAND_TAINTED_WATER).unwrap().wall = id;
-            config.prop.block.attributes.set(Attribute::SAND, 2.0);
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "dune-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            environment.floor_mut(&all.current_ref(Self::HOTROCK)).unwrap().wall = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::MAGMAROCK)).unwrap().wall = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::BASALT)).unwrap().wall = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::DARKSAND_WATER)).unwrap().wall = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::DARKSAND_TAINTED_WATER)).unwrap().wall = Some(b.reference());
+            b.attributes.set(Attribute::SAND, 2.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:616:20"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:621 — StaticWall
         {
             let id = registry.register(ContentType::Block, "regolith-wall")?;
-            let mut config = StaticWall::new(id, "regolith-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            floors.get_mut(&Self::REGOLITH).unwrap().wall = id;
-            config.prop.block.attributes.set(Attribute::SAND, 1.0);
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "regolith-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            environment.floor_mut(&all.current_ref(Self::REGOLITH)).unwrap().wall = Some(b.reference());
+            b.attributes.set(Attribute::SAND, 1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:621:24"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:626 — StaticWall
         {
             let id = registry.register(ContentType::Block, "yellow-stone-wall")?;
-            let mut config = StaticWall::new(id, "yellow-stone-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            floors.get_mut(&Self::YELLOW_STONE).unwrap().wall = id;
-            floors.get_mut(&Self::SLAG).unwrap().wall = id;
-            floors.get_mut(&Self::YELLOW_STONE_PLATES).unwrap().wall = id;
-            config.prop.block.attributes.set(Attribute::SAND, 1.5);
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "yellow-stone-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            environment.floor_mut(&all.current_ref(Self::YELLOW_STONE)).unwrap().wall = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::SLAG)).unwrap().wall = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::YELLOW_STONE_PLATES)).unwrap().wall = Some(b.reference());
+            b.attributes.set(Attribute::SAND, 1.5);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:626:27"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:631 — StaticWall
         {
             let id = registry.register(ContentType::Block, "rhyolite-wall")?;
-            let mut config = StaticWall::new(id, "rhyolite-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            floors.get_mut(&Self::RHYOLITE).unwrap().wall = id;
-            floors.get_mut(&Self::RHYOLITE_CRATER).unwrap().wall = id;
-            floors.get_mut(&Self::ROUGH_RHYOLITE).unwrap().wall = id;
-            config.prop.block.attributes.set(Attribute::SAND, 1.0);
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "rhyolite-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            environment.floor_mut(&all.current_ref(Self::RHYOLITE)).unwrap().wall = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::RHYOLITE_CRATER)).unwrap().wall = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::ROUGH_RHYOLITE)).unwrap().wall = Some(b.reference());
+            b.attributes.set(Attribute::SAND, 1.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:631:24"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:636 — StaticWall
         {
             let id = registry.register(ContentType::Block, "carbon-wall")?;
-            let mut config = StaticWall::new(id, "carbon-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            floors.get_mut(&Self::CARBON_STONE).unwrap().wall = id;
-            config.prop.block.attributes.set(Attribute::SAND, 0.7);
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "carbon-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            environment.floor_mut(&all.current_ref(Self::CARBON_STONE)).unwrap().wall = Some(b.reference());
+            b.attributes.set(Attribute::SAND, 0.7);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:636:22"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:641 — StaticWall
         {
             let id = registry.register(ContentType::Block, "ferric-stone-wall")?;
-            let mut config = StaticWall::new(id, "ferric-stone-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            floors.get_mut(&Self::FERRIC_STONE).unwrap().wall = id;
-            config.prop.block.attributes.set(Attribute::SAND, 0.5);
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "ferric-stone-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            environment.floor_mut(&all.current_ref(Self::FERRIC_STONE)).unwrap().wall = Some(b.reference());
+            b.attributes.set(Attribute::SAND, 0.5);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:641:27"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:646 — StaticWall
         {
             let id = registry.register(ContentType::Block, "beryllic-stone-wall")?;
-            let mut config = StaticWall::new(id, "beryllic-stone-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            floors.get_mut(&Self::BERYLLIC_STONE).unwrap().wall = id;
-            config.prop.block.attributes.set(Attribute::SAND, 1.2);
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "beryllic-stone-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            environment.floor_mut(&all.current_ref(Self::BERYLLIC_STONE)).unwrap().wall = Some(b.reference());
+            b.attributes.set(Attribute::SAND, 1.2);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:646:29"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:651 — StaticWall
         {
             let id = registry.register(ContentType::Block, "arkyic-wall")?;
-            let mut config = StaticWall::new(id, "arkyic-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.variants = 3;
-            config.prop.block.subclass = Some("StaticWall".into());
-            floors.get_mut(&Self::ARKYCITE_FLOOR).unwrap().wall = id;
-            floors.get_mut(&Self::ARKYIC_STONE).unwrap().wall = id;
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "arkyic-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.variants = 3;
+            b.subclass = Some("StaticWall".into());
+            environment.floor_mut(&all.current_ref(Self::ARKYCITE_FLOOR)).unwrap().wall = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::ARKYIC_STONE)).unwrap().wall = Some(b.reference());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:651:22"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:656 — StaticWall
         {
             let id = registry.register(ContentType::Block, "crystalline-stone-wall")?;
-            let mut config = StaticWall::new(id, "crystalline-stone-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.variants = 4;
-            config.prop.block.subclass = Some("StaticWall".into());
-            floors.get_mut(&Self::CRYSTALLINE_STONE).unwrap().wall = id;
-            floors.get_mut(&Self::CRYSTAL_FLOOR).unwrap().wall = id;
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "crystalline-stone-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.variants = 4;
+            b.subclass = Some("StaticWall".into());
+            environment.floor_mut(&all.current_ref(Self::CRYSTALLINE_STONE)).unwrap().wall = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::CRYSTAL_FLOOR)).unwrap().wall = Some(b.reference());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:656:32"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:661 — StaticWall
         {
             let id = registry.register(ContentType::Block, "red-ice-wall")?;
-            let mut config = StaticWall::new(id, "red-ice-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            floors.get_mut(&Self::RED_ICE).unwrap().wall = id;
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "red-ice-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            environment.floor_mut(&all.current_ref(Self::RED_ICE)).unwrap().wall = Some(b.reference());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:661:22"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:665 — StaticWall
         {
             let id = registry.register(ContentType::Block, "red-stone-wall")?;
-            let mut config = StaticWall::new(id, "red-stone-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            floors.get_mut(&Self::RED_STONE).unwrap().wall = id;
-            floors.get_mut(&Self::DENSE_RED_STONE).unwrap().wall = id;
-            config.prop.block.attributes.set(Attribute::SAND, 1.5);
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "red-stone-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            environment.floor_mut(&all.current_ref(Self::RED_STONE)).unwrap().wall = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::DENSE_RED_STONE)).unwrap().wall = Some(b.reference());
+            b.attributes.set(Attribute::SAND, 1.5);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:665:24"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:670 — StaticTree
         {
             let id = registry.register(ContentType::Block, "red-diamond-wall")?;
-            let mut config = StaticTree::new(id, "red-diamond-wall");
-            config.wall.prop.block.breakable = true;
-            config.wall.prop.block.always_replace = true;
-            config.wall.prop.block.instant_deconstruct = true;
-            config.wall.prop.block.unit_move_breakable = true;
-            config.wall.prop.block.break_effect = "breakProp".into();
-            config.wall.prop.block.break_sound = "rockBreak".into();
-            config.wall.prop.block.breakable = false;
-            config.wall.prop.block.always_replace = false;
-            config.wall.prop.block.unit_move_breakable = false;
-            config.wall.prop.block.solid = true;
-            config.wall.prop.block.variants = 2;
-            config.wall.prop.block.cache_layer = 8;
-            config.wall.prop.block.allow_rectangle_placement = true;
-            config.wall.prop.block.place_effect = "rotateBlock".into();
-            config.wall.prop.block.instant_build = true;
-            config.wall.prop.block.ignore_build_darkness = true;
-            config.wall.prop.block.placeable_liquid = true;
-            config.wall.prop.block.variants = 0;
-            config.wall.prop.block.variants = 3;
-            config.wall.prop.block.subclass = Some("StaticTree".into());
-            initialize(&mut config.wall.prop.block, items, liquids);
-            all.push(config.wall.prop.block.clone());
-            static_walls.insert(id, config.wall.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::StaticTree(config));
+            let mut b = Block::new(id, "red-diamond-wall");
+            let mut config = StaticTree::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.variants = 0;
+            b.variants = 3;
+            b.subclass = Some("StaticTree".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:670:26"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticTree(config)));
         }
 
         // Blocks.java:674 — StaticWall
         {
             let id = registry.register(ContentType::Block, "sand-wall")?;
-            let mut config = StaticWall::new(id, "sand-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            floors.get_mut(&Self::SAND_WATER).unwrap().wall = id;
-            floors.get_mut(&Self::WATER).unwrap().wall = id;
-            floors.get_mut(&Self::DEEPWATER).unwrap().wall = id;
-            floors.get_mut(&Self::SAND).unwrap().wall = id;
-            config.prop.block.attributes.set(Attribute::SAND, 2.0);
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "sand-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            environment.floor_mut(&all.current_ref(Self::SAND_WATER)).unwrap().wall = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::WATER)).unwrap().wall = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::DEEPWATER)).unwrap().wall = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::SAND)).unwrap().wall = Some(b.reference());
+            b.attributes.set(Attribute::SAND, 2.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:674:20"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:679 — StaticWall
         {
             let id = registry.register(ContentType::Block, "salt-wall")?;
-            let mut config = StaticWall::new(id, "salt-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "salt-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::StaticWall);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:681 — StaticWall
         {
             let id = registry.register(ContentType::Block, "shrubs")?;
-            let mut config = StaticWall::new(id, "shrubs");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "shrubs");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::StaticWall);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:683 — StaticWall
         {
             let id = registry.register(ContentType::Block, "shale-wall")?;
-            let mut config = StaticWall::new(id, "shale-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "shale-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::StaticWall);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:685 — StaticTree
         {
             let id = registry.register(ContentType::Block, "spore-pine")?;
-            let mut config = StaticTree::new(id, "spore-pine");
-            config.wall.prop.block.breakable = true;
-            config.wall.prop.block.always_replace = true;
-            config.wall.prop.block.instant_deconstruct = true;
-            config.wall.prop.block.unit_move_breakable = true;
-            config.wall.prop.block.break_effect = "breakProp".into();
-            config.wall.prop.block.break_sound = "rockBreak".into();
-            config.wall.prop.block.breakable = false;
-            config.wall.prop.block.always_replace = false;
-            config.wall.prop.block.unit_move_breakable = false;
-            config.wall.prop.block.solid = true;
-            config.wall.prop.block.variants = 2;
-            config.wall.prop.block.cache_layer = 8;
-            config.wall.prop.block.allow_rectangle_placement = true;
-            config.wall.prop.block.place_effect = "rotateBlock".into();
-            config.wall.prop.block.instant_build = true;
-            config.wall.prop.block.ignore_build_darkness = true;
-            config.wall.prop.block.placeable_liquid = true;
-            config.wall.prop.block.variants = 0;
-            config.wall.prop.block.subclass = Some("StaticTree".into());
-            floors.get_mut(&Self::MOSS).unwrap().wall = id;
-            initialize(&mut config.wall.prop.block, items, liquids);
-            all.push(config.wall.prop.block.clone());
-            static_walls.insert(id, config.wall.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::StaticTree(config));
+            let mut b = Block::new(id, "spore-pine");
+            let mut config = StaticTree::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.variants = 0;
+            b.subclass = Some("StaticTree".into());
+            environment.floor_mut(&all.current_ref(Self::MOSS)).unwrap().wall = Some(b.reference());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:685:21"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticTree(config)));
         }
 
         // Blocks.java:689 — StaticTree
         {
             let id = registry.register(ContentType::Block, "snow-pine")?;
-            let mut config = StaticTree::new(id, "snow-pine");
-            config.wall.prop.block.breakable = true;
-            config.wall.prop.block.always_replace = true;
-            config.wall.prop.block.instant_deconstruct = true;
-            config.wall.prop.block.unit_move_breakable = true;
-            config.wall.prop.block.break_effect = "breakProp".into();
-            config.wall.prop.block.break_sound = "rockBreak".into();
-            config.wall.prop.block.breakable = false;
-            config.wall.prop.block.always_replace = false;
-            config.wall.prop.block.unit_move_breakable = false;
-            config.wall.prop.block.solid = true;
-            config.wall.prop.block.variants = 2;
-            config.wall.prop.block.cache_layer = 8;
-            config.wall.prop.block.allow_rectangle_placement = true;
-            config.wall.prop.block.place_effect = "rotateBlock".into();
-            config.wall.prop.block.instant_build = true;
-            config.wall.prop.block.ignore_build_darkness = true;
-            config.wall.prop.block.placeable_liquid = true;
-            config.wall.prop.block.variants = 0;
-            config.wall.prop.block.subclass = Some("StaticTree".into());
-            initialize(&mut config.wall.prop.block, items, liquids);
-            all.push(config.wall.prop.block.clone());
-            static_walls.insert(id, config.wall.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::StaticTree(config));
+            let mut b = Block::new(id, "snow-pine");
+            let mut config = StaticTree::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.variants = 0;
+            b.subclass = Some("StaticTree".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::StaticTree);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticTree(config)));
         }
 
         // Blocks.java:691 — StaticTree
         {
             let id = registry.register(ContentType::Block, "pine")?;
-            let mut config = StaticTree::new(id, "pine");
-            config.wall.prop.block.breakable = true;
-            config.wall.prop.block.always_replace = true;
-            config.wall.prop.block.instant_deconstruct = true;
-            config.wall.prop.block.unit_move_breakable = true;
-            config.wall.prop.block.break_effect = "breakProp".into();
-            config.wall.prop.block.break_sound = "rockBreak".into();
-            config.wall.prop.block.breakable = false;
-            config.wall.prop.block.always_replace = false;
-            config.wall.prop.block.unit_move_breakable = false;
-            config.wall.prop.block.solid = true;
-            config.wall.prop.block.variants = 2;
-            config.wall.prop.block.cache_layer = 8;
-            config.wall.prop.block.allow_rectangle_placement = true;
-            config.wall.prop.block.place_effect = "rotateBlock".into();
-            config.wall.prop.block.instant_build = true;
-            config.wall.prop.block.ignore_build_darkness = true;
-            config.wall.prop.block.placeable_liquid = true;
-            config.wall.prop.block.variants = 0;
-            config.wall.prop.block.subclass = Some("StaticTree".into());
-            initialize(&mut config.wall.prop.block, items, liquids);
-            all.push(config.wall.prop.block.clone());
-            static_walls.insert(id, config.wall.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::StaticTree(config));
+            let mut b = Block::new(id, "pine");
+            let mut config = StaticTree::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.variants = 0;
+            b.subclass = Some("StaticTree".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::StaticTree);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticTree(config)));
         }
 
         // Blocks.java:693 — TreeBlock
         {
             let id = registry.register(ContentType::Block, "white-tree-dead")?;
-            let mut config = TreeBlock::new(id, "white-tree-dead");
-            config.block.solid = true;
-            config.block.clip_size = 90.0;
-            config.block.custom_shadow = true;
-            config.block.subclass = Some("TreeBlock".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::TreeBlock(config));
+            let mut b = Block::new(id, "white-tree-dead");
+            let mut config = TreeBlock::new(&mut b);
+            b.solid = true;
+            b.clip_size = 90.0;
+            b.custom_shadow = true;
+            b.subclass = Some("TreeBlock".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::TreeBlock);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::TreeBlock(config)));
         }
 
         // Blocks.java:695 — TreeBlock
         {
             let id = registry.register(ContentType::Block, "white-tree")?;
-            let mut config = TreeBlock::new(id, "white-tree");
-            config.block.solid = true;
-            config.block.clip_size = 90.0;
-            config.block.custom_shadow = true;
-            config.block.subclass = Some("TreeBlock".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::TreeBlock(config));
+            let mut b = Block::new(id, "white-tree");
+            let mut config = TreeBlock::new(&mut b);
+            b.solid = true;
+            b.clip_size = 90.0;
+            b.custom_shadow = true;
+            b.subclass = Some("TreeBlock".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::TreeBlock);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::TreeBlock(config)));
         }
 
         // Blocks.java:697 — Prop
         {
             let id = registry.register(ContentType::Block, "spore-cluster")?;
             let mut b = Block::new(id, "spore-cluster");
+            let config = Prop::new(&mut b);
             b.breakable = true;
             b.always_replace = true;
             b.instant_deconstruct = true;
@@ -2578,64 +2794,67 @@ impl Blocks {
             b.obstructs_light = false;
             b.subclass = Some("Prop".into());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:697:24"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Prop(config)));
         }
 
         // Blocks.java:703 — Seaweed
         {
             let id = registry.register(ContentType::Block, "redweed")?;
-            let mut config = Seaweed::new(id, "redweed");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.obstructs_light = false;
-            config.prop.block.variants = 3;
-            config.prop.block.subclass = Some("Seaweed".into());
-            floors.get_mut(&Self::REDMAT).unwrap().decoration = Some(id);
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::Seaweed(config));
+            let mut b = Block::new(id, "redweed");
+            let mut config = Seaweed::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.obstructs_light = false;
+            b.variants = 3;
+            b.subclass = Some("Seaweed".into());
+            environment.floor_mut(&all.current_ref(Self::REDMAT)).unwrap().decoration = Some(b.reference());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:703:19"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Seaweed(config)));
         }
 
         // Blocks.java:708 — SeaBush
         {
             let id = registry.register(ContentType::Block, "pur-bush")?;
-            let mut config = SeaBush::new(id, "pur-bush");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.variants = 0;
-            config.prop.block.obstructs_light = false;
-            config.prop.block.subclass = Some("SeaBush".into());
-            floors.get_mut(&Self::BLUEMAT).unwrap().decoration = Some(id);
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::SeaBush(config));
+            let mut b = Block::new(id, "pur-bush");
+            let mut config = SeaBush::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.variants = 0;
+            b.obstructs_light = false;
+            b.subclass = Some("SeaBush".into());
+            environment.floor_mut(&all.current_ref(Self::BLUEMAT)).unwrap().decoration = Some(b.reference());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:708:19"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SeaBush(config)));
         }
 
         // Blocks.java:712 — SeaBush
         {
             let id = registry.register(ContentType::Block, "yellowcoral")?;
-            let mut config = SeaBush::new(id, "yellowcoral");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.variants = 0;
-            config.prop.block.obstructs_light = false;
-            config.prop.block.subclass = Some("SeaBush".into());
+            let mut b = Block::new(id, "yellowcoral");
+            let mut config = SeaBush::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.variants = 0;
+            b.obstructs_light = false;
+            b.subclass = Some("SeaBush".into());
             config.lobes_min = 2;
             config.lobes_max = 3;
             config.mag_max = 8.0;
@@ -2644,17 +2863,17 @@ impl Blocks {
             config.spread = 40.0;
             config.scl_min = 60.0;
             config.scl_max = 100.0;
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::SeaBush(config));
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:712:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SeaBush(config)));
         }
 
         // Blocks.java:723 — StaticProp
         {
             let id = registry.register(ContentType::Block, "boulder")?;
             let mut b = Block::new(id, "boulder");
+            let config = StaticProp::new(&mut b);
             b.breakable = true;
             b.always_replace = true;
             b.instant_deconstruct = true;
@@ -2665,17 +2884,20 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
-            floors.get_mut(&Self::STONE).unwrap().decoration = Some(id);
-            floors.get_mut(&Self::CRATERS).unwrap().decoration = Some(id);
-            floors.get_mut(&Self::CHARR).unwrap().decoration = Some(id);
+            environment.floor_mut(&all.current_ref(Self::STONE)).unwrap().decoration = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::CRATERS)).unwrap().decoration = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::CHARR)).unwrap().decoration = Some(b.reference());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:723:19"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
         }
 
         // Blocks.java:728 — StaticProp
         {
             let id = registry.register(ContentType::Block, "snow-boulder")?;
             let mut b = Block::new(id, "snow-boulder");
+            let config = StaticProp::new(&mut b);
             b.breakable = true;
             b.always_replace = true;
             b.instant_deconstruct = true;
@@ -2686,18 +2908,21 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
-            floors.get_mut(&Self::SNOW).unwrap().decoration = Some(id);
-            floors.get_mut(&Self::ICE).unwrap().decoration = Some(id);
-            floors.get_mut(&Self::ICE_SNOW).unwrap().decoration = Some(id);
-            floors.get_mut(&Self::SALT).unwrap().decoration = Some(id);
+            environment.floor_mut(&all.current_ref(Self::SNOW)).unwrap().decoration = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::ICE)).unwrap().decoration = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::ICE_SNOW)).unwrap().decoration = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::SALT)).unwrap().decoration = Some(b.reference());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:728:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
         }
 
         // Blocks.java:733 — StaticProp
         {
             let id = registry.register(ContentType::Block, "shale-boulder")?;
             let mut b = Block::new(id, "shale-boulder");
+            let config = StaticProp::new(&mut b);
             b.breakable = true;
             b.always_replace = true;
             b.instant_deconstruct = true;
@@ -2708,15 +2933,18 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
-            floors.get_mut(&Self::SHALE).unwrap().decoration = Some(id);
+            environment.floor_mut(&all.current_ref(Self::SHALE)).unwrap().decoration = Some(b.reference());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:733:24"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
         }
 
         // Blocks.java:738 — StaticProp
         {
             let id = registry.register(ContentType::Block, "sand-boulder")?;
             let mut b = Block::new(id, "sand-boulder");
+            let config = StaticProp::new(&mut b);
             b.breakable = true;
             b.always_replace = true;
             b.instant_deconstruct = true;
@@ -2727,15 +2955,18 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
-            floors.get_mut(&Self::SAND).unwrap().decoration = Some(id);
+            environment.floor_mut(&all.current_ref(Self::SAND)).unwrap().decoration = Some(b.reference());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:738:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
         }
 
         // Blocks.java:743 — StaticProp
         {
             let id = registry.register(ContentType::Block, "dacite-boulder")?;
             let mut b = Block::new(id, "dacite-boulder");
+            let config = StaticProp::new(&mut b);
             b.breakable = true;
             b.always_replace = true;
             b.instant_deconstruct = true;
@@ -2746,15 +2977,18 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
-            floors.get_mut(&Self::DACITE).unwrap().decoration = Some(id);
+            environment.floor_mut(&all.current_ref(Self::DACITE)).unwrap().decoration = Some(b.reference());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:743:25"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
         }
 
         // Blocks.java:748 — StaticProp
         {
             let id = registry.register(ContentType::Block, "basalt-boulder")?;
             let mut b = Block::new(id, "basalt-boulder");
+            let config = StaticProp::new(&mut b);
             b.breakable = true;
             b.always_replace = true;
             b.instant_deconstruct = true;
@@ -2765,18 +2999,21 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
-            floors.get_mut(&Self::BASALT).unwrap().decoration = Some(id);
-            floors.get_mut(&Self::HOTROCK).unwrap().decoration = Some(id);
-            floors.get_mut(&Self::DARKSAND).unwrap().decoration = Some(id);
-            floors.get_mut(&Self::MAGMAROCK).unwrap().decoration = Some(id);
+            environment.floor_mut(&all.current_ref(Self::BASALT)).unwrap().decoration = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::HOTROCK)).unwrap().decoration = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::DARKSAND)).unwrap().decoration = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::MAGMAROCK)).unwrap().decoration = Some(b.reference());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:748:25"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
         }
 
         // Blocks.java:753 — StaticProp
         {
             let id = registry.register(ContentType::Block, "carbon-boulder")?;
             let mut b = Block::new(id, "carbon-boulder");
+            let config = StaticProp::new(&mut b);
             b.breakable = true;
             b.always_replace = true;
             b.instant_deconstruct = true;
@@ -2787,15 +3024,18 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
-            floors.get_mut(&Self::CARBON_STONE).unwrap().decoration = Some(id);
+            environment.floor_mut(&all.current_ref(Self::CARBON_STONE)).unwrap().decoration = Some(b.reference());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:753:25"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
         }
 
         // Blocks.java:758 — StaticProp
         {
             let id = registry.register(ContentType::Block, "ferric-boulder")?;
             let mut b = Block::new(id, "ferric-boulder");
+            let config = StaticProp::new(&mut b);
             b.breakable = true;
             b.always_replace = true;
             b.instant_deconstruct = true;
@@ -2806,16 +3046,19 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
-            floors.get_mut(&Self::FERRIC_STONE).unwrap().decoration = Some(id);
-            floors.get_mut(&Self::FERRIC_CRATERS).unwrap().decoration = Some(id);
+            environment.floor_mut(&all.current_ref(Self::FERRIC_STONE)).unwrap().decoration = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::FERRIC_CRATERS)).unwrap().decoration = Some(b.reference());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:758:25"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
         }
 
         // Blocks.java:763 — StaticProp
         {
             let id = registry.register(ContentType::Block, "beryllic-boulder")?;
             let mut b = Block::new(id, "beryllic-boulder");
+            let config = StaticProp::new(&mut b);
             b.breakable = true;
             b.always_replace = true;
             b.instant_deconstruct = true;
@@ -2826,15 +3069,18 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
-            floors.get_mut(&Self::BERYLLIC_STONE).unwrap().decoration = Some(id);
+            environment.floor_mut(&all.current_ref(Self::BERYLLIC_STONE)).unwrap().decoration = Some(b.reference());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:763:27"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
         }
 
         // Blocks.java:768 — StaticProp
         {
             let id = registry.register(ContentType::Block, "yellow-stone-boulder")?;
             let mut b = Block::new(id, "yellow-stone-boulder");
+            let config = StaticProp::new(&mut b);
             b.breakable = true;
             b.always_replace = true;
             b.instant_deconstruct = true;
@@ -2845,20 +3091,21 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
-            floors.get_mut(&Self::YELLOW_STONE).unwrap().decoration = Some(id);
-            floors.get_mut(&Self::REGOLITH).unwrap().decoration = Some(id);
-            floors
-                .get_mut(&Self::YELLOW_STONE_PLATES)
-                .unwrap()
-                .decoration = Some(id);
+            environment.floor_mut(&all.current_ref(Self::YELLOW_STONE)).unwrap().decoration = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::REGOLITH)).unwrap().decoration = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::YELLOW_STONE_PLATES)).unwrap()
+                .decoration = Some(b.reference());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:768:30"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
         }
 
         // Blocks.java:774 — Prop
         {
             let id = registry.register(ContentType::Block, "arkyic-boulder")?;
             let mut b = Block::new(id, "arkyic-boulder");
+            let config = Prop::new(&mut b);
             b.breakable = true;
             b.always_replace = true;
             b.instant_deconstruct = true;
@@ -2869,91 +3116,94 @@ impl Blocks {
             b.custom_shadow = true;
             b.obstructs_light = false;
             b.subclass = Some("Prop".into());
-            floors.get_mut(&Self::ARKYIC_STONE).unwrap().decoration = Some(id);
+            environment.floor_mut(&all.current_ref(Self::ARKYIC_STONE)).unwrap().decoration = Some(b.reference());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:774:25"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Prop(config)));
         }
 
         // Blocks.java:781 — TallBlock
         {
             let id = registry.register(ContentType::Block, "crystal-cluster")?;
-            let mut config = TallBlock::new(id, "crystal-cluster");
-            config.block.solid = true;
-            config.block.clip_size = 90.0;
-            config.block.custom_shadow = true;
-            config.block.variants = 3;
-            config.block.clip_size = 128.0;
-            config.block.subclass = Some("TallBlock".into());
-            initialize(&mut config.block, items, liquids);
-            config.init();
-            all.push(config.block.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::TallBlock(config));
+            let mut b = Block::new(id, "crystal-cluster");
+            let mut config = TallBlock::new(&mut b);
+            b.solid = true;
+            b.clip_size = 90.0;
+            b.custom_shadow = true;
+            b.variants = 3;
+            b.clip_size = 128.0;
+            b.subclass = Some("TallBlock".into());
+            initialize(&mut b, items, liquids);
+            config.init(&mut b);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:781:26"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::TallBlock(config)));
         }
 
         // Blocks.java:786 — TallBlock
         {
             let id = registry.register(ContentType::Block, "vibrant-crystal-cluster")?;
-            let mut config = TallBlock::new(id, "vibrant-crystal-cluster");
-            config.block.solid = true;
-            config.block.clip_size = 90.0;
-            config.block.custom_shadow = true;
-            config.block.variants = 3;
-            config.block.clip_size = 128.0;
-            config.block.subclass = Some("TallBlock".into());
-            initialize(&mut config.block, items, liquids);
-            config.init();
-            all.push(config.block.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::TallBlock(config));
+            let mut b = Block::new(id, "vibrant-crystal-cluster");
+            let mut config = TallBlock::new(&mut b);
+            b.solid = true;
+            b.clip_size = 90.0;
+            b.custom_shadow = true;
+            b.variants = 3;
+            b.clip_size = 128.0;
+            b.subclass = Some("TallBlock".into());
+            initialize(&mut b, items, liquids);
+            config.init(&mut b);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:786:33"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::TallBlock(config)));
         }
 
         // Blocks.java:791 — TallBlock
         {
             let id = registry.register(ContentType::Block, "crystal-blocks")?;
-            let mut config = TallBlock::new(id, "crystal-blocks");
-            config.block.solid = true;
-            config.block.clip_size = 90.0;
-            config.block.custom_shadow = true;
-            config.block.variants = 3;
-            config.block.clip_size = 128.0;
-            config.block.subclass = Some("TallBlock".into());
+            let mut b = Block::new(id, "crystal-blocks");
+            let mut config = TallBlock::new(&mut b);
+            b.solid = true;
+            b.clip_size = 90.0;
+            b.custom_shadow = true;
+            b.variants = 3;
+            b.clip_size = 128.0;
+            b.subclass = Some("TallBlock".into());
             config.shadow_alpha = 0.5;
             config.shadow_offset = -2.5;
-            initialize(&mut config.block, items, liquids);
-            config.init();
-            all.push(config.block.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::TallBlock(config));
+            initialize(&mut b, items, liquids);
+            config.init(&mut b);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:791:25"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::TallBlock(config)));
         }
 
         // Blocks.java:798 — TallBlock
         {
             let id = registry.register(ContentType::Block, "crystal-orbs")?;
-            let mut config = TallBlock::new(id, "crystal-orbs");
-            config.block.solid = true;
-            config.block.clip_size = 90.0;
-            config.block.custom_shadow = true;
-            config.block.variants = 3;
-            config.block.clip_size = 128.0;
-            config.block.subclass = Some("TallBlock".into());
+            let mut b = Block::new(id, "crystal-orbs");
+            let mut config = TallBlock::new(&mut b);
+            b.solid = true;
+            b.clip_size = 90.0;
+            b.custom_shadow = true;
+            b.variants = 3;
+            b.clip_size = 128.0;
+            b.subclass = Some("TallBlock".into());
             config.shadow_alpha = 0.5;
             config.shadow_offset = -2.5;
-            initialize(&mut config.block, items, liquids);
-            config.init();
-            all.push(config.block.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::TallBlock(config));
+            initialize(&mut b, items, liquids);
+            config.init(&mut b);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:798:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::TallBlock(config)));
         }
 
         // Blocks.java:805 — StaticProp
         {
             let id = registry.register(ContentType::Block, "crystalline-boulder")?;
             let mut b = Block::new(id, "crystalline-boulder");
+            let config = StaticProp::new(&mut b);
             b.breakable = true;
             b.always_replace = true;
             b.instant_deconstruct = true;
@@ -2964,15 +3214,18 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
-            floors.get_mut(&Self::CRYSTALLINE_STONE).unwrap().decoration = Some(id);
+            environment.floor_mut(&all.current_ref(Self::CRYSTALLINE_STONE)).unwrap().decoration = Some(b.reference());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:805:30"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
         }
 
         // Blocks.java:810 — StaticProp
         {
             let id = registry.register(ContentType::Block, "red-ice-boulder")?;
             let mut b = Block::new(id, "red-ice-boulder");
+            let config = StaticProp::new(&mut b);
             b.breakable = true;
             b.always_replace = true;
             b.instant_deconstruct = true;
@@ -2983,15 +3236,18 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 3;
             b.subclass = Some("StaticProp".into());
-            floors.get_mut(&Self::RED_ICE).unwrap().decoration = Some(id);
+            environment.floor_mut(&all.current_ref(Self::RED_ICE)).unwrap().decoration = Some(b.reference());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:810:25"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
         }
 
         // Blocks.java:815 — StaticProp
         {
             let id = registry.register(ContentType::Block, "rhyolite-boulder")?;
             let mut b = Block::new(id, "rhyolite-boulder");
+            let config = StaticProp::new(&mut b);
             b.breakable = true;
             b.always_replace = true;
             b.instant_deconstruct = true;
@@ -3002,16 +3258,19 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 3;
             b.subclass = Some("StaticProp".into());
-            floors.get_mut(&Self::RHYOLITE).unwrap().decoration = Some(id);
-            floors.get_mut(&Self::ROUGH_RHYOLITE).unwrap().decoration = Some(id);
+            environment.floor_mut(&all.current_ref(Self::RHYOLITE)).unwrap().decoration = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::ROUGH_RHYOLITE)).unwrap().decoration = Some(b.reference());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:815:27"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
         }
 
         // Blocks.java:820 — StaticProp
         {
             let id = registry.register(ContentType::Block, "red-stone-boulder")?;
             let mut b = Block::new(id, "red-stone-boulder");
+            let config = StaticProp::new(&mut b);
             b.breakable = true;
             b.always_replace = true;
             b.instant_deconstruct = true;
@@ -3022,950 +3281,1082 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 4;
             b.subclass = Some("StaticProp".into());
-            floors.get_mut(&Self::DENSE_RED_STONE).unwrap().decoration = Some(id);
-            floors.get_mut(&Self::RED_STONE).unwrap().decoration = Some(id);
+            environment.floor_mut(&all.current_ref(Self::DENSE_RED_STONE)).unwrap().decoration = Some(b.reference());
+            environment.floor_mut(&all.current_ref(Self::RED_STONE)).unwrap().decoration = Some(b.reference());
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:820:27"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
         }
 
         // Blocks.java:825 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-floor")?;
-            let mut config = Floor::with_variants(id, "metal-floor", 0);
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "metal-floor");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 0);
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Floor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:826 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-floor-damaged")?;
-            let mut config = Floor::with_variants(id, "metal-floor-damaged", 3);
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "metal-floor-damaged");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Floor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:828 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-floor-2")?;
-            let mut config = Floor::with_variants(id, "metal-floor-2", 0);
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "metal-floor-2");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 0);
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Floor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:829 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-floor-3")?;
-            let mut config = Floor::with_variants(id, "metal-floor-3", 0);
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "metal-floor-3");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 0);
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Floor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:830 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-floor-4")?;
-            let mut config = Floor::with_variants(id, "metal-floor-4", 0);
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "metal-floor-4");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 0);
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Floor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:831 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-floor-5")?;
-            let mut config = Floor::with_variants(id, "metal-floor-5", 0);
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "metal-floor-5");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 0);
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Floor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:833 — Floor
         {
             let id = registry.register(ContentType::Block, "dark-panel-1")?;
-            let mut config = Floor::with_variants(id, "dark-panel-1", 0);
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "dark-panel-1");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 0);
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Floor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:834 — Floor
         {
             let id = registry.register(ContentType::Block, "dark-panel-2")?;
-            let mut config = Floor::with_variants(id, "dark-panel-2", 0);
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "dark-panel-2");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 0);
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Floor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:835 — Floor
         {
             let id = registry.register(ContentType::Block, "dark-panel-3")?;
-            let mut config = Floor::with_variants(id, "dark-panel-3", 0);
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "dark-panel-3");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 0);
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Floor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:836 — Floor
         {
             let id = registry.register(ContentType::Block, "dark-panel-4")?;
-            let mut config = Floor::with_variants(id, "dark-panel-4", 0);
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "dark-panel-4");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 0);
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Floor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:837 — Floor
         {
             let id = registry.register(ContentType::Block, "dark-panel-5")?;
-            let mut config = Floor::with_variants(id, "dark-panel-5", 0);
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "dark-panel-5");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 0);
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Floor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:838 — Floor
         {
             let id = registry.register(ContentType::Block, "dark-panel-6")?;
-            let mut config = Floor::with_variants(id, "dark-panel-6", 0);
-            config.block.subclass = Some("Floor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "dark-panel-6");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 0);
+            b.subclass = Some("Floor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Floor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:840 — StaticWall
         {
             let id = registry.register(ContentType::Block, "dark-metal")?;
-            let mut config = StaticWall::new(id, "dark-metal");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "dark-metal");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::StaticWall);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:842 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-tiles-1")?;
-            let mut config = Floor::with_variants(id, "metal-tiles-1", 3);
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "metal-tiles-1");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
             config.draw_edge_in = false;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:842:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:848 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-tiles-2")?;
-            let mut config = Floor::with_variants(id, "metal-tiles-2", 3);
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "metal-tiles-2");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
             config.draw_edge_in = false;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:848:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:854 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-tiles-3")?;
-            let mut config = Floor::with_variants(id, "metal-tiles-3", 3);
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "metal-tiles-3");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
             config.draw_edge_in = false;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:854:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:860 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-tiles-4")?;
-            let mut config = Floor::with_variants(id, "metal-tiles-4", 3);
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "metal-tiles-4");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
             config.draw_edge_in = false;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:860:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:866 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-tiles-5")?;
-            let mut config = Floor::with_variants(id, "metal-tiles-5", 3);
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "metal-tiles-5");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
             config.draw_edge_in = false;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:866:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:872 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-tiles-6")?;
-            let mut config = Floor::with_variants(id, "metal-tiles-6", 3);
-            config.block.emit_light = true;
-            config.block.light_radius = 30.0;
-            config.block.light_color = {
+            let mut b = Block::new(id, "metal-tiles-6");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.emit_light = true;
+            b.light_radius = 30.0;
+            b.light_color = {
                 let mut color = crate::game::Team::get(2).color;
                 color.a(0.3);
                 color
             };
-            config.block.subclass = Some("Floor".into());
+            b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
             config.draw_edge_in = false;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:872:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:882 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-tiles-7")?;
-            let mut config = Floor::with_variants(id, "metal-tiles-7", 3);
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "metal-tiles-7");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
             config.draw_edge_in = false;
             config.autotile_mid_variants = 9;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:882:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:889 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-tiles-8")?;
-            let mut config = Floor::with_variants(id, "metal-tiles-8", 3);
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "metal-tiles-8");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
             config.draw_edge_in = false;
             config.autotile_mid_variants = 2;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:889:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:896 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-tiles-9")?;
-            let mut config = Floor::with_variants(id, "metal-tiles-9", 3);
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "metal-tiles-9");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
             config.draw_edge_in = false;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:896:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:902 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-tiles-10")?;
-            let mut config = Floor::with_variants(id, "metal-tiles-10", 3);
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "metal-tiles-10");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
             config.draw_edge_in = false;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:902:24"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:908 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-tiles-11")?;
-            let mut config = Floor::with_variants(id, "metal-tiles-11", 3);
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "metal-tiles-11");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
             config.draw_edge_in = false;
             config.autotile_variants = 3;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:908:24"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:915 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-tiles-12")?;
-            let mut config = Floor::with_variants(id, "metal-tiles-12", 3);
-            config.block.emit_light = true;
-            config.block.light_radius = 30.0;
-            config.block.light_color = {
+            let mut b = Block::new(id, "metal-tiles-12");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.emit_light = true;
+            b.light_radius = 30.0;
+            b.light_color = {
                 let mut color = crate::game::Team::get(2).color;
                 color.a(0.3);
                 color
             };
-            config.block.subclass = Some("Floor".into());
+            b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
             config.draw_edge_in = false;
             config.autotile_variants = 4;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:915:24"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:925 — Floor
         {
             let id = registry.register(ContentType::Block, "metal-tiles-13")?;
-            let mut config = Floor::with_variants(id, "metal-tiles-13", 3);
-            config.block.subclass = Some("Floor".into());
+            let mut b = Block::new(id, "metal-tiles-13");
+            let air = all.current_ref(Self::AIR);
+            let mut config = Floor::with_variants(&mut b, &air, 3);
+            b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
             config.draw_edge_in = false;
             config.autotile_mid_variants = 6;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:925:24"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
         }
 
         // Blocks.java:932 — StaticWall
         {
             let id = registry.register(ContentType::Block, "metal-wall-1")?;
-            let mut config = StaticWall::new(id, "metal-wall-1");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
+            let mut b = Block::new(id, "metal-wall-1");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
             config.autotile = true;
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:932:22"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:936 — StaticWall
         {
             let id = registry.register(ContentType::Block, "metal-wall-2")?;
-            let mut config = StaticWall::new(id, "metal-wall-2");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
+            let mut b = Block::new(id, "metal-wall-2");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
             config.autotile = true;
             config.autotile_mid_variants = 2;
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:936:22"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:941 — StaticWall
         {
             let id = registry.register(ContentType::Block, "metal-wall-3")?;
-            let mut config = StaticWall::new(id, "metal-wall-3");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.subclass = Some("StaticWall".into());
+            let mut b = Block::new(id, "metal-wall-3");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.subclass = Some("StaticWall".into());
             config.autotile = true;
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:941:22"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:945 — ColoredFloor
         {
             let id = registry.register(ContentType::Block, "colored-floor")?;
-            let mut config = ColoredFloor::new(id, "colored-floor");
-            config.floor.block.save_data = true;
-            config.floor.block.editor_configurable = true;
-            config.floor.block.save_config = true;
-            config.floor.block.subclass = Some("ColoredFloor".into());
+            let mut b = Block::new(id, "colored-floor");
+            let air = all.current_ref(Self::AIR);
+            let mut config = ColoredFloor::new(&mut b, &air);
+            b.save_data = true;
+            b.editor_configurable = true;
+            b.save_config = true;
+            b.subclass = Some("ColoredFloor".into());
             config.floor.autotile = true;
             config.floor.draw_edge_out = false;
             config.floor.draw_edge_in = false;
-            initialize(&mut config.floor.block, items, liquids);
-            all.push(config.floor.block.clone());
-            floors.insert(id, config.floor.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::ColoredFloor(config));
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:945:24"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::ColoredFloor(config)));
         }
 
         // Blocks.java:951 — ColoredWall
         {
             let id = registry.register(ContentType::Block, "colored-wall")?;
-            let mut config = ColoredWall::new(id, "colored-wall");
-            config.wall.prop.block.breakable = true;
-            config.wall.prop.block.always_replace = true;
-            config.wall.prop.block.instant_deconstruct = true;
-            config.wall.prop.block.unit_move_breakable = true;
-            config.wall.prop.block.break_effect = "breakProp".into();
-            config.wall.prop.block.break_sound = "rockBreak".into();
-            config.wall.prop.block.breakable = false;
-            config.wall.prop.block.always_replace = false;
-            config.wall.prop.block.unit_move_breakable = false;
-            config.wall.prop.block.solid = true;
-            config.wall.prop.block.variants = 2;
-            config.wall.prop.block.cache_layer = 8;
-            config.wall.prop.block.allow_rectangle_placement = true;
-            config.wall.prop.block.place_effect = "rotateBlock".into();
-            config.wall.prop.block.instant_build = true;
-            config.wall.prop.block.ignore_build_darkness = true;
-            config.wall.prop.block.placeable_liquid = true;
-            config.wall.prop.block.save_data = true;
-            config.wall.prop.block.editor_configurable = true;
-            config.wall.prop.block.save_config = true;
-            config.wall.prop.block.subclass = Some("ColoredWall".into());
+            let mut b = Block::new(id, "colored-wall");
+            let mut config = ColoredWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.save_data = true;
+            b.editor_configurable = true;
+            b.save_config = true;
+            b.subclass = Some("ColoredWall".into());
             config.wall.autotile = true;
-            initialize(&mut config.wall.prop.block, items, liquids);
-            config.init();
-            all.push(config.wall.prop.block.clone());
-            static_walls.insert(id, config.wall.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::ColoredWall(config));
+            initialize(&mut b, items, liquids);
+            config.init(&mut b);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:951:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::ColoredWall(config)));
         }
 
         // Blocks.java:955 — CharacterOverlay
         {
             let id = registry.register(ContentType::Block, "character-overlay")?;
-            let mut config = CharacterOverlay::new(id, "character-overlay");
-            config.overlay.floor.block.use_color = false;
-            config.overlay.floor.block.save_data = true;
-            config.overlay.floor.block.variants = 0;
-            config.overlay.floor.block.rotate = true;
-            config.overlay.floor.block.draw_arrow = false;
-            config.overlay.floor.block.save_config = true;
-            config.overlay.floor.block.editor_configurable = true;
-            config.overlay.floor.block.subclass = Some("CharacterOverlay".into());
+            let mut b = Block::new(id, "character-overlay");
+            let air = all.current_ref(Self::AIR);
+            let mut config = CharacterOverlay::new(&mut b, &air);
+            b.use_color = false;
+            b.save_data = true;
+            b.variants = 0;
+            b.rotate = true;
+            b.draw_arrow = false;
+            b.save_config = true;
+            b.editor_configurable = true;
+            b.subclass = Some("CharacterOverlay".into());
             config.color = Pal::METAL_GRAY_DARK;
-            initialize(&mut config.overlay.floor.block, items, liquids);
-            all.push(config.overlay.floor.block.clone());
-            floors.insert(id, config.overlay.floor.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::CharacterOverlay(config));
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:955:32"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::CharacterOverlay(config)));
         }
 
         // Blocks.java:959 — CharacterOverlay
         {
             let id = registry.register(ContentType::Block, "character-overlay-white")?;
-            let mut config = CharacterOverlay::new(id, "character-overlay-white");
-            config.overlay.floor.block.use_color = false;
-            config.overlay.floor.block.save_data = true;
-            config.overlay.floor.block.variants = 0;
-            config.overlay.floor.block.rotate = true;
-            config.overlay.floor.block.draw_arrow = false;
-            config.overlay.floor.block.save_config = true;
-            config.overlay.floor.block.editor_configurable = true;
-            config.overlay.floor.block.subclass = Some("CharacterOverlay".into());
+            let mut b = Block::new(id, "character-overlay-white");
+            let air = all.current_ref(Self::AIR);
+            let mut config = CharacterOverlay::new(&mut b, &air);
+            b.use_color = false;
+            b.save_data = true;
+            b.variants = 0;
+            b.rotate = true;
+            b.draw_arrow = false;
+            b.save_config = true;
+            b.editor_configurable = true;
+            b.subclass = Some("CharacterOverlay".into());
             config.color = Color::WHITE;
-            initialize(&mut config.overlay.floor.block, items, liquids);
-            all.push(config.overlay.floor.block.clone());
-            floors.insert(id, config.overlay.floor.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::CharacterOverlay(config));
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:959:33"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::CharacterOverlay(config)));
         }
 
         // Blocks.java:963 — RuneOverlay
         {
             let id = registry.register(ContentType::Block, "rune-overlay")?;
-            let mut config = RuneOverlay::new(id, "rune-overlay");
-            config.overlay.floor.block.use_color = false;
-            config.overlay.floor.block.save_data = true;
-            config.overlay.floor.block.variants = 0;
-            config.overlay.floor.block.save_config = true;
-            config.overlay.floor.block.editor_configurable = true;
-            config.overlay.floor.block.subclass = Some("RuneOverlay".into());
+            let mut b = Block::new(id, "rune-overlay");
+            let air = all.current_ref(Self::AIR);
+            let mut config = RuneOverlay::new(&mut b, &air);
+            b.use_color = false;
+            b.save_data = true;
+            b.variants = 0;
+            b.save_config = true;
+            b.editor_configurable = true;
+            b.subclass = Some("RuneOverlay".into());
             config.color = Color::rgba8888(0x3f4049ff);
-            initialize(&mut config.overlay.floor.block, items, liquids);
-            all.push(config.overlay.floor.block.clone());
-            floors.insert(id, config.overlay.floor.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::RuneOverlay(config));
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:963:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::RuneOverlay(config)));
         }
 
         // Blocks.java:967 — RuneOverlay
         {
             let id = registry.register(ContentType::Block, "rune-overlay-crux")?;
-            let mut config = RuneOverlay::new(id, "rune-overlay-crux");
-            config.overlay.floor.block.use_color = false;
-            config.overlay.floor.block.save_data = true;
-            config.overlay.floor.block.variants = 0;
-            config.overlay.floor.block.save_config = true;
-            config.overlay.floor.block.editor_configurable = true;
-            config.overlay.floor.block.subclass = Some("RuneOverlay".into());
-            initialize(&mut config.overlay.floor.block, items, liquids);
-            all.push(config.overlay.floor.block.clone());
-            floors.insert(id, config.overlay.floor.clone());
-            environment
-                .definitions
-                .insert(id, EnvironmentBlock::RuneOverlay(config));
+            let mut b = Block::new(id, "rune-overlay-crux");
+            let air = all.current_ref(Self::AIR);
+            let mut config = RuneOverlay::new(&mut b, &air);
+            b.use_color = false;
+            b.save_data = true;
+            b.variants = 0;
+            b.save_config = true;
+            b.editor_configurable = true;
+            b.subclass = Some("RuneOverlay".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::RuneOverlay);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::RuneOverlay(config)));
         }
 
         // Blocks.java:972 — OverlayFloor
         {
             let id = registry.register(ContentType::Block, "pebbles")?;
-            let mut config = OverlayFloor::new(id, "pebbles").floor;
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.use_color = false;
-            config.block.subclass = Some("OverlayFloor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "pebbles");
+            let air = all.current_ref(Self::AIR);
+            let mut config = OverlayFloor::new(&mut b, &air);
+            b.kind = BlockKind::OverlayFloor;
+            b.use_color = false;
+            b.subclass = Some("OverlayFloor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::OverlayFloor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OverlayFloor(config)));
         }
 
         // Blocks.java:974 — OverlayFloor
         {
             let id = registry.register(ContentType::Block, "tendrils")?;
-            let mut config = OverlayFloor::new(id, "tendrils").floor;
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.use_color = false;
-            config.block.subclass = Some("OverlayFloor".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "tendrils");
+            let air = all.current_ref(Self::AIR);
+            let mut config = OverlayFloor::new(&mut b, &air);
+            b.kind = BlockKind::OverlayFloor;
+            b.use_color = false;
+            b.subclass = Some("OverlayFloor".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::OverlayFloor);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OverlayFloor(config)));
         }
 
         // Blocks.java:979 — OreBlock
         {
             let id = registry.register(ContentType::Block, "ore-copper")?;
-            let mut config = Floor::with_variants(id, "ore-copper", 3);
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.kind = BlockKind::OreBlock;
-            config.block.item_drop = Some(Items::COPPER);
-            config.block.use_color = false;
-            config.block.use_color = true;
-            config.block.variants = 3;
-            config.block.subclass = Some("OreBlock".into());
-            config.ore_default = true;
-            config.ore_threshold = 0.81;
-            config.ore_scale = 23.47619;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "ore-copper");
+            let air = all.current_ref(Self::AIR);
+            let mut config = OreBlock::new(&mut b, &air, Items::COPPER, items[Items::COPPER as usize].localized_name.clone(), items[Items::COPPER as usize].color);
+            b.kind = BlockKind::OverlayFloor;
+            b.kind = BlockKind::OreBlock;
+            b.item_drop = Some(Items::COPPER);
+            b.use_color = false;
+            b.use_color = true;
+            b.variants = 3;
+            b.subclass = Some("OreBlock".into());
+            config.overlay.floor.ore_default = true;
+            config.overlay.floor.ore_threshold = 0.81;
+            config.overlay.floor.ore_scale = 23.47619;
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:979:21"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
         }
 
         // Blocks.java:985 — OreBlock
         {
             let id = registry.register(ContentType::Block, "ore-lead")?;
-            let mut config = Floor::with_variants(id, "ore-lead", 3);
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.kind = BlockKind::OreBlock;
-            config.block.item_drop = Some(Items::LEAD);
-            config.block.use_color = false;
-            config.block.use_color = true;
-            config.block.variants = 3;
-            config.block.subclass = Some("OreBlock".into());
-            config.ore_default = true;
-            config.ore_threshold = 0.828;
-            config.ore_scale = 23.952381;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "ore-lead");
+            let air = all.current_ref(Self::AIR);
+            let mut config = OreBlock::new(&mut b, &air, Items::LEAD, items[Items::LEAD as usize].localized_name.clone(), items[Items::LEAD as usize].color);
+            b.kind = BlockKind::OverlayFloor;
+            b.kind = BlockKind::OreBlock;
+            b.item_drop = Some(Items::LEAD);
+            b.use_color = false;
+            b.use_color = true;
+            b.variants = 3;
+            b.subclass = Some("OreBlock".into());
+            config.overlay.floor.ore_default = true;
+            config.overlay.floor.ore_threshold = 0.828;
+            config.overlay.floor.ore_scale = 23.952381;
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:985:19"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
         }
 
         // Blocks.java:991 — OreBlock
         {
             let id = registry.register(ContentType::Block, "ore-scrap")?;
-            let mut config = Floor::with_variants(id, "ore-scrap", 3);
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.kind = BlockKind::OreBlock;
-            config.block.item_drop = Some(Items::SCRAP);
-            config.block.use_color = false;
-            config.block.use_color = true;
-            config.block.variants = 3;
-            config.block.subclass = Some("OreBlock".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "ore-scrap");
+            let air = all.current_ref(Self::AIR);
+            let mut config = OreBlock::new(&mut b, &air, Items::SCRAP, items[Items::SCRAP as usize].localized_name.clone(), items[Items::SCRAP as usize].color);
+            b.kind = BlockKind::OverlayFloor;
+            b.kind = BlockKind::OreBlock;
+            b.item_drop = Some(Items::SCRAP);
+            b.use_color = false;
+            b.use_color = true;
+            b.variants = 3;
+            b.subclass = Some("OreBlock".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::OreBlock);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
         }
 
         // Blocks.java:993 — OreBlock
         {
             let id = registry.register(ContentType::Block, "ore-coal")?;
-            let mut config = Floor::with_variants(id, "ore-coal", 3);
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.kind = BlockKind::OreBlock;
-            config.block.item_drop = Some(Items::COAL);
-            config.block.use_color = false;
-            config.block.use_color = true;
-            config.block.variants = 3;
-            config.block.subclass = Some("OreBlock".into());
-            config.ore_default = true;
-            config.ore_threshold = 0.846;
-            config.ore_scale = 24.428572;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "ore-coal");
+            let air = all.current_ref(Self::AIR);
+            let mut config = OreBlock::new(&mut b, &air, Items::COAL, items[Items::COAL as usize].localized_name.clone(), items[Items::COAL as usize].color);
+            b.kind = BlockKind::OverlayFloor;
+            b.kind = BlockKind::OreBlock;
+            b.item_drop = Some(Items::COAL);
+            b.use_color = false;
+            b.use_color = true;
+            b.variants = 3;
+            b.subclass = Some("OreBlock".into());
+            config.overlay.floor.ore_default = true;
+            config.overlay.floor.ore_threshold = 0.846;
+            config.overlay.floor.ore_scale = 24.428572;
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:993:19"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
         }
 
         // Blocks.java:999 — OreBlock
         {
             let id = registry.register(ContentType::Block, "ore-titanium")?;
-            let mut config = Floor::with_variants(id, "ore-titanium", 3);
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.kind = BlockKind::OreBlock;
-            config.block.item_drop = Some(Items::TITANIUM);
-            config.block.use_color = false;
-            config.block.use_color = true;
-            config.block.variants = 3;
-            config.block.subclass = Some("OreBlock".into());
-            config.ore_default = true;
-            config.ore_threshold = 0.864;
-            config.ore_scale = 24.904762;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "ore-titanium");
+            let air = all.current_ref(Self::AIR);
+            let mut config = OreBlock::new(&mut b, &air, Items::TITANIUM, items[Items::TITANIUM as usize].localized_name.clone(), items[Items::TITANIUM as usize].color);
+            b.kind = BlockKind::OverlayFloor;
+            b.kind = BlockKind::OreBlock;
+            b.item_drop = Some(Items::TITANIUM);
+            b.use_color = false;
+            b.use_color = true;
+            b.variants = 3;
+            b.subclass = Some("OreBlock".into());
+            config.overlay.floor.ore_default = true;
+            config.overlay.floor.ore_threshold = 0.864;
+            config.overlay.floor.ore_scale = 24.904762;
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:999:23"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
         }
 
         // Blocks.java:1005 — OreBlock
         {
             let id = registry.register(ContentType::Block, "ore-thorium")?;
-            let mut config = Floor::with_variants(id, "ore-thorium", 3);
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.kind = BlockKind::OreBlock;
-            config.block.item_drop = Some(Items::THORIUM);
-            config.block.use_color = false;
-            config.block.use_color = true;
-            config.block.variants = 3;
-            config.block.subclass = Some("OreBlock".into());
-            config.ore_default = true;
-            config.ore_threshold = 0.882;
-            config.ore_scale = 25.380953;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "ore-thorium");
+            let air = all.current_ref(Self::AIR);
+            let mut config = OreBlock::new(&mut b, &air, Items::THORIUM, items[Items::THORIUM as usize].localized_name.clone(), items[Items::THORIUM as usize].color);
+            b.kind = BlockKind::OverlayFloor;
+            b.kind = BlockKind::OreBlock;
+            b.item_drop = Some(Items::THORIUM);
+            b.use_color = false;
+            b.use_color = true;
+            b.variants = 3;
+            b.subclass = Some("OreBlock".into());
+            config.overlay.floor.ore_default = true;
+            config.overlay.floor.ore_threshold = 0.882;
+            config.overlay.floor.ore_scale = 25.380953;
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1005:22"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
         }
 
         // Blocks.java:1011 — OreBlock
         {
             let id = registry.register(ContentType::Block, "ore-beryllium")?;
-            let mut config = Floor::with_variants(id, "ore-beryllium", 3);
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.kind = BlockKind::OreBlock;
-            config.block.item_drop = Some(Items::BERYLLIUM);
-            config.block.use_color = false;
-            config.block.use_color = true;
-            config.block.variants = 3;
-            config.block.subclass = Some("OreBlock".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "ore-beryllium");
+            let air = all.current_ref(Self::AIR);
+            let mut config = OreBlock::new(&mut b, &air, Items::BERYLLIUM, items[Items::BERYLLIUM as usize].localized_name.clone(), items[Items::BERYLLIUM as usize].color);
+            b.kind = BlockKind::OverlayFloor;
+            b.kind = BlockKind::OreBlock;
+            b.item_drop = Some(Items::BERYLLIUM);
+            b.use_color = false;
+            b.use_color = true;
+            b.variants = 3;
+            b.subclass = Some("OreBlock".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::OreBlock);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
         }
 
         // Blocks.java:1013 — OreBlock
         {
             let id = registry.register(ContentType::Block, "ore-tungsten")?;
-            let mut config = Floor::with_variants(id, "ore-tungsten", 3);
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.kind = BlockKind::OreBlock;
-            config.block.item_drop = Some(Items::TUNGSTEN);
-            config.block.use_color = false;
-            config.block.use_color = true;
-            config.block.variants = 3;
-            config.block.subclass = Some("OreBlock".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "ore-tungsten");
+            let air = all.current_ref(Self::AIR);
+            let mut config = OreBlock::new(&mut b, &air, Items::TUNGSTEN, items[Items::TUNGSTEN as usize].localized_name.clone(), items[Items::TUNGSTEN as usize].color);
+            b.kind = BlockKind::OverlayFloor;
+            b.kind = BlockKind::OreBlock;
+            b.item_drop = Some(Items::TUNGSTEN);
+            b.use_color = false;
+            b.use_color = true;
+            b.variants = 3;
+            b.subclass = Some("OreBlock".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::OreBlock);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
         }
 
         // Blocks.java:1015 — OreBlock
         {
             let id = registry.register(ContentType::Block, "ore-crystal-thorium")?;
-            let mut config = Floor::with_variants(id, "ore-crystal-thorium", 3);
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.kind = BlockKind::OreBlock;
-            config.block.item_drop = Some(Items::THORIUM);
-            config.block.use_color = false;
-            config.block.use_color = true;
-            config.block.variants = 3;
-            config.block.subclass = Some("OreBlock".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "ore-crystal-thorium");
+            let air = all.current_ref(Self::AIR);
+            let mut config = OreBlock::new(&mut b, &air, Items::THORIUM, items[Items::THORIUM as usize].localized_name.clone(), items[Items::THORIUM as usize].color);
+            b.kind = BlockKind::OverlayFloor;
+            b.kind = BlockKind::OreBlock;
+            b.item_drop = Some(Items::THORIUM);
+            b.use_color = false;
+            b.use_color = true;
+            b.variants = 3;
+            b.subclass = Some("OreBlock".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::OreBlock);
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
         }
 
         // Blocks.java:1017 — OreBlock
         {
             let id = registry.register(ContentType::Block, "ore-wall-thorium")?;
-            let mut config = Floor::with_variants(id, "ore-wall-thorium", 3);
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.kind = BlockKind::OreBlock;
-            config.block.item_drop = Some(Items::THORIUM);
-            config.block.use_color = false;
-            config.block.use_color = true;
-            config.block.variants = 3;
-            config.block.subclass = Some("OreBlock".into());
-            config.wall_ore = true;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "ore-wall-thorium");
+            let air = all.current_ref(Self::AIR);
+            let mut config = OreBlock::new(&mut b, &air, Items::THORIUM, items[Items::THORIUM as usize].localized_name.clone(), items[Items::THORIUM as usize].color);
+            b.kind = BlockKind::OverlayFloor;
+            b.kind = BlockKind::OreBlock;
+            b.item_drop = Some(Items::THORIUM);
+            b.use_color = false;
+            b.use_color = true;
+            b.variants = 3;
+            b.subclass = Some("OreBlock".into());
+            config.overlay.floor.wall_ore = true;
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1017:26"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
         }
 
         // Blocks.java:1021 — OreBlock
         {
             let id = registry.register(ContentType::Block, "ore-wall-beryllium")?;
-            let mut config = Floor::with_variants(id, "ore-wall-beryllium", 3);
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.kind = BlockKind::OreBlock;
-            config.block.item_drop = Some(Items::BERYLLIUM);
-            config.block.use_color = false;
-            config.block.use_color = true;
-            config.block.variants = 3;
-            config.block.subclass = Some("OreBlock".into());
-            config.wall_ore = true;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "ore-wall-beryllium");
+            let air = all.current_ref(Self::AIR);
+            let mut config = OreBlock::new(&mut b, &air, Items::BERYLLIUM, items[Items::BERYLLIUM as usize].localized_name.clone(), items[Items::BERYLLIUM as usize].color);
+            b.kind = BlockKind::OverlayFloor;
+            b.kind = BlockKind::OreBlock;
+            b.item_drop = Some(Items::BERYLLIUM);
+            b.use_color = false;
+            b.use_color = true;
+            b.variants = 3;
+            b.subclass = Some("OreBlock".into());
+            config.overlay.floor.wall_ore = true;
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1021:28"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
         }
 
         // Blocks.java:1025 — StaticWall
         {
             let id = registry.register(ContentType::Block, "graphitic-wall")?;
-            let mut config = StaticWall::new(id, "graphitic-wall");
-            config.prop.block.breakable = true;
-            config.prop.block.always_replace = true;
-            config.prop.block.instant_deconstruct = true;
-            config.prop.block.unit_move_breakable = true;
-            config.prop.block.break_effect = "breakProp".into();
-            config.prop.block.break_sound = "rockBreak".into();
-            config.prop.block.breakable = false;
-            config.prop.block.always_replace = false;
-            config.prop.block.unit_move_breakable = false;
-            config.prop.block.solid = true;
-            config.prop.block.variants = 2;
-            config.prop.block.cache_layer = 8;
-            config.prop.block.allow_rectangle_placement = true;
-            config.prop.block.place_effect = "rotateBlock".into();
-            config.prop.block.instant_build = true;
-            config.prop.block.ignore_build_darkness = true;
-            config.prop.block.placeable_liquid = true;
-            config.prop.block.item_drop = Some(Items::GRAPHITE);
-            config.prop.block.variants = 3;
-            config.prop.block.subclass = Some("StaticWall".into());
-            initialize(&mut config.prop.block, items, liquids);
-            all.push(config.prop.block.clone());
-            static_walls.insert(id, config);
+            let mut b = Block::new(id, "graphitic-wall");
+            let mut config = StaticWall::new(&mut b);
+            b.breakable = true;
+            b.always_replace = true;
+            b.instant_deconstruct = true;
+            b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
+            b.break_sound = "rockBreak".into();
+            b.breakable = false;
+            b.always_replace = false;
+            b.unit_move_breakable = false;
+            b.solid = true;
+            b.variants = 2;
+            b.cache_layer = 8;
+            b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
+            b.instant_build = true;
+            b.ignore_build_darkness = true;
+            b.placeable_liquid = true;
+            b.item_drop = Some(Items::GRAPHITE);
+            b.variants = 3;
+            b.subclass = Some("StaticWall".into());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1025:25"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
         }
 
         // Blocks.java:1030 — OreBlock
         {
             let id = registry.register(ContentType::Block, "ore-wall-graphite")?;
-            let mut config = Floor::with_variants(id, "ore-wall-graphite", 3);
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.kind = BlockKind::OreBlock;
-            config.block.item_drop = Some(Items::GRAPHITE);
-            config.block.use_color = false;
-            config.block.use_color = true;
-            config.block.variants = 3;
-            config.block.subclass = Some("OreBlock".into());
-            config.wall_ore = true;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "ore-wall-graphite");
+            let air = all.current_ref(Self::AIR);
+            let mut config = OreBlock::new(&mut b, &air, Items::GRAPHITE, items[Items::GRAPHITE as usize].localized_name.clone(), items[Items::GRAPHITE as usize].color);
+            b.kind = BlockKind::OverlayFloor;
+            b.kind = BlockKind::OreBlock;
+            b.item_drop = Some(Items::GRAPHITE);
+            b.use_color = false;
+            b.use_color = true;
+            b.variants = 3;
+            b.subclass = Some("OreBlock".into());
+            config.overlay.floor.wall_ore = true;
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1030:27"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
         }
 
         // Blocks.java:1034 — OreBlock
         {
             let id = registry.register(ContentType::Block, "ore-wall-tungsten")?;
-            let mut config = Floor::with_variants(id, "ore-wall-tungsten", 3);
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.kind = BlockKind::OreBlock;
-            config.block.item_drop = Some(Items::TUNGSTEN);
-            config.block.use_color = false;
-            config.block.use_color = true;
-            config.block.variants = 3;
-            config.block.subclass = Some("OreBlock".into());
-            config.wall_ore = true;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut b = Block::new(id, "ore-wall-tungsten");
+            let air = all.current_ref(Self::AIR);
+            let mut config = OreBlock::new(&mut b, &air, Items::TUNGSTEN, items[Items::TUNGSTEN as usize].localized_name.clone(), items[Items::TUNGSTEN as usize].color);
+            b.kind = BlockKind::OverlayFloor;
+            b.kind = BlockKind::OreBlock;
+            b.item_drop = Some(Items::TUNGSTEN);
+            b.use_color = false;
+            b.use_color = true;
+            b.variants = 3;
+            b.subclass = Some("OreBlock".into());
+            config.overlay.floor.wall_ore = true;
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1034:27"));
+            registry.bind_block(reference.clone());
+            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
         }
 
         // Blocks.java:1041 — GenericCrafter
         {
             let id = registry.register(ContentType::Block, "graphite-press")?;
-            let mut config = GenericCrafter::new(id, "graphite-press");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopMachine".into();
-            config.block.sync = true;
-            config.block.ambient_sound_volume = 0.03;
-            config.block.flags = vec![BlockFlag::Factory];
-            config.block.draw_arrow = false;
-            config.block.size = 2;
-            config.block.has_items = true;
-            config.block.subclass = Some("GenericCrafter".into());
+            let mut b = Block::new(id, "graphite-press");
+            let mut config = GenericCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.size = 2;
+            b.has_items = true;
+            b.subclass = Some("GenericCrafter".into());
             config.craft_effect = "pulverizeMedium".into();
             config.output_items = Some(vec![ItemStack::new(Items::GRAPHITE, 1)]);
             config.craft_time = 90.0;
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::COPPER, 75),
                 ItemStack::new(Items::LEAD, 30),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
                     Items::COAL,
                     2,
                 )])));
-            config.init(None, None);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            config.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1041:25"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Crafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
         }
 
         // Blocks.java:1053 — GenericCrafter
         {
             let id = registry.register(ContentType::Block, "multi-press")?;
-            let mut config = GenericCrafter::new(id, "multi-press");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopMachine".into();
-            config.block.sync = true;
-            config.block.ambient_sound_volume = 0.03;
-            config.block.flags = vec![BlockFlag::Factory];
-            config.block.draw_arrow = false;
-            config.block.item_capacity = 20;
-            config.block.size = 3;
-            config.block.has_items = true;
-            config.block.has_liquids = true;
-            config.block.has_power = true;
-            config.block.subclass = Some("GenericCrafter".into());
+            let mut b = Block::new(id, "multi-press");
+            let mut config = GenericCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.item_capacity = 20;
+            b.size = 3;
+            b.has_items = true;
+            b.has_liquids = true;
+            b.has_power = true;
+            b.subclass = Some("GenericCrafter".into());
             config.craft_effect = "pulverizeMedium".into();
             config.output_items = Some(vec![ItemStack::new(Items::GRAPHITE, 2)]);
             config.craft_time = 30.0;
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::TITANIUM, 100),
                 ItemStack::new(Items::SILICON, 25),
                 ItemStack::new(Items::LEAD, 100),
                 ItemStack::new(Items::GRAPHITE, 50),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.8, 0.0, false)));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
                     Items::COAL,
                     3,
                 )])));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::WATER, 0.1)));
-            config.init(None, None);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            config.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1053:22"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Crafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
         }
 
         // Blocks.java:1070 — GenericCrafter
         {
             let id = registry.register(ContentType::Block, "silicon-smelter")?;
-            let mut config = GenericCrafter::new(id, "silicon-smelter");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopMachine".into();
-            config.block.sync = true;
-            config.block.ambient_sound_volume = 0.03;
-            config.block.flags = vec![BlockFlag::Factory];
-            config.block.draw_arrow = false;
-            config.block.size = 2;
-            config.block.has_power = true;
-            config.block.has_liquids = false;
-            config.block.ambient_sound = "loopSmelter".into();
-            config.block.ambient_sound_volume = 0.07;
-            config.block.subclass = Some("GenericCrafter".into());
+            let mut b = Block::new(id, "silicon-smelter");
+            let mut config = GenericCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.size = 2;
+            b.has_power = true;
+            b.has_liquids = false;
+            b.ambient_sound = "loopSmelter".into();
+            b.ambient_sound_volume = 0.07;
+            b.subclass = Some("GenericCrafter".into());
             config.craft_effect = "smeltsmoke".into();
             config.output_items = Some(vec![ItemStack::new(Items::SILICON, 1)]);
             config.craft_time = 40.0;
@@ -3973,48 +4364,48 @@ impl Blocks {
                 DrawDefault::default().into(),
                 DrawFlame::new(Color::rgba8888(0xffef99ff)).into(),
             ]);
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::COPPER, 30),
                 ItemStack::new(Items::LEAD, 25),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![
                     ItemStack::new(Items::COAL, 1),
                     ItemStack::new(Items::SAND, 2),
                 ])));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.50, 0.0, false)));
-            config.init(None, None);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            config.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1070:26"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Crafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
         }
 
         // Blocks.java:1086 — AttributeCrafter
         {
             let id = registry.register(ContentType::Block, "silicon-crucible")?;
-            let mut config = AttributeCrafter::new(GenericCrafter::new(id, "silicon-crucible"));
-            config.crafter.block.update = true;
-            config.crafter.block.solid = true;
-            config.crafter.block.has_items = true;
-            config.crafter.block.ambient_sound = "loopMachine".into();
-            config.crafter.block.sync = true;
-            config.crafter.block.ambient_sound_volume = 0.03;
-            config.crafter.block.flags = vec![BlockFlag::Factory];
-            config.crafter.block.draw_arrow = false;
-            config.crafter.block.size = 3;
-            config.crafter.block.has_power = true;
-            config.crafter.block.has_liquids = false;
-            config.crafter.block.item_capacity = 30;
-            config.crafter.block.ambient_sound = "loopSmelter".into();
-            config.crafter.block.ambient_sound_volume = 0.07;
-            config.crafter.block.subclass = Some("AttributeCrafter".into());
+            let mut b = Block::new(id, "silicon-crucible");
+            let mut config = AttributeCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.size = 3;
+            b.has_power = true;
+            b.has_liquids = false;
+            b.item_capacity = 30;
+            b.ambient_sound = "loopSmelter".into();
+            b.ambient_sound_volume = 0.07;
+            b.subclass = Some("AttributeCrafter".into());
             config.crafter.craft_effect = "smeltsmoke".into();
             config.crafter.output_items = Some(vec![ItemStack::new(Items::SILICON, 8)]);
             config.crafter.craft_time = 90.0;
@@ -4024,52 +4415,50 @@ impl Blocks {
                 DrawDefault::default().into(),
                 DrawFlame::new(Color::rgba8888(0xffef99ff)).into(),
             ]);
-            config.crafter.block.category = Category::Crafting;
-            config.crafter.block.build_visibility = BuildVisibility::Shown;
-            config.crafter.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::TITANIUM, 120),
                 ItemStack::new(Items::METAGLASS, 80),
                 ItemStack::new(Items::PLASTANIUM, 35),
                 ItemStack::new(Items::SILICON, 60),
             ];
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![
                     ItemStack::new(Items::COAL, 4),
                     ItemStack::new(Items::SAND, 6),
                     ItemStack::new(Items::PYRATITE, 1),
                 ])));
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(4.0, 0.0, false)));
-            config.crafter.init(None, None);
-            initialize(&mut config.crafter.block, items, liquids);
-            all.push(config.crafter.block.clone());
+            config.crafter.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1086:27"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::AttributeCrafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::AttributeCrafter(config)));
         }
 
         // Blocks.java:1105 — GenericCrafter
         {
             let id = registry.register(ContentType::Block, "kiln")?;
-            let mut config = GenericCrafter::new(id, "kiln");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopMachine".into();
-            config.block.sync = true;
-            config.block.ambient_sound_volume = 0.03;
-            config.block.flags = vec![BlockFlag::Factory];
-            config.block.draw_arrow = false;
-            config.block.size = 2;
-            config.block.has_power = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopSmelter".into();
-            config.block.ambient_sound_volume = 0.07;
-            config.block.subclass = Some("GenericCrafter".into());
+            let mut b = Block::new(id, "kiln");
+            let mut config = GenericCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.size = 2;
+            b.has_power = true;
+            b.has_items = true;
+            b.ambient_sound = "loopSmelter".into();
+            b.ambient_sound_volume = 0.07;
+            b.subclass = Some("GenericCrafter".into());
             config.craft_effect = "smeltsmoke".into();
             config.output_items = Some(vec![ItemStack::new(Items::METAGLASS, 1)]);
             config.craft_time = 30.0;
@@ -4077,49 +4466,49 @@ impl Blocks {
                 DrawDefault::default().into(),
                 DrawFlame::new(Color::rgba8888(0xffc099ff)).into(),
             ]);
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::COPPER, 60),
                 ItemStack::new(Items::GRAPHITE, 30),
                 ItemStack::new(Items::LEAD, 30),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![
                     ItemStack::new(Items::LEAD, 1),
                     ItemStack::new(Items::SAND, 1),
                 ])));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.60, 0.0, false)));
-            config.init(None, None);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            config.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1105:16"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Crafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
         }
 
         // Blocks.java:1120 — GenericCrafter
         {
             let id = registry.register(ContentType::Block, "plastanium-compressor")?;
-            let mut config = GenericCrafter::new(id, "plastanium-compressor");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopMachine".into();
-            config.block.sync = true;
-            config.block.ambient_sound_volume = 0.03;
-            config.block.flags = vec![BlockFlag::Factory];
-            config.block.draw_arrow = false;
-            config.block.has_items = true;
-            config.block.liquid_capacity = 60.0;
-            config.block.size = 2;
-            config.block.health = 320;
-            config.block.has_power = true;
-            config.block.has_liquids = true;
-            config.block.subclass = Some("GenericCrafter".into());
+            let mut b = Block::new(id, "plastanium-compressor");
+            let mut config = GenericCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.has_items = true;
+            b.liquid_capacity = 60.0;
+            b.size = 2;
+            b.health = 320;
+            b.has_power = true;
+            b.has_liquids = true;
+            b.subclass = Some("GenericCrafter".into());
             config.craft_time = 60.0;
             config.output_items = Some(vec![ItemStack::new(Items::PLASTANIUM, 1)]);
             config.craft_effect = "formsmoke".into();
@@ -4128,53 +4517,52 @@ impl Blocks {
                 DrawDefault::default().into(),
                 DrawFade::default().into(),
             ]);
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::SILICON, 80),
                 ItemStack::new(Items::LEAD, 115),
                 ItemStack::new(Items::GRAPHITE, 60),
                 ItemStack::new(Items::TITANIUM, 80),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::OIL, 0.25)));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(3.0, 0.0, false)));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
                     Items::TITANIUM,
                     2,
                 )])));
-            config.init(None, None);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            config.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1120:32"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Crafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
         }
 
         // Blocks.java:1138 — GenericCrafter
         {
             let id = registry.register(ContentType::Block, "phase-weaver")?;
-            let mut config = GenericCrafter::new(id, "phase-weaver");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopMachine".into();
-            config.block.sync = true;
-            config.block.ambient_sound_volume = 0.03;
-            config.block.flags = vec![BlockFlag::Factory];
-            config.block.draw_arrow = false;
-            config.block.size = 2;
-            config.block.has_power = true;
-            config.block.env_enabled |= env::SPACE;
-            config.block.ambient_sound = "loopTech".into();
-            config.block.ambient_sound_volume = 0.02;
-            config.block.item_capacity = 30;
-            config.block.subclass = Some("GenericCrafter".into());
+            let mut b = Block::new(id, "phase-weaver");
+            let mut config = GenericCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.size = 2;
+            b.has_power = true;
+            b.env_enabled |= env::SPACE;
+            b.ambient_sound = "loopTech".into();
+            b.ambient_sound_volume = 0.02;
+            b.item_capacity = 30;
+            b.subclass = Some("GenericCrafter".into());
             config.craft_effect = "smeltsmoke".into();
             config.output_items = Some(vec![ItemStack::new(Items::PHASE_FABRIC, 1)]);
             config.craft_time = 120.0;
@@ -4183,46 +4571,46 @@ impl Blocks {
                 DrawWeave::default().into(),
                 DrawDefault::default().into(),
             ]);
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::SILICON, 130),
                 ItemStack::new(Items::LEAD, 120),
                 ItemStack::new(Items::THORIUM, 75),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![
                     ItemStack::new(Items::THORIUM, 4),
                     ItemStack::new(Items::SAND, 10),
                 ])));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(5.0, 0.0, false)));
-            config.init(None, None);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            config.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1138:23"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Crafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
         }
 
         // Blocks.java:1156 — GenericCrafter
         {
             let id = registry.register(ContentType::Block, "surge-smelter")?;
-            let mut config = GenericCrafter::new(id, "surge-smelter");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopMachine".into();
-            config.block.sync = true;
-            config.block.ambient_sound_volume = 0.03;
-            config.block.flags = vec![BlockFlag::Factory];
-            config.block.draw_arrow = false;
-            config.block.size = 3;
-            config.block.has_power = true;
-            config.block.item_capacity = 20;
-            config.block.subclass = Some("GenericCrafter".into());
+            let mut b = Block::new(id, "surge-smelter");
+            let mut config = GenericCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.size = 3;
+            b.has_power = true;
+            b.item_capacity = 20;
+            b.subclass = Some("GenericCrafter".into());
             config.craft_effect = "smeltsmoke".into();
             config.output_items = Some(vec![ItemStack::new(Items::SURGE_ALLOY, 1)]);
             config.craft_time = 75.0;
@@ -4230,56 +4618,56 @@ impl Blocks {
                 DrawDefault::default().into(),
                 DrawFlame::default().into(),
             ]);
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::SILICON, 80),
                 ItemStack::new(Items::LEAD, 80),
                 ItemStack::new(Items::THORIUM, 70),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(4.0, 0.0, false)));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![
                     ItemStack::new(Items::COPPER, 3),
                     ItemStack::new(Items::LEAD, 4),
                     ItemStack::new(Items::TITANIUM, 2),
                     ItemStack::new(Items::SILICON, 3),
                 ])));
-            config.init(None, None);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            config.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1156:24"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Crafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
         }
 
         // Blocks.java:1170 — GenericCrafter
         {
             let id = registry.register(ContentType::Block, "cryofluid-mixer")?;
-            let mut config = GenericCrafter::new(id, "cryofluid-mixer");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopMachine".into();
-            config.block.sync = true;
-            config.block.ambient_sound_volume = 0.03;
-            config.block.flags = vec![BlockFlag::Factory];
-            config.block.draw_arrow = false;
-            config.block.size = 2;
-            config.block.has_power = true;
-            config.block.has_items = true;
-            config.block.has_liquids = true;
-            config.block.rotate = false;
-            config.block.solid = true;
-            config.block.outputs_liquid = true;
-            config.block.env_enabled = env::ANY;
-            config.block.draw_liquid_light = true;
-            config.block.liquid_capacity = 36.0;
-            config.block.light_liquid = Some(Liquids::CRYOFLUID);
-            config.block.subclass = Some("GenericCrafter".into());
+            let mut b = Block::new(id, "cryofluid-mixer");
+            let mut config = GenericCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.size = 2;
+            b.has_power = true;
+            b.has_items = true;
+            b.has_liquids = true;
+            b.rotate = false;
+            b.solid = true;
+            b.outputs_liquid = true;
+            b.env_enabled = env::ANY;
+            b.draw_liquid_light = true;
+            b.liquid_capacity = 36.0;
+            b.light_liquid = Some(Liquids::CRYOFLUID);
+            b.subclass = Some("GenericCrafter".into());
             config.output_liquids = Some(vec![LiquidStack::new(Liquids::CRYOFLUID, 12.0 / 60.0)]);
             config.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
@@ -4288,139 +4676,138 @@ impl Blocks {
                 DrawDefault::default().into(),
             ]);
             config.craft_time = 120.0;
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::LEAD, 65),
                 ItemStack::new(Items::SILICON, 40),
                 ItemStack::new(Items::TITANIUM, 60),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.0, 0.0, false)));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
                     Items::TITANIUM,
                     1,
                 )])));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
                     Liquids::WATER,
                     12.0 / 60.0,
                 )));
-            config.init(None, None);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            config.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1170:26"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Crafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
         }
 
         // Blocks.java:1191 — GenericCrafter
         {
             let id = registry.register(ContentType::Block, "pyratite-mixer")?;
-            let mut config = GenericCrafter::new(id, "pyratite-mixer");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopMachine".into();
-            config.block.sync = true;
-            config.block.ambient_sound_volume = 0.03;
-            config.block.flags = vec![BlockFlag::Factory];
-            config.block.draw_arrow = false;
-            config.block.has_items = true;
-            config.block.has_power = true;
-            config.block.env_enabled |= env::SPACE;
-            config.block.size = 2;
-            config.block.ambient_sound = "loopMachineSpin".into();
-            config.block.ambient_sound_volume = 0.1;
-            config.block.subclass = Some("GenericCrafter".into());
+            let mut b = Block::new(id, "pyratite-mixer");
+            let mut config = GenericCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.has_items = true;
+            b.has_power = true;
+            b.env_enabled |= env::SPACE;
+            b.size = 2;
+            b.ambient_sound = "loopMachineSpin".into();
+            b.ambient_sound_volume = 0.1;
+            b.subclass = Some("GenericCrafter".into());
             config.output_items = Some(vec![ItemStack::new(Items::PYRATITE, 1)]);
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::COPPER, 50),
                 ItemStack::new(Items::LEAD, 25),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.20, 0.0, false)));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![
                     ItemStack::new(Items::COAL, 1),
                     ItemStack::new(Items::LEAD, 2),
                     ItemStack::new(Items::SAND, 2),
                 ])));
-            config.init(None, None);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            config.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1191:25"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Crafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
         }
 
         // Blocks.java:1206 — GenericCrafter
         {
             let id = registry.register(ContentType::Block, "blast-mixer")?;
-            let mut config = GenericCrafter::new(id, "blast-mixer");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopMachine".into();
-            config.block.sync = true;
-            config.block.ambient_sound_volume = 0.03;
-            config.block.flags = vec![BlockFlag::Factory];
-            config.block.draw_arrow = false;
-            config.block.has_items = true;
-            config.block.has_power = true;
-            config.block.size = 2;
-            config.block.env_enabled |= env::SPACE;
-            config.block.ambient_sound = "loopMachineSpin".into();
-            config.block.ambient_sound_volume = 0.12;
-            config.block.subclass = Some("GenericCrafter".into());
+            let mut b = Block::new(id, "blast-mixer");
+            let mut config = GenericCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.has_items = true;
+            b.has_power = true;
+            b.size = 2;
+            b.env_enabled |= env::SPACE;
+            b.ambient_sound = "loopMachineSpin".into();
+            b.ambient_sound_volume = 0.12;
+            b.subclass = Some("GenericCrafter".into());
             config.output_items = Some(vec![ItemStack::new(Items::BLAST_COMPOUND, 1)]);
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::LEAD, 30),
                 ItemStack::new(Items::TITANIUM, 20),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![
                     ItemStack::new(Items::PYRATITE, 1),
                     ItemStack::new(Items::SPORE_POD, 1),
                 ])));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.40, 0.0, false)));
-            config.init(None, None);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            config.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1206:22"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Crafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
         }
 
         // Blocks.java:1220 — GenericCrafter
         {
             let id = registry.register(ContentType::Block, "melter")?;
-            let mut config = GenericCrafter::new(id, "melter");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopMachine".into();
-            config.block.sync = true;
-            config.block.ambient_sound_volume = 0.03;
-            config.block.flags = vec![BlockFlag::Factory];
-            config.block.draw_arrow = false;
-            config.block.health = 200;
-            config.block.has_liquids = true;
-            config.block.has_power = true;
-            config.block.subclass = Some("GenericCrafter".into());
+            let mut b = Block::new(id, "melter");
+            let mut config = GenericCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.health = 200;
+            b.has_liquids = true;
+            b.has_power = true;
+            b.subclass = Some("GenericCrafter".into());
             config.output_liquids = Some(vec![LiquidStack::new(Liquids::SLAG, 12.0 / 60.0)]);
             config.craft_time = 10.0;
             config.drawer = Drawer::multi(vec![
@@ -4428,42 +4815,42 @@ impl Blocks {
                 DrawLiquidTile::default().into(),
                 DrawDefault::default().into(),
             ]);
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::COPPER, 30),
                 ItemStack::new(Items::LEAD, 35),
                 ItemStack::new(Items::GRAPHITE, 45),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.0, 0.0, false)));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
                     Items::SCRAP,
                     1,
                 )])));
-            config.init(None, None);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            config.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1220:18"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Crafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
         }
 
         // Blocks.java:1233 — Separator
         {
             let id = registry.register(ContentType::Block, "separator")?;
-            let mut config = Separator::new(id, "separator");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.has_liquids = true;
-            config.block.sync = true;
-            config.block.has_power = true;
-            config.block.size = 2;
-            config.block.subclass = Some("Separator".into());
+            let mut b = Block::new(id, "separator");
+            let mut config = Separator::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.has_liquids = true;
+            b.sync = true;
+            b.has_power = true;
+            b.size = 2;
+            b.subclass = Some("Separator".into());
             config.results = vec![
                 ItemStack::new(Items::COPPER, 5),
                 ItemStack::new(Items::LEAD, 3),
@@ -4482,23 +4869,20 @@ impl Blocks {
                 },
                 DrawDefault::default().into(),
             ]);
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::COPPER, 30),
                 ItemStack::new(Items::TITANIUM, 25),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.1, 0.0, false)));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
                     Liquids::SLAG,
                     4.0 / 60.0,
                 )));
-            config.consumed_items = config
-                .block
+            config.consumed_items = b
                 .consumers
                 .iter()
                 .filter_map(|c| {
@@ -4510,26 +4894,28 @@ impl Blocks {
                 })
                 .flatten()
                 .collect();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1233:21"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Separator(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Separator(config)));
         }
 
         // Blocks.java:1251 — Separator
         {
             let id = registry.register(ContentType::Block, "disassembler")?;
-            let mut config = Separator::new(id, "disassembler");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.has_liquids = true;
-            config.block.sync = true;
-            config.block.has_power = true;
-            config.block.size = 3;
-            config.block.item_capacity = 20;
-            config.block.subclass = Some("Separator".into());
+            let mut b = Block::new(id, "disassembler");
+            let mut config = Separator::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.has_liquids = true;
+            b.sync = true;
+            b.has_power = true;
+            b.size = 3;
+            b.item_capacity = 20;
+            b.subclass = Some("Separator".into());
             config.results = vec![
                 ItemStack::new(Items::SAND, 2),
                 ItemStack::new(Items::GRAPHITE, 1),
@@ -4548,28 +4934,24 @@ impl Blocks {
                 },
                 DrawDefault::default().into(),
             ]);
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::PLASTANIUM, 40),
                 ItemStack::new(Items::TITANIUM, 100),
                 ItemStack::new(Items::SILICON, 150),
                 ItemStack::new(Items::THORIUM, 80),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(4.0, 0.0, false)));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
                     Items::SCRAP,
                     1,
                 )])));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::SLAG, 0.12)));
-            config.consumed_items = config
-                .block
+            config.consumed_items = b
                 .consumers
                 .iter()
                 .filter_map(|c| {
@@ -4581,31 +4963,33 @@ impl Blocks {
                 })
                 .flatten()
                 .collect();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1251:24"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Separator(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Separator(config)));
         }
 
         // Blocks.java:1271 — GenericCrafter
         {
             let id = registry.register(ContentType::Block, "spore-press")?;
-            let mut config = GenericCrafter::new(id, "spore-press");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopMachine".into();
-            config.block.sync = true;
-            config.block.ambient_sound_volume = 0.03;
-            config.block.flags = vec![BlockFlag::Factory];
-            config.block.draw_arrow = false;
-            config.block.liquid_capacity = 60.0;
-            config.block.size = 2;
-            config.block.health = 320;
-            config.block.has_liquids = true;
-            config.block.has_power = true;
-            config.block.subclass = Some("GenericCrafter".into());
+            let mut b = Block::new(id, "spore-press");
+            let mut config = GenericCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.liquid_capacity = 60.0;
+            b.size = 2;
+            b.health = 320;
+            b.has_liquids = true;
+            b.has_power = true;
+            b.subclass = Some("GenericCrafter".into());
             config.craft_time = 20.0;
             config.output_liquids = Some(vec![LiquidStack::new(Liquids::OIL, 18.0 / 60.0)]);
             config.craft_effect = "none".into();
@@ -4620,46 +5004,46 @@ impl Blocks {
                 DrawLiquidRegion::default().into(),
                 DrawRegion::new("-top").into(),
             ]);
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::LEAD, 35),
                 ItemStack::new(Items::SILICON, 30),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
                     Items::SPORE_POD,
                     1,
                 )])));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.7, 0.0, false)));
-            config.init(None, None);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            config.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1271:22"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Crafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
         }
 
         // Blocks.java:1295 — GenericCrafter
         {
             let id = registry.register(ContentType::Block, "pulverizer")?;
-            let mut config = GenericCrafter::new(id, "pulverizer");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopMachine".into();
-            config.block.sync = true;
-            config.block.ambient_sound_volume = 0.03;
-            config.block.flags = vec![BlockFlag::Factory];
-            config.block.draw_arrow = false;
-            config.block.has_items = true;
-            config.block.has_power = true;
-            config.block.ambient_sound = "loopGrind".into();
-            config.block.ambient_sound_volume = 0.025;
-            config.block.subclass = Some("GenericCrafter".into());
+            let mut b = Block::new(id, "pulverizer");
+            let mut config = GenericCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.has_items = true;
+            b.has_power = true;
+            b.ambient_sound = "loopGrind".into();
+            b.ambient_sound_volume = 0.025;
+            b.subclass = Some("GenericCrafter".into());
             config.output_items = Some(vec![ItemStack::new(Items::SAND, 1)]);
             config.craft_effect = "pulverize".into();
             config.craft_time = 40.0;
@@ -4674,124 +5058,125 @@ impl Blocks {
                 },
                 DrawRegion::new("-top").into(),
             ]);
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::COPPER, 30),
                 ItemStack::new(Items::LEAD, 25),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
                     Items::SCRAP,
                     1,
                 )])));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.50, 0.0, false)));
-            config.init(None, None);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            config.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1295:22"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Crafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
         }
 
         // Blocks.java:1313 — GenericCrafter
         {
             let id = registry.register(ContentType::Block, "coal-centrifuge")?;
-            let mut config = GenericCrafter::new(id, "coal-centrifuge");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopMachine".into();
-            config.block.sync = true;
-            config.block.ambient_sound_volume = 0.03;
-            config.block.flags = vec![BlockFlag::Factory];
-            config.block.draw_arrow = false;
-            config.block.size = 2;
-            config.block.has_power = true;
-            config.block.has_items = true;
-            config.block.has_liquids = true;
-            config.block.rotate_draw = false;
-            config.block.subclass = Some("GenericCrafter".into());
+            let mut b = Block::new(id, "coal-centrifuge");
+            let mut config = GenericCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.size = 2;
+            b.has_power = true;
+            b.has_items = true;
+            b.has_liquids = true;
+            b.rotate_draw = false;
+            b.subclass = Some("GenericCrafter".into());
             config.craft_effect = "coalSmeltsmoke".into();
             config.output_items = Some(vec![ItemStack::new(Items::COAL, 1)]);
             config.craft_time = 30.0;
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::TITANIUM, 20),
                 ItemStack::new(Items::GRAPHITE, 40),
                 ItemStack::new(Items::LEAD, 30),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::OIL, 0.1)));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.7, 0.0, false)));
-            config.init(None, None);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            config.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1313:26"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Crafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
         }
 
         // Blocks.java:1326 — Incinerator
         {
             let id = registry.register(ContentType::Block, "incinerator")?;
-            let mut config = Incinerator::new(id, "incinerator");
-            config.block.has_power = true;
-            config.block.has_liquids = true;
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.health = 90;
-            config.block.env_enabled |= env::SPACE;
-            config.block.subclass = Some("Incinerator".into());
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            let mut b = Block::new(id, "incinerator");
+            let mut config = Incinerator::new(&mut b);
+            b.has_power = true;
+            b.has_liquids = true;
+            b.update = true;
+            b.solid = true;
+            b.health = 90;
+            b.env_enabled |= env::SPACE;
+            b.subclass = Some("Incinerator".into());
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::GRAPHITE, 5),
                 ItemStack::new(Items::LEAD, 15),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.50, 0.0, false)));
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1326:23"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Incinerator(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Incinerator(config)));
         }
 
         // Blocks.java:1335 — GenericCrafter
         {
             let id = registry.register(ContentType::Block, "silicon-arc-furnace")?;
-            let mut config = GenericCrafter::new(id, "silicon-arc-furnace");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopMachine".into();
-            config.block.sync = true;
-            config.block.ambient_sound_volume = 0.03;
-            config.block.flags = vec![BlockFlag::Factory];
-            config.block.draw_arrow = false;
-            config.block.size = 3;
-            config.block.has_power = true;
-            config.block.has_liquids = false;
-            config.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.block.env_disabled = env::NONE;
-            config.block.item_capacity = 30;
-            config.block.fog_radius = 3;
-            config.block.research_cost = Some(vec![
+            let mut b = Block::new(id, "silicon-arc-furnace");
+            let mut config = GenericCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.size = 3;
+            b.has_power = true;
+            b.has_liquids = false;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.env_disabled = env::NONE;
+            b.item_capacity = 30;
+            b.fog_radius = 3;
+            b.research_cost = Some(vec![
                 ItemStack::new(Items::BERYLLIUM, 150),
                 ItemStack::new(Items::GRAPHITE, 50),
             ]);
-            config.block.ambient_sound = "loopSmelter".into();
-            config.block.ambient_sound_volume = 0.12;
-            config.block.subclass = Some("GenericCrafter".into());
+            b.ambient_sound = "loopSmelter".into();
+            b.ambient_sound_volume = 0.12;
+            b.subclass = Some("GenericCrafter".into());
             config.craft_effect = "none".into();
             config.output_items = Some(vec![ItemStack::new(Items::SILICON, 4)]);
             config.craft_time = 50.0;
@@ -4800,52 +5185,52 @@ impl Blocks {
                 DrawArcSmelt::default().into(),
                 DrawDefault::default().into(),
             ]);
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::BERYLLIUM, 70),
                 ItemStack::new(Items::GRAPHITE, 80),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![
                     ItemStack::new(Items::GRAPHITE, 1),
                     ItemStack::new(Items::SAND, 4),
                 ])));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(5.0, 0.0, false)));
-            config.init(None, None);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            config.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1335:29"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Crafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
         }
 
         // Blocks.java:1356 — GenericCrafter
         {
             let id = registry.register(ContentType::Block, "electrolyzer")?;
-            let mut config = GenericCrafter::new(id, "electrolyzer");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopMachine".into();
-            config.block.sync = true;
-            config.block.ambient_sound_volume = 0.03;
-            config.block.flags = vec![BlockFlag::Factory];
-            config.block.draw_arrow = false;
-            config.block.size = 3;
-            config.block.research_cost_multiplier = 1.2;
-            config.block.rotate = true;
-            config.block.invert_flip = true;
-            config.block.group = BlockGroup::Liquids;
-            config.block.item_capacity = 0;
-            config.block.liquid_capacity = 50.0;
-            config.block.ambient_sound = "loopElectricHum".into();
-            config.block.ambient_sound_volume = 0.08;
-            config.block.region_rotated1 = 3;
-            config.block.subclass = Some("GenericCrafter".into());
+            let mut b = Block::new(id, "electrolyzer");
+            let mut config = GenericCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.size = 3;
+            b.research_cost_multiplier = 1.2;
+            b.rotate = true;
+            b.invert_flip = true;
+            b.group = BlockGroup::Liquids;
+            b.item_capacity = 0;
+            b.liquid_capacity = 50.0;
+            b.ambient_sound = "loopElectricHum".into();
+            b.ambient_sound_volume = 0.08;
+            b.region_rotated1 = 3;
+            b.subclass = Some("GenericCrafter".into());
             config.craft_time = 10.0;
             config.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
@@ -4880,56 +5265,56 @@ impl Blocks {
                 LiquidStack::new(Liquids::HYDROGEN, 6.0 / 60.0),
             ]);
             config.liquid_output_directions = vec![1, 3];
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::SILICON, 50),
                 ItemStack::new(Items::GRAPHITE, 40),
                 ItemStack::new(Items::BERYLLIUM, 130),
                 ItemStack::new(Items::TUNGSTEN, 80),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
                     Liquids::WATER,
                     10.0 / 60.0,
                 )));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.0, 0.0, false)));
-            config.init(None, None);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            config.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1356:24"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Crafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
         }
 
         // Blocks.java:1400 — HeatCrafter
         {
             let id = registry.register(ContentType::Block, "atmospheric-concentrator")?;
-            let mut config = HeatCrafter::new(GenericCrafter::new(id, "atmospheric-concentrator"));
-            config.crafter.block.update = true;
-            config.crafter.block.solid = true;
-            config.crafter.block.has_items = true;
-            config.crafter.block.ambient_sound = "loopMachine".into();
-            config.crafter.block.sync = true;
-            config.crafter.block.ambient_sound_volume = 0.03;
-            config.crafter.block.flags = vec![BlockFlag::Factory];
-            config.crafter.block.draw_arrow = false;
-            config.crafter.block.size = 3;
-            config.crafter.block.has_liquids = true;
-            config.crafter.block.research_cost_multiplier = 1.1;
-            config.crafter.block.item_capacity = 0;
-            config.crafter.block.liquid_capacity = 60.0;
-            config.crafter.block.ambient_sound = "loopExtract".into();
-            config.crafter.block.ambient_sound_volume = 0.06;
-            config.crafter.block.research_cost = Some(vec![
+            let mut b = Block::new(id, "atmospheric-concentrator");
+            let mut config = HeatCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.size = 3;
+            b.has_liquids = true;
+            b.research_cost_multiplier = 1.1;
+            b.item_capacity = 0;
+            b.liquid_capacity = 60.0;
+            b.ambient_sound = "loopExtract".into();
+            b.ambient_sound_volume = 0.06;
+            b.research_cost = Some(vec![
                 ItemStack::new(Items::SILICON, 2000),
                 ItemStack::new(Items::OXIDE, 900),
                 ItemStack::new(Items::BERYLLIUM, 2400),
             ]);
-            config.crafter.block.subclass = Some("HeatCrafter".into());
+            b.subclass = Some("HeatCrafter".into());
             config.crafter.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
                 {
@@ -4954,50 +5339,50 @@ impl Blocks {
             config.heat_requirement = 24.0;
             config.crafter.output_liquids =
                 Some(vec![LiquidStack::new(Liquids::NITROGEN, 16.0 / 60.0)]);
-            config.crafter.block.category = Category::Crafting;
-            config.crafter.block.build_visibility = BuildVisibility::Shown;
-            config.crafter.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::OXIDE, 60),
                 ItemStack::new(Items::BERYLLIUM, 180),
                 ItemStack::new(Items::SILICON, 150),
             ];
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(2.0, 0.0, false)));
-            config.crafter.init(None, None);
-            initialize(&mut config.crafter.block, items, liquids);
-            all.push(config.crafter.block.clone());
+            config.crafter.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1400:35"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::HeatCrafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatCrafter(config)));
         }
 
         // Blocks.java:1429 — HeatProducer
         {
             let id = registry.register(ContentType::Block, "oxidation-chamber")?;
-            let mut config = HeatProducer::new(GenericCrafter::new(id, "oxidation-chamber"));
-            config.crafter.block.update = true;
-            config.crafter.block.solid = true;
-            config.crafter.block.has_items = true;
-            config.crafter.block.ambient_sound = "loopMachine".into();
-            config.crafter.block.sync = true;
-            config.crafter.block.ambient_sound_volume = 0.03;
-            config.crafter.block.flags = vec![BlockFlag::Factory];
-            config.crafter.block.draw_arrow = false;
-            config.crafter.block.rotate_draw = false;
-            config.crafter.block.rotate = true;
-            config.crafter.block.can_overdrive = false;
-            config.crafter.block.draw_arrow = true;
-            config.crafter.block.flags = vec![];
-            config.crafter.block.size = 3;
-            config.crafter.block.research_cost_multiplier = 1.1;
-            config.crafter.block.rotate_draw = false;
-            config.crafter.block.ambient_sound = "loopExtract".into();
-            config.crafter.block.ambient_sound_volume = 0.08;
-            config.crafter.block.region_rotated1 = 2;
-            config.crafter.block.liquid_capacity = 30.0;
-            config.crafter.block.subclass = Some("HeatProducer".into());
+            let mut b = Block::new(id, "oxidation-chamber");
+            let mut config = HeatProducer::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.rotate_draw = false;
+            b.rotate = true;
+            b.can_overdrive = false;
+            b.draw_arrow = true;
+            b.flags = vec![];
+            b.size = 3;
+            b.research_cost_multiplier = 1.1;
+            b.rotate_draw = false;
+            b.ambient_sound = "loopExtract".into();
+            b.ambient_sound_volume = 0.08;
+            b.region_rotated1 = 2;
+            b.liquid_capacity = 30.0;
+            b.subclass = Some("HeatProducer".into());
             config.crafter.output_items = Some(vec![ItemStack::new(Items::OXIDE, 1)]);
             config.crafter.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
@@ -5007,64 +5392,60 @@ impl Blocks {
             ]);
             config.crafter.craft_time = 60.0 * 2.0;
             config.heat_output = 5.0;
-            config.crafter.block.category = Category::Crafting;
-            config.crafter.block.build_visibility = BuildVisibility::Shown;
-            config.crafter.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::TUNGSTEN, 120),
                 ItemStack::new(Items::GRAPHITE, 80),
                 ItemStack::new(Items::SILICON, 100),
                 ItemStack::new(Items::BERYLLIUM, 120),
             ];
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
                     Liquids::OZONE,
                     2.0 / 60.0,
                 )));
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
                     Items::BERYLLIUM,
                     1,
                 )])));
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.5, 0.0, false)));
-            config.crafter.init(None, None);
-            initialize(&mut config.crafter.block, items, liquids);
-            all.push(config.crafter.block.clone());
+            config.crafter.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1429:28"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::HeatProducer(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatProducer(config)));
         }
 
         // Blocks.java:1452 — HeatProducer
         {
             let id = registry.register(ContentType::Block, "electric-heater")?;
-            let mut config = HeatProducer::new(GenericCrafter::new(id, "electric-heater"));
-            config.crafter.block.update = true;
-            config.crafter.block.solid = true;
-            config.crafter.block.has_items = true;
-            config.crafter.block.ambient_sound = "loopMachine".into();
-            config.crafter.block.sync = true;
-            config.crafter.block.ambient_sound_volume = 0.03;
-            config.crafter.block.flags = vec![BlockFlag::Factory];
-            config.crafter.block.draw_arrow = false;
-            config.crafter.block.rotate_draw = false;
-            config.crafter.block.rotate = true;
-            config.crafter.block.can_overdrive = false;
-            config.crafter.block.draw_arrow = true;
-            config.crafter.block.flags = vec![];
-            config.crafter.block.research_cost_multiplier = 4.0;
-            config.crafter.block.rotate_draw = false;
-            config.crafter.block.size = 2;
-            config.crafter.block.region_rotated1 = 1;
-            config.crafter.block.ambient_sound = "loopHum".into();
-            config.crafter.block.item_capacity = 0;
-            config.crafter.block.subclass = Some("HeatProducer".into());
+            let mut b = Block::new(id, "electric-heater");
+            let mut config = HeatProducer::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.rotate_draw = false;
+            b.rotate = true;
+            b.can_overdrive = false;
+            b.draw_arrow = true;
+            b.flags = vec![];
+            b.research_cost_multiplier = 4.0;
+            b.rotate_draw = false;
+            b.size = 2;
+            b.region_rotated1 = 1;
+            b.ambient_sound = "loopHum".into();
+            b.item_capacity = 0;
+            b.subclass = Some("HeatProducer".into());
             config.crafter.drawer = Drawer::multi(vec![
                 DrawDefault::default().into(),
                 DrawHeatOutput::default().into(),
@@ -5074,55 +5455,55 @@ impl Blocks {
                 DrawHeatOutput::default().into(),
             ]);
             config.heat_output = 3.0;
-            config.crafter.block.category = Category::Crafting;
-            config.crafter.block.build_visibility = BuildVisibility::Shown;
-            config.crafter.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::TUNGSTEN, 30),
                 ItemStack::new(Items::OXIDE, 30),
                 ItemStack::new(Items::BERYLLIUM, 30),
             ];
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(100.0 / 60.0, 0.0, false)));
-            config.crafter.init(None, None);
-            initialize(&mut config.crafter.block, items, liquids);
-            all.push(config.crafter.block.clone());
+            config.crafter.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1452:26"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::HeatProducer(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatProducer(config)));
         }
 
         // Blocks.java:1467 — HeatProducer
         {
             let id = registry.register(ContentType::Block, "slag-heater")?;
-            let mut config = HeatProducer::new(GenericCrafter::new(id, "slag-heater"));
-            config.crafter.block.update = true;
-            config.crafter.block.solid = true;
-            config.crafter.block.has_items = true;
-            config.crafter.block.ambient_sound = "loopMachine".into();
-            config.crafter.block.sync = true;
-            config.crafter.block.ambient_sound_volume = 0.03;
-            config.crafter.block.flags = vec![BlockFlag::Factory];
-            config.crafter.block.draw_arrow = false;
-            config.crafter.block.rotate_draw = false;
-            config.crafter.block.rotate = true;
-            config.crafter.block.can_overdrive = false;
-            config.crafter.block.draw_arrow = true;
-            config.crafter.block.flags = vec![];
-            config.crafter.block.research_cost_multiplier = 4.0;
-            config.crafter.block.size = 3;
-            config.crafter.block.item_capacity = 0;
-            config.crafter.block.liquid_capacity = 120.0;
-            config.crafter.block.rotate_draw = false;
-            config.crafter.block.region_rotated1 = 1;
-            config.crafter.block.ambient_sound = "loopHum".into();
-            config.crafter.block.research_cost = Some(vec![
+            let mut b = Block::new(id, "slag-heater");
+            let mut config = HeatProducer::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.rotate_draw = false;
+            b.rotate = true;
+            b.can_overdrive = false;
+            b.draw_arrow = true;
+            b.flags = vec![];
+            b.research_cost_multiplier = 4.0;
+            b.size = 3;
+            b.item_capacity = 0;
+            b.liquid_capacity = 120.0;
+            b.rotate_draw = false;
+            b.region_rotated1 = 1;
+            b.ambient_sound = "loopHum".into();
+            b.research_cost = Some(vec![
                 ItemStack::new(Items::TUNGSTEN, 1200),
                 ItemStack::new(Items::OXIDE, 900),
                 ItemStack::new(Items::BERYLLIUM, 2400),
             ]);
-            config.crafter.block.subclass = Some("HeatProducer".into());
+            b.subclass = Some("HeatProducer".into());
             config.crafter.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
                 DrawLiquidTile::new(Liquids::SLAG).into(),
@@ -5130,48 +5511,48 @@ impl Blocks {
                 DrawHeatOutput::default().into(),
             ]);
             config.heat_output = 8.0;
-            config.crafter.block.category = Category::Crafting;
-            config.crafter.block.build_visibility = BuildVisibility::Shown;
-            config.crafter.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::TUNGSTEN, 50),
                 ItemStack::new(Items::OXIDE, 20),
                 ItemStack::new(Items::BERYLLIUM, 20),
             ];
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
                     Liquids::SLAG,
                     40.0 / 60.0,
                 )));
-            config.crafter.init(None, None);
-            initialize(&mut config.crafter.block, items, liquids);
-            all.push(config.crafter.block.clone());
+            config.crafter.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1467:22"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::HeatProducer(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatProducer(config)));
         }
 
         // Blocks.java:1485 — HeatProducer
         {
             let id = registry.register(ContentType::Block, "phase-heater")?;
-            let mut config = HeatProducer::new(GenericCrafter::new(id, "phase-heater"));
-            config.crafter.block.update = true;
-            config.crafter.block.solid = true;
-            config.crafter.block.has_items = true;
-            config.crafter.block.ambient_sound = "loopMachine".into();
-            config.crafter.block.sync = true;
-            config.crafter.block.ambient_sound_volume = 0.03;
-            config.crafter.block.flags = vec![BlockFlag::Factory];
-            config.crafter.block.draw_arrow = false;
-            config.crafter.block.rotate_draw = false;
-            config.crafter.block.rotate = true;
-            config.crafter.block.can_overdrive = false;
-            config.crafter.block.draw_arrow = true;
-            config.crafter.block.flags = vec![];
-            config.crafter.block.size = 2;
-            config.crafter.block.ambient_sound = "loopHum".into();
-            config.crafter.block.subclass = Some("HeatProducer".into());
+            let mut b = Block::new(id, "phase-heater");
+            let mut config = HeatProducer::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.rotate_draw = false;
+            b.rotate = true;
+            b.can_overdrive = false;
+            b.draw_arrow = true;
+            b.flags = vec![];
+            b.size = 2;
+            b.ambient_sound = "loopHum".into();
+            b.subclass = Some("HeatProducer".into());
             config.crafter.drawer = Drawer::multi(vec![
                 DrawDefault::default().into(),
                 DrawHeatOutput::default().into(),
@@ -5182,113 +5563,116 @@ impl Blocks {
             ]);
             config.heat_output = 15.0;
             config.crafter.craft_time = 60.0 * 8.0;
-            config.crafter.block.category = Category::Crafting;
-            config.crafter.block.build_visibility = BuildVisibility::Shown;
-            config.crafter.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::OXIDE, 30),
                 ItemStack::new(Items::CARBIDE, 30),
                 ItemStack::new(Items::BERYLLIUM, 30),
             ];
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
                     Items::PHASE_FABRIC,
                     1,
                 )])));
-            config.crafter.init(None, None);
-            initialize(&mut config.crafter.block, items, liquids);
-            all.push(config.crafter.block.clone());
+            config.crafter.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1485:23"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::HeatProducer(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatProducer(config)));
         }
 
         // Blocks.java:1496 — HeatConductor
         {
             let id = registry.register(ContentType::Block, "heat-redirector")?;
-            let mut config = HeatConductor::new(id, "heat-redirector");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.rotate = true;
-            config.block.rotate_draw = false;
-            config.block.size = 3;
-            config.block.no_update_disabled = true;
-            config.block.research_cost_multiplier = 10.0;
-            config.block.group = BlockGroup::Heat;
-            config.block.size = 3;
-            config.block.region_rotated1 = 1;
-            config.block.subclass = Some("HeatConductor".into());
+            let mut b = Block::new(id, "heat-redirector");
+            let mut config = HeatConductor::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.rotate = true;
+            b.rotate_draw = false;
+            b.size = 3;
+            b.no_update_disabled = true;
+            b.research_cost_multiplier = 10.0;
+            b.group = BlockGroup::Heat;
+            b.size = 3;
+            b.region_rotated1 = 1;
+            b.subclass = Some("HeatConductor".into());
             config.drawer = Drawer::multi(vec![
                 DrawDefault::default().into(),
                 DrawHeatOutput::default().into(),
                 DrawHeatInput::new("-heat").into(),
             ]);
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::TUNGSTEN, 10),
                 ItemStack::new(Items::GRAPHITE, 10),
             ];
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1496:26"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::HeatConductor(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatConductor(config)));
         }
 
         // Blocks.java:1507 — HeatConductor
         {
             let id = registry.register(ContentType::Block, "small-heat-redirector")?;
-            let mut config = HeatConductor::new(id, "small-heat-redirector");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.rotate = true;
-            config.block.rotate_draw = false;
-            config.block.size = 3;
-            config.block.no_update_disabled = true;
-            config.block.research_cost_multiplier = 2.0;
-            config.block.group = BlockGroup::Heat;
-            config.block.size = 2;
-            config.block.region_rotated1 = 1;
-            config.block.subclass = Some("HeatConductor".into());
+            let mut b = Block::new(id, "small-heat-redirector");
+            let mut config = HeatConductor::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.rotate = true;
+            b.rotate_draw = false;
+            b.size = 3;
+            b.no_update_disabled = true;
+            b.research_cost_multiplier = 2.0;
+            b.group = BlockGroup::Heat;
+            b.size = 2;
+            b.region_rotated1 = 1;
+            b.subclass = Some("HeatConductor".into());
             config.drawer = Drawer::multi(vec![
                 DrawDefault::default().into(),
                 DrawHeatOutput::default().into(),
                 DrawHeatInput::new("-heat").into(),
             ]);
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::SURGE_ALLOY, 3),
                 ItemStack::new(Items::GRAPHITE, 8),
             ];
-            config
-                .block
+            b
                 .research_cost_multipliers
                 .insert(Items::GRAPHITE, 7.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1507:31"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::HeatConductor(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatConductor(config)));
         }
 
         // Blocks.java:1519 — HeatConductor
         {
             let id = registry.register(ContentType::Block, "heat-router")?;
-            let mut config = HeatConductor::new(id, "heat-router");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.rotate = true;
-            config.block.rotate_draw = false;
-            config.block.size = 3;
-            config.block.no_update_disabled = true;
-            config.block.research_cost_multiplier = 10.0;
-            config.block.group = BlockGroup::Heat;
-            config.block.size = 3;
-            config.block.region_rotated1 = 1;
-            config.block.subclass = Some("HeatConductor".into());
+            let mut b = Block::new(id, "heat-router");
+            let mut config = HeatConductor::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.rotate = true;
+            b.rotate_draw = false;
+            b.size = 3;
+            b.no_update_disabled = true;
+            b.research_cost_multiplier = 10.0;
+            b.group = BlockGroup::Heat;
+            b.size = 3;
+            b.region_rotated1 = 1;
+            b.subclass = Some("HeatConductor".into());
             config.drawer = Drawer::multi(vec![
                 DrawDefault::default().into(),
                 {
@@ -5307,59 +5691,62 @@ impl Blocks {
                 DrawHeatInput::new("-heat").into(),
             ]);
             config.split_heat = true;
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::TUNGSTEN, 15),
                 ItemStack::new(Items::GRAPHITE, 10),
             ];
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1519:22"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::HeatConductor(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatConductor(config)));
         }
 
         // Blocks.java:1531 — ItemIncinerator
         {
             let id = registry.register(ContentType::Block, "slag-incinerator")?;
-            let mut config = ItemIncinerator::new(id, "slag-incinerator");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.size = 1;
-            config.block.subclass = Some("ItemIncinerator".into());
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![ItemStack::new(Items::TUNGSTEN, 15)];
-            config
-                .block
+            let mut b = Block::new(id, "slag-incinerator");
+            let mut config = ItemIncinerator::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.size = 1;
+            b.subclass = Some("ItemIncinerator".into());
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![ItemStack::new(Items::TUNGSTEN, 15)];
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::SLAG, 0.0)));
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1531:27"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::ItemIncinerator(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::ItemIncinerator(config)));
         }
 
         // Blocks.java:1537 — HeatCrafter
         {
             let id = registry.register(ContentType::Block, "carbide-crucible")?;
-            let mut config = HeatCrafter::new(GenericCrafter::new(id, "carbide-crucible"));
-            config.crafter.block.update = true;
-            config.crafter.block.solid = true;
-            config.crafter.block.has_items = true;
-            config.crafter.block.ambient_sound = "loopMachine".into();
-            config.crafter.block.sync = true;
-            config.crafter.block.ambient_sound_volume = 0.03;
-            config.crafter.block.flags = vec![BlockFlag::Factory];
-            config.crafter.block.draw_arrow = false;
-            config.crafter.block.size = 3;
-            config.crafter.block.item_capacity = 20;
-            config.crafter.block.has_power = true;
-            config.crafter.block.has_items = true;
-            config.crafter.block.ambient_sound = "loopSmelter".into();
-            config.crafter.block.ambient_sound_volume = 0.09;
-            config.crafter.block.subclass = Some("HeatCrafter".into());
+            let mut b = Block::new(id, "carbide-crucible");
+            let mut config = HeatCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.size = 3;
+            b.item_capacity = 20;
+            b.has_power = true;
+            b.has_items = true;
+            b.ambient_sound = "loopSmelter".into();
+            b.ambient_sound_volume = 0.09;
+            b.subclass = Some("HeatCrafter".into());
             config.crafter.craft_effect = "none".into();
             config.crafter.output_items = Some(vec![ItemStack::new(Items::CARBIDE, 1)]);
             config.crafter.craft_time = 60.0 * 2.25 / 4.0;
@@ -5371,47 +5758,45 @@ impl Blocks {
             ]);
             config.heat_requirement = 40.0;
             config.max_efficiency = 1.0;
-            config.crafter.block.category = Category::Crafting;
-            config.crafter.block.build_visibility = BuildVisibility::Shown;
-            config.crafter.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::TUNGSTEN, 110),
                 ItemStack::new(Items::THORIUM, 150),
                 ItemStack::new(Items::OXIDE, 60),
             ];
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![
                     ItemStack::new(Items::TUNGSTEN, 2),
                     ItemStack::new(Items::GRAPHITE, 3),
                 ])));
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(2.0, 0.0, false)));
-            config.crafter.init(None, None);
-            initialize(&mut config.crafter.block, items, liquids);
-            all.push(config.crafter.block.clone());
+            config.crafter.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1537:27"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::HeatCrafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatCrafter(config)));
         }
 
         // Blocks.java:1556 — GenericCrafter
         {
             let id = registry.register(ContentType::Block, "slag-centrifuge")?;
-            let mut config = GenericCrafter::new(id, "slag-centrifuge");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopMachine".into();
-            config.block.sync = true;
-            config.block.ambient_sound_volume = 0.03;
-            config.block.flags = vec![BlockFlag::Factory];
-            config.block.draw_arrow = false;
-            config.block.size = 3;
-            config.block.liquid_capacity = 80.0;
-            config.block.subclass = Some("GenericCrafter".into());
+            let mut b = Block::new(id, "slag-centrifuge");
+            let mut config = GenericCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.size = 3;
+            b.liquid_capacity = 80.0;
+            b.subclass = Some("GenericCrafter".into());
             config.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
                 {
@@ -5468,55 +5853,54 @@ impl Blocks {
             ]);
             config.craft_time = 60.0 * 2.0;
             config.output_liquids = Some(vec![LiquidStack::new(Liquids::GALLIUM, 1.0 / 60.0)]);
-            config.block.category = Category::Crafting;
-            config.block.build_visibility = BuildVisibility::DebugOnly;
-            config.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::DebugOnly;
+            b.requirements = vec![
                 ItemStack::new(Items::CARBIDE, 70),
                 ItemStack::new(Items::GRAPHITE, 60),
                 ItemStack::new(Items::SILICON, 40),
                 ItemStack::new(Items::OXIDE, 40),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(2.0 / 60.0, 0.0, false)));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
                     Items::SAND,
                     1,
                 )])));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
                     Liquids::SLAG,
                     40.0 / 60.0,
                 )));
-            config.init(None, None);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            config.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1556:26"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Crafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
         }
 
         // Blocks.java:1587 — HeatCrafter
         {
             let id = registry.register(ContentType::Block, "surge-crucible")?;
-            let mut config = HeatCrafter::new(GenericCrafter::new(id, "surge-crucible"));
-            config.crafter.block.update = true;
-            config.crafter.block.solid = true;
-            config.crafter.block.has_items = true;
-            config.crafter.block.ambient_sound = "loopMachine".into();
-            config.crafter.block.sync = true;
-            config.crafter.block.ambient_sound_volume = 0.03;
-            config.crafter.block.flags = vec![BlockFlag::Factory];
-            config.crafter.block.draw_arrow = false;
-            config.crafter.block.size = 3;
-            config.crafter.block.item_capacity = 20;
-            config.crafter.block.liquid_capacity = 80.0 * 5.0;
-            config.crafter.block.ambient_sound = "loopSmelter".into();
-            config.crafter.block.ambient_sound_volume = 0.9;
-            config.crafter.block.subclass = Some("HeatCrafter".into());
+            let mut b = Block::new(id, "surge-crucible");
+            let mut config = HeatCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.size = 3;
+            b.item_capacity = 20;
+            b.liquid_capacity = 80.0 * 5.0;
+            b.ambient_sound = "loopSmelter".into();
+            b.ambient_sound_volume = 0.9;
+            b.subclass = Some("HeatCrafter".into());
             config.heat_requirement = 40.0;
             config.max_efficiency = 1.0;
             config.crafter.craft_time = 60.0 * 3.0 / 4.0;
@@ -5551,57 +5935,53 @@ impl Blocks {
                     draw.into()
                 },
             ]);
-            config.crafter.block.category = Category::Crafting;
-            config.crafter.block.build_visibility = BuildVisibility::Shown;
-            config.crafter.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::SILICON, 100),
                 ItemStack::new(Items::GRAPHITE, 80),
                 ItemStack::new(Items::TUNGSTEN, 80),
                 ItemStack::new(Items::OXIDE, 80),
             ];
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
                     Items::SILICON,
                     3,
                 )])));
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
                     Liquids::SLAG,
                     160.0 / 60.0,
                 )));
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.5, 0.0, false)));
-            config.crafter.init(None, None);
-            initialize(&mut config.crafter.block, items, liquids);
-            all.push(config.crafter.block.clone());
+            config.crafter.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1587:25"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::HeatCrafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatCrafter(config)));
         }
 
         // Blocks.java:1623 — HeatCrafter
         {
             let id = registry.register(ContentType::Block, "cyanogen-synthesizer")?;
-            let mut config = HeatCrafter::new(GenericCrafter::new(id, "cyanogen-synthesizer"));
-            config.crafter.block.update = true;
-            config.crafter.block.solid = true;
-            config.crafter.block.has_items = true;
-            config.crafter.block.ambient_sound = "loopMachine".into();
-            config.crafter.block.sync = true;
-            config.crafter.block.ambient_sound_volume = 0.03;
-            config.crafter.block.flags = vec![BlockFlag::Factory];
-            config.crafter.block.draw_arrow = false;
-            config.crafter.block.size = 3;
-            config.crafter.block.ambient_sound = "loopExtract".into();
-            config.crafter.block.ambient_sound_volume = 0.08;
-            config.crafter.block.liquid_capacity = 80.0;
-            config.crafter.block.subclass = Some("HeatCrafter".into());
+            let mut b = Block::new(id, "cyanogen-synthesizer");
+            let mut config = HeatCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.size = 3;
+            b.ambient_sound = "loopExtract".into();
+            b.ambient_sound_volume = 0.08;
+            b.liquid_capacity = 80.0;
+            b.subclass = Some("HeatCrafter".into());
             config.heat_requirement = 20.0;
             config.max_efficiency = 1.0;
             config.crafter.drawer = Drawer::multi(vec![
@@ -5630,58 +6010,54 @@ impl Blocks {
             config.crafter.output_liquids =
                 Some(vec![LiquidStack::new(Liquids::CYANOGEN, 12.0 / 60.0)]);
             config.crafter.craft_time = 80.0 / 4.0;
-            config.crafter.block.category = Category::Crafting;
-            config.crafter.block.build_visibility = BuildVisibility::Shown;
-            config.crafter.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::CARBIDE, 80),
                 ItemStack::new(Items::SILICON, 120),
                 ItemStack::new(Items::BERYLLIUM, 140),
                 ItemStack::new(Items::OXIDE, 40),
             ];
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
                     Liquids::ARKYCITE,
                     160.0 / 60.0,
                 )));
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
                     Items::GRAPHITE,
                     1,
                 )])));
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(2.0, 0.0, false)));
-            config.crafter.init(None, None);
-            initialize(&mut config.crafter.block, items, liquids);
-            all.push(config.crafter.block.clone());
+            config.crafter.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1623:31"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::HeatCrafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatCrafter(config)));
         }
 
         // Blocks.java:1655 — HeatCrafter
         {
             let id = registry.register(ContentType::Block, "phase-synthesizer")?;
-            let mut config = HeatCrafter::new(GenericCrafter::new(id, "phase-synthesizer"));
-            config.crafter.block.update = true;
-            config.crafter.block.solid = true;
-            config.crafter.block.has_items = true;
-            config.crafter.block.ambient_sound = "loopMachine".into();
-            config.crafter.block.sync = true;
-            config.crafter.block.ambient_sound_volume = 0.03;
-            config.crafter.block.flags = vec![BlockFlag::Factory];
-            config.crafter.block.draw_arrow = false;
-            config.crafter.block.size = 3;
-            config.crafter.block.item_capacity = 40;
-            config.crafter.block.liquid_capacity = 10.0 * 4.0;
-            config.crafter.block.ambient_sound = "loopTech".into();
-            config.crafter.block.ambient_sound_volume = 0.04;
-            config.crafter.block.subclass = Some("HeatCrafter".into());
+            let mut b = Block::new(id, "phase-synthesizer");
+            let mut config = HeatCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.size = 3;
+            b.item_capacity = 40;
+            b.liquid_capacity = 10.0 * 4.0;
+            b.ambient_sound = "loopTech".into();
+            b.ambient_sound_volume = 0.04;
+            b.subclass = Some("HeatCrafter".into());
             config.heat_requirement = 32.0;
             config.max_efficiency = 1.0;
             config.crafter.craft_time = 60.0 * 2.0 / 4.0;
@@ -5712,401 +6088,419 @@ impl Blocks {
                     draw.into()
                 },
             ]);
-            config.crafter.block.category = Category::Crafting;
-            config.crafter.block.build_visibility = BuildVisibility::Shown;
-            config.crafter.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::CARBIDE, 90),
                 ItemStack::new(Items::SILICON, 100),
                 ItemStack::new(Items::THORIUM, 100),
                 ItemStack::new(Items::TUNGSTEN, 200),
             ];
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![
                     ItemStack::new(Items::THORIUM, 2),
                     ItemStack::new(Items::SAND, 6),
                 ])));
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
                     Liquids::OZONE,
                     8.0 / 60.0,
                 )));
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(8.0, 0.0, false)));
-            config.crafter.init(None, None);
-            initialize(&mut config.crafter.block, items, liquids);
-            all.push(config.crafter.block.clone());
+            config.crafter.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1655:28"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::HeatCrafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatCrafter(config)));
         }
 
         // Blocks.java:1689 — HeatProducer
         {
             let id = registry.register(ContentType::Block, "heat-reactor")?;
-            let mut config = HeatProducer::new(GenericCrafter::new(id, "heat-reactor"));
-            config.crafter.block.update = true;
-            config.crafter.block.solid = true;
-            config.crafter.block.has_items = true;
-            config.crafter.block.ambient_sound = "loopMachine".into();
-            config.crafter.block.sync = true;
-            config.crafter.block.ambient_sound_volume = 0.03;
-            config.crafter.block.flags = vec![BlockFlag::Factory];
-            config.crafter.block.draw_arrow = false;
-            config.crafter.block.rotate_draw = false;
-            config.crafter.block.rotate = true;
-            config.crafter.block.can_overdrive = false;
-            config.crafter.block.draw_arrow = true;
-            config.crafter.block.flags = vec![];
-            config.crafter.block.size = 3;
-            config.crafter.block.item_capacity = 20;
-            config.crafter.block.subclass = Some("HeatProducer".into());
+            let mut b = Block::new(id, "heat-reactor");
+            let mut config = HeatProducer::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.rotate_draw = false;
+            b.rotate = true;
+            b.can_overdrive = false;
+            b.draw_arrow = true;
+            b.flags = vec![];
+            b.size = 3;
+            b.item_capacity = 20;
+            b.subclass = Some("HeatProducer".into());
             config.crafter.craft_time = 60.0 * 10.0;
             config.crafter.craft_effect = "block-effect-92d9c8b88fe3cf9a".into();
             config.crafter.output_items = Some(vec![ItemStack::new(Items::FISSILE_MATTER, 1)]);
-            config.crafter.block.category = Category::Crafting;
-            config.crafter.block.build_visibility = BuildVisibility::DebugOnly;
-            config.crafter.block.requirements = vec![
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::DebugOnly;
+            b.requirements = vec![
                 ItemStack::new(Items::OXIDE, 70),
                 ItemStack::new(Items::GRAPHITE, 20),
                 ItemStack::new(Items::CARBIDE, 10),
                 ItemStack::new(Items::THORIUM, 80),
             ];
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
                     Items::THORIUM,
                     3,
                 )])));
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
                     Liquids::NITROGEN,
                     1.0 / 60.0,
                 )));
-            config.crafter.init(None, None);
-            initialize(&mut config.crafter.block, items, liquids);
-            all.push(config.crafter.block.clone());
+            config.crafter.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1689:23"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::HeatProducer(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatProducer(config)));
         }
 
         // Blocks.java:1708 — Wall
         {
             let id = registry.register(ContentType::Block, "copper-wall")?;
-            let mut config = Wall::new(id, "copper-wall");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 80 * 4;
-            config.block.research_cost_multiplier = 0.1;
-            config.block.subclass = Some("Wall".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![ItemStack::new(Items::COPPER, 6)];
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            let mut b = Block::new(id, "copper-wall");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 80 * 4;
+            b.research_cost_multiplier = 0.1;
+            b.subclass = Some("Wall".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![ItemStack::new(Items::COPPER, 6)];
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1708:22"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1714 — Wall
         {
             let id = registry.register(ContentType::Block, "copper-wall-large")?;
-            let mut config = Wall::new(id, "copper-wall-large");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 80 * 4 * 4;
-            config.block.size = 2;
-            config.block.subclass = Some("Wall".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements =
+            let mut b = Block::new(id, "copper-wall-large");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 80 * 4 * 4;
+            b.size = 2;
+            b.subclass = Some("Wall".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements =
                 ItemStack::mult(&all[Self::COPPER_WALL as usize].requirements, 4.0);
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1714:27"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1720 — Wall
         {
             let id = registry.register(ContentType::Block, "titanium-wall")?;
-            let mut config = Wall::new(id, "titanium-wall");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 110 * 4;
-            config.block.subclass = Some("Wall".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![ItemStack::new(Items::TITANIUM, 6)];
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            let mut b = Block::new(id, "titanium-wall");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 110 * 4;
+            b.subclass = Some("Wall".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![ItemStack::new(Items::TITANIUM, 6)];
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1720:24"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1725 — Wall
         {
             let id = registry.register(ContentType::Block, "titanium-wall-large")?;
-            let mut config = Wall::new(id, "titanium-wall-large");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 110 * 4 * 4;
-            config.block.size = 2;
-            config.block.subclass = Some("Wall".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements =
+            let mut b = Block::new(id, "titanium-wall-large");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 110 * 4 * 4;
+            b.size = 2;
+            b.subclass = Some("Wall".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements =
                 ItemStack::mult(&all[Self::TITANIUM_WALL as usize].requirements, 4.0);
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1725:29"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1731 — Wall
         {
             let id = registry.register(ContentType::Block, "plastanium-wall")?;
-            let mut config = Wall::new(id, "plastanium-wall");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 125 * 4;
-            config.block.insulated = true;
-            config.block.absorb_lasers = true;
-            config.block.schematic_priority = 10;
-            config.block.subclass = Some("Wall".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            let mut b = Block::new(id, "plastanium-wall");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 125 * 4;
+            b.insulated = true;
+            b.absorb_lasers = true;
+            b.schematic_priority = 10;
+            b.subclass = Some("Wall".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::PLASTANIUM, 5),
                 ItemStack::new(Items::METAGLASS, 2),
             ];
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1731:26"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1739 — Wall
         {
             let id = registry.register(ContentType::Block, "plastanium-wall-large")?;
-            let mut config = Wall::new(id, "plastanium-wall-large");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 125 * 4 * 4;
-            config.block.size = 2;
-            config.block.insulated = true;
-            config.block.absorb_lasers = true;
-            config.block.schematic_priority = 10;
-            config.block.subclass = Some("Wall".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements =
+            let mut b = Block::new(id, "plastanium-wall-large");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 125 * 4 * 4;
+            b.size = 2;
+            b.insulated = true;
+            b.absorb_lasers = true;
+            b.schematic_priority = 10;
+            b.subclass = Some("Wall".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements =
                 ItemStack::mult(&all[Self::PLASTANIUM_WALL as usize].requirements, 4.0);
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1739:31"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1748 — Wall
         {
             let id = registry.register(ContentType::Block, "thorium-wall")?;
-            let mut config = Wall::new(id, "thorium-wall");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 200 * 4;
-            config.block.subclass = Some("Wall".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![ItemStack::new(Items::THORIUM, 6)];
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            let mut b = Block::new(id, "thorium-wall");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 200 * 4;
+            b.subclass = Some("Wall".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![ItemStack::new(Items::THORIUM, 6)];
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1748:23"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1753 — Wall
         {
             let id = registry.register(ContentType::Block, "thorium-wall-large")?;
-            let mut config = Wall::new(id, "thorium-wall-large");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 200 * 4 * 4;
-            config.block.size = 2;
-            config.block.subclass = Some("Wall".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements =
+            let mut b = Block::new(id, "thorium-wall-large");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 200 * 4 * 4;
+            b.size = 2;
+            b.subclass = Some("Wall".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements =
                 ItemStack::mult(&all[Self::THORIUM_WALL as usize].requirements, 4.0);
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1753:28"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1759 — Wall
         {
             let id = registry.register(ContentType::Block, "phase-wall")?;
-            let mut config = Wall::new(id, "phase-wall");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 150 * 4;
-            config.block.subclass = Some("Wall".into());
+            let mut b = Block::new(id, "phase-wall");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 150 * 4;
+            b.subclass = Some("Wall".into());
             config.chance_deflect = 10.0;
             config.flash_hit = true;
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![ItemStack::new(Items::PHASE_FABRIC, 6)];
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![ItemStack::new(Items::PHASE_FABRIC, 6)];
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1759:21"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1766 — Wall
         {
             let id = registry.register(ContentType::Block, "phase-wall-large")?;
-            let mut config = Wall::new(id, "phase-wall-large");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 150 * 4 * 4;
-            config.block.size = 2;
-            config.block.subclass = Some("Wall".into());
+            let mut b = Block::new(id, "phase-wall-large");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 150 * 4 * 4;
+            b.size = 2;
+            b.subclass = Some("Wall".into());
             config.chance_deflect = 10.0;
             config.flash_hit = true;
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements =
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements =
                 ItemStack::mult(&all[Self::PHASE_WALL as usize].requirements, 4.0);
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1766:26"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1774 — Wall
         {
             let id = registry.register(ContentType::Block, "surge-wall")?;
-            let mut config = Wall::new(id, "surge-wall");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 230 * 4;
-            config.block.subclass = Some("Wall".into());
+            let mut b = Block::new(id, "surge-wall");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 230 * 4;
+            b.subclass = Some("Wall".into());
             config.lightning_chance = 0.05;
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![ItemStack::new(Items::SURGE_ALLOY, 6)];
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![ItemStack::new(Items::SURGE_ALLOY, 6)];
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1774:21"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1780 — Wall
         {
             let id = registry.register(ContentType::Block, "surge-wall-large")?;
-            let mut config = Wall::new(id, "surge-wall-large");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 230 * 4 * 4;
-            config.block.size = 2;
-            config.block.subclass = Some("Wall".into());
+            let mut b = Block::new(id, "surge-wall-large");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 230 * 4 * 4;
+            b.size = 2;
+            b.subclass = Some("Wall".into());
             config.lightning_chance = 0.05;
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements =
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements =
                 ItemStack::mult(&all[Self::SURGE_WALL as usize].requirements, 4.0);
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1780:26"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1787 — Door
         {
             let id = registry.register(ContentType::Block, "door")?;
             let mut b = Block::new(id, "door");
+            let config = crate::world::blocks::defense::door::Door::new(&mut b);
             b.solid = true;
             b.destructible = true;
             b.group = BlockGroup::Walls;
@@ -6126,13 +6520,16 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 6),
                 ItemStack::new(Items::SILICON, 4),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1787:16"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Door(config));
         }
 
         // Blocks.java:1792 — Door
         {
             let id = registry.register(ContentType::Block, "door-large")?;
             let mut b = Block::new(id, "door-large");
+            let config = crate::world::blocks::defense::door::Door::new(&mut b);
             b.solid = true;
             b.destructible = true;
             b.group = BlockGroup::Walls;
@@ -6150,118 +6547,129 @@ impl Blocks {
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = ItemStack::mult(&all[Self::DOOR as usize].requirements, 4.0);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1792:21"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Door(config));
         }
 
         // Blocks.java:1800 — Wall
         {
             let id = registry.register(ContentType::Block, "scrap-wall")?;
-            let mut config = Wall::new(id, "scrap-wall");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 60 * 4;
-            config.block.variants = 5;
-            config.block.build_cost_multiplier = 4.0;
-            config.block.subclass = Some("Wall".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![ItemStack::new(Items::SCRAP, 6)];
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            let mut b = Block::new(id, "scrap-wall");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 60 * 4;
+            b.variants = 5;
+            b.build_cost_multiplier = 4.0;
+            b.subclass = Some("Wall".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![ItemStack::new(Items::SCRAP, 6)];
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1800:21"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1807 — Wall
         {
             let id = registry.register(ContentType::Block, "scrap-wall-large")?;
-            let mut config = Wall::new(id, "scrap-wall-large");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 60 * 4 * 4;
-            config.block.size = 2;
-            config.block.variants = 4;
-            config.block.build_cost_multiplier = 4.0;
-            config.block.subclass = Some("Wall".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements =
+            let mut b = Block::new(id, "scrap-wall-large");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 60 * 4 * 4;
+            b.size = 2;
+            b.variants = 4;
+            b.build_cost_multiplier = 4.0;
+            b.subclass = Some("Wall".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements =
                 ItemStack::mult(&all[Self::SCRAP_WALL as usize].requirements, 4.0);
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1807:26"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1815 — Wall
         {
             let id = registry.register(ContentType::Block, "scrap-wall-huge")?;
-            let mut config = Wall::new(id, "scrap-wall-huge");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 60 * 9 * 4;
-            config.block.size = 3;
-            config.block.variants = 3;
-            config.block.build_cost_multiplier = 4.0;
-            config.block.subclass = Some("Wall".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements =
+            let mut b = Block::new(id, "scrap-wall-huge");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 60 * 9 * 4;
+            b.size = 3;
+            b.variants = 3;
+            b.build_cost_multiplier = 4.0;
+            b.subclass = Some("Wall".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements =
                 ItemStack::mult(&all[Self::SCRAP_WALL as usize].requirements, 9.0);
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1815:25"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1823 — Wall
         {
             let id = registry.register(ContentType::Block, "scrap-wall-gigantic")?;
-            let mut config = Wall::new(id, "scrap-wall-gigantic");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 60 * 16 * 4;
-            config.block.size = 4;
-            config.block.build_cost_multiplier = 4.0;
-            config.block.subclass = Some("Wall".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements =
+            let mut b = Block::new(id, "scrap-wall-gigantic");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 60 * 16 * 4;
+            b.size = 4;
+            b.build_cost_multiplier = 4.0;
+            b.subclass = Some("Wall".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements =
                 ItemStack::mult(&all[Self::SCRAP_WALL as usize].requirements, 16.0);
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1823:29"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1830 — Thruster
         {
             let id = registry.register(ContentType::Block, "thruster")?;
             let mut b = Block::new(id, "thruster");
+            let config = crate::world::blocks::defense::thruster::Thruster::new(&mut b);
             b.solid = true;
             b.destructible = true;
             b.group = BlockGroup::Walls;
@@ -6278,117 +6686,128 @@ impl Blocks {
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::SandboxOnly;
             b.requirements = vec![ItemStack::new(Items::SCRAP, 96)];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1830:20"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Thruster(config));
         }
 
         // Blocks.java:1836 — Wall
         {
             let id = registry.register(ContentType::Block, "beryllium-wall")?;
-            let mut config = Wall::new(id, "beryllium-wall");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 130 * 4;
-            config.block.armor = 2.0;
-            config.block.build_cost_multiplier = 8.0;
-            config.block.subclass = Some("Wall".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![ItemStack::new(Items::BERYLLIUM, 6)];
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            let mut b = Block::new(id, "beryllium-wall");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 130 * 4;
+            b.armor = 2.0;
+            b.build_cost_multiplier = 8.0;
+            b.subclass = Some("Wall".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 6)];
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1836:25"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1843 — Wall
         {
             let id = registry.register(ContentType::Block, "beryllium-wall-large")?;
-            let mut config = Wall::new(id, "beryllium-wall-large");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 130 * 4 * 4;
-            config.block.armor = 2.0;
-            config.block.build_cost_multiplier = 5.0;
-            config.block.size = 2;
-            config.block.subclass = Some("Wall".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements =
+            let mut b = Block::new(id, "beryllium-wall-large");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 130 * 4 * 4;
+            b.armor = 2.0;
+            b.build_cost_multiplier = 5.0;
+            b.size = 2;
+            b.subclass = Some("Wall".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements =
                 ItemStack::mult(&all[Self::BERYLLIUM_WALL as usize].requirements, 4.0);
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1843:30"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1851 — Wall
         {
             let id = registry.register(ContentType::Block, "tungsten-wall")?;
-            let mut config = Wall::new(id, "tungsten-wall");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 180 * 4;
-            config.block.armor = 14.0;
-            config.block.build_cost_multiplier = 8.0;
-            config.block.subclass = Some("Wall".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![ItemStack::new(Items::TUNGSTEN, 6)];
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            let mut b = Block::new(id, "tungsten-wall");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 180 * 4;
+            b.armor = 14.0;
+            b.build_cost_multiplier = 8.0;
+            b.subclass = Some("Wall".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![ItemStack::new(Items::TUNGSTEN, 6)];
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1851:24"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1858 — Wall
         {
             let id = registry.register(ContentType::Block, "tungsten-wall-large")?;
-            let mut config = Wall::new(id, "tungsten-wall-large");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 180 * 4 * 4;
-            config.block.armor = 14.0;
-            config.block.build_cost_multiplier = 5.0;
-            config.block.size = 2;
-            config.block.subclass = Some("Wall".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements =
+            let mut b = Block::new(id, "tungsten-wall-large");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 180 * 4 * 4;
+            b.armor = 14.0;
+            b.build_cost_multiplier = 5.0;
+            b.size = 2;
+            b.subclass = Some("Wall".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements =
                 ItemStack::mult(&all[Self::TUNGSTEN_WALL as usize].requirements, 4.0);
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1858:29"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1866 — AutoDoor
         {
             let id = registry.register(ContentType::Block, "blast-door")?;
             let mut b = Block::new(id, "blast-door");
+            let config = crate::world::blocks::defense::auto_door::AutoDoor::new(&mut b);
             b.solid = true;
             b.destructible = true;
             b.group = BlockGroup::Walls;
@@ -6413,351 +6832,365 @@ impl Blocks {
                 ItemStack::new(Items::TUNGSTEN, 24),
                 ItemStack::new(Items::SILICON, 24),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1866:21"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::AutoDoor(config));
         }
 
         // Blocks.java:1873 — Wall
         {
             let id = registry.register(ContentType::Block, "reinforced-surge-wall")?;
-            let mut config = Wall::new(id, "reinforced-surge-wall");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 250 * 4;
-            config.block.armor = 20.0;
-            config.block.research_cost = Some(vec![
+            let mut b = Block::new(id, "reinforced-surge-wall");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 250 * 4;
+            b.armor = 20.0;
+            b.research_cost = Some(vec![
                 ItemStack::new(Items::SURGE_ALLOY, 20),
                 ItemStack::new(Items::TUNGSTEN, 100),
             ]);
-            config.block.subclass = Some("Wall".into());
+            b.subclass = Some("Wall".into());
             config.lightning_chance = 0.05;
             config.lightning_damage = 30.0;
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::SURGE_ALLOY, 6),
                 ItemStack::new(Items::TUNGSTEN, 2),
             ];
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1873:31"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1882 — Wall
         {
             let id = registry.register(ContentType::Block, "reinforced-surge-wall-large")?;
-            let mut config = Wall::new(id, "reinforced-surge-wall-large");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 250 * 4 * 4;
-            config.block.armor = 20.0;
-            config.block.size = 2;
-            config.block.research_cost = Some(vec![
+            let mut b = Block::new(id, "reinforced-surge-wall-large");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 250 * 4 * 4;
+            b.armor = 20.0;
+            b.size = 2;
+            b.research_cost = Some(vec![
                 ItemStack::new(Items::SURGE_ALLOY, 40),
                 ItemStack::new(Items::TUNGSTEN, 200),
             ]);
-            config.block.subclass = Some("Wall".into());
+            b.subclass = Some("Wall".into());
             config.lightning_chance = 0.05;
             config.lightning_damage = 30.0;
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements =
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements =
                 ItemStack::mult(&all[Self::REINFORCED_SURGE_WALL as usize].requirements, 4.0);
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1882:36"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1892 — Wall
         {
             let id = registry.register(ContentType::Block, "carbide-wall")?;
-            let mut config = Wall::new(id, "carbide-wall");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 270 * 4;
-            config.block.armor = 16.0;
-            config.block.subclass = Some("Wall".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            let mut b = Block::new(id, "carbide-wall");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 270 * 4;
+            b.armor = 16.0;
+            b.subclass = Some("Wall".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::THORIUM, 6),
                 ItemStack::new(Items::CARBIDE, 6),
             ];
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1892:23"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1898 — Wall
         {
             let id = registry.register(ContentType::Block, "carbide-wall-large")?;
-            let mut config = Wall::new(id, "carbide-wall-large");
-            config.block.solid = true;
-            config.block.destructible = true;
-            config.block.group = BlockGroup::Walls;
-            config.block.build_cost_multiplier = 6.0;
-            config.block.can_overdrive = false;
-            config.block.draw_disabled = false;
-            config.block.crush_damage_multiplier = 5.0;
-            config.block.env_enabled = env::ANY;
-            config.block.health = 270 * 4 * 4;
-            config.block.armor = 16.0;
-            config.block.size = 2;
-            config.block.subclass = Some("Wall".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements =
+            let mut b = Block::new(id, "carbide-wall-large");
+            let mut config = Wall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.health = 270 * 4 * 4;
+            b.armor = 16.0;
+            b.size = 2;
+            b.subclass = Some("Wall".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements =
                 ItemStack::mult(&all[Self::CARBIDE_WALL as usize].requirements, 4.0);
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Wall(config));
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1898:28"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Wall(config));
         }
 
         // Blocks.java:1905 — ShieldWall
         {
             let id = registry.register(ContentType::Block, "shielded-wall")?;
-            let mut config = ShieldWall::new(id, "shielded-wall");
-            config.wall.block.solid = true;
-            config.wall.block.destructible = true;
-            config.wall.block.group = BlockGroup::Walls;
-            config.wall.block.build_cost_multiplier = 6.0;
-            config.wall.block.can_overdrive = false;
-            config.wall.block.draw_disabled = false;
-            config.wall.block.crush_damage_multiplier = 5.0;
-            config.wall.block.env_enabled = env::ANY;
-            config.wall.block.update = true;
-            config.wall.block.outputs_power = false;
-            config.wall.block.has_power = true;
-            config.wall.block.consumes_power = true;
-            config.wall.block.conductive_power = true;
-            config.wall.block.health = 260 * 4 * 4;
-            config.wall.block.armor = 15.0;
-            config.wall.block.size = 2;
-            config.wall.block.subclass = Some("ShieldWall".into());
+            let mut b = Block::new(id, "shielded-wall");
+            let mut config = ShieldWall::new(&mut b);
+            b.solid = true;
+            b.destructible = true;
+            b.group = BlockGroup::Walls;
+            b.build_cost_multiplier = 6.0;
+            b.can_overdrive = false;
+            b.draw_disabled = false;
+            b.crush_damage_multiplier = 5.0;
+            b.env_enabled = env::ANY;
+            b.update = true;
+            b.outputs_power = false;
+            b.has_power = true;
+            b.consumes_power = true;
+            b.conductive_power = true;
+            b.health = 260 * 4 * 4;
+            b.armor = 15.0;
+            b.size = 2;
+            b.subclass = Some("ShieldWall".into());
             config.wall.chance_deflect = 8.0;
-            config.wall.block.category = Category::Defense;
-            config.wall.block.build_visibility = BuildVisibility::Shown;
-            config.wall.block.requirements = vec![
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::PHASE_FABRIC, 20),
                 ItemStack::new(Items::SURGE_ALLOY, 12),
                 ItemStack::new(Items::BERYLLIUM, 12),
             ];
-            config
-                .wall
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(3.0 / 60.0, 0.0, false)));
-            config.init();
-            initialize(&mut config.wall.block, items, liquids);
-            all.push(config.wall.block.clone());
-            defense.register(DefenseBlock::ShieldWall(config));
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1905:24"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::ShieldWall(config));
         }
 
         // Blocks.java:1921 — MendProjector
         {
             let id = registry.register(ContentType::Block, "mender")?;
-            let mut config = MendProjector::new(id, "mender");
-            config.block.solid = true;
-            config.block.update = true;
-            config.block.group = BlockGroup::Projectors;
-            config.block.has_power = true;
-            config.block.has_items = true;
-            config.block.emit_light = true;
-            config.block.light_radius = 50.0;
-            config.block.suppressable = true;
-            config.block.env_enabled |= env::SPACE;
-            config.block.flags = vec![BlockFlag::BlockRepair];
-            config.block.draw_cached = true;
-            config.block.size = 1;
-            config.block.health = 80;
-            config.block.subclass = Some("MendProjector".into());
+            let mut b = Block::new(id, "mender");
+            let mut config = MendProjector::new(&mut b);
+            b.solid = true;
+            b.update = true;
+            b.group = BlockGroup::Projectors;
+            b.has_power = true;
+            b.has_items = true;
+            b.emit_light = true;
+            b.light_radius = 50.0;
+            b.suppressable = true;
+            b.env_enabled |= env::SPACE;
+            b.flags = vec![BlockFlag::BlockRepair];
+            b.draw_cached = true;
+            b.size = 1;
+            b.health = 80;
+            b.subclass = Some("MendProjector".into());
             config.reload = 200.0;
             config.range = 40.0;
             config.heal_percent = 4.0;
             config.phase_boost = 4.0;
             config.phase_range_boost = 20.0;
-            config.block.category = Category::Effect;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Effect;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::LEAD, 30),
                 ItemStack::new(Items::COPPER, 25),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.3, 0.0, false)));
             {
                 let mut c = ConsumeItems::new(vec![ItemStack::new(Items::SILICON, 1)]);
                 c.base = c.base.boost();
-                config.block.add_consumer(Consumer::Items(c));
+                b.add_consumer(Consumer::Items(c));
             }
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Mend(config));
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1921:18"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Mend(config));
         }
 
         // Blocks.java:1934 — MendProjector
         {
             let id = registry.register(ContentType::Block, "mend-projector")?;
-            let mut config = MendProjector::new(id, "mend-projector");
-            config.block.solid = true;
-            config.block.update = true;
-            config.block.group = BlockGroup::Projectors;
-            config.block.has_power = true;
-            config.block.has_items = true;
-            config.block.emit_light = true;
-            config.block.light_radius = 50.0;
-            config.block.suppressable = true;
-            config.block.env_enabled |= env::SPACE;
-            config.block.flags = vec![BlockFlag::BlockRepair];
-            config.block.draw_cached = true;
-            config.block.size = 2;
-            config.block.scaled_health = 80.0;
-            config.block.subclass = Some("MendProjector".into());
+            let mut b = Block::new(id, "mend-projector");
+            let mut config = MendProjector::new(&mut b);
+            b.solid = true;
+            b.update = true;
+            b.group = BlockGroup::Projectors;
+            b.has_power = true;
+            b.has_items = true;
+            b.emit_light = true;
+            b.light_radius = 50.0;
+            b.suppressable = true;
+            b.env_enabled |= env::SPACE;
+            b.flags = vec![BlockFlag::BlockRepair];
+            b.draw_cached = true;
+            b.size = 2;
+            b.scaled_health = 80.0;
+            b.subclass = Some("MendProjector".into());
             config.reload = 250.0;
             config.range = 85.0;
             config.heal_percent = 11.0;
             config.phase_boost = 15.0;
-            config.block.category = Category::Effect;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Effect;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::LEAD, 100),
                 ItemStack::new(Items::TITANIUM, 25),
                 ItemStack::new(Items::SILICON, 40),
                 ItemStack::new(Items::COPPER, 50),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.5, 0.0, false)));
             {
                 let mut c = ConsumeItems::new(vec![ItemStack::new(Items::PHASE_FABRIC, 1)]);
                 c.base = c.base.boost();
-                config.block.add_consumer(Consumer::Items(c));
+                b.add_consumer(Consumer::Items(c));
             }
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Mend(config));
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1934:25"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Mend(config));
         }
 
         // Blocks.java:1946 — OverdriveProjector
         {
             let id = registry.register(ContentType::Block, "overdrive-projector")?;
-            let mut config = OverdriveProjector::new(id, "overdrive-projector");
-            config.block.solid = true;
-            config.block.update = true;
-            config.block.group = BlockGroup::Projectors;
-            config.block.has_power = true;
-            config.block.has_items = true;
-            config.block.can_overdrive = false;
-            config.block.emit_light = true;
-            config.block.light_radius = 50.0;
-            config.block.env_enabled |= env::SPACE;
-            config.block.ambient_sound = "loopCircuit".into();
-            config.block.ambient_sound_volume = 0.13;
-            config.block.size = 2;
-            config.block.ambient_sound_volume = 0.08;
-            config.block.subclass = Some("OverdriveProjector".into());
-            config.block.category = Category::Effect;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            let mut b = Block::new(id, "overdrive-projector");
+            let mut config = OverdriveProjector::new(&mut b);
+            b.solid = true;
+            b.update = true;
+            b.group = BlockGroup::Projectors;
+            b.has_power = true;
+            b.has_items = true;
+            b.can_overdrive = false;
+            b.emit_light = true;
+            b.light_radius = 50.0;
+            b.env_enabled |= env::SPACE;
+            b.ambient_sound = "loopCircuit".into();
+            b.ambient_sound_volume = 0.13;
+            b.size = 2;
+            b.ambient_sound_volume = 0.08;
+            b.subclass = Some("OverdriveProjector".into());
+            b.category = Category::Effect;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::LEAD, 100),
                 ItemStack::new(Items::TITANIUM, 75),
                 ItemStack::new(Items::SILICON, 75),
                 ItemStack::new(Items::PLASTANIUM, 30),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(3.50, 0.0, false)));
             {
                 let mut c = ConsumeItems::new(vec![ItemStack::new(Items::PHASE_FABRIC, 1)]);
                 c.base = c.base.boost();
-                config.block.add_consumer(Consumer::Items(c));
+                b.add_consumer(Consumer::Items(c));
             }
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Overdrive(config));
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1946:30"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Overdrive(config));
         }
 
         // Blocks.java:1954 — OverdriveProjector
         {
             let id = registry.register(ContentType::Block, "overdrive-dome")?;
-            let mut config = OverdriveProjector::new(id, "overdrive-dome");
-            config.block.solid = true;
-            config.block.update = true;
-            config.block.group = BlockGroup::Projectors;
-            config.block.has_power = true;
-            config.block.has_items = true;
-            config.block.can_overdrive = false;
-            config.block.emit_light = true;
-            config.block.light_radius = 50.0;
-            config.block.env_enabled |= env::SPACE;
-            config.block.ambient_sound = "loopCircuit".into();
-            config.block.ambient_sound_volume = 0.13;
-            config.block.size = 3;
-            config.block.ambient_sound_volume = 0.12;
-            config.block.subclass = Some("OverdriveProjector".into());
+            let mut b = Block::new(id, "overdrive-dome");
+            let mut config = OverdriveProjector::new(&mut b);
+            b.solid = true;
+            b.update = true;
+            b.group = BlockGroup::Projectors;
+            b.has_power = true;
+            b.has_items = true;
+            b.can_overdrive = false;
+            b.emit_light = true;
+            b.light_radius = 50.0;
+            b.env_enabled |= env::SPACE;
+            b.ambient_sound = "loopCircuit".into();
+            b.ambient_sound_volume = 0.13;
+            b.size = 3;
+            b.ambient_sound_volume = 0.12;
+            b.subclass = Some("OverdriveProjector".into());
             config.range = 200.0;
             config.speed_boost = 2.5;
             config.use_time = 300.0;
             config.has_boost = false;
-            config.block.category = Category::Effect;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Effect;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::LEAD, 200),
                 ItemStack::new(Items::TITANIUM, 130),
                 ItemStack::new(Items::SILICON, 130),
                 ItemStack::new(Items::PLASTANIUM, 80),
                 ItemStack::new(Items::SURGE_ALLOY, 120),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(10.0, 0.0, false)));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![
                     ItemStack::new(Items::PHASE_FABRIC, 1),
                     ItemStack::new(Items::SILICON, 1),
                 ])));
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Overdrive(config));
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1954:25"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Overdrive(config));
         }
 
         // Blocks.java:1966 — ForceProjector
         {
             let id = registry.register(ContentType::Block, "force-projector")?;
-            let mut config = ForceProjector::new(id, "force-projector");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.group = BlockGroup::Projectors;
-            config.block.has_power = true;
-            config.block.has_liquids = true;
-            config.block.has_items = true;
-            config.block.env_enabled |= env::SPACE;
-            config.block.ambient_sound = "loopShield".into();
-            config.block.ambient_sound_volume = 0.1;
-            config.block.flags = vec![BlockFlag::Shield];
-            config.block.size = 3;
-            config.block.subclass = Some("ForceProjector".into());
+            let mut b = Block::new(id, "force-projector");
+            let mut config = ForceProjector::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.group = BlockGroup::Projectors;
+            b.has_power = true;
+            b.has_liquids = true;
+            b.has_items = true;
+            b.env_enabled |= env::SPACE;
+            b.ambient_sound = "loopShield".into();
+            b.ambient_sound_volume = 0.1;
+            b.flags = vec![BlockFlag::Shield];
+            b.size = 3;
+            b.subclass = Some("ForceProjector".into());
             config.phase_radius_boost = 80.0;
             config.radius = 101.7;
             config.shield_health = 750.0;
@@ -6768,28 +7201,29 @@ impl Blocks {
                 let mut c = ConsumeItems::new(vec![ItemStack::new(Items::PHASE_FABRIC, 1)]);
                 c.base = c.base.boost();
                 config.item_consumer = Some(Consumer::Items(c.clone()));
-                config.block.add_consumer(Consumer::Items(c));
+                b.add_consumer(Consumer::Items(c));
             }
-            config.block.category = Category::Effect;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Effect;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::LEAD, 100),
                 ItemStack::new(Items::TITANIUM, 75),
                 ItemStack::new(Items::SILICON, 125),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(4.0, 0.0, false)));
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::Force(config));
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1966:26"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Force(config));
         }
 
         // Blocks.java:1980 — ShockMine
         {
             let id = registry.register(ContentType::Block, "shock-mine")?;
             let mut b = Block::new(id, "shock-mine");
+            let config = crate::world::blocks::defense::shock_mine::ShockMine::new(&mut b);
             b.update = false;
             b.destructible = true;
             b.solid = false;
@@ -6803,13 +7237,16 @@ impl Blocks {
                 ItemStack::new(Items::LEAD, 25),
                 ItemStack::new(Items::SILICON, 12),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1980:21"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::ShockMine(config));
         }
 
         // Blocks.java:1990 — Radar
         {
             let id = registry.register(ContentType::Block, "radar")?;
             let mut b = Block::new(id, "radar");
+            let config = crate::world::blocks::defense::radar::Radar::new(&mut b);
             b.update = true;
             b.solid = true;
             b.flags = vec![BlockFlag::HasFogRadius];
@@ -6830,7 +7267,9 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 10),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(0.6, 0.0, false)));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1990:17"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Radar(config));
         }
 
         // Blocks.java:1999 — BuildTurret
@@ -6862,13 +7301,15 @@ impl Blocks {
                 3.0 / 60.0,
             )));
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1999:22"));
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:2011 — RegenProjector
         {
             let id = registry.register(ContentType::Block, "regen-projector")?;
             let mut b = Block::new(id, "regen-projector");
+            let config = crate::world::blocks::defense::regen_projector::RegenProjector::new(&mut b);
             b.solid = true;
             b.update = true;
             b.group = BlockGroup::Projectors;
@@ -6901,13 +7342,16 @@ impl Blocks {
                 c.base = c.base.boost();
                 b.add_consumer(Consumer::Items(c));
             }
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2011:26"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Regen(config));
         }
 
         // Blocks.java:2040 — ShockwaveTower
         {
             let id = registry.register(ContentType::Block, "shockwave-tower")?;
             let mut b = Block::new(id, "shockwave-tower");
+            let config = crate::world::blocks::defense::shockwave_tower::ShockwaveTower::new(&mut b);
             b.update = true;
             b.solid = true;
             b.size = 3;
@@ -6924,13 +7368,16 @@ impl Blocks {
                 LiquidStack::new(Liquids::CYANOGEN, 1.5 / 60.0),
             ])));
             b.add_consumer(Consumer::Power(ConsumePower::new(100.0 / 60.0, 0.0, false)));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2040:26"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::Shockwave(config));
         }
 
         // Blocks.java:2050 — BaseShield
         {
             let id = registry.register(ContentType::Block, "shield-projector")?;
             let mut b = Block::new(id, "shield-projector");
+            let config = crate::world::blocks::defense::base_shield::BaseShield::new(&mut b);
             b.has_power = true;
             b.update = true;
             b.solid = true;
@@ -6942,13 +7389,16 @@ impl Blocks {
             b.build_visibility = BuildVisibility::EditorOnly;
             b.requirements = vec![];
             b.add_consumer(Consumer::Power(ConsumePower::new(5.0, 0.0, false)));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2050:27"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::BaseShield(config));
         }
 
         // Blocks.java:2058 — BaseShield
         {
             let id = registry.register(ContentType::Block, "large-shield-projector")?;
             let mut b = Block::new(id, "large-shield-projector");
+            let config = crate::world::blocks::defense::base_shield::BaseShield::new(&mut b);
             b.has_power = true;
             b.update = true;
             b.solid = true;
@@ -6960,7 +7410,9 @@ impl Blocks {
             b.build_visibility = BuildVisibility::EditorOnly;
             b.requirements = vec![];
             b.add_consumer(Consumer::Power(ConsumePower::new(5.0, 0.0, false)));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2058:32"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::BaseShield(config));
         }
 
         // Blocks.java:2070 — Conveyor
@@ -6987,10 +7439,11 @@ impl Blocks {
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::COPPER, 1)];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2070:20"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Conveyor(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Conveyor(config)));
         }
 
         // Blocks.java:2078 — Conveyor
@@ -7020,10 +7473,11 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 1),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2078:28"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Conveyor(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Conveyor(config)));
         }
 
         // Blocks.java:2085 — StackConveyor
@@ -7055,10 +7509,11 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 1),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2085:30"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::StackConveyor(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::StackConveyor(config)));
         }
 
         // Blocks.java:2092 — ArmoredConveyor
@@ -7089,10 +7544,11 @@ impl Blocks {
                 ItemStack::new(Items::METAGLASS, 1),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2092:27"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::ArmoredConveyor(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ArmoredConveyor(config)));
         }
 
         // Blocks.java:2099 — Junction
@@ -7117,10 +7573,11 @@ impl Blocks {
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::COPPER, 3)];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2099:20"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Junction(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Junction(config)));
         }
 
         // Blocks.java:2107 — BufferedItemBridge
@@ -7163,10 +7620,11 @@ impl Blocks {
             ];
             config.bridge.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2107:22"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::BufferedItemBridge(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::BufferedItemBridge(config)));
         }
 
         // Blocks.java:2117 — ItemBridge
@@ -7209,10 +7667,11 @@ impl Blocks {
             b.add_consumer(Consumer::Power(ConsumePower::new(0.30, 0.0, false)));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2117:25"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::ItemBridge(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ItemBridge(config)));
         }
 
         // Blocks.java:2129 — Sorter
@@ -7240,10 +7699,11 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 2),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2129:18"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Sorter(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Sorter(config)));
         }
 
         // Blocks.java:2134 — Sorter
@@ -7272,10 +7732,11 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 2),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2134:26"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Sorter(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Sorter(config)));
         }
 
         // Blocks.java:2140 — Router
@@ -7299,10 +7760,11 @@ impl Blocks {
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::COPPER, 3)];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2140:18"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Router(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Router(config)));
         }
 
         // Blocks.java:2145 — Router
@@ -7330,10 +7792,11 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 4),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2145:23"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Router(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Router(config)));
         }
 
         // Blocks.java:2151 — OverflowGate
@@ -7361,10 +7824,11 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 4),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2151:24"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::OverflowGate(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::OverflowGate(config)));
         }
 
         // Blocks.java:2156 — OverflowGate
@@ -7393,10 +7857,11 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 4),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2156:25"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::OverflowGate(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::OverflowGate(config)));
         }
 
         // Blocks.java:2162 — Unloader
@@ -7427,10 +7892,11 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 30),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2162:20"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Unloader(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Unloader(config)));
         }
 
         // Blocks.java:2168 — MassDriver
@@ -7462,10 +7928,11 @@ impl Blocks {
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(1.75, 0.0, false)));
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2168:22"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::MassDriver(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::MassDriver(config)));
         }
 
         // Blocks.java:2179 — Duct
@@ -7497,10 +7964,11 @@ impl Blocks {
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 1)];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2179:16"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Duct(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Duct(config)));
         }
 
         // Blocks.java:2186 — Duct
@@ -7539,10 +8007,11 @@ impl Blocks {
                 ItemStack::new(Items::TUNGSTEN, 1),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2186:23"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Duct(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Duct(config)));
         }
 
         // Blocks.java:2194 — DuctRouter
@@ -7576,10 +8045,11 @@ impl Blocks {
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 10)];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2194:22"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::DuctRouter(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::DuctRouter(config)));
         }
 
         // Blocks.java:2203 — OverflowDuct
@@ -7614,10 +8084,11 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 8),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2203:24"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::OverflowDuct(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::OverflowDuct(config)));
         }
 
         // Blocks.java:2211 — OverflowDuct
@@ -7653,10 +8124,11 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 8),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2211:25"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::OverflowDuct(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::OverflowDuct(config)));
         }
 
         // Blocks.java:2220 — DuctBridge
@@ -7690,10 +8162,11 @@ impl Blocks {
             b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 15)];
             config.bridge.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2220:22"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::DuctBridge(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::DuctBridge(config)));
         }
 
         // Blocks.java:2229 — DirectionalUnloader
@@ -7731,10 +8204,11 @@ impl Blocks {
                 ItemStack::new(Items::TUNGSTEN, 10),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2229:24"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::DirectionalUnloader(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::DirectionalUnloader(config)));
         }
 
         // Blocks.java:2238 — StackConveyor
@@ -7776,10 +8250,11 @@ impl Blocks {
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(1.0 / 60.0, 0.0, false)));
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2238:25"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::StackConveyor(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::StackConveyor(config)));
         }
 
         // Blocks.java:2256 — StackRouter
@@ -7822,17 +8297,18 @@ impl Blocks {
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(3.0 / 60.0, 0.0, false)));
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2256:23"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::StackRouter(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::StackRouter(config)));
         }
 
         // Blocks.java:2271 — UnitCargoLoader
         {
             let id = registry.register(ContentType::Block, "unit-cargo-loader")?;
-            let mut config = UnitCargoLoader::new(id, "unit-cargo-loader");
-            let b = &mut config.block;
+            let mut b = Block::new(id, "unit-cargo-loader");
+            let mut config = UnitCargoLoader::new(&mut b);
             b.solid = true;
             b.update = true;
             b.has_items = true;
@@ -7858,17 +8334,18 @@ impl Blocks {
                 Liquids::NITROGEN,
                 10.0 / 60.0,
             )));
-            initialize(b, items, liquids);
-            all.push(b.clone());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2271:27"));
+            registry.bind_block(reference.clone());
             config.unit_build_time = 60.0 * 8.0;
-            cargo.definitions.insert(id, CargoDefinition::Loader(config));
+            cargo.definitions.insert(reference.object_id(), Definition::new(reference, CargoDefinition::Loader(config)));
         }
 
         // Blocks.java:2286 — UnitCargoUnloadPoint
         {
             let id = registry.register(ContentType::Block, "unit-cargo-unload-point")?;
-            let mut config = UnitCargoUnloadPoint::new(id, "unit-cargo-unload-point");
-            let b = &mut config.block;
+            let mut b = Block::new(id, "unit-cargo-unload-point");
+            let mut config = UnitCargoUnloadPoint::new(&mut b);
             b.update = true;
             b.solid = true;
             b.has_items = true;
@@ -7889,105 +8366,110 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 60),
                 ItemStack::new(Items::TUNGSTEN, 60),
             ];
-            initialize(b, items, liquids);
-            all.push(b.clone());
-            cargo.definitions.insert(id, CargoDefinition::UnloadPoint(config));
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2286:32"));
+            registry.bind_block(reference.clone());
+            cargo.definitions.insert(reference.object_id(), Definition::new(reference, CargoDefinition::UnloadPoint(config)));
         }
 
         // Blocks.java:2299 — Pump
         {
             let id = registry.register(ContentType::Block, "mechanical-pump")?;
-            let mut config = Pump::new(id, "mechanical-pump");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_liquids = true;
-            config.block.group = BlockGroup::Liquids;
-            config.block.outputs_liquid = true;
-            config.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.block.group = BlockGroup::Liquids;
-            config.block.floating = true;
-            config.block.env_enabled = env::TERRESTRIAL;
-            config.block.liquid_capacity = 20.0;
-            config.block.subclass = Some("Pump".into());
+            let mut b = Block::new(id, "mechanical-pump");
+            let mut config = Pump::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_liquids = true;
+            b.group = BlockGroup::Liquids;
+            b.outputs_liquid = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.group = BlockGroup::Liquids;
+            b.floating = true;
+            b.env_enabled = env::TERRESTRIAL;
+            b.liquid_capacity = 20.0;
+            b.subclass = Some("Pump".into());
             config.pump_amount = 7.0 / 60.0;
-            config.block.category = Category::Liquid;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Liquid;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::COPPER, 15),
                 ItemStack::new(Items::METAGLASS, 10),
             ];
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            production.blocks.insert(id, ProductionBlock::Pump(config));
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2299:26"));
+            registry.bind_block(reference.clone());
+            production.blocks.insert(reference.object_id(), Definition::new(reference, ProductionBlock::Pump(config)));
         }
 
         // Blocks.java:2305 — Pump
         {
             let id = registry.register(ContentType::Block, "rotary-pump")?;
-            let mut config = Pump::new(id, "rotary-pump");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_liquids = true;
-            config.block.group = BlockGroup::Liquids;
-            config.block.outputs_liquid = true;
-            config.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.block.group = BlockGroup::Liquids;
-            config.block.floating = true;
-            config.block.env_enabled = env::TERRESTRIAL;
-            config.block.liquid_capacity = 80.0;
-            config.block.has_power = true;
-            config.block.size = 2;
-            config.block.subclass = Some("Pump".into());
+            let mut b = Block::new(id, "rotary-pump");
+            let mut config = Pump::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_liquids = true;
+            b.group = BlockGroup::Liquids;
+            b.outputs_liquid = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.group = BlockGroup::Liquids;
+            b.floating = true;
+            b.env_enabled = env::TERRESTRIAL;
+            b.liquid_capacity = 80.0;
+            b.has_power = true;
+            b.size = 2;
+            b.subclass = Some("Pump".into());
             config.pump_amount = 0.2;
-            config.block.category = Category::Liquid;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Liquid;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::COPPER, 70),
                 ItemStack::new(Items::METAGLASS, 50),
                 ItemStack::new(Items::SILICON, 20),
                 ItemStack::new(Items::TITANIUM, 35),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.3, 0.0, false)));
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            production.blocks.insert(id, ProductionBlock::Pump(config));
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2305:22"));
+            registry.bind_block(reference.clone());
+            production.blocks.insert(reference.object_id(), Definition::new(reference, ProductionBlock::Pump(config)));
         }
 
         // Blocks.java:2314 — Pump
         {
             let id = registry.register(ContentType::Block, "impulse-pump")?;
-            let mut config = Pump::new(id, "impulse-pump");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_liquids = true;
-            config.block.group = BlockGroup::Liquids;
-            config.block.outputs_liquid = true;
-            config.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.block.group = BlockGroup::Liquids;
-            config.block.floating = true;
-            config.block.env_enabled = env::TERRESTRIAL;
-            config.block.liquid_capacity = 200.0;
-            config.block.has_power = true;
-            config.block.size = 3;
-            config.block.subclass = Some("Pump".into());
+            let mut b = Block::new(id, "impulse-pump");
+            let mut config = Pump::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_liquids = true;
+            b.group = BlockGroup::Liquids;
+            b.outputs_liquid = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.group = BlockGroup::Liquids;
+            b.floating = true;
+            b.env_enabled = env::TERRESTRIAL;
+            b.liquid_capacity = 200.0;
+            b.has_power = true;
+            b.size = 3;
+            b.subclass = Some("Pump".into());
             config.pump_amount = 0.22;
-            config.block.category = Category::Liquid;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Liquid;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::COPPER, 80),
                 ItemStack::new(Items::METAGLASS, 90),
                 ItemStack::new(Items::SILICON, 30),
                 ItemStack::new(Items::TITANIUM, 40),
                 ItemStack::new(Items::THORIUM, 35),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.3, 0.0, false)));
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            production.blocks.insert(id, ProductionBlock::Pump(config));
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2314:23"));
+            registry.bind_block(reference.clone());
+            production.blocks.insert(reference.object_id(), Definition::new(reference, ProductionBlock::Pump(config)));
         }
 
         // Blocks.java:2323 — Conduit
@@ -8020,10 +8502,11 @@ impl Blocks {
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::METAGLASS, 1)];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2323:19"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Conduit(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Conduit(config)));
         }
 
         // Blocks.java:2330 — Conduit
@@ -8060,10 +8543,11 @@ impl Blocks {
                 ItemStack::new(Items::METAGLASS, 1),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2330:24"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Conduit(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Conduit(config)));
         }
 
         // Blocks.java:2338 — ArmoredConduit
@@ -8102,10 +8586,11 @@ impl Blocks {
                 ItemStack::new(Items::PLASTANIUM, 1),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2338:25"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::ArmoredConduit(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ArmoredConduit(config)));
         }
 
         // Blocks.java:2346 — LiquidRouter
@@ -8136,10 +8621,11 @@ impl Blocks {
                 ItemStack::new(Items::METAGLASS, 2),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2346:24"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::LiquidRouter(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidRouter(config)));
         }
 
         // Blocks.java:2355 — LiquidRouter
@@ -8168,10 +8654,11 @@ impl Blocks {
                 ItemStack::new(Items::METAGLASS, 15),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2355:27"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::LiquidRouter(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidRouter(config)));
         }
 
         // Blocks.java:2362 — LiquidRouter
@@ -8201,10 +8688,11 @@ impl Blocks {
                 ItemStack::new(Items::METAGLASS, 40),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2362:22"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::LiquidRouter(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidRouter(config)));
         }
 
         // Blocks.java:2370 — LiquidJunction
@@ -8231,10 +8719,11 @@ impl Blocks {
                 ItemStack::new(Items::METAGLASS, 8),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2370:26"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::LiquidJunction);
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidJunction));
         }
 
         // Blocks.java:2375 — LiquidBridge
@@ -8283,10 +8772,11 @@ impl Blocks {
             ];
             config.bridge.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2375:25"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::LiquidBridge(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidBridge(config)));
         }
 
         // Blocks.java:2387 — LiquidBridge
@@ -8339,45 +8829,47 @@ impl Blocks {
             b.add_consumer(Consumer::Power(ConsumePower::new(0.30, 0.0, false)));
             config.bridge.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2387:24"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::LiquidBridge(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidBridge(config)));
         }
 
         // Blocks.java:2404 — Pump
         {
             let id = registry.register(ContentType::Block, "reinforced-pump")?;
-            let mut config = Pump::new(id, "reinforced-pump");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.has_liquids = true;
-            config.block.group = BlockGroup::Liquids;
-            config.block.outputs_liquid = true;
-            config.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.block.group = BlockGroup::Liquids;
-            config.block.floating = true;
-            config.block.env_enabled = env::TERRESTRIAL;
-            config.block.liquid_capacity = 160.0;
-            config.block.size = 2;
-            config.block.subclass = Some("Pump".into());
+            let mut b = Block::new(id, "reinforced-pump");
+            let mut config = Pump::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_liquids = true;
+            b.group = BlockGroup::Liquids;
+            b.outputs_liquid = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.group = BlockGroup::Liquids;
+            b.floating = true;
+            b.env_enabled = env::TERRESTRIAL;
+            b.liquid_capacity = 160.0;
+            b.size = 2;
+            b.subclass = Some("Pump".into());
             config.pump_amount = 80.0 / 60.0 / 4.0;
-            config.block.category = Category::Liquid;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Liquid;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::BERYLLIUM, 40),
                 ItemStack::new(Items::TUNGSTEN, 30),
                 ItemStack::new(Items::SILICON, 20),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
                     Liquids::HYDROGEN,
                     1.5 / 60.0,
                 )));
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            production.blocks.insert(id, ProductionBlock::Pump(config));
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2404:26"));
+            registry.bind_block(reference.clone());
+            production.blocks.insert(reference.object_id(), Definition::new(reference, ProductionBlock::Pump(config)));
         }
 
         // Blocks.java:2413 — ArmoredConduit
@@ -8416,10 +8908,11 @@ impl Blocks {
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 2)];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2413:29"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::ArmoredConduit(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ArmoredConduit(config)));
         }
 
         // Blocks.java:2425 — LiquidJunction
@@ -8450,10 +8943,11 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 8),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2425:36"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::LiquidJunction);
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidJunction));
         }
 
         // Blocks.java:2435 — DirectionLiquidBridge
@@ -8496,10 +8990,11 @@ impl Blocks {
             ];
             config.bridge.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2435:35"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::DirectionLiquidBridge(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::DirectionLiquidBridge(config)));
         }
 
         // Blocks.java:2449 — LiquidRouter
@@ -8533,10 +9028,11 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 4),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2449:34"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::LiquidRouter(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidRouter(config)));
         }
 
         // Blocks.java:2461 — LiquidRouter
@@ -8568,10 +9064,11 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 16),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2461:37"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::LiquidRouter(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidRouter(config)));
         }
 
         // Blocks.java:2471 — LiquidRouter
@@ -8602,10 +9099,11 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 50),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2471:32"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::LiquidRouter(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidRouter(config)));
         }
 
         // Blocks.java:2483 — PowerNode
@@ -8644,10 +9142,11 @@ impl Blocks {
             ];
             config.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2483:21"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::PowerNode(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::PowerNode(config)));
         }
 
         // Blocks.java:2491 — PowerNode
@@ -8686,10 +9185,11 @@ impl Blocks {
             ];
             config.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2491:26"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::PowerNode(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::PowerNode(config)));
         }
 
         // Blocks.java:2498 — PowerNode
@@ -8730,10 +9230,11 @@ impl Blocks {
             ];
             config.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2498:22"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::PowerNode(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::PowerNode(config)));
         }
 
         // Blocks.java:2506 — PowerDiode
@@ -8759,10 +9260,11 @@ impl Blocks {
                 ItemStack::new(Items::METAGLASS, 10),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2506:17"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::PowerDiode(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::PowerDiode(config)));
         }
 
         // Blocks.java:2510 — Battery
@@ -8795,10 +9297,11 @@ impl Blocks {
             b.add_consumer(Consumer::Power(ConsumePower::new(0.0, 4000.0, true)));
             config.init();
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2510:19"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Battery(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Battery(config)));
         }
 
         // Blocks.java:2516 — Battery
@@ -8833,10 +9336,11 @@ impl Blocks {
             b.add_consumer(Consumer::Power(ConsumePower::new(0.0, 50000.0, true)));
             config.init();
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2516:24"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Battery(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Battery(config)));
         }
 
         // Blocks.java:2523 — ConsumeGenerator
@@ -8879,10 +9383,11 @@ impl Blocks {
             b.add_consumer(Consumer::ItemFlammable(ConsumeItemFlammable::default()));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2523:31"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::ConsumeGenerator(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ConsumeGenerator(config)));
         }
 
         // Blocks.java:2543 — ThermalGenerator
@@ -8920,10 +9425,11 @@ impl Blocks {
             ];
             config.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2543:28"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::ThermalGenerator(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ThermalGenerator(config)));
         }
 
         // Blocks.java:2554 — ConsumeGenerator
@@ -8984,10 +9490,11 @@ impl Blocks {
             b.add_consumer(Consumer::ItemFlammable(ConsumeItemFlammable::default()));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2554:26"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::ConsumeGenerator(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ConsumeGenerator(config)));
         }
 
         // Blocks.java:2589 — ConsumeGenerator
@@ -9038,10 +9545,11 @@ impl Blocks {
             )));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2589:33"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::ConsumeGenerator(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ConsumeGenerator(config)));
         }
 
         // Blocks.java:2606 — ConsumeGenerator
@@ -9084,10 +9592,11 @@ impl Blocks {
             b.add_consumer(Consumer::ItemRadioactive(ConsumeItemRadioactive::default()));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2606:24"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::ConsumeGenerator(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ConsumeGenerator(config)));
         }
 
         // Blocks.java:2619 — SolarGenerator
@@ -9116,10 +9625,11 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 8),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2619:22"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::SolarGenerator(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::SolarGenerator(config)));
         }
 
         // Blocks.java:2624 — SolarGenerator
@@ -9150,10 +9660,11 @@ impl Blocks {
                 ItemStack::new(Items::PHASE_FABRIC, 15),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2624:27"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::SolarGenerator(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::SolarGenerator(config)));
         }
 
         // Blocks.java:2630 — NuclearReactor
@@ -9220,10 +9731,11 @@ impl Blocks {
             }
             config.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2630:26"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::NuclearReactor(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::NuclearReactor(config)));
         }
 
         // Blocks.java:2650 — ImpactReactor
@@ -9291,10 +9803,11 @@ impl Blocks {
             )));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2650:25"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::ImpactReactor(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ImpactReactor(config)));
         }
 
         // Blocks.java:2667 — BeamNode
@@ -9327,8 +9840,9 @@ impl Blocks {
             b.add_consumer(Consumer::Power(ConsumePower::new(0.0, 1000.0, true)));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logistics.definitions.insert(id, LogisticsBlock::BeamNode(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2667:20"));
+            registry.bind_block(reference.clone());
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::BeamNode(config)));
         }
 
         // Blocks.java:2679 — BeamNode
@@ -9364,8 +9878,9 @@ impl Blocks {
             b.add_consumer(Consumer::Power(ConsumePower::new(0.0, 40000.0, true)));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logistics.definitions.insert(id, LogisticsBlock::BeamNode(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2679:21"));
+            registry.bind_block(reference.clone());
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::BeamNode(config)));
         }
 
         // Blocks.java:2690 — LongPowerNode
@@ -9397,8 +9912,9 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             config.node.init(&mut b);
-            all.push(b.clone());
-            logistics.definitions.insert(id, LogisticsBlock::LongPowerNode(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2690:20"));
+            registry.bind_block(reference.clone());
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LongPowerNode(config)));
         }
 
         // Blocks.java:2704 — ThermalGenerator
@@ -9444,10 +9960,11 @@ impl Blocks {
             b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 60)];
             config.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2704:28"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::ThermalGenerator(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ThermalGenerator(config)));
         }
 
         // Blocks.java:2729 — ConsumeGenerator
@@ -9515,10 +10032,11 @@ impl Blocks {
             ])));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2729:37"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::ConsumeGenerator(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ConsumeGenerator(config)));
         }
 
         // Blocks.java:2751 — ConsumeGenerator
@@ -9584,10 +10102,11 @@ impl Blocks {
             ])));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2751:30"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::ConsumeGenerator(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ConsumeGenerator(config)));
         }
 
         // Blocks.java:2781 — VariableReactor
@@ -9652,8 +10171,9 @@ impl Blocks {
                 },
             ]);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logistics.definitions.insert(id, LogisticsBlock::VariableReactor(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2781:23"));
+            registry.bind_block(reference.clone());
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::VariableReactor(config)));
         }
 
         // Blocks.java:2817 — HeaterGenerator
@@ -9757,136 +10277,143 @@ impl Blocks {
             )])));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logistics.definitions.insert(id, LogisticsBlock::HeaterGenerator(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2817:28"));
+            registry.bind_block(reference.clone());
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::HeaterGenerator(config)));
         }
 
         // Blocks.java:2884 — Drill
         {
             let id = registry.register(ContentType::Block, "mechanical-drill")?;
-            let mut config = Drill::new(id, "mechanical-drill");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.group = BlockGroup::Drills;
-            config.block.has_liquids = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopDrill".into();
-            config.block.ambient_sound_volume = 0.019;
-            config.block.env_enabled |= env::SPACE;
-            config.block.flags = vec![BlockFlag::Drill];
-            config.block.size = 2;
-            config.block.env_enabled ^= env::SPACE;
-            config.block.research_cost = Some(vec![ItemStack::new(Items::COPPER, 10)]);
-            config.block.subclass = Some("Drill".into());
+            let mut b = Block::new(id, "mechanical-drill");
+            let mut config = Drill::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.group = BlockGroup::Drills;
+            b.has_liquids = true;
+            b.has_items = true;
+            b.ambient_sound = "loopDrill".into();
+            b.ambient_sound_volume = 0.019;
+            b.env_enabled |= env::SPACE;
+            b.flags = vec![BlockFlag::Drill];
+            b.size = 2;
+            b.env_enabled ^= env::SPACE;
+            b.research_cost = Some(vec![ItemStack::new(Items::COPPER, 10)]);
+            b.subclass = Some("Drill".into());
             config.tier = 2;
             config.drill_time = 600.0;
-            config.block.category = Category::Production;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![ItemStack::new(Items::COPPER, 12)];
+            b.category = Category::Production;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![ItemStack::new(Items::COPPER, 12)];
             {
                 let mut c = ConsumeLiquid::new(Liquids::WATER, 0.05);
                 c.base = c.base.boost();
-                config.block.add_consumer(Consumer::Liquid(c));
+                b.add_consumer(Consumer::Liquid(c));
             }
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            production.blocks.insert(id, ProductionBlock::Drill(config));
+            initialize(&mut b, items, liquids);
+            config.init(&b);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2884:27"));
+            registry.bind_block(reference.clone());
+            production.blocks.insert(reference.object_id(), Definition::new(reference, ProductionBlock::Drill(config)));
         }
 
         // Blocks.java:2896 — Drill
         {
             let id = registry.register(ContentType::Block, "pneumatic-drill")?;
-            let mut config = Drill::new(id, "pneumatic-drill");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.group = BlockGroup::Drills;
-            config.block.has_liquids = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopDrill".into();
-            config.block.ambient_sound_volume = 0.019;
-            config.block.env_enabled |= env::SPACE;
-            config.block.flags = vec![BlockFlag::Drill];
-            config.block.size = 2;
-            config.block.subclass = Some("Drill".into());
+            let mut b = Block::new(id, "pneumatic-drill");
+            let mut config = Drill::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.group = BlockGroup::Drills;
+            b.has_liquids = true;
+            b.has_items = true;
+            b.ambient_sound = "loopDrill".into();
+            b.ambient_sound_volume = 0.019;
+            b.env_enabled |= env::SPACE;
+            b.flags = vec![BlockFlag::Drill];
+            b.size = 2;
+            b.subclass = Some("Drill".into());
             config.tier = 3;
             config.drill_time = 400.0;
-            config.block.category = Category::Production;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Production;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::COPPER, 18),
                 ItemStack::new(Items::GRAPHITE, 10),
             ];
             {
                 let mut c = ConsumeLiquid::new(Liquids::WATER, 3.5 / 60.0);
                 c.base = c.base.boost();
-                config.block.add_consumer(Consumer::Liquid(c));
+                b.add_consumer(Consumer::Liquid(c));
             }
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            production.blocks.insert(id, ProductionBlock::Drill(config));
+            initialize(&mut b, items, liquids);
+            config.init(&b);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2896:26"));
+            registry.bind_block(reference.clone());
+            production.blocks.insert(reference.object_id(), Definition::new(reference, ProductionBlock::Drill(config)));
         }
 
         // Blocks.java:2905 — Drill
         {
             let id = registry.register(ContentType::Block, "laser-drill")?;
-            let mut config = Drill::new(id, "laser-drill");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.group = BlockGroup::Drills;
-            config.block.has_liquids = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopDrill".into();
-            config.block.ambient_sound_volume = 0.019;
-            config.block.env_enabled |= env::SPACE;
-            config.block.flags = vec![BlockFlag::Drill];
-            config.block.size = 3;
-            config.block.has_power = true;
-            config.block.subclass = Some("Drill".into());
+            let mut b = Block::new(id, "laser-drill");
+            let mut config = Drill::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.group = BlockGroup::Drills;
+            b.has_liquids = true;
+            b.has_items = true;
+            b.ambient_sound = "loopDrill".into();
+            b.ambient_sound_volume = 0.019;
+            b.env_enabled |= env::SPACE;
+            b.flags = vec![BlockFlag::Drill];
+            b.size = 3;
+            b.has_power = true;
+            b.subclass = Some("Drill".into());
             config.drill_time = 280.0;
             config.tier = 4;
             config.update_effect = "pulverizeMedium".into();
             config.drill_effect = "mineBig".into();
-            config.block.category = Category::Production;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Production;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::COPPER, 35),
                 ItemStack::new(Items::GRAPHITE, 30),
                 ItemStack::new(Items::SILICON, 30),
                 ItemStack::new(Items::TITANIUM, 20),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.10, 0.0, false)));
             {
                 let mut c = ConsumeLiquid::new(Liquids::WATER, 0.08);
                 c.base = c.base.boost();
-                config.block.add_consumer(Consumer::Liquid(c));
+                b.add_consumer(Consumer::Liquid(c));
             }
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            production.blocks.insert(id, ProductionBlock::Drill(config));
+            initialize(&mut b, items, liquids);
+            config.init(&b);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2905:22"));
+            registry.bind_block(reference.clone());
+            production.blocks.insert(reference.object_id(), Definition::new(reference, ProductionBlock::Drill(config)));
         }
 
         // Blocks.java:2918 — Drill
         {
             let id = registry.register(ContentType::Block, "blast-drill")?;
-            let mut config = Drill::new(id, "blast-drill");
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.group = BlockGroup::Drills;
-            config.block.has_liquids = true;
-            config.block.has_items = true;
-            config.block.ambient_sound = "loopDrill".into();
-            config.block.ambient_sound_volume = 0.019;
-            config.block.env_enabled |= env::SPACE;
-            config.block.flags = vec![BlockFlag::Drill];
-            config.block.size = 4;
-            config.block.has_power = true;
-            config.block.item_capacity = 20;
-            config.block.subclass = Some("Drill".into());
+            let mut b = Block::new(id, "blast-drill");
+            let mut config = Drill::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.group = BlockGroup::Drills;
+            b.has_liquids = true;
+            b.has_items = true;
+            b.ambient_sound = "loopDrill".into();
+            b.ambient_sound_volume = 0.019;
+            b.env_enabled |= env::SPACE;
+            b.flags = vec![BlockFlag::Drill];
+            b.size = 4;
+            b.has_power = true;
+            b.item_capacity = 20;
+            b.subclass = Some("Drill".into());
             config.drill_time = 280.0;
             config.draw_rim = true;
             config.tier = 5;
@@ -9896,91 +10423,92 @@ impl Blocks {
             config.rotate_speed = 6.0;
             config.warmup_speed = 0.01;
             config.liquid_boost_intensity = 1.8;
-            config.block.category = Category::Production;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Production;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::COPPER, 65),
                 ItemStack::new(Items::SILICON, 60),
                 ItemStack::new(Items::TITANIUM, 50),
                 ItemStack::new(Items::THORIUM, 75),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(3.0, 0.0, false)));
             {
                 let mut c = ConsumeLiquid::new(Liquids::WATER, 0.1);
                 c.base = c.base.boost();
-                config.block.add_consumer(Consumer::Liquid(c));
+                b.add_consumer(Consumer::Liquid(c));
             }
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            production.blocks.insert(id, ProductionBlock::Drill(config));
+            initialize(&mut b, items, liquids);
+            config.init(&b);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2918:22"));
+            registry.bind_block(reference.clone());
+            production.blocks.insert(reference.object_id(), Definition::new(reference, ProductionBlock::Drill(config)));
         }
 
         // Blocks.java:2939 — SolidPump
         {
             let id = registry.register(ContentType::Block, "water-extractor")?;
-            let mut config = SolidPump::new(id, "water-extractor", Liquids::WATER);
-            config.pump.block.update = true;
-            config.pump.block.solid = true;
-            config.pump.block.has_liquids = true;
-            config.pump.block.group = BlockGroup::Liquids;
-            config.pump.block.outputs_liquid = true;
-            config.pump.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.pump.block.group = BlockGroup::Liquids;
-            config.pump.block.floating = true;
-            config.pump.block.env_enabled = env::TERRESTRIAL;
-            config.pump.block.has_power = true;
-            config.pump.block.env_enabled = env::TERRESTRIAL;
-            config.pump.block.size = 2;
-            config.pump.block.liquid_capacity = 40.0;
-            config.pump.block.env_required |= env::GROUND_WATER;
-            config.pump.block.subclass = Some("SolidPump".into());
+            let mut b = Block::new(id, "water-extractor");
+            let mut config = SolidPump::new(&mut b, Liquids::WATER);
+            b.update = true;
+            b.solid = true;
+            b.has_liquids = true;
+            b.group = BlockGroup::Liquids;
+            b.outputs_liquid = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.group = BlockGroup::Liquids;
+            b.floating = true;
+            b.env_enabled = env::TERRESTRIAL;
+            b.has_power = true;
+            b.env_enabled = env::TERRESTRIAL;
+            b.size = 2;
+            b.liquid_capacity = 40.0;
+            b.env_required |= env::GROUND_WATER;
+            b.subclass = Some("SolidPump".into());
             config.result = Liquids::WATER;
             config.pump.pump_amount = 0.11;
             config.rotate_speed = 1.4;
             config.attribute = Some(Attribute::WATER);
-            config.pump.block.category = Category::Production;
-            config.pump.block.build_visibility = BuildVisibility::Shown;
-            config.pump.block.requirements = vec![
+            b.category = Category::Production;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::METAGLASS, 30),
                 ItemStack::new(Items::GRAPHITE, 30),
                 ItemStack::new(Items::LEAD, 30),
                 ItemStack::new(Items::COPPER, 30),
             ];
-            config
-                .pump
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.5, 0.0, false)));
-            initialize(&mut config.pump.block, items, liquids);
-            all.push(config.pump.block.clone());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2939:26"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::SolidPump(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::SolidPump(config)));
         }
 
         // Blocks.java:2952 — AttributeCrafter
         {
             let id = registry.register(ContentType::Block, "cultivator")?;
-            let mut config = AttributeCrafter::new(GenericCrafter::new(id, "cultivator"));
-            config.crafter.block.update = true;
-            config.crafter.block.solid = true;
-            config.crafter.block.has_items = true;
-            config.crafter.block.ambient_sound = "loopMachine".into();
-            config.crafter.block.sync = true;
-            config.crafter.block.ambient_sound_volume = 0.03;
-            config.crafter.block.flags = vec![BlockFlag::Factory];
-            config.crafter.block.draw_arrow = false;
-            config.crafter.block.size = 2;
-            config.crafter.block.has_liquids = true;
-            config.crafter.block.has_power = true;
-            config.crafter.block.has_items = true;
-            config.crafter.block.liquid_capacity = 80.0;
-            config.crafter.block.env_required |= env::SPORES;
-            config.crafter.block.ambient_sound = "loopCultivator".into();
-            config.crafter.block.ambient_sound_volume = 0.075;
-            config.crafter.block.subclass = Some("AttributeCrafter".into());
+            let mut b = Block::new(id, "cultivator");
+            let mut config = AttributeCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.size = 2;
+            b.has_liquids = true;
+            b.has_power = true;
+            b.has_items = true;
+            b.liquid_capacity = 80.0;
+            b.env_required |= env::SPORES;
+            b.ambient_sound = "loopCultivator".into();
+            b.ambient_sound_volume = 0.075;
+            b.subclass = Some("AttributeCrafter".into());
             config.crafter.output_items = Some(vec![ItemStack::new(Items::SPORE_POD, 1)]);
             config.crafter.craft_time = 100.0;
             config.crafter.craft_effect = "none".into();
@@ -9994,54 +10522,53 @@ impl Blocks {
                 DrawRegion::new("-top").into(),
             ]);
             config.max_boost = 2.0;
-            config.crafter.block.category = Category::Production;
-            config.crafter.block.build_visibility = BuildVisibility::Shown;
-            config.crafter.block.requirements = vec![
+            b.category = Category::Production;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::COPPER, 25),
                 ItemStack::new(Items::LEAD, 25),
                 ItemStack::new(Items::SILICON, 10),
             ];
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(80.0 / 60.0, 0.0, false)));
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
                     Liquids::WATER,
                     18.0 / 60.0,
                 )));
-            config.crafter.init(None, None);
-            initialize(&mut config.crafter.block, items, liquids);
-            all.push(config.crafter.block.clone());
+            config.crafter.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2952:22"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::AttributeCrafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::AttributeCrafter(config)));
         }
 
         // Blocks.java:2983 — Fracker
         {
             let id = registry.register(ContentType::Block, "oil-extractor")?;
-            let mut config = Fracker::new(SolidPump::new(id, "oil-extractor", Liquids::WATER));
-            config.pump.pump.block.update = true;
-            config.pump.pump.block.solid = true;
-            config.pump.pump.block.has_liquids = true;
-            config.pump.pump.block.group = BlockGroup::Liquids;
-            config.pump.pump.block.outputs_liquid = true;
-            config.pump.pump.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.pump.pump.block.group = BlockGroup::Liquids;
-            config.pump.pump.block.floating = true;
-            config.pump.pump.block.env_enabled = env::TERRESTRIAL;
-            config.pump.pump.block.has_power = true;
-            config.pump.pump.block.env_enabled = env::TERRESTRIAL;
-            config.pump.pump.block.has_items = true;
-            config.pump.pump.block.ambient_sound = "loopDrill".into();
-            config.pump.pump.block.ambient_sound_volume = 0.03;
-            config.pump.pump.block.env_required |= env::GROUND_OIL;
-            config.pump.pump.block.size = 3;
-            config.pump.pump.block.liquid_capacity = 40.0;
-            config.pump.pump.block.subclass = Some("Fracker".into());
+            let mut b = Block::new(id, "oil-extractor");
+            let pump = SolidPump::new(&mut b, Liquids::WATER);
+            let mut config = Fracker::new(&mut b, pump);
+            b.update = true;
+            b.solid = true;
+            b.has_liquids = true;
+            b.group = BlockGroup::Liquids;
+            b.outputs_liquid = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.group = BlockGroup::Liquids;
+            b.floating = true;
+            b.env_enabled = env::TERRESTRIAL;
+            b.has_power = true;
+            b.env_enabled = env::TERRESTRIAL;
+            b.has_items = true;
+            b.ambient_sound = "loopDrill".into();
+            b.ambient_sound_volume = 0.03;
+            b.env_required |= env::GROUND_OIL;
+            b.size = 3;
+            b.liquid_capacity = 40.0;
+            b.subclass = Some("Fracker".into());
             config.pump.result = Liquids::OIL;
             config.pump.update_effect = "pulverize".into();
             config.pump.update_effect_chance = 0.05;
@@ -10049,60 +10576,53 @@ impl Blocks {
             config.pump.attribute = Some(Attribute::OIL);
             config.pump.base_efficiency = 0.0;
             config.item_use_time = 60.0;
-            config.pump.pump.block.category = Category::Production;
-            config.pump.pump.block.build_visibility = BuildVisibility::Shown;
-            config.pump.pump.block.requirements = vec![
+            b.category = Category::Production;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::COPPER, 150),
                 ItemStack::new(Items::GRAPHITE, 175),
                 ItemStack::new(Items::LEAD, 115),
                 ItemStack::new(Items::THORIUM, 115),
                 ItemStack::new(Items::SILICON, 75),
             ];
-            config
-                .pump
-                .pump
-                .block
+            b
                 .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
                     Items::SAND,
                     1,
                 )])));
-            config
-                .pump
-                .pump
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(3.0, 0.0, false)));
-            config
-                .pump
-                .pump
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::WATER, 0.15)));
-            initialize(&mut config.pump.pump.block, items, liquids);
-            all.push(config.pump.pump.block.clone());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2983:24"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::Fracker(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Fracker(config)));
         }
 
         // Blocks.java:3000 — AttributeCrafter
         {
             let id = registry.register(ContentType::Block, "vent-condenser")?;
-            let mut config = AttributeCrafter::new(GenericCrafter::new(id, "vent-condenser"));
-            config.crafter.block.update = true;
-            config.crafter.block.solid = true;
-            config.crafter.block.has_items = true;
-            config.crafter.block.ambient_sound = "loopMachine".into();
-            config.crafter.block.sync = true;
-            config.crafter.block.ambient_sound_volume = 0.03;
-            config.crafter.block.flags = vec![BlockFlag::Factory];
-            config.crafter.block.draw_arrow = false;
-            config.crafter.block.group = BlockGroup::Liquids;
-            config.crafter.block.size = 3;
-            config.crafter.block.ambient_sound = "loopHum".into();
-            config.crafter.block.ambient_sound_volume = 0.06;
-            config.crafter.block.has_liquids = true;
-            config.crafter.block.item_capacity = 0;
-            config.crafter.block.liquid_capacity = 60.0;
-            config.crafter.block.subclass = Some("AttributeCrafter".into());
+            let mut b = Block::new(id, "vent-condenser");
+            let mut config = AttributeCrafter::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.group = BlockGroup::Liquids;
+            b.size = 3;
+            b.ambient_sound = "loopHum".into();
+            b.ambient_sound_volume = 0.06;
+            b.has_liquids = true;
+            b.item_capacity = 0;
+            b.liquid_capacity = 60.0;
+            b.subclass = Some("AttributeCrafter".into());
             config.attribute = Attribute::STEAM;
             config.min_efficiency = 9.0 - 0.0001;
             config.base_efficiency = 0.0;
@@ -10123,83 +10643,84 @@ impl Blocks {
             config.boost_scale = 1.0 / 9.0;
             config.crafter.output_liquids =
                 Some(vec![LiquidStack::new(Liquids::WATER, 30.0 / 60.0)]);
-            config.crafter.block.category = Category::Production;
-            config.crafter.block.build_visibility = BuildVisibility::Shown;
-            config.crafter.block.requirements = vec![
+            b.category = Category::Production;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::GRAPHITE, 20),
                 ItemStack::new(Items::BERYLLIUM, 60),
             ];
-            config
-                .crafter
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.5, 0.0, false)));
-            config.crafter.init(None, None);
-            initialize(&mut config.crafter.block, items, liquids);
-            all.push(config.crafter.block.clone());
+            config.crafter.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3000:25"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::AttributeCrafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::AttributeCrafter(config)));
         }
 
         // Blocks.java:3021 — WallCrafter
         {
             let id = registry.register(ContentType::Block, "cliff-crusher")?;
-            let mut config = WallCrafter::new(id, "cliff-crusher", Items::SAND);
-            config.block.has_items = true;
-            config.block.rotate = true;
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.ignore_line_rotation = true;
-            config.block.region_rotated1 = 1;
-            config.block.env_enabled |= env::SPACE;
-            config.block.flags = vec![BlockFlag::Drill];
-            config.block.size = 2;
-            config.block.fog_radius = 2;
-            config.block.research_cost = Some(vec![
+            let mut b = Block::new(id, "cliff-crusher");
+            let mut config = WallCrafter::new(&mut b, Items::SAND);
+            b.has_items = true;
+            b.rotate = true;
+            b.update = true;
+            b.solid = true;
+            b.ignore_line_rotation = true;
+            b.region_rotated1 = 1;
+            b.env_enabled |= env::SPACE;
+            b.flags = vec![BlockFlag::Drill];
+            b.size = 2;
+            b.fog_radius = 2;
+            b.research_cost = Some(vec![
                 ItemStack::new(Items::BERYLLIUM, 100),
                 ItemStack::new(Items::GRAPHITE, 40),
             ]);
-            config.block.ambient_sound = "loopDrill".into();
-            config.block.ambient_sound_volume = 0.04;
-            config.block.subclass = Some("WallCrafter".into());
+            b.ambient_sound = "loopDrill".into();
+            b.ambient_sound_volume = 0.04;
+            b.subclass = Some("WallCrafter".into());
             config.drill_time = 110.0;
             config.attribute = Attribute::SAND;
             config.output = Items::SAND;
-            config.block.category = Category::Production;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Production;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::GRAPHITE, 25),
                 ItemStack::new(Items::BERYLLIUM, 20),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(11.0 / 60.0, 0.0, false)));
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            initialize(&mut b, items, liquids);
+            config.init(&b);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3021:24"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::WallCrafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::WallCrafter(config)));
         }
 
         // Blocks.java:3035 — WallCrafter
         {
             let id = registry.register(ContentType::Block, "large-cliff-crusher")?;
-            let mut config = WallCrafter::new(id, "large-cliff-crusher", Items::SAND);
-            config.block.has_items = true;
-            config.block.rotate = true;
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.ignore_line_rotation = true;
-            config.block.region_rotated1 = 1;
-            config.block.env_enabled |= env::SPACE;
-            config.block.flags = vec![BlockFlag::Drill];
-            config.block.size = 3;
-            config.block.fog_radius = 3;
-            config.block.ambient_sound = "loopDrill".into();
-            config.block.ambient_sound_volume = 0.08;
-            config.block.item_capacity = 20;
-            config.block.subclass = Some("WallCrafter".into());
+            let mut b = Block::new(id, "large-cliff-crusher");
+            let mut config = WallCrafter::new(&mut b, Items::SAND);
+            b.has_items = true;
+            b.rotate = true;
+            b.update = true;
+            b.solid = true;
+            b.ignore_line_rotation = true;
+            b.region_rotated1 = 1;
+            b.env_enabled |= env::SPACE;
+            b.flags = vec![BlockFlag::Drill];
+            b.size = 3;
+            b.fog_radius = 3;
+            b.ambient_sound = "loopDrill".into();
+            b.ambient_sound_volume = 0.08;
+            b.item_capacity = 20;
+            b.subclass = Some("WallCrafter".into());
             config.drill_time = 48.0;
             config.attribute = Attribute::SAND;
             config.output = Items::SAND;
@@ -10207,120 +10728,118 @@ impl Blocks {
                 let mut c = ConsumeItems::new(vec![ItemStack::new(Items::GRAPHITE, 1)]);
                 c.base = c.base.boost();
                 config.item_consumer = Some(Consumer::Items(c.clone()));
-                config.block.add_consumer(Consumer::Items(c));
+                b.add_consumer(Consumer::Items(c));
             }
             config.boost_item_use_time = 60.0 / 0.75;
-            config.block.category = Category::Production;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Production;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::SILICON, 80),
                 ItemStack::new(Items::SURGE_ALLOY, 15),
                 ItemStack::new(Items::BERYLLIUM, 100),
                 ItemStack::new(Items::TUNGSTEN, 50),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.0, 0.0, false)));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
                     Liquids::HYDROGEN,
                     1.0 / 60.0,
                 )));
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            initialize(&mut b, items, liquids);
+            config.init(&b);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3035:29"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::WallCrafter(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::WallCrafter(config)));
         }
 
         // Blocks.java:3057 — BeamDrill
         {
             let id = registry.register(ContentType::Block, "plasma-bore")?;
-            let mut config = BeamDrill::new(id, "plasma-bore");
-            config.block.has_items = true;
-            config.block.rotate = true;
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.draw_arrow = false;
-            config.block.region_rotated1 = 1;
-            config.block.ignore_line_rotation = true;
-            config.block.ambient_sound_volume = 0.05;
-            config.block.ambient_sound = "loopMineBeam".into();
-            config.block.env_enabled |= env::SPACE;
-            config.block.flags = vec![BlockFlag::Drill];
-            config.block.size = 2;
-            config.block.fog_radius = 3;
-            config.block.research_cost = Some(vec![ItemStack::new(Items::BERYLLIUM, 10)]);
-            config.block.subclass = Some("BeamDrill".into());
+            let mut b = Block::new(id, "plasma-bore");
+            let mut config = BeamDrill::new(&mut b);
+            b.has_items = true;
+            b.rotate = true;
+            b.update = true;
+            b.solid = true;
+            b.draw_arrow = false;
+            b.region_rotated1 = 1;
+            b.ignore_line_rotation = true;
+            b.ambient_sound_volume = 0.05;
+            b.ambient_sound = "loopMineBeam".into();
+            b.env_enabled |= env::SPACE;
+            b.flags = vec![BlockFlag::Drill];
+            b.size = 2;
+            b.fog_radius = 3;
+            b.research_cost = Some(vec![ItemStack::new(Items::BERYLLIUM, 10)]);
+            b.subclass = Some("BeamDrill".into());
             config.drill_time = 160.0;
             config.tier = 3;
             config.range = 5;
-            config.block.category = Category::Production;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![ItemStack::new(Items::BERYLLIUM, 40)];
-            config
-                .block
+            b.category = Category::Production;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 40)];
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.15, 0.0, false)));
             {
                 let mut c = ConsumeLiquid::new(Liquids::HYDROGEN, 0.25 / 60.0);
                 c.base = c.base.boost();
-                config.block.add_consumer(Consumer::Liquid(c));
+                b.add_consumer(Consumer::Liquid(c));
             }
-            config.block.clip_size = config
-                .block
+            b.clip_size = b
                 .clip_size
-                .max(config.block.size as f32 * 8.0 + (config.range + 2) as f32 * 8.0 * 2.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+                .max(b.size as f32 * 8.0 + (config.range + 2) as f32 * 8.0 * 2.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3057:22"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::BeamDrill(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::BeamDrill(config)));
         }
 
         // Blocks.java:3071 — BeamDrill
         {
             let id = registry.register(ContentType::Block, "large-plasma-bore")?;
-            let mut config = BeamDrill::new(id, "large-plasma-bore");
-            config.block.has_items = true;
-            config.block.rotate = true;
-            config.block.update = true;
-            config.block.solid = true;
-            config.block.draw_arrow = false;
-            config.block.region_rotated1 = 1;
-            config.block.ignore_line_rotation = true;
-            config.block.ambient_sound_volume = 0.05;
-            config.block.ambient_sound = "loopMineBeam".into();
-            config.block.env_enabled |= env::SPACE;
-            config.block.flags = vec![BlockFlag::Drill];
-            config.block.size = 3;
-            config.block.fog_radius = 4;
-            config.block.item_capacity = 20;
-            config.block.research_cost = Some(vec![
+            let mut b = Block::new(id, "large-plasma-bore");
+            let mut config = BeamDrill::new(&mut b);
+            b.has_items = true;
+            b.rotate = true;
+            b.update = true;
+            b.solid = true;
+            b.draw_arrow = false;
+            b.region_rotated1 = 1;
+            b.ignore_line_rotation = true;
+            b.ambient_sound_volume = 0.05;
+            b.ambient_sound = "loopMineBeam".into();
+            b.env_enabled |= env::SPACE;
+            b.flags = vec![BlockFlag::Drill];
+            b.size = 3;
+            b.fog_radius = 4;
+            b.item_capacity = 20;
+            b.research_cost = Some(vec![
                 ItemStack::new(Items::SILICON, 1500),
                 ItemStack::new(Items::OXIDE, 200),
                 ItemStack::new(Items::BERYLLIUM, 3000),
                 ItemStack::new(Items::TUNGSTEN, 1200),
             ]);
-            config.block.subclass = Some("BeamDrill".into());
+            b.subclass = Some("BeamDrill".into());
             config.drill_time = 100.0;
             config.tier = 5;
             config.range = 6;
             config.laser_width = 0.7;
-            config.block.category = Category::Production;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            b.category = Category::Production;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::SILICON, 100),
                 ItemStack::new(Items::OXIDE, 25),
                 ItemStack::new(Items::BERYLLIUM, 100),
                 ItemStack::new(Items::TUNGSTEN, 70),
             ];
-            config
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.8, 0.0, false)));
-            config
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
                     Liquids::HYDROGEN,
                     0.5 / 60.0,
@@ -10328,40 +10847,41 @@ impl Blocks {
             {
                 let mut c = ConsumeLiquid::new(Liquids::NITROGEN, 3.0 / 60.0);
                 c.base = c.base.boost();
-                config.block.add_consumer(Consumer::Liquid(c));
+                b.add_consumer(Consumer::Liquid(c));
             }
-            config.block.clip_size = config
-                .block
+            b.clip_size = b
                 .clip_size
-                .max(config.block.size as f32 * 8.0 + (config.range + 2) as f32 * 8.0 * 2.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+                .max(b.size as f32 * 8.0 + (config.range + 2) as f32 * 8.0 * 2.0);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3071:27"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::BeamDrill(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::BeamDrill(config)));
         }
 
         // Blocks.java:3089 — BurstDrill
         {
             let id = registry.register(ContentType::Block, "impact-drill")?;
-            let mut config = BurstDrill::new(Drill::new(id, "impact-drill"));
-            config.drill.block.update = true;
-            config.drill.block.solid = true;
-            config.drill.block.group = BlockGroup::Drills;
-            config.drill.block.has_liquids = true;
-            config.drill.block.has_items = true;
-            config.drill.block.ambient_sound = "loopDrill".into();
-            config.drill.block.ambient_sound_volume = 0.019;
-            config.drill.block.env_enabled |= env::SPACE;
-            config.drill.block.flags = vec![BlockFlag::Drill];
-            config.drill.block.ambient_sound_volume = 0.18;
-            config.drill.block.ambient_sound = "drillCharge".into();
-            config.drill.block.size = 4;
-            config.drill.block.has_power = true;
-            config.drill.block.item_capacity = 40;
-            config.drill.block.research_cost_multiplier = 0.5;
-            config.drill.block.fog_radius = 4;
-            config.drill.block.subclass = Some("BurstDrill".into());
+            let mut b = Block::new(id, "impact-drill");
+            let mut config = BurstDrill::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.group = BlockGroup::Drills;
+            b.has_liquids = true;
+            b.has_items = true;
+            b.ambient_sound = "loopDrill".into();
+            b.ambient_sound_volume = 0.019;
+            b.env_enabled |= env::SPACE;
+            b.flags = vec![BlockFlag::Drill];
+            b.ambient_sound_volume = 0.18;
+            b.ambient_sound = "drillCharge".into();
+            b.size = 4;
+            b.has_power = true;
+            b.item_capacity = 40;
+            b.research_cost_multiplier = 0.5;
+            b.fog_radius = 4;
+            b.subclass = Some("BurstDrill".into());
             config.drill.drill_time = 60.0 * 12.0;
             config.drill.tier = 6;
             config.drill.drill_effect = "block-effect-0631bc4e2b1b99ee".into();
@@ -10369,20 +10889,16 @@ impl Blocks {
             config.drill.blocked_items = vec![Items::THORIUM];
             config.drill.drill_multipliers.insert(Items::BERYLLIUM, 2.0);
             config.drill.liquid_boost_intensity = 1.75;
-            config.drill.block.category = Category::Production;
-            config.drill.block.build_visibility = BuildVisibility::Shown;
-            config.drill.block.requirements = vec![
+            b.category = Category::Production;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::SILICON, 70),
                 ItemStack::new(Items::BERYLLIUM, 90),
                 ItemStack::new(Items::GRAPHITE, 60),
             ];
-            config
-                .drill
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(160.0 / 60.0, 0.0, false)));
-            config
-                .drill
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
                     Liquids::WATER,
                     10.0 / 60.0,
@@ -10390,36 +10906,38 @@ impl Blocks {
             {
                 let mut c = ConsumeLiquid::new(Liquids::OZONE, 3.0 / 60.0);
                 c.base = c.base.boost();
-                config.drill.block.add_consumer(Consumer::Liquid(c));
+                b.add_consumer(Consumer::Liquid(c));
             }
-            config.drill.init();
-            initialize(&mut config.drill.block, items, liquids);
-            all.push(config.drill.block.clone());
+            initialize(&mut b, items, liquids);
+            config.drill.init(&b);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3089:23"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::BurstDrill(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::BurstDrill(config)));
         }
 
         // Blocks.java:3112 — BurstDrill
         {
             let id = registry.register(ContentType::Block, "eruption-drill")?;
-            let mut config = BurstDrill::new(Drill::new(id, "eruption-drill"));
-            config.drill.block.update = true;
-            config.drill.block.solid = true;
-            config.drill.block.group = BlockGroup::Drills;
-            config.drill.block.has_liquids = true;
-            config.drill.block.has_items = true;
-            config.drill.block.ambient_sound = "loopDrill".into();
-            config.drill.block.ambient_sound_volume = 0.019;
-            config.drill.block.env_enabled |= env::SPACE;
-            config.drill.block.flags = vec![BlockFlag::Drill];
-            config.drill.block.ambient_sound_volume = 0.18;
-            config.drill.block.ambient_sound = "drillCharge".into();
-            config.drill.block.size = 5;
-            config.drill.block.has_power = true;
-            config.drill.block.item_capacity = 60;
-            config.drill.block.fog_radius = 5;
-            config.drill.block.subclass = Some("BurstDrill".into());
+            let mut b = Block::new(id, "eruption-drill");
+            let mut config = BurstDrill::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.group = BlockGroup::Drills;
+            b.has_liquids = true;
+            b.has_items = true;
+            b.ambient_sound = "loopDrill".into();
+            b.ambient_sound_volume = 0.019;
+            b.env_enabled |= env::SPACE;
+            b.flags = vec![BlockFlag::Drill];
+            b.ambient_sound_volume = 0.18;
+            b.ambient_sound = "drillCharge".into();
+            b.size = 5;
+            b.has_power = true;
+            b.item_capacity = 60;
+            b.fog_radius = 5;
+            b.subclass = Some("BurstDrill".into());
             config.drill.drill_time = 281.25;
             config.drill.tier = 7;
             config.drill.drill_effect = "block-effect-f757f19fd565a9eb".into();
@@ -10430,21 +10948,17 @@ impl Blocks {
             config.glow_color.a = 0.6;
             config.drill.drill_multipliers.insert(Items::BERYLLIUM, 2.0);
             config.drill.liquid_boost_intensity = 2.0;
-            config.drill.block.category = Category::Production;
-            config.drill.block.build_visibility = BuildVisibility::Shown;
-            config.drill.block.requirements = vec![
+            b.category = Category::Production;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::SILICON, 300),
                 ItemStack::new(Items::OXIDE, 20),
                 ItemStack::new(Items::TUNGSTEN, 250),
                 ItemStack::new(Items::THORIUM, 150),
             ];
-            config
-                .drill
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(6.0, 0.0, false)));
-            config
-                .drill
-                .block
+            b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
                     Liquids::HYDROGEN,
                     4.0 / 60.0,
@@ -10452,14 +10966,15 @@ impl Blocks {
             {
                 let mut c = ConsumeLiquid::new(Liquids::CYANOGEN, 0.75 / 60.0);
                 c.base = c.base.boost();
-                config.drill.block.add_consumer(Consumer::Liquid(c));
+                b.add_consumer(Consumer::Liquid(c));
             }
-            config.drill.init();
-            initialize(&mut config.drill.block, items, liquids);
-            all.push(config.drill.block.clone());
+            initialize(&mut b, items, liquids);
+            config.drill.init(&b);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3112:25"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::BurstDrill(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::BurstDrill(config)));
         }
 
         // Blocks.java:3145 — CoreBlock
@@ -10512,10 +11027,11 @@ impl Blocks {
                 ItemStack::new(Items::LEAD, 800),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3145:21"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Core(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Core(config)));
         }
 
         // Blocks.java:3159 — CoreBlock
@@ -10568,10 +11084,11 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 2000),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3159:26"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Core(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Core(config)));
         }
 
         // Blocks.java:3172 — CoreBlock
@@ -10625,10 +11142,11 @@ impl Blocks {
                 ItemStack::new(Items::THORIUM, 4000),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3172:23"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Core(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Core(config)));
         }
 
         // Blocks.java:3185 — CoreBlock
@@ -10687,10 +11205,11 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 800),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3185:23"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Core(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Core(config)));
         }
 
         // Blocks.java:3207 — CoreBlock
@@ -10749,10 +11268,11 @@ impl Blocks {
             ];
             b.research_cost_multipliers.insert(Items::SILICON, 0.5);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3207:23"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Core(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Core(config)));
         }
 
         // Blocks.java:3225 — CoreBlock
@@ -10812,10 +11332,11 @@ impl Blocks {
             ];
             b.research_cost_multipliers.insert(Items::SILICON, 0.4);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3225:25"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Core(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Core(config)));
         }
 
         // Blocks.java:3243 — StorageBlock
@@ -10843,10 +11364,11 @@ impl Blocks {
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::TITANIUM, 100)];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3243:21"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Storage(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Storage(config)));
         }
 
         // Blocks.java:3250 — StorageBlock
@@ -10877,10 +11399,11 @@ impl Blocks {
                 ItemStack::new(Items::THORIUM, 125),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3250:17"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Storage(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Storage(config)));
         }
 
         // Blocks.java:3257 — StorageBlock
@@ -10912,10 +11435,11 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 40),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3257:31"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Storage(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Storage(config)));
         }
 
         // Blocks.java:3265 — StorageBlock
@@ -10948,16 +11472,18 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 100),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3265:27"));
+            registry.bind_block(reference.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::Storage(config));
+                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Storage(config)));
         }
 
         // Blocks.java:3276 — ItemTurret
         {
             let id = registry.register(ContentType::Block, "duo")?;
             let mut b = Block::new(id, "duo");
+            let config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -10984,13 +11510,16 @@ impl Blocks {
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::COPPER, 35)];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3276:15"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Item(config));
         }
 
         // Blocks.java:3351 — ItemTurret
         {
             let id = registry.register(ContentType::Block, "scatter")?;
             let mut b = Block::new(id, "scatter");
+            let config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11021,13 +11550,16 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 85),
                 ItemStack::new(Items::LEAD, 45),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3351:19"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Item(config));
         }
 
         // Blocks.java:3437 — ItemTurret
         {
             let id = registry.register(ContentType::Block, "scorch")?;
             let mut b = Block::new(id, "scorch");
+            let config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11056,13 +11588,16 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 25),
                 ItemStack::new(Items::GRAPHITE, 22),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3437:18"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Item(config));
         }
 
         // Blocks.java:3481 — ItemTurret
         {
             let id = registry.register(ContentType::Block, "hail")?;
             let mut b = Block::new(id, "hail");
+            let config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11091,13 +11626,16 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 40),
                 ItemStack::new(Items::GRAPHITE, 17),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3481:16"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Item(config));
         }
 
         // Blocks.java:3547 — LiquidTurret
         {
             let id = registry.register(ContentType::Block, "wave")?;
             let mut b = Block::new(id, "wave");
+            let config = LiquidTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11129,13 +11667,16 @@ impl Blocks {
                 ItemStack::new(Items::LEAD, 75),
                 ItemStack::new(Items::COPPER, 25),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3547:16"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Liquid(config));
         }
 
         // Blocks.java:3579 — PowerTurret
         {
             let id = registry.register(ContentType::Block, "lancer")?;
             let mut b = Block::new(id, "lancer");
+            let config = PowerTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11167,13 +11708,16 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 30),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(6.0, 0.0, false)));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3579:18"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Power(config));
         }
 
         // Blocks.java:3620 — PowerTurret
         {
             let id = registry.register(ContentType::Block, "arc")?;
             let mut b = Block::new(id, "arc");
+            let config = PowerTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11204,49 +11748,52 @@ impl Blocks {
                 ItemStack::new(Items::LEAD, 50),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(3.3, 0.0, false)));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3620:15"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Power(config));
         }
 
         // Blocks.java:3662 — TractorBeamTurret
         {
             let id = registry.register(ContentType::Block, "parallax")?;
-            let mut config = TractorBeamTurret::new(id, "parallax");
-            config.base.block.update = true;
-            config.base.block.solid = true;
-            config.base.block.outline_icon = true;
-            config.base.block.attacks = true;
-            config.base.block.group = BlockGroup::Turrets;
-            config.base.block.flags = vec![BlockFlag::Turret];
-            config.base.block.env_enabled |= env::SPACE;
-            config.base.block.has_power = true;
-            config.base.block.size = 2;
-            config.base.block.scaled_health = 160.0;
-            config.base.block.subclass = Some("TractorBeamTurret".into());
+            let mut b = Block::new(id, "parallax");
+            let mut config = TractorBeamTurret::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.outline_icon = true;
+            b.attacks = true;
+            b.group = BlockGroup::Turrets;
+            b.flags = vec![BlockFlag::Turret];
+            b.env_enabled |= env::SPACE;
+            b.has_power = true;
+            b.size = 2;
+            b.scaled_health = 160.0;
+            b.subclass = Some("TractorBeamTurret".into());
             config.force = 16.0;
             config.scaled_force = 9.0;
             config.range = 300.0;
             config.damage = 0.5;
             config.rotate_speed = 12.0;
-            config.base.block.category = Category::Turret;
-            config.base.block.build_visibility = BuildVisibility::Shown;
-            config.base.block.requirements = vec![
+            b.category = Category::Turret;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::SILICON, 160),
                 ItemStack::new(Items::TITANIUM, 110),
                 ItemStack::new(Items::GRAPHITE, 50),
             ];
-            config
-                .base
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(3.3, 0.0, false)));
-            config.init(|block| initialize(block, items, liquids));
-            all.push(config.base.block.clone());
-            defense.turrets.register_tractor(config);
+            config.init(&mut b, |block| initialize(block, items, liquids));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3662:20"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register_tractor(&reference, config);
         }
 
         // Blocks.java:3677 — ItemTurret
         {
             let id = registry.register(ContentType::Block, "swarmer")?;
             let mut b = Block::new(id, "swarmer");
+            let config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11279,13 +11826,16 @@ impl Blocks {
                 ItemStack::new(Items::PLASTANIUM, 45),
                 ItemStack::new(Items::SILICON, 30),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3677:19"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Item(config));
         }
 
         // Blocks.java:3753 — ItemTurret
         {
             let id = registry.register(ContentType::Block, "salvo")?;
             let mut b = Block::new(id, "salvo");
+            let config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11316,51 +11866,53 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 80),
                 ItemStack::new(Items::TITANIUM, 50),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3753:17"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Item(config));
         }
 
         // Blocks.java:3858 — PointDefenseTurret
         {
             let id = registry.register(ContentType::Block, "segment")?;
-            let mut config = PointDefenseTurret::new(id, "segment");
-            config.base.base.block.update = true;
-            config.base.base.block.solid = true;
-            config.base.base.block.outline_icon = true;
-            config.base.base.block.attacks = true;
-            config.base.base.block.group = BlockGroup::Turrets;
-            config.base.base.block.flags = vec![BlockFlag::Turret];
-            config.base.base.block.scaled_health = 250.0;
-            config.base.base.block.has_power = true;
-            config.base.base.block.size = 2;
-            config.base.base.block.env_enabled |= env::SPACE;
-            config.base.base.block.subclass = Some("PointDefenseTurret".into());
+            let mut b = Block::new(id, "segment");
+            let mut config = PointDefenseTurret::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.outline_icon = true;
+            b.attacks = true;
+            b.group = BlockGroup::Turrets;
+            b.flags = vec![BlockFlag::Turret];
+            b.scaled_health = 250.0;
+            b.has_power = true;
+            b.size = 2;
+            b.env_enabled |= env::SPACE;
+            b.subclass = Some("PointDefenseTurret".into());
             config.range = 180.0;
             config.shoot_length = 5.0;
             config.bullet_damage = 30.0;
             config.reload = 8.0;
-            config.base.base.block.category = Category::Turret;
-            config.base.base.block.build_visibility = BuildVisibility::Shown;
-            config.base.base.block.requirements = vec![
+            b.category = Category::Turret;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::SILICON, 130),
                 ItemStack::new(Items::THORIUM, 80),
                 ItemStack::new(Items::PHASE_FABRIC, 40),
                 ItemStack::new(Items::TITANIUM, 40),
             ];
-            config
-                .base
-                .base
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(8.0, 0.0, false)));
-            config.init();
-            initialize(&mut config.base.base.block, items, liquids);
-            all.push(config.base.base.block.clone());
-            defense.turrets.register_point(config);
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3858:19"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register_point(&reference, config);
         }
 
         // Blocks.java:3872 — LiquidTurret
         {
             let id = registry.register(ContentType::Block, "tsunami")?;
             let mut b = Block::new(id, "tsunami");
+            let config = LiquidTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11393,13 +11945,16 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 250),
                 ItemStack::new(Items::THORIUM, 100),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3872:19"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Liquid(config));
         }
 
         // Blocks.java:3937 — ItemTurret
         {
             let id = registry.register(ContentType::Block, "fuse")?;
             let mut b = Block::new(id, "fuse");
+            let config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11431,13 +11986,16 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 225),
                 ItemStack::new(Items::THORIUM, 100),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3937:16"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Item(config));
         }
 
         // Blocks.java:3977 — ItemTurret
         {
             let id = registry.register(ContentType::Block, "ripple")?;
             let mut b = Block::new(id, "ripple");
+            let config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11468,13 +12026,16 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 135),
                 ItemStack::new(Items::TITANIUM, 60),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3977:18"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Item(config));
         }
 
         // Blocks.java:4110 — ItemTurret
         {
             let id = registry.register(ContentType::Block, "cyclone")?;
             let mut b = Block::new(id, "cyclone");
+            let config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11505,13 +12066,16 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 125),
                 ItemStack::new(Items::PLASTANIUM, 80),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:4110:19"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Item(config));
         }
 
         // Blocks.java:4228 — ItemTurret
         {
             let id = registry.register(ContentType::Block, "foreshadow")?;
             let mut b = Block::new(id, "foreshadow");
+            let config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11547,13 +12111,16 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 600),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(10.0, 0.0, false)));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:4228:22"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Item(config));
         }
 
         // Blocks.java:4273 — ItemTurret
         {
             let id = registry.register(ContentType::Block, "spectre")?;
             let mut b = Block::new(id, "spectre");
+            let config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11587,13 +12154,16 @@ impl Blocks {
                 ItemStack::new(Items::PLASTANIUM, 175),
                 ItemStack::new(Items::THORIUM, 250),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:4273:19"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Item(config));
         }
 
         // Blocks.java:4341 — LaserTurret
         {
             let id = registry.register(ContentType::Block, "meltdown")?;
             let mut b = Block::new(id, "meltdown");
+            let config = LaserTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11628,13 +12198,16 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 325),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(17.0, 0.0, false)));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:4341:20"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Laser(config));
         }
 
         // Blocks.java:4378 — ItemTurret
         {
             let id = registry.register(ContentType::Block, "breach")?;
             let mut b = Block::new(id, "breach");
+            let config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11668,13 +12241,16 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 150),
                 ItemStack::new(Items::GRAPHITE, 125),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:4378:18"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Item(config));
         }
 
         // Blocks.java:4490 — ItemTurret
         {
             let id = registry.register(ContentType::Block, "diffuse")?;
             let mut b = Block::new(id, "diffuse");
+            let config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11707,13 +12283,16 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 200),
                 ItemStack::new(Items::TUNGSTEN, 50),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:4490:19"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Item(config));
         }
 
         // Blocks.java:4580 — ContinuousLiquidTurret
         {
             let id = registry.register(ContentType::Block, "sublimate")?;
             let mut b = Block::new(id, "sublimate");
+            let config = ContinuousLiquidTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11753,13 +12332,16 @@ impl Blocks {
                 ItemStack::new(Items::OXIDE, 40),
                 ItemStack::new(Items::BERYLLIUM, 400),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:4580:21"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::ContinuousLiquid(config));
         }
 
         // Blocks.java:4666 — ItemTurret
         {
             let id = registry.register(ContentType::Block, "titan")?;
             let mut b = Block::new(id, "titan");
+            let config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11794,13 +12376,16 @@ impl Blocks {
                 Liquids::HYDROGEN,
                 5.0 / 60.0,
             )));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:4666:17"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Item(config));
         }
 
         // Blocks.java:4873 — ItemTurret
         {
             let id = registry.register(ContentType::Block, "disperse")?;
             let mut b = Block::new(id, "disperse");
+            let config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11832,13 +12417,16 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 200),
                 ItemStack::new(Items::BERYLLIUM, 350),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:4873:20"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Item(config));
         }
 
         // Blocks.java:5057 — PowerTurret
         {
             let id = registry.register(ContentType::Block, "afflict")?;
             let mut b = Block::new(id, "afflict");
+            let config = PowerTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11875,13 +12463,16 @@ impl Blocks {
                 ItemStack::new(Items::OXIDE, 40),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(5.0, 0.0, false)));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:5057:19"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Power(config));
         }
 
         // Blocks.java:5180 — ContinuousTurret
         {
             let id = registry.register(ContentType::Block, "lustre")?;
             let mut b = Block::new(id, "lustre");
+            let config = ContinuousTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11919,13 +12510,16 @@ impl Blocks {
                 6.0 / 60.0,
             )));
             b.add_consumer(Consumer::Power(ConsumePower::new(200.0 / 60.0, 0.0, false)));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:5180:18"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Continuous(config));
         }
 
         // Blocks.java:5245 — ItemTurret
         {
             let id = registry.register(ContentType::Block, "scathe")?;
             let mut b = Block::new(id, "scathe");
+            let config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11959,13 +12553,16 @@ impl Blocks {
                 ItemStack::new(Items::OXIDE, 100),
                 ItemStack::new(Items::CARBIDE, 200),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:5245:18"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Item(config));
         }
 
         // Blocks.java:5689 — ItemTurret
         {
             let id = registry.register(ContentType::Block, "smite")?;
             let mut b = Block::new(id, "smite");
+            let config = ItemTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11999,13 +12596,16 @@ impl Blocks {
                 ItemStack::new(Items::CARBIDE, 500),
                 ItemStack::new(Items::PHASE_FABRIC, 300),
             ];
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:5689:17"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Item(config));
         }
 
         // Blocks.java:5959 — PowerTurret
         {
             let id = registry.register(ContentType::Block, "malign")?;
             let mut b = Block::new(id, "malign");
+            let config = PowerTurret::new(&mut b);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -12040,13 +12640,16 @@ impl Blocks {
                 ItemStack::new(Items::PHASE_FABRIC, 200),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(40.0, 0.0, false)));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:5959:18"));
+            registry.bind_block(reference.clone());
+            defense.turrets.register(&reference, TurretDefinition::Power(config));
         }
 
         // Blocks.java:6302 — UnitFactory
         {
             let id = registry.register(ContentType::Block, "ground-factory")?;
             let mut b = Block::new(id, "ground-factory");
+            let config = crate::world::blocks::units::UnitFactory::new(&mut b);
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -12080,13 +12683,16 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 80),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(1.2, 0.0, false)));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6302:25"));
+            registry.bind_block(reference.clone());
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Factory(config))));
         }
 
         // Blocks.java:6314 — UnitFactory
         {
             let id = registry.register(ContentType::Block, "air-factory")?;
             let mut b = Block::new(id, "air-factory");
+            let config = crate::world::blocks::units::UnitFactory::new(&mut b);
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -12120,13 +12726,16 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 60),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(1.2, 0.0, false)));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6314:22"));
+            registry.bind_block(reference.clone());
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Factory(config))));
         }
 
         // Blocks.java:6325 — UnitFactory
         {
             let id = registry.register(ContentType::Block, "naval-factory")?;
             let mut b = Block::new(id, "naval-factory");
+            let config = crate::world::blocks::units::UnitFactory::new(&mut b);
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -12160,13 +12769,16 @@ impl Blocks {
                 ItemStack::new(Items::METAGLASS, 120),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(1.2, 0.0, false)));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6325:24"));
+            registry.bind_block(reference.clone());
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Factory(config))));
         }
 
         // Blocks.java:6336 — Reconstructor
         {
             let id = registry.register(ContentType::Block, "additive-reconstructor")?;
             let mut b = Block::new(id, "additive-reconstructor");
+            let config = crate::world::blocks::units::Reconstructor::new(&mut b);
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -12196,13 +12808,16 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 40),
                 ItemStack::new(Items::GRAPHITE, 40),
             ])));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6336:33"));
+            registry.bind_block(reference.clone());
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
         }
 
         // Blocks.java:6356 — Reconstructor
         {
             let id = registry.register(ContentType::Block, "multiplicative-reconstructor")?;
             let mut b = Block::new(id, "multiplicative-reconstructor");
+            let config = crate::world::blocks::units::Reconstructor::new(&mut b);
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -12234,13 +12849,16 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 80),
                 ItemStack::new(Items::METAGLASS, 40),
             ])));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6356:39"));
+            registry.bind_block(reference.clone());
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
         }
 
         // Blocks.java:6376 — Reconstructor
         {
             let id = registry.register(ContentType::Block, "exponential-reconstructor")?;
             let mut b = Block::new(id, "exponential-reconstructor");
+            let config = crate::world::blocks::units::Reconstructor::new(&mut b);
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -12278,13 +12896,16 @@ impl Blocks {
                 Liquids::CRYOFLUID,
                 1.0,
             )));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6376:36"));
+            registry.bind_block(reference.clone());
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
         }
 
         // Blocks.java:6398 — Reconstructor
         {
             let id = registry.register(ContentType::Block, "tetrative-reconstructor")?;
             let mut b = Block::new(id, "tetrative-reconstructor");
+            let config = crate::world::blocks::units::Reconstructor::new(&mut b);
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -12323,22 +12944,21 @@ impl Blocks {
                 Liquids::CRYOFLUID,
                 3.0,
             )));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6398:34"));
+            registry.bind_block(reference.clone());
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
         }
 
         // Blocks.java:6420 — RepairTurret
         {
             let id = registry.register(ContentType::Block, "repair-point")?;
-            let mut config = crate::world::blocks::units::repair_turret::RepairTurret::new(
-                id,
-                "repair-point",
-            );
+            let mut b = Block::new(id, "repair-point");
+            let mut config = crate::world::blocks::units::repair_turret::RepairTurret::new(&mut b);
             config.repair_speed = 0.45;
             config.repair_radius = 60.0;
             config.beam_width = 0.73;
             config.power_use = 1.0;
             config.pulse_radius = 5.0;
-            let b = &mut config.block;
             b.ambient_sound_volume = 0.9;
             b.subclass = Some("RepairTurret".into());
             b.category = Category::Units;
@@ -12348,18 +12968,17 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 30),
                 ItemStack::new(Items::SILICON, 20),
             ];
-            config.init(|block| initialize(block, items, liquids));
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::RepairTurret(config));
+            config.init(&mut b, |block| initialize(block, items, liquids));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6420:23"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::RepairTurret(config));
         }
 
         // Blocks.java:6430 — RepairTurret
         {
             let id = registry.register(ContentType::Block, "repair-turret")?;
-            let mut config = crate::world::blocks::units::repair_turret::RepairTurret::new(
-                id,
-                "repair-turret",
-            );
+            let mut b = Block::new(id, "repair-turret");
+            let mut config = crate::world::blocks::units::repair_turret::RepairTurret::new(&mut b);
             config.length = 6.0;
             config.repair_speed = 3.0;
             config.repair_radius = 145.0;
@@ -12369,7 +12988,6 @@ impl Blocks {
             config.coolant_use = 0.16;
             config.coolant_multiplier = 1.6;
             config.accept_coolant = true;
-            let b = &mut config.block;
             b.size = 2;
             b.ambient_sound_volume = 1.25;
             b.subclass = Some("RepairTurret".into());
@@ -12380,15 +12998,17 @@ impl Blocks {
                 ItemStack::new(Items::THORIUM, 80),
                 ItemStack::new(Items::PLASTANIUM, 60),
             ];
-            config.init(|block| initialize(block, items, liquids));
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::RepairTurret(config));
+            config.init(&mut b, |block| initialize(block, items, liquids));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6430:24"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::RepairTurret(config));
         }
 
         // Blocks.java:6448 — UnitFactory
         {
             let id = registry.register(ContentType::Block, "tank-fabricator")?;
             let mut b = Block::new(id, "tank-fabricator");
+            let config = crate::world::blocks::units::UnitFactory::new(&mut b);
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -12427,13 +13047,16 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 150),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(1.5, 0.0, false)));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6448:26"));
+            registry.bind_block(reference.clone());
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Factory(config))));
         }
 
         // Blocks.java:6459 — UnitFactory
         {
             let id = registry.register(ContentType::Block, "ship-fabricator")?;
             let mut b = Block::new(id, "ship-fabricator");
+            let config = crate::world::blocks::units::UnitFactory::new(&mut b);
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -12468,13 +13091,16 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 200),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(1.5, 0.0, false)));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6459:26"));
+            registry.bind_block(reference.clone());
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Factory(config))));
         }
 
         // Blocks.java:6471 — UnitFactory
         {
             let id = registry.register(ContentType::Block, "mech-fabricator")?;
             let mut b = Block::new(id, "mech-fabricator");
+            let config = crate::world::blocks::units::UnitFactory::new(&mut b);
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -12510,13 +13136,16 @@ impl Blocks {
                 ItemStack::new(Items::TUNGSTEN, 10),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(1.5, 0.0, false)));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6471:26"));
+            registry.bind_block(reference.clone());
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Factory(config))));
         }
 
         // Blocks.java:6482 — Reconstructor
         {
             let id = registry.register(ContentType::Block, "tank-refabricator")?;
             let mut b = Block::new(id, "tank-refabricator");
+            let config = crate::world::blocks::units::Reconstructor::new(&mut b);
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -12551,13 +13180,16 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 40),
                 ItemStack::new(Items::TUNGSTEN, 30),
             ])));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6482:28"));
+            registry.bind_block(reference.clone());
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
         }
 
         // Blocks.java:6500 — Reconstructor
         {
             let id = registry.register(ContentType::Block, "ship-refabricator")?;
             let mut b = Block::new(id, "ship-refabricator");
+            let config = crate::world::blocks::units::Reconstructor::new(&mut b);
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -12598,13 +13230,16 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 60),
                 ItemStack::new(Items::TUNGSTEN, 40),
             ])));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6500:28"));
+            registry.bind_block(reference.clone());
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
         }
 
         // Blocks.java:6519 — Reconstructor
         {
             let id = registry.register(ContentType::Block, "mech-refabricator")?;
             let mut b = Block::new(id, "mech-refabricator");
+            let config = crate::world::blocks::units::Reconstructor::new(&mut b);
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -12639,13 +13274,16 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 50),
                 ItemStack::new(Items::TUNGSTEN, 40),
             ])));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6519:28"));
+            registry.bind_block(reference.clone());
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
         }
 
         // Blocks.java:6537 — Reconstructor
         {
             let id = registry.register(ContentType::Block, "prime-refabricator")?;
             let mut b = Block::new(id, "prime-refabricator");
+            let config = crate::world::blocks::units::Reconstructor::new(&mut b);
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -12681,13 +13319,16 @@ impl Blocks {
                 ItemStack::new(Items::THORIUM, 80),
                 ItemStack::new(Items::SILICON, 100),
             ])));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6537:29"));
+            registry.bind_block(reference.clone());
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
         }
 
         // Blocks.java:6558 — UnitAssembler
         {
             let id = registry.register(ContentType::Block, "tank-assembler")?;
             let mut b = Block::new(id, "tank-assembler");
+            let config = crate::world::blocks::units::UnitAssembler::new(&mut b);
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -12723,13 +13364,16 @@ impl Blocks {
                 Liquids::CYANOGEN,
                 9.0 / 60.0,
             )));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6558:25"));
+            registry.bind_block(reference.clone());
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Assembler(config))));
         }
 
         // Blocks.java:6573 — UnitAssembler
         {
             let id = registry.register(ContentType::Block, "ship-assembler")?;
             let mut b = Block::new(id, "ship-assembler");
+            let config = crate::world::blocks::units::UnitAssembler::new(&mut b);
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -12765,13 +13409,16 @@ impl Blocks {
                 Liquids::CYANOGEN,
                 12.0 / 60.0,
             )));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6573:25"));
+            registry.bind_block(reference.clone());
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Assembler(config))));
         }
 
         // Blocks.java:6587 — UnitAssembler
         {
             let id = registry.register(ContentType::Block, "mech-assembler")?;
             let mut b = Block::new(id, "mech-assembler");
+            let config = crate::world::blocks::units::UnitAssembler::new(&mut b);
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -12807,13 +13454,16 @@ impl Blocks {
                 Liquids::CYANOGEN,
                 12.0 / 60.0,
             )));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6587:25"));
+            registry.bind_block(reference.clone());
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Assembler(config))));
         }
 
         // Blocks.java:6603 — UnitAssemblerModule
         {
             let id = registry.register(ContentType::Block, "basic-assembler-module")?;
             let mut b = Block::new(id, "basic-assembler-module");
+            let config = crate::world::blocks::units::UnitAssemblerModule::new(&mut b);
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -12834,19 +13484,18 @@ impl Blocks {
                 ItemStack::new(Items::PHASE_FABRIC, 400),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(3.5, 0.0, false)));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6603:32"));
+            registry.bind_block(reference.clone());
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::AssemblerModule(config))));
         }
 
         // Blocks.java:6612 — RepairTower
         {
             let id = registry.register(ContentType::Block, "unit-repair-tower")?;
-            let mut config = crate::world::blocks::units::repair_tower::RepairTower::new(
-                id,
-                "unit-repair-tower",
-            );
+            let mut b = Block::new(id, "unit-repair-tower");
+            let mut config = crate::world::blocks::units::repair_tower::RepairTower::new(&mut b);
             config.range = 100.0;
             config.heal_amount = 1.5;
-            let b = &mut config.block;
             b.size = 2;
             b.subclass = Some("RepairTower".into());
             b.category = Category::Units;
@@ -12861,521 +13510,522 @@ impl Blocks {
                 Liquids::OZONE,
                 3.0 / 60.0,
             )));
-            initialize(b, items, liquids);
-            all.push(b.clone());
-            defense.register(DefenseBlock::RepairTower(config));
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6612:27"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::RepairTower(config));
         }
 
         // Blocks.java:6626 — PayloadConveyor
         {
             let id = registry.register(ContentType::Block, "payload-conveyor")?;
-            let mut config = PayloadConveyor::new(id, "payload-conveyor");
-            config.block.group = BlockGroup::Payloads;
-            config.block.size = 3;
-            config.block.rotate = true;
-            config.block.update = true;
-            config.block.outputs_payload = true;
-            config.block.accepts_unit_payloads = true;
-            config.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.block.sync = true;
-            config.block.under_bullets = true;
-            config.block.can_overdrive = false;
-            config.block.subclass = Some("PayloadConveyor".into());
-            config.block.category = Category::Units;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![
+            let mut b = Block::new(id, "payload-conveyor");
+            let mut config = PayloadConveyor::new(&mut b);
+            b.group = BlockGroup::Payloads;
+            b.size = 3;
+            b.rotate = true;
+            b.update = true;
+            b.outputs_payload = true;
+            b.accepts_unit_payloads = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.sync = true;
+            b.under_bullets = true;
+            b.can_overdrive = false;
+            b.subclass = Some("PayloadConveyor".into());
+            b.category = Category::Units;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::GRAPHITE, 10),
                 ItemStack::new(Items::COPPER, 10),
             ];
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6626:27"));
+            registry.bind_block(reference.clone());
             payloads
                 .definitions
-                .insert(id, PayloadDefinition::Conveyor(config));
+                .insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Conveyor(config)));
         }
 
         // Blocks.java:6631 — PayloadRouter
         {
             let id = registry.register(ContentType::Block, "payload-router")?;
-            let mut config = PayloadRouter::new(PayloadConveyor::new(id, "payload-router"));
-            config.conveyor.block.group = BlockGroup::Payloads;
-            config.conveyor.block.size = 3;
-            config.conveyor.block.rotate = true;
-            config.conveyor.block.update = true;
-            config.conveyor.block.outputs_payload = true;
-            config.conveyor.block.accepts_unit_payloads = true;
-            config.conveyor.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.conveyor.block.sync = true;
-            config.conveyor.block.under_bullets = true;
-            config.conveyor.block.outputs_payload = true;
-            config.conveyor.block.output_facing = false;
-            config.conveyor.block.configurable = true;
-            config.conveyor.block.clear_on_double_tap = true;
-            config.conveyor.block.can_overdrive = false;
-            config.conveyor.block.subclass = Some("PayloadRouter".into());
-            config.conveyor.block.category = Category::Units;
-            config.conveyor.block.build_visibility = BuildVisibility::Shown;
-            config.conveyor.block.requirements = vec![
+            let mut b = Block::new(id, "payload-router");
+            let mut config = PayloadRouter::new(&mut b);
+            b.group = BlockGroup::Payloads;
+            b.size = 3;
+            b.rotate = true;
+            b.update = true;
+            b.outputs_payload = true;
+            b.accepts_unit_payloads = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.sync = true;
+            b.under_bullets = true;
+            b.outputs_payload = true;
+            b.output_facing = false;
+            b.configurable = true;
+            b.clear_on_double_tap = true;
+            b.can_overdrive = false;
+            b.subclass = Some("PayloadRouter".into());
+            b.category = Category::Units;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::GRAPHITE, 15),
                 ItemStack::new(Items::COPPER, 10),
             ];
-            config.conveyor.init();
-            initialize(&mut config.conveyor.block, items, liquids);
-            all.push(config.conveyor.block.clone());
+            config.conveyor.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6631:25"));
+            registry.bind_block(reference.clone());
             payloads
                 .definitions
-                .insert(id, PayloadDefinition::Router(config));
+                .insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Router(config)));
         }
 
         // Blocks.java:6636 — PayloadConveyor
         {
             let id = registry.register(ContentType::Block, "reinforced-payload-conveyor")?;
-            let mut config = PayloadConveyor::new(id, "reinforced-payload-conveyor");
-            config.block.group = BlockGroup::Payloads;
-            config.block.size = 3;
-            config.block.rotate = true;
-            config.block.update = true;
-            config.block.outputs_payload = true;
-            config.block.accepts_unit_payloads = true;
-            config.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.block.sync = true;
-            config.block.under_bullets = true;
-            config.block.can_overdrive = false;
-            config.block.health = 800;
-            config.block.research_cost_multiplier = 4.0;
-            config.block.under_bullets = true;
-            config.block.subclass = Some("PayloadConveyor".into());
+            let mut b = Block::new(id, "reinforced-payload-conveyor");
+            let mut config = PayloadConveyor::new(&mut b);
+            b.group = BlockGroup::Payloads;
+            b.size = 3;
+            b.rotate = true;
+            b.update = true;
+            b.outputs_payload = true;
+            b.accepts_unit_payloads = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.sync = true;
+            b.under_bullets = true;
+            b.can_overdrive = false;
+            b.health = 800;
+            b.research_cost_multiplier = 4.0;
+            b.under_bullets = true;
+            b.subclass = Some("PayloadConveyor".into());
             config.move_time = 35.0;
-            config.block.category = Category::Units;
-            config.block.build_visibility = BuildVisibility::Shown;
-            config.block.requirements = vec![ItemStack::new(Items::TUNGSTEN, 10)];
-            config.init();
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
+            b.category = Category::Units;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![ItemStack::new(Items::TUNGSTEN, 10)];
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6636:37"));
+            registry.bind_block(reference.clone());
             payloads
                 .definitions
-                .insert(id, PayloadDefinition::Conveyor(config));
+                .insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Conveyor(config)));
         }
 
         // Blocks.java:6645 — PayloadRouter
         {
             let id = registry.register(ContentType::Block, "reinforced-payload-router")?;
-            let mut config =
-                PayloadRouter::new(PayloadConveyor::new(id, "reinforced-payload-router"));
-            config.conveyor.block.group = BlockGroup::Payloads;
-            config.conveyor.block.size = 3;
-            config.conveyor.block.rotate = true;
-            config.conveyor.block.update = true;
-            config.conveyor.block.outputs_payload = true;
-            config.conveyor.block.accepts_unit_payloads = true;
-            config.conveyor.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.conveyor.block.sync = true;
-            config.conveyor.block.under_bullets = true;
-            config.conveyor.block.outputs_payload = true;
-            config.conveyor.block.output_facing = false;
-            config.conveyor.block.configurable = true;
-            config.conveyor.block.clear_on_double_tap = true;
-            config.conveyor.block.health = 800;
-            config.conveyor.block.can_overdrive = false;
-            config.conveyor.block.research_cost_multiplier = 4.0;
-            config.conveyor.block.under_bullets = true;
-            config.conveyor.block.subclass = Some("PayloadRouter".into());
+            let mut b = Block::new(id, "reinforced-payload-router");
+            let mut config = PayloadRouter::new(&mut b);
+            b.group = BlockGroup::Payloads;
+            b.size = 3;
+            b.rotate = true;
+            b.update = true;
+            b.outputs_payload = true;
+            b.accepts_unit_payloads = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.sync = true;
+            b.under_bullets = true;
+            b.outputs_payload = true;
+            b.output_facing = false;
+            b.configurable = true;
+            b.clear_on_double_tap = true;
+            b.health = 800;
+            b.can_overdrive = false;
+            b.research_cost_multiplier = 4.0;
+            b.under_bullets = true;
+            b.subclass = Some("PayloadRouter".into());
             config.conveyor.move_time = 35.0;
-            config.conveyor.block.category = Category::Units;
-            config.conveyor.block.build_visibility = BuildVisibility::Shown;
-            config.conveyor.block.requirements = vec![ItemStack::new(Items::TUNGSTEN, 15)];
-            config.conveyor.init();
-            initialize(&mut config.conveyor.block, items, liquids);
-            all.push(config.conveyor.block.clone());
+            b.category = Category::Units;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![ItemStack::new(Items::TUNGSTEN, 15)];
+            config.conveyor.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6645:35"));
+            registry.bind_block(reference.clone());
             payloads
                 .definitions
-                .insert(id, PayloadDefinition::Router(config));
+                .insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Router(config)));
         }
 
         // Blocks.java:6654 — PayloadMassDriver
         {
             let id = registry.register(ContentType::Block, "payload-mass-driver")?;
-            let mut config = PayloadMassDriver::new(id, "payload-mass-driver");
-            config.payload.block.update = true;
-            config.payload.block.sync = true;
-            config.payload.block.group = BlockGroup::Payloads;
-            config.payload.block.accepts_unit_payloads = true;
-            config.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.payload.block.update = true;
-            config.payload.block.solid = true;
-            config.payload.block.configurable = true;
-            config.payload.block.has_power = true;
-            config.payload.block.outline_icon = true;
-            config.payload.block.sync = true;
-            config.payload.block.rotate = true;
-            config.payload.block.outputs_payload = true;
-            config.payload.block.group = BlockGroup::Units;
-            config.payload.block.region_rotated1 = 1;
-            config.payload.block.size = 3;
-            config.payload.block.fog_radius = 5;
-            config.payload.block.subclass = Some("PayloadMassDriver".into());
+            let mut b = Block::new(id, "payload-mass-driver");
+            let mut config = PayloadMassDriver::new(&mut b);
+            b.update = true;
+            b.sync = true;
+            b.group = BlockGroup::Payloads;
+            b.accepts_unit_payloads = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.update = true;
+            b.solid = true;
+            b.configurable = true;
+            b.has_power = true;
+            b.outline_icon = true;
+            b.sync = true;
+            b.rotate = true;
+            b.outputs_payload = true;
+            b.group = BlockGroup::Units;
+            b.region_rotated1 = 1;
+            b.size = 3;
+            b.fog_radius = 5;
+            b.subclass = Some("PayloadMassDriver".into());
             config.payload.region_suffix = "-dark".into();
             config.reload = 45.0;
             config.charge_time = 70.0;
             config.range = 700.0;
             config.max_payload_size = 2.5;
-            config.payload.block.category = Category::Units;
-            config.payload.block.build_visibility = BuildVisibility::Shown;
-            config.payload.block.requirements = vec![
+            b.category = Category::Units;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::TUNGSTEN, 40),
                 ItemStack::new(Items::SILICON, 50),
                 ItemStack::new(Items::GRAPHITE, 20),
             ];
-            config
-                .payload
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.5, 0.0, false)));
-            initialize(&mut config.payload.block, items, liquids);
-            config.init();
-            all.push(config.payload.block.clone());
+            initialize(&mut b, items, liquids);
+            config.init(&mut b);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6654:29"));
+            registry.bind_block(reference.clone());
             payloads.definitions.insert(
-                id,
-                PayloadDefinition::Extra(PayloadExtraDefinition::MassDriver(config)),
+                reference.object_id(),
+                Definition::new(reference, PayloadDefinition::Extra(PayloadExtraDefinition::MassDriver(config))),
             );
         }
 
         // Blocks.java:6666 — PayloadMassDriver
         {
             let id = registry.register(ContentType::Block, "large-payload-mass-driver")?;
-            let mut config = PayloadMassDriver::new(id, "large-payload-mass-driver");
-            config.payload.block.update = true;
-            config.payload.block.sync = true;
-            config.payload.block.group = BlockGroup::Payloads;
-            config.payload.block.accepts_unit_payloads = true;
-            config.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.payload.block.update = true;
-            config.payload.block.solid = true;
-            config.payload.block.configurable = true;
-            config.payload.block.has_power = true;
-            config.payload.block.outline_icon = true;
-            config.payload.block.sync = true;
-            config.payload.block.rotate = true;
-            config.payload.block.outputs_payload = true;
-            config.payload.block.group = BlockGroup::Units;
-            config.payload.block.region_rotated1 = 1;
-            config.payload.block.size = 5;
-            config.payload.block.subclass = Some("PayloadMassDriver".into());
+            let mut b = Block::new(id, "large-payload-mass-driver");
+            let mut config = PayloadMassDriver::new(&mut b);
+            b.update = true;
+            b.sync = true;
+            b.group = BlockGroup::Payloads;
+            b.accepts_unit_payloads = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.update = true;
+            b.solid = true;
+            b.configurable = true;
+            b.has_power = true;
+            b.outline_icon = true;
+            b.sync = true;
+            b.rotate = true;
+            b.outputs_payload = true;
+            b.group = BlockGroup::Units;
+            b.region_rotated1 = 1;
+            b.size = 5;
+            b.subclass = Some("PayloadMassDriver".into());
             config.payload.region_suffix = "-dark".into();
             config.reload = 130.0;
             config.charge_time = 100.0;
             config.range = 2100.0;
             config.max_payload_size = 4.0;
-            config.payload.block.category = Category::Units;
-            config.payload.block.build_visibility = BuildVisibility::Shown;
-            config.payload.block.requirements = vec![
+            b.category = Category::Units;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::PHASE_FABRIC, 10),
                 ItemStack::new(Items::TUNGSTEN, 120),
                 ItemStack::new(Items::SILICON, 150),
                 ItemStack::new(Items::GRAPHITE, 60),
                 ItemStack::new(Items::OXIDE, 30),
             ];
-            config
-                .payload
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(3.0, 0.0, false)));
-            initialize(&mut config.payload.block, items, liquids);
-            config.init();
-            all.push(config.payload.block.clone());
+            initialize(&mut b, items, liquids);
+            config.init(&mut b);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6666:34"));
+            registry.bind_block(reference.clone());
             payloads.definitions.insert(
-                id,
-                PayloadDefinition::Extra(PayloadExtraDefinition::MassDriver(config)),
+                reference.object_id(),
+                Definition::new(reference, PayloadDefinition::Extra(PayloadExtraDefinition::MassDriver(config))),
             );
         }
 
         // Blocks.java:6677 — PayloadDeconstructor
         {
             let id = registry.register(ContentType::Block, "small-deconstructor")?;
-            let mut config = PayloadDeconstructor::new(id, "small-deconstructor");
-            config.payload.block.update = true;
-            config.payload.block.sync = true;
-            config.payload.block.group = BlockGroup::Payloads;
-            config.payload.block.accepts_unit_payloads = true;
-            config.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.payload.block.outputs_payload = false;
-            config.payload.block.accepts_payload = true;
-            config.payload.block.update = true;
-            config.payload.block.rotate = false;
-            config.payload.block.solid = true;
-            config.payload.block.size = 5;
-            config.payload.block.clip_size = 120.0;
-            config.payload.block.has_items = true;
-            config.payload.block.has_power = true;
-            config.payload.block.item_capacity = 100;
-            config.payload.block.item_capacity = 100;
-            config.payload.block.size = 3;
-            config.payload.block.separate_item_capacity = true;
-            config.payload.block.subclass = Some("PayloadDeconstructor".into());
+            let mut b = Block::new(id, "small-deconstructor");
+            let mut config = PayloadDeconstructor::new(&mut b);
+            b.update = true;
+            b.sync = true;
+            b.group = BlockGroup::Payloads;
+            b.accepts_unit_payloads = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.outputs_payload = false;
+            b.accepts_payload = true;
+            b.update = true;
+            b.rotate = false;
+            b.solid = true;
+            b.size = 5;
+            b.clip_size = 120.0;
+            b.has_items = true;
+            b.has_power = true;
+            b.item_capacity = 100;
+            b.item_capacity = 100;
+            b.size = 3;
+            b.separate_item_capacity = true;
+            b.subclass = Some("PayloadDeconstructor".into());
             config.payload.region_suffix = "-dark".into();
-            config.item_buffer = config.payload.block.item_capacity - 20;
+            config.item_buffer = b.item_capacity - 20;
             config.deconstruct_speed = 3.0;
             config.max_payload_size = 3.0;
-            config.payload.block.category = Category::Units;
-            config.payload.block.build_visibility = BuildVisibility::Shown;
-            config.payload.block.requirements = vec![
+            b.category = Category::Units;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::BERYLLIUM, 70),
                 ItemStack::new(Items::SILICON, 70),
                 ItemStack::new(Items::OXIDE, 25),
                 ItemStack::new(Items::GRAPHITE, 50),
             ];
-            config
-                .payload
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.0, 0.0, false)));
-            initialize(&mut config.payload.block, items, liquids);
-            all.push(config.payload.block.clone());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6677:30"));
+            registry.bind_block(reference.clone());
             payloads.definitions.insert(
-                id,
-                PayloadDefinition::Extra(PayloadExtraDefinition::Deconstructor(config)),
+                reference.object_id(),
+                Definition::new(reference, PayloadDefinition::Extra(PayloadExtraDefinition::Deconstructor(config))),
             );
         }
 
         // Blocks.java:6691 — PayloadDeconstructor
         {
             let id = registry.register(ContentType::Block, "deconstructor")?;
-            let mut config = PayloadDeconstructor::new(id, "deconstructor");
-            config.payload.block.update = true;
-            config.payload.block.sync = true;
-            config.payload.block.group = BlockGroup::Payloads;
-            config.payload.block.accepts_unit_payloads = true;
-            config.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.payload.block.outputs_payload = false;
-            config.payload.block.accepts_payload = true;
-            config.payload.block.update = true;
-            config.payload.block.rotate = false;
-            config.payload.block.solid = true;
-            config.payload.block.size = 5;
-            config.payload.block.clip_size = 120.0;
-            config.payload.block.has_items = true;
-            config.payload.block.has_power = true;
-            config.payload.block.item_capacity = 100;
-            config.payload.block.item_capacity = 320;
-            config.payload.block.size = 5;
-            config.payload.block.separate_item_capacity = true;
-            config.payload.block.subclass = Some("PayloadDeconstructor".into());
+            let mut b = Block::new(id, "deconstructor");
+            let mut config = PayloadDeconstructor::new(&mut b);
+            b.update = true;
+            b.sync = true;
+            b.group = BlockGroup::Payloads;
+            b.accepts_unit_payloads = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.outputs_payload = false;
+            b.accepts_payload = true;
+            b.update = true;
+            b.rotate = false;
+            b.solid = true;
+            b.size = 5;
+            b.clip_size = 120.0;
+            b.has_items = true;
+            b.has_power = true;
+            b.item_capacity = 100;
+            b.item_capacity = 320;
+            b.size = 5;
+            b.separate_item_capacity = true;
+            b.subclass = Some("PayloadDeconstructor".into());
             config.payload.region_suffix = "-dark".into();
-            config.item_buffer = config.payload.block.item_capacity - 20;
+            config.item_buffer = b.item_capacity - 20;
             config.deconstruct_speed = 6.0;
-            config.payload.block.category = Category::Units;
-            config.payload.block.build_visibility = BuildVisibility::Shown;
-            config.payload.block.requirements = vec![
+            b.category = Category::Units;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::BERYLLIUM, 250),
                 ItemStack::new(Items::OXIDE, 100),
                 ItemStack::new(Items::SILICON, 250),
                 ItemStack::new(Items::CARBIDE, 50),
             ];
-            config
-                .payload
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(3.0, 0.0, false)));
-            initialize(&mut config.payload.block, items, liquids);
-            all.push(config.payload.block.clone());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6691:25"));
+            registry.bind_block(reference.clone());
             payloads.definitions.insert(
-                id,
-                PayloadDefinition::Extra(PayloadExtraDefinition::Deconstructor(config)),
+                reference.object_id(),
+                Definition::new(reference, PayloadDefinition::Extra(PayloadExtraDefinition::Deconstructor(config))),
             );
         }
 
         // Blocks.java:6702 — Constructor
         {
             let id = registry.register(ContentType::Block, "constructor")?;
-            let mut config =
-                Constructor::new(BlockProducer::new(PayloadBlock::new(id, "constructor")));
-            config.producer.payload.block.update = true;
-            config.producer.payload.block.sync = true;
-            config.producer.payload.block.group = BlockGroup::Payloads;
-            config.producer.payload.block.accepts_unit_payloads = true;
-            config.producer.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.producer.payload.block.size = 3;
-            config.producer.payload.block.update = true;
-            config.producer.payload.block.outputs_payload = true;
-            config.producer.payload.block.has_items = true;
-            config.producer.payload.block.solid = true;
-            config.producer.payload.block.has_power = true;
-            config.producer.payload.block.accepts_unit_payloads = false;
-            config.producer.payload.block.rotate = true;
-            config.producer.payload.block.region_rotated1 = 1;
-            config.producer.payload.block.size = 3;
-            config.producer.payload.block.configurable = true;
-            config.producer.payload.block.clear_on_double_tap = true;
-            config.producer.payload.block.has_power = true;
-            config.producer.payload.block.size = 3;
-            config.producer.payload.block.subclass = Some("Constructor".into());
+            let mut b = Block::new(id, "constructor");
+            let mut config = Constructor::new(&mut b);
+            b.update = true;
+            b.sync = true;
+            b.group = BlockGroup::Payloads;
+            b.accepts_unit_payloads = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.size = 3;
+            b.update = true;
+            b.outputs_payload = true;
+            b.has_items = true;
+            b.solid = true;
+            b.has_power = true;
+            b.accepts_unit_payloads = false;
+            b.rotate = true;
+            b.region_rotated1 = 1;
+            b.size = 3;
+            b.configurable = true;
+            b.clear_on_double_tap = true;
+            b.has_power = true;
+            b.size = 3;
+            b.subclass = Some("Constructor".into());
             config.producer.payload.region_suffix = "-dark".into();
             config.producer.build_speed = 0.6;
             config.filter = vec![
-                Self::TUNGSTEN_WALL_LARGE,
-                Self::BERYLLIUM_WALL_LARGE,
-                Self::CARBIDE_WALL_LARGE,
-                Self::REINFORCED_SURGE_WALL_LARGE,
-                Self::REINFORCED_LIQUID_CONTAINER,
-                Self::REINFORCED_CONTAINER,
-                Self::BEAM_NODE,
+                all.current_ref(Self::TUNGSTEN_WALL_LARGE),
+                all.current_ref(Self::BERYLLIUM_WALL_LARGE),
+                all.current_ref(Self::CARBIDE_WALL_LARGE),
+                all.current_ref(Self::REINFORCED_SURGE_WALL_LARGE),
+                all.current_ref(Self::REINFORCED_LIQUID_CONTAINER),
+                all.current_ref(Self::REINFORCED_CONTAINER),
+                all.current_ref(Self::BEAM_NODE),
             ];
-            config.producer.payload.block.category = Category::Units;
-            config.producer.payload.block.build_visibility = BuildVisibility::Shown;
-            config.producer.payload.block.requirements = vec![
+            b.category = Category::Units;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::SILICON, 50),
                 ItemStack::new(Items::BERYLLIUM, 75),
                 ItemStack::new(Items::TUNGSTEN, 40),
             ];
-            config
-                .producer
-                .payload
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(2.5, 0.0, false)));
-            initialize(&mut config.producer.payload.block, items, liquids);
-            all.push(config.producer.payload.block.clone());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6702:23"));
+            registry.bind_block(reference.clone());
             payloads
                 .definitions
-                .insert(id, PayloadDefinition::Constructor(config));
+                .insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Constructor(config)));
         }
 
         // Blocks.java:6714 — Constructor
         {
             let id = registry.register(ContentType::Block, "large-constructor")?;
-            let mut config = Constructor::new(BlockProducer::new(PayloadBlock::new(
-                id,
-                "large-constructor",
-            )));
-            config.producer.payload.block.update = true;
-            config.producer.payload.block.sync = true;
-            config.producer.payload.block.group = BlockGroup::Payloads;
-            config.producer.payload.block.accepts_unit_payloads = true;
-            config.producer.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.producer.payload.block.size = 3;
-            config.producer.payload.block.update = true;
-            config.producer.payload.block.outputs_payload = true;
-            config.producer.payload.block.has_items = true;
-            config.producer.payload.block.solid = true;
-            config.producer.payload.block.has_power = true;
-            config.producer.payload.block.accepts_unit_payloads = false;
-            config.producer.payload.block.rotate = true;
-            config.producer.payload.block.region_rotated1 = 1;
-            config.producer.payload.block.size = 3;
-            config.producer.payload.block.configurable = true;
-            config.producer.payload.block.clear_on_double_tap = true;
-            config.producer.payload.block.has_power = true;
-            config.producer.payload.block.size = 5;
-            config.producer.payload.block.subclass = Some("Constructor".into());
+            let mut b = Block::new(id, "large-constructor");
+            let mut config = Constructor::new(&mut b);
+            b.update = true;
+            b.sync = true;
+            b.group = BlockGroup::Payloads;
+            b.accepts_unit_payloads = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.size = 3;
+            b.update = true;
+            b.outputs_payload = true;
+            b.has_items = true;
+            b.solid = true;
+            b.has_power = true;
+            b.accepts_unit_payloads = false;
+            b.rotate = true;
+            b.region_rotated1 = 1;
+            b.size = 3;
+            b.configurable = true;
+            b.clear_on_double_tap = true;
+            b.has_power = true;
+            b.size = 5;
+            b.subclass = Some("Constructor".into());
             config.producer.payload.region_suffix = "-dark".into();
             config.producer.build_speed = 5.0;
             config.max_block_size = 4;
             config.min_block_size = 3;
-            config.producer.payload.block.category = Category::Units;
-            config.producer.payload.block.build_visibility = BuildVisibility::Shown;
-            config.producer.payload.block.requirements = vec![
+            b.category = Category::Units;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::SILICON, 150),
                 ItemStack::new(Items::OXIDE, 100),
                 ItemStack::new(Items::TUNGSTEN, 200),
                 ItemStack::new(Items::THORIUM, 80),
             ];
-            config
-                .producer
-                .payload
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(5.0, 0.0, false)));
-            initialize(&mut config.producer.payload.block, items, liquids);
-            all.push(config.producer.payload.block.clone());
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6714:28"));
+            registry.bind_block(reference.clone());
             payloads
                 .definitions
-                .insert(id, PayloadDefinition::Constructor(config));
+                .insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Constructor(config)));
         }
 
         // Blocks.java:6726 — PayloadLoader
         {
             let id = registry.register(ContentType::Block, "payload-loader")?;
-            let mut config = PayloadLoader::new(PayloadBlock::new(id, "payload-loader"));
-            config.payload.block.update = true;
-            config.payload.block.sync = true;
-            config.payload.block.group = BlockGroup::Payloads;
-            config.payload.block.accepts_unit_payloads = true;
-            config.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.payload.block.has_items = true;
-            config.payload.block.has_liquids = true;
-            config.payload.block.has_power = true;
-            config.payload.block.item_capacity = 100;
-            config.payload.block.liquid_capacity = 100.0;
-            config.payload.block.update = true;
-            config.payload.block.outputs_payload = true;
-            config.payload.block.size = 3;
-            config.payload.block.rotate = true;
-            config.payload.block.can_overdrive = false;
-            config.payload.block.has_power = true;
-            config.payload.block.size = 3;
-            config.payload.block.fog_radius = 5;
-            config.payload.block.subclass = Some("PayloadLoader".into());
+            let mut b = Block::new(id, "payload-loader");
+            let mut config = PayloadLoader::new(&mut b);
+            b.update = true;
+            b.sync = true;
+            b.group = BlockGroup::Payloads;
+            b.accepts_unit_payloads = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.has_items = true;
+            b.has_liquids = true;
+            b.has_power = true;
+            b.item_capacity = 100;
+            b.liquid_capacity = 100.0;
+            b.update = true;
+            b.outputs_payload = true;
+            b.size = 3;
+            b.rotate = true;
+            b.can_overdrive = false;
+            b.has_power = true;
+            b.size = 3;
+            b.fog_radius = 5;
+            b.subclass = Some("PayloadLoader".into());
             config.payload.region_suffix = "-dark".into();
-            config.payload.block.category = Category::Units;
-            config.payload.block.build_visibility = BuildVisibility::Shown;
-            config.payload.block.requirements = vec![
+            b.category = Category::Units;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::GRAPHITE, 80),
                 ItemStack::new(Items::SILICON, 160),
                 ItemStack::new(Items::TUNGSTEN, 90),
             ];
-            config
-                .payload
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(2.0, 0.0, false)));
-            config.init();
-            initialize(&mut config.payload.block, items, liquids);
-            all.push(config.payload.block.clone());
+            config.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6726:25"));
+            registry.bind_block(reference.clone());
             payloads
                 .definitions
-                .insert(id, PayloadDefinition::Loader(config));
+                .insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Loader(config)));
         }
 
         // Blocks.java:6735 — PayloadUnloader
         {
             let id = registry.register(ContentType::Block, "payload-unloader")?;
-            let mut config = PayloadUnloader::new(PayloadBlock::new(id, "payload-unloader"));
-            config.loader.payload.block.update = true;
-            config.loader.payload.block.sync = true;
-            config.loader.payload.block.group = BlockGroup::Payloads;
-            config.loader.payload.block.accepts_unit_payloads = true;
-            config.loader.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.loader.payload.block.has_items = true;
-            config.loader.payload.block.has_liquids = true;
-            config.loader.payload.block.has_power = true;
-            config.loader.payload.block.item_capacity = 100;
-            config.loader.payload.block.liquid_capacity = 100.0;
-            config.loader.payload.block.update = true;
-            config.loader.payload.block.outputs_payload = true;
-            config.loader.payload.block.size = 3;
-            config.loader.payload.block.rotate = true;
-            config.loader.payload.block.can_overdrive = false;
-            config.loader.payload.block.outputs_power = true;
-            config.loader.payload.block.consumes_power = true;
-            config.loader.payload.block.outputs_liquid = true;
-            config.loader.payload.block.can_overdrive = false;
-            config.loader.payload.block.has_power = true;
-            config.loader.payload.block.size = 3;
-            config.loader.payload.block.fog_radius = 5;
-            config.loader.payload.block.subclass = Some("PayloadUnloader".into());
+            let mut b = Block::new(id, "payload-unloader");
+            let mut config = PayloadUnloader::new(&mut b);
+            b.update = true;
+            b.sync = true;
+            b.group = BlockGroup::Payloads;
+            b.accepts_unit_payloads = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.has_items = true;
+            b.has_liquids = true;
+            b.has_power = true;
+            b.item_capacity = 100;
+            b.liquid_capacity = 100.0;
+            b.update = true;
+            b.outputs_payload = true;
+            b.size = 3;
+            b.rotate = true;
+            b.can_overdrive = false;
+            b.outputs_power = true;
+            b.consumes_power = true;
+            b.outputs_liquid = true;
+            b.can_overdrive = false;
+            b.has_power = true;
+            b.size = 3;
+            b.fog_radius = 5;
+            b.subclass = Some("PayloadUnloader".into());
             config.loader.payload.region_suffix = "-dark".into();
-            config.loader.payload.block.category = Category::Units;
-            config.loader.payload.block.build_visibility = BuildVisibility::Shown;
-            config.loader.payload.block.requirements = vec![
+            b.category = Category::Units;
+            b.build_visibility = BuildVisibility::Shown;
+            b.requirements = vec![
                 ItemStack::new(Items::GRAPHITE, 140),
                 ItemStack::new(Items::SILICON, 220),
                 ItemStack::new(Items::TUNGSTEN, 180),
             ];
-            config
-                .loader
-                .payload
-                .block
+            b
                 .add_consumer(Consumer::Power(ConsumePower::new(2.0, 0.0, false)));
-            config.loader.init();
-            initialize(&mut config.loader.payload.block, items, liquids);
-            all.push(config.loader.payload.block.clone());
+            config.loader.init(&mut b);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6735:27"));
+            registry.bind_block(reference.clone());
             payloads
                 .definitions
-                .insert(id, PayloadDefinition::Unloader(config));
+                .insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Unloader(config)));
         }
 
         // Blocks.java:6747 — PowerSource
@@ -13391,8 +14041,9 @@ impl Blocks {
             b.requirements = vec![];
             config.node.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logistics.definitions.insert(id, LogisticsBlock::PowerSource(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6747:23"));
+            registry.bind_block(reference.clone());
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::PowerSource(config)));
         }
 
         // Blocks.java:6753 — PowerVoid
@@ -13407,8 +14058,9 @@ impl Blocks {
             b.build_visibility = BuildVisibility::SandboxOnly;
             b.requirements = vec![];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logistics.definitions.insert(id, LogisticsBlock::PowerVoid(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6753:21"));
+            registry.bind_block(reference.clone());
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::PowerVoid(config)));
         }
 
         // Blocks.java:6758 — ItemSource
@@ -13423,8 +14075,9 @@ impl Blocks {
             b.build_visibility = BuildVisibility::SandboxOnly;
             b.requirements = vec![];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logistics.definitions.insert(id, LogisticsBlock::ItemSource(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6758:22"));
+            registry.bind_block(reference.clone());
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ItemSource(config)));
         }
 
         // Blocks.java:6763 — ItemVoid
@@ -13439,8 +14092,9 @@ impl Blocks {
             b.build_visibility = BuildVisibility::SandboxOnly;
             b.requirements = vec![];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logistics.definitions.insert(id, LogisticsBlock::ItemVoid(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6763:20"));
+            registry.bind_block(reference.clone());
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ItemVoid(config)));
         }
 
         // Blocks.java:6768 — LiquidSource
@@ -13468,8 +14122,9 @@ impl Blocks {
             let config=crate::world::blocks::sandbox::LiquidSource;
             config.apply(&mut b);
             initialize(&mut b, items, liquids);
-            logistics.definitions.insert(id, LogisticsBlock::LiquidSource(config));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6768:24"));
+            registry.bind_block(reference.clone());
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidSource(config)));
         }
 
         // Blocks.java:6774 — LiquidVoid
@@ -13491,100 +14146,106 @@ impl Blocks {
             let config=crate::world::blocks::sandbox::LiquidVoid;
             config.apply(&mut b);
             initialize(&mut b, items, liquids);
-            logistics.definitions.insert(id, LogisticsBlock::LiquidVoid(config));
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6774:22"));
+            registry.bind_block(reference.clone());
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidVoid(config)));
         }
 
         // Blocks.java:6780 — PayloadSource
         {
             let id = registry.register(ContentType::Block, "payload-source")?;
-            let mut config = PayloadSource::new(id, "payload-source");
-            config.payload.block.update = true;
-            config.payload.block.sync = true;
-            config.payload.block.group = BlockGroup::Payloads;
-            config.payload.block.accepts_unit_payloads = true;
-            config.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.payload.block.size = 3;
-            config.payload.block.update = true;
-            config.payload.block.outputs_payload = true;
-            config.payload.block.has_power = false;
-            config.payload.block.rotate = true;
-            config.payload.block.configurable = true;
-            config.payload.block.selection_rows = 8;
-            config.payload.block.selection_columns = 8;
-            config.payload.block.clip_size = 120.0;
-            config.payload.block.no_update_disabled = true;
-            config.payload.block.clear_on_double_tap = true;
-            config.payload.block.region_rotated1 = 1;
-            config.payload.block.accepts_unit_payloads = false;
-            config.payload.block.commandable = true;
-            config.payload.block.size = 5;
-            config.payload.block.always_unlocked = true;
-            config.payload.block.subclass = Some("PayloadSource".into());
-            config.payload.block.category = Category::Units;
-            config.payload.block.build_visibility = BuildVisibility::SandboxOnly;
-            config.payload.block.requirements = vec![];
-            initialize(&mut config.payload.block, items, liquids);
-            all.push(config.payload.block.clone());
+            let mut b = Block::new(id, "payload-source");
+            let mut config = PayloadSource::new(&mut b);
+            b.update = true;
+            b.sync = true;
+            b.group = BlockGroup::Payloads;
+            b.accepts_unit_payloads = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.size = 3;
+            b.update = true;
+            b.outputs_payload = true;
+            b.has_power = false;
+            b.rotate = true;
+            b.configurable = true;
+            b.selection_rows = 8;
+            b.selection_columns = 8;
+            b.clip_size = 120.0;
+            b.no_update_disabled = true;
+            b.clear_on_double_tap = true;
+            b.region_rotated1 = 1;
+            b.accepts_unit_payloads = false;
+            b.commandable = true;
+            b.size = 5;
+            b.always_unlocked = true;
+            b.subclass = Some("PayloadSource".into());
+            b.category = Category::Units;
+            b.build_visibility = BuildVisibility::SandboxOnly;
+            b.requirements = vec![];
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6780:25"));
+            registry.bind_block(reference.clone());
             payloads.definitions.insert(
-                id,
-                PayloadDefinition::Extra(PayloadExtraDefinition::Source(config)),
+                reference.object_id(),
+                Definition::new(reference, PayloadDefinition::Extra(PayloadExtraDefinition::Source(config))),
             );
         }
 
         // Blocks.java:6786 — PayloadVoid
         {
             let id = registry.register(ContentType::Block, "payload-void")?;
-            let mut config = PayloadVoid::new(PayloadBlock::new(id, "payload-void"));
-            config.payload.block.update = true;
-            config.payload.block.sync = true;
-            config.payload.block.group = BlockGroup::Payloads;
-            config.payload.block.accepts_unit_payloads = true;
-            config.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
-            config.payload.block.outputs_payload = false;
-            config.payload.block.accepts_payload = true;
-            config.payload.block.update = true;
-            config.payload.block.rotate = false;
-            config.payload.block.size = 3;
-            config.payload.block.clip_size = 120.0;
-            config.payload.block.size = 5;
-            config.payload.block.always_unlocked = true;
-            config.payload.block.subclass = Some("PayloadVoid".into());
-            config.payload.block.category = Category::Units;
-            config.payload.block.build_visibility = BuildVisibility::SandboxOnly;
-            config.payload.block.requirements = vec![];
-            initialize(&mut config.payload.block, items, liquids);
-            all.push(config.payload.block.clone());
+            let mut b = Block::new(id, "payload-void");
+            let mut config = PayloadVoid::new(&mut b);
+            b.update = true;
+            b.sync = true;
+            b.group = BlockGroup::Payloads;
+            b.accepts_unit_payloads = true;
+            b.env_enabled |= env::SPACE | env::UNDERWATER;
+            b.outputs_payload = false;
+            b.accepts_payload = true;
+            b.update = true;
+            b.rotate = false;
+            b.size = 3;
+            b.clip_size = 120.0;
+            b.size = 5;
+            b.always_unlocked = true;
+            b.subclass = Some("PayloadVoid".into());
+            b.category = Category::Units;
+            b.build_visibility = BuildVisibility::SandboxOnly;
+            b.requirements = vec![];
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6786:23"));
+            registry.bind_block(reference.clone());
             payloads
                 .definitions
-                .insert(id, PayloadDefinition::Void(config));
+                .insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Void(config)));
         }
 
         // Blocks.java:6792 — HeatProducer
         {
             let id = registry.register(ContentType::Block, "heat-source")?;
-            let mut config = HeatProducer::new(GenericCrafter::new(id, "heat-source"));
-            config.crafter.block.update = true;
-            config.crafter.block.solid = true;
-            config.crafter.block.has_items = true;
-            config.crafter.block.ambient_sound = "loopMachine".into();
-            config.crafter.block.sync = true;
-            config.crafter.block.ambient_sound_volume = 0.03;
-            config.crafter.block.flags = vec![BlockFlag::Factory];
-            config.crafter.block.draw_arrow = false;
-            config.crafter.block.rotate_draw = false;
-            config.crafter.block.rotate = true;
-            config.crafter.block.can_overdrive = false;
-            config.crafter.block.draw_arrow = true;
-            config.crafter.block.flags = vec![];
-            config.crafter.block.rotate_draw = false;
-            config.crafter.block.size = 1;
-            config.crafter.block.region_rotated1 = 1;
-            config.crafter.block.item_capacity = 0;
-            config.crafter.block.always_unlocked = true;
-            config.crafter.block.ambient_sound = "none".into();
-            config.crafter.block.all_database_tabs = true;
-            config.crafter.block.subclass = Some("HeatProducer".into());
+            let mut b = Block::new(id, "heat-source");
+            let mut config = HeatProducer::new(&mut b);
+            b.update = true;
+            b.solid = true;
+            b.has_items = true;
+            b.ambient_sound = "loopMachine".into();
+            b.sync = true;
+            b.ambient_sound_volume = 0.03;
+            b.flags = vec![BlockFlag::Factory];
+            b.draw_arrow = false;
+            b.rotate_draw = false;
+            b.rotate = true;
+            b.can_overdrive = false;
+            b.draw_arrow = true;
+            b.flags = vec![];
+            b.rotate_draw = false;
+            b.size = 1;
+            b.region_rotated1 = 1;
+            b.item_capacity = 0;
+            b.always_unlocked = true;
+            b.ambient_sound = "none".into();
+            b.all_database_tabs = true;
+            b.subclass = Some("HeatProducer".into());
             config.crafter.drawer = Drawer::multi(vec![
                 DrawDefault::default().into(),
                 DrawHeatOutput::default().into(),
@@ -13595,39 +14256,42 @@ impl Blocks {
             ]);
             config.heat_output = 1000.0;
             config.warmup_rate = 1000.0;
-            config.crafter.block.category = Category::Crafting;
-            config.crafter.block.build_visibility = BuildVisibility::SandboxOnly;
-            config.crafter.block.requirements = vec![];
-            config.crafter.init(None, None);
-            initialize(&mut config.crafter.block, items, liquids);
-            all.push(config.crafter.block.clone());
+            b.category = Category::Crafting;
+            b.build_visibility = BuildVisibility::SandboxOnly;
+            b.requirements = vec![];
+            config.crafter.init(&mut b, None, None);
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6792:22"));
+            registry.bind_block(reference.clone());
             production
                 .blocks
-                .insert(id, ProductionBlock::HeatProducer(config));
+                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatProducer(config)));
         }
 
         // Blocks.java:6806 — TargetDummy
         {
             let id = registry.register(ContentType::Block, "target-dummy")?;
-            let mut config = TargetDummy::new(id, "target-dummy");
-            config.block.update = true;
-            config.block.always_update_in_units = true;
-            config.block.configurable = true;
-            config.block.logic_configurable = true;
-            config.block.under_bullets = true;
-            config.block.targetable = false;
-            config.block.allowed_in_payloads = false;
-            config.block.can_overdrive = false;
-            config.block.save_config = true;
-            config.block.size = 2;
-            config.block.always_unlocked = true;
-            config.block.subclass = Some("TargetDummy".into());
-            config.block.category = Category::Defense;
-            config.block.build_visibility = BuildVisibility::SandboxOnly;
-            config.block.requirements = vec![];
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            defense.register(DefenseBlock::TargetDummy(config));
+            let mut b = Block::new(id, "target-dummy");
+            let mut config = TargetDummy::new(&mut b);
+            b.update = true;
+            b.always_update_in_units = true;
+            b.configurable = true;
+            b.logic_configurable = true;
+            b.under_bullets = true;
+            b.targetable = false;
+            b.allowed_in_payloads = false;
+            b.can_overdrive = false;
+            b.save_config = true;
+            b.size = 2;
+            b.always_unlocked = true;
+            b.subclass = Some("TargetDummy".into());
+            b.category = Category::Defense;
+            b.build_visibility = BuildVisibility::SandboxOnly;
+            b.requirements = vec![];
+            initialize(&mut b, items, liquids);
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6806:23"));
+            registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::TargetDummy(config));
         }
 
         // Blocks.java:6813 — LightBlock
@@ -13655,8 +14319,9 @@ impl Blocks {
             b.add_consumer(Consumer::Power(ConsumePower::new(0.05, 0.0, false)));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logic_definitions.insert(id, LogicDefinition::Light(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6813:23"));
+            registry.bind_block(reference.clone());
+            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Light(config)));
         }
 
         // Blocks.java:6824 — LegacyMechPad
@@ -13665,34 +14330,38 @@ impl Blocks {
             let mut b = Block::new(id, "legacy-mech-pad");
             crate::world::blocks::legacy::LegacyDefinition::MechPad.apply(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::LegacyMechPad);
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:6825 — LegacyUnitFactory
         {
             let id = registry.register(ContentType::Block, "legacy-unit-factory")?;
             let mut b = Block::new(id, "legacy-unit-factory");
-            crate::world::blocks::legacy::LegacyDefinition::UnitFactory { replacement: Some(Self::AIR) }.apply(&mut b);
+            crate::world::blocks::legacy::LegacyDefinition::UnitFactory { replacement: Some(all.current_ref(Self::AIR)) }.apply(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::LegacyUnitFactory);
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:6826 — LegacyUnitFactory
         {
             let id = registry.register(ContentType::Block, "legacy-unit-factory-air")?;
             let mut b = Block::new(id, "legacy-unit-factory-air");
-            crate::world::blocks::legacy::LegacyDefinition::UnitFactory { replacement: Some(Self::AIR_FACTORY) }.apply(&mut b);
+            crate::world::blocks::legacy::LegacyDefinition::UnitFactory { replacement: Some(all.current_ref(Self::AIR_FACTORY)) }.apply(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6826:9"));
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:6829 — LegacyUnitFactory
         {
             let id = registry.register(ContentType::Block, "legacy-unit-factory-ground")?;
             let mut b = Block::new(id, "legacy-unit-factory-ground");
-            crate::world::blocks::legacy::LegacyDefinition::UnitFactory { replacement: Some(Self::GROUND_FACTORY) }.apply(&mut b);
+            crate::world::blocks::legacy::LegacyDefinition::UnitFactory { replacement: Some(all.current_ref(Self::GROUND_FACTORY)) }.apply(&mut b);
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6829:9"));
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:6833 — LegacyCommandCenter
@@ -13702,7 +14371,8 @@ impl Blocks {
             crate::world::blocks::legacy::LegacyDefinition::CommandCenter.apply(&mut b);
             b.size = 2;
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6833:9"));
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:6840 — LaunchPad
@@ -13728,7 +14398,8 @@ impl Blocks {
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(4.0, 0.0, false)));
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6840:21"));
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:6850 — LaunchPad
@@ -13759,7 +14430,8 @@ impl Blocks {
             )));
             b.add_consumer(Consumer::Power(ConsumePower::new(8.0, 0.0, false)));
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6850:29"));
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:6862 — LandingPad
@@ -13787,7 +14459,8 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 100),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6862:22"));
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:6873 — Accelerator
@@ -13821,7 +14494,8 @@ impl Blocks {
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(10.0, 0.0, false)));
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6873:37"));
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:6887 — MessageBlock
@@ -13844,8 +14518,9 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 5),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logic_definitions.insert(id, LogicDefinition::Message(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6887:19"));
+            registry.bind_block(reference.clone());
+            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Message(config)));
         }
 
         // Blocks.java:6891 — SwitchBlock
@@ -13866,7 +14541,8 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 5),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6891:23"));
+            registry.bind_block(reference.clone());
         }
 
         // Blocks.java:6895 — LogicBlock
@@ -13895,8 +14571,9 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 50),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logic_definitions.insert(id, LogicDefinition::Processor(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6895:26"));
+            registry.bind_block(reference.clone());
+            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Processor(config)));
         }
 
         // Blocks.java:6902 — LogicBlock
@@ -13927,8 +14604,9 @@ impl Blocks {
                 ItemStack::new(Items::THORIUM, 50),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logic_definitions.insert(id, LogicDefinition::Processor(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6902:26"));
+            registry.bind_block(reference.clone());
+            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Processor(config)));
         }
 
         // Blocks.java:6910 — LogicBlock
@@ -13964,8 +14642,9 @@ impl Blocks {
                 0.08,
             )));
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logic_definitions.insert(id, LogicDefinition::Processor(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6910:26"));
+            registry.bind_block(reference.clone());
+            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Processor(config)));
         }
 
         // Blocks.java:6921 — MemoryBlock
@@ -13990,8 +14669,9 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 30),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logic_definitions.insert(id, LogicDefinition::Memory(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6921:22"));
+            registry.bind_block(reference.clone());
+            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Memory(config)));
         }
 
         // Blocks.java:6927 — MemoryBlock
@@ -14018,8 +14698,9 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 30),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logic_definitions.insert(id, LogicDefinition::Memory(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6927:22"));
+            registry.bind_block(reference.clone());
+            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Memory(config)));
         }
 
         // Blocks.java:6934 — LogicDisplay
@@ -14045,8 +14726,9 @@ impl Blocks {
                 ItemStack::new(Items::METAGLASS, 50),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logic_definitions.insert(id, LogicDefinition::Display(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6934:24"));
+            registry.bind_block(reference.clone());
+            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Display(config)));
         }
 
         // Blocks.java:6942 — LogicDisplay
@@ -14073,8 +14755,9 @@ impl Blocks {
                 ItemStack::new(Items::PHASE_FABRIC, 75),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logic_definitions.insert(id, LogicDefinition::Display(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6942:29"));
+            registry.bind_block(reference.clone());
+            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Display(config)));
         }
 
         // Blocks.java:6950 — TileableLogicDisplay
@@ -14102,8 +14785,9 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             config.init(&mut b);
-            all.push(b.clone());
-            logic_definitions.insert(id, LogicDefinition::TileableDisplay(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6950:28"));
+            registry.bind_block(reference.clone());
+            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::TileableDisplay(config)));
         }
 
         // Blocks.java:6954 — CanvasBlock
@@ -14128,8 +14812,9 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             config.init(&mut b);
-            all.push(b.clone());
-            logic_definitions.insert(id, LogicDefinition::Canvas(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6954:18"));
+            registry.bind_block(reference.clone());
+            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Canvas(config)));
         }
 
         // Blocks.java:6963 — CanvasBlock
@@ -14160,8 +14845,9 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             config.init(&mut b);
-            all.push(b.clone());
-            logic_definitions.insert(id, LogicDefinition::Canvas(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6963:23"));
+            registry.bind_block(reference.clone());
+            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Canvas(config)));
         }
 
         // Blocks.java:6992 — MessageBlock
@@ -14186,8 +14872,9 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 5),
             ];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logic_definitions.insert(id, LogicDefinition::Message(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6992:29"));
+            registry.bind_block(reference.clone());
+            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Message(config)));
         }
 
         // Blocks.java:6998 — LogicBlock
@@ -14218,8 +14905,9 @@ impl Blocks {
             b.build_visibility = BuildVisibility::WorldProcessorOnly;
             b.requirements = vec![];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logic_definitions.insert(id, LogicDefinition::Processor(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6998:26"));
+            registry.bind_block(reference.clone());
+            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Processor(config)));
         }
 
         // Blocks.java:7011 — MemoryBlock
@@ -14243,8 +14931,9 @@ impl Blocks {
             b.build_visibility = BuildVisibility::WorldProcessorOnly;
             b.requirements = vec![];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logic_definitions.insert(id, LogicDefinition::Memory(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:7011:21"));
+            registry.bind_block(reference.clone());
+            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Memory(config)));
         }
 
         // Blocks.java:7020 — MessageBlock
@@ -14266,8 +14955,9 @@ impl Blocks {
             b.build_visibility = BuildVisibility::WorldProcessorOnly;
             b.requirements = vec![];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
-            logic_definitions.insert(id, LogicDefinition::Message(config));
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:7020:24"));
+            registry.bind_block(reference.clone());
+            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Message(config)));
         }
 
         // Blocks.java:7027 — SwitchBlock
@@ -14287,60 +14977,33 @@ impl Blocks {
             b.build_visibility = BuildVisibility::WorldProcessorOnly;
             b.requirements = vec![];
             initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:7027:23"));
+            registry.bind_block(reference.clone());
         }
-        {
-            let liquid = &floors[&Self::TAINTED_WATER];
-            let floor = &floors[&Self::DARKSAND];
-            let EnvironmentBlock::ShallowLiquid(target) = environment
-                .definitions
-                .get_mut(&Self::DARKSAND_TAINTED_WATER)
-                .unwrap()
-            else {
-                unreachable!()
+        for (target_id, liquid_id, floor_id) in [
+            (Self::DARKSAND_TAINTED_WATER, Self::TAINTED_WATER, Self::DARKSAND),
+            (Self::SAND_WATER, Self::WATER, Self::SAND),
+            (Self::DARKSAND_WATER, Self::WATER, Self::DARKSAND),
+        ] {
+            let target_ref = all.current_ref(target_id);
+            let liquid_ref = all.current_ref(liquid_id);
+            let floor_ref = all.current_ref(floor_id);
+            let (variants, status, liquid_drop, cache_layer) = {
+                let liquid = environment.floor(&liquid_ref).unwrap();
+                (all.resolve(&floor_ref).variants, liquid.status, liquid.liquid_drop,
+                    all.resolve(&liquid_ref).cache_layer)
             };
-            target.set(liquid, floor);
-            all[Self::DARKSAND_TAINTED_WATER as usize] = target.floor.block.clone();
-            floors.insert(Self::DARKSAND_TAINTED_WATER, target.floor.clone());
+            let mut definition = environment.definitions[&target_ref.object_id()].borrow_mut();
+            let EnvironmentBlock::ShallowLiquid(target) = &mut *definition else { unreachable!() };
+            target.set(all.resolve_mut(&target_ref), liquid_ref, floor_ref,
+                variants, status, liquid_drop, cache_layer);
         }
-        {
-            let liquid = &floors[&Self::WATER];
-            let floor = &floors[&Self::SAND];
-            let EnvironmentBlock::ShallowLiquid(target) =
-                environment.definitions.get_mut(&Self::SAND_WATER).unwrap()
-            else {
-                unreachable!()
-            };
-            target.set(liquid, floor);
-            all[Self::SAND_WATER as usize] = target.floor.block.clone();
-            floors.insert(Self::SAND_WATER, target.floor.clone());
+        for floor in [Self::METAL_FLOOR, Self::METAL_FLOOR_DAMAGED, Self::METAL_FLOOR2,
+            Self::METAL_FLOOR3, Self::METAL_FLOOR4, Self::METAL_FLOOR5,
+            Self::DARK_PANEL1, Self::DARK_PANEL2, Self::DARK_PANEL3,
+            Self::DARK_PANEL4, Self::DARK_PANEL5, Self::DARK_PANEL6] {
+            environment.floor_mut(&all.current_ref(floor)).unwrap().wall = Some(all.current_ref(Self::DARK_METAL));
         }
-        {
-            let liquid = &floors[&Self::WATER];
-            let floor = &floors[&Self::DARKSAND];
-            let EnvironmentBlock::ShallowLiquid(target) = environment
-                .definitions
-                .get_mut(&Self::DARKSAND_WATER)
-                .unwrap()
-            else {
-                unreachable!()
-            };
-            target.set(liquid, floor);
-            all[Self::DARKSAND_WATER as usize] = target.floor.block.clone();
-            floors.insert(Self::DARKSAND_WATER, target.floor.clone());
-        }
-        floors.get_mut(&Self::METAL_FLOOR).unwrap().wall = Self::DARK_METAL;
-        floors.get_mut(&Self::METAL_FLOOR_DAMAGED).unwrap().wall = Self::DARK_METAL;
-        floors.get_mut(&Self::METAL_FLOOR2).unwrap().wall = Self::DARK_METAL;
-        floors.get_mut(&Self::METAL_FLOOR3).unwrap().wall = Self::DARK_METAL;
-        floors.get_mut(&Self::METAL_FLOOR4).unwrap().wall = Self::DARK_METAL;
-        floors.get_mut(&Self::METAL_FLOOR5).unwrap().wall = Self::DARK_METAL;
-        floors.get_mut(&Self::DARK_PANEL1).unwrap().wall = Self::DARK_METAL;
-        floors.get_mut(&Self::DARK_PANEL2).unwrap().wall = Self::DARK_METAL;
-        floors.get_mut(&Self::DARK_PANEL3).unwrap().wall = Self::DARK_METAL;
-        floors.get_mut(&Self::DARK_PANEL4).unwrap().wall = Self::DARK_METAL;
-        floors.get_mut(&Self::DARK_PANEL5).unwrap().wall = Self::DARK_METAL;
-        floors.get_mut(&Self::DARK_PANEL6).unwrap().wall = Self::DARK_METAL;
         crate::world::blocks::units::content::install(
             &mut all,
             &mut payloads,
@@ -14350,42 +15013,22 @@ impl Blocks {
         crate::content::block_defenses::install(&mut all, &mut defense, |block| {
             initialize(block, items, liquids)
         });
-        for floor in floors.values_mut() {
-            if floor.block.id != Self::AIR {
-                floor.init(|name| registry.id(ContentType::Block, name));
+        let air = all.current_ref(Self::AIR);
+        for reference in all.snapshot_membership() {
+            if reference == air { continue; }
+            if let Some(mut floor) = environment.floor_mut(&reference) {
+                floor.init(all.resolve(&reference), &air,
+                    |name| registry.id(ContentType::Block, name).map(|id| all.current_ref(id)),
+                    |reference| all.resolve(reference).id);
             }
         }
-        for definition in environment.definitions.values_mut() {
-            match definition {
-                EnvironmentBlock::CharacterOverlay(value) => {
-                    value.overlay.floor = floors[&value.overlay.floor.block.id].clone()
-                }
-                EnvironmentBlock::RuneOverlay(value) => {
-                    value.overlay.floor = floors[&value.overlay.floor.block.id].clone()
-                }
-                EnvironmentBlock::RemoveOre(value) => {
-                    value.overlay.floor = floors[&value.overlay.floor.block.id].clone()
-                }
-                EnvironmentBlock::ShallowLiquid(value) => {
-                    value.floor = floors[&value.floor.block.id].clone()
-                }
-                EnvironmentBlock::SteamVent(value) => {
-                    value.floor = floors[&value.floor.block.id].clone()
-                }
-                EnvironmentBlock::ColoredFloor(value) => {
-                    let id = value.floor.block.id;
-                    value.floor = floors[&id].clone();
-                    value.init();
-                    all[id as usize] = value.floor.block.clone();
-                    floors.insert(id, value.floor.clone());
-                }
-                _ => {}
+        for definition in environment.definitions.values() {
+            if let EnvironmentBlock::ColoredFloor(value) = &mut *definition.borrow_mut() {
+                value.init(all.resolve_mut(definition.content_ref()));
             }
         }
         Ok(Self {
             all,
-            floors,
-            static_walls,
             environment,
             logic_definitions,
             payloads,
@@ -14404,10 +15047,11 @@ impl Blocks {
         liquids: Vec<crate::type_::Liquid>,
     ) -> crate::core::World {
         let mut world = crate::core::World::new(self.all, items.len(), liquids.len());
+        for id in Self::BUILD1..=Self::BUILD16 {
+            world.construction.register_block(world.blocks.current(id));
+        }
         world.items = items;
         world.liquids = liquids;
-        world.floors = self.floors;
-        world.static_walls = self.static_walls;
         world.environment = self.environment;
         world.processors.definitions = self.logic_definitions;
         world.payloads = self.payloads;
@@ -14434,17 +15078,19 @@ impl Blocks {
         registry: &mut ContentRegistry,
     ) -> Result<(), DuplicateContentName> {
         let missile_ids = crate::content::block_missiles::register_names(registry)?;
+        let mass_driver = world.blocks.current_ref(Self::MASS_DRIVER);
         crate::world::blocks::distribution::mass_driver_runtime::register(
             world,
             combat,
-            Self::MASS_DRIVER,
+            &mass_driver,
         );
         {
             let id = Self::DUO;
-            let mut config = ItemTurret::new(id, "duo");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::COPPER, {
                     let bullet_id =
@@ -14828,24 +15474,20 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                config.block.add_consumer(Consumer::Coolant(coolant));
+                b.add_consumer(Consumer::Coolant(coolant));
             }
             config.coolant_multiplier = 10.0;
             config.limit_range(&mut combat.bullet_types, 5.0);
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Item(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::SCATTER;
-            let mut config = ItemTurret::new(id, "scatter");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::SCRAP, {
                     let bullet_id =
@@ -15318,23 +15960,19 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                config.block.add_consumer(Consumer::Coolant(coolant));
+                b.add_consumer(Consumer::Coolant(coolant));
             }
             config.limit_range(&mut combat.bullet_types, 2.0);
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Item(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::SCORCH;
-            let mut config = ItemTurret::new(id, "scorch");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::COAL, {
                     let bullet_id =
@@ -15559,22 +16197,18 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                config.block.add_consumer(Consumer::Coolant(coolant));
+                b.add_consumer(Consumer::Coolant(coolant));
             }
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Item(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::HAIL;
-            let mut config = ItemTurret::new(id, "hail");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::GRAPHITE, {
                     let bullet_id =
@@ -16037,24 +16671,20 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                config.block.add_consumer(Consumer::Coolant(coolant));
+                b.add_consumer(Consumer::Coolant(coolant));
             }
             config.coolant_multiplier = 10.0;
             config.limit_range(&mut combat.bullet_types, 0.0);
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Item(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::WAVE;
-            let mut config = LiquidTurret::new(id, "wave");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Liquid(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Liquids::WATER, {
                     let bullet_id = combat.allocate_definition(
@@ -16162,20 +16792,16 @@ impl Blocks {
             config.shoot_cone = 50.0;
             config.shoot_effect = Some("shootLiquid".into());
             config.range = 110.0;
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Liquid(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::LANCER;
-            let mut config = PowerTurret::new(id, "lancer");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Power(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.range = 165.0;
             pattern_base_mut(&mut config.shoot).first_shot_delay = 40.0;
             config.recoil = 2.0;
@@ -16194,7 +16820,7 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                config.block.add_consumer(Consumer::Coolant(coolant));
+                b.add_consumer(Consumer::Coolant(coolant));
             }
             config.charge_sound = "chargeLancer".into();
             config.shoot_type = {
@@ -16317,20 +16943,16 @@ impl Blocks {
                 }
                 bullet_id
             };
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Power(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::ARC;
-            let mut config = PowerTurret::new(id, "arc");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Power(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.shoot_type = {
                 let bullet_id = combat.allocate_definition((LightningBulletType::default()).into());
                 {
@@ -16498,23 +17120,19 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                config.block.add_consumer(Consumer::Coolant(coolant));
+                b.add_consumer(Consumer::Coolant(coolant));
             }
             config.coolant_multiplier = 30.0;
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Power(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::SWARMER;
-            let mut config = ItemTurret::new(id, "swarmer");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::BLAST_COMPOUND, {
                     let bullet_id =
@@ -16912,23 +17530,19 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                config.block.add_consumer(Consumer::Coolant(coolant));
+                b.add_consumer(Consumer::Coolant(coolant));
             }
             config.limit_range(&mut combat.bullet_types, 5.0);
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Item(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::SALVO;
-            let mut config = ItemTurret::new(id, "salvo");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::COPPER, {
                     let bullet_id =
@@ -17555,23 +18169,19 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                config.block.add_consumer(Consumer::Coolant(coolant));
+                b.add_consumer(Consumer::Coolant(coolant));
             }
             config.limit_range(&mut combat.bullet_types, 9.0);
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Item(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::TSUNAMI;
-            let mut config = LiquidTurret::new(id, "tsunami");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Liquid(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Liquids::WATER, {
                     let bullet_id = combat.allocate_definition(
@@ -17955,20 +18565,16 @@ impl Blocks {
             config.shoot_cone = 45.0;
             config.shoot_effect = Some("shootLiquid".into());
             config.range = 190.0;
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Liquid(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::FUSE;
-            let mut config = ItemTurret::new(id, "fuse");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.reload = 35.0;
             config.shake = 4.0;
             config.range = 90.0;
@@ -17986,7 +18592,7 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                config.block.add_consumer(Consumer::Coolant(coolant));
+                b.add_consumer(Consumer::Coolant(coolant));
             }
             let brange: f32 = config.range + 10.0;
             config.ammo_types = vec![
@@ -18100,20 +18706,16 @@ impl Blocks {
                     bullet_id
                 }),
             ];
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Item(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::RIPPLE;
-            let mut config = ItemTurret::new(id, "ripple");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::GRAPHITE, {
                     let bullet_id =
@@ -19021,25 +19623,21 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                config.block.add_consumer(Consumer::Coolant(coolant));
+                b.add_consumer(Consumer::Coolant(coolant));
             }
             config.shoot_sound = "shootRipple".into();
             config.scale_lifetime_offset = 1.0 / 10.0;
             config.unit_sort = crate::entities::unit_sorts::UnitSort::GROUPED;
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Item(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::CYCLONE;
-            let mut config = ItemTurret::new(id, "cyclone");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::METAGLASS, {
                     let bullet_id =
@@ -19727,23 +20325,19 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                config.block.add_consumer(Consumer::Coolant(coolant));
+                b.add_consumer(Consumer::Coolant(coolant));
             }
             config.limit_range(&mut combat.bullet_types, 9.0);
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Item(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::FORESHADOW;
-            let mut config = ItemTurret::new(id, "foreshadow");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.range = 500.0;
             let brange: f32 = config.range;
             config.ammo_types = vec![(Items::SURGE_ALLOY, {
@@ -19885,22 +20479,18 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                config.block.add_consumer(Consumer::Coolant(coolant));
+                b.add_consumer(Consumer::Coolant(coolant));
             }
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Item(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::SPECTRE;
-            let mut config = ItemTurret::new(id, "spectre");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::GRAPHITE, {
                     let bullet_id =
@@ -20289,24 +20879,20 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                config.block.add_consumer(Consumer::Coolant(coolant));
+                b.add_consumer(Consumer::Coolant(coolant));
             }
             config.rotate_speed = 4.0;
             config.limit_range(&mut combat.bullet_types, 9.0);
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Item(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::MELTDOWN;
-            let mut config = LaserTurret::new(id, "meltdown");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Laser(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.shoot_effect = Some("shootBigSmoke2".into());
             config.shoot_cone = 40.0;
             config.recoil = 4.0;
@@ -20420,23 +21006,19 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                config.block.add_consumer(Consumer::Coolant(coolant));
+                b.add_consumer(Consumer::Coolant(coolant));
             }
-            config.init(&combat.bullet_types, |block| {
+            config.init(b, &combat.bullet_types, |block| {
                 initialize(block, &world.items, &world.liquids)
             });
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Laser(config));
         }
         {
             let id = Self::BREACH;
-            let mut config = ItemTurret::new(id, "breach");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::BERYLLIUM, {
                     let bullet_id =
@@ -21223,23 +21805,19 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Liquid(coolant.clone()));
-                config.block.add_consumer(Consumer::Liquid(coolant));
+                b.add_consumer(Consumer::Liquid(coolant));
             }
             config.limit_range(&mut combat.bullet_types, 12.0);
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Item(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::DIFFUSE;
-            let mut config = ItemTurret::new(id, "diffuse");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::GRAPHITE, {
                     let bullet_id =
@@ -21738,23 +22316,19 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Liquid(coolant.clone()));
-                config.block.add_consumer(Consumer::Liquid(coolant));
+                b.add_consumer(Consumer::Liquid(coolant));
             }
             config.limit_range(&mut combat.bullet_types, 25.0);
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Item(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::SUBLIMATE;
-            let mut config = ContinuousLiquidTurret::new(id, "sublimate");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::ContinuousLiquid(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.heat_color = Color::rgba8888(0xfa2859ff);
             config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
             config.liquid_consumed = 18.0 / 60.0;
@@ -22007,20 +22581,16 @@ impl Blocks {
                     bullet_id
                 }),
             ];
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::ContinuousLiquid(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::TITAN;
-            let mut config = ItemTurret::new(id, "titan");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::THORIUM, {
                     let bullet_id = combat.allocate_definition(
@@ -23273,26 +23843,22 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Liquid(coolant.clone()));
-                config.block.add_consumer(Consumer::Liquid(coolant));
+                b.add_consumer(Consumer::Liquid(coolant));
             }
             config.coolant_multiplier = 3.75;
             config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
             config.shoot_warmup_speed = 0.08;
             config.range = 390.0;
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Item(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::DISPERSE;
-            let mut config = ItemTurret::new(id, "disperse");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
                 (Items::TUNGSTEN, {
                     let bullet_id = combat.allocate_definition((BasicBulletType::default()).into());
@@ -24429,24 +24995,20 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Liquid(coolant.clone()));
-                config.block.add_consumer(Consumer::Liquid(coolant));
+                b.add_consumer(Consumer::Liquid(coolant));
             }
             config.coolant_multiplier = 6.25;
             config.limit_range(&mut combat.bullet_types, 16.0);
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Item(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::AFFLICT;
-            let mut config = PowerTurret::new(id, "afflict");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Power(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.shoot_type = {
                 let bullet_id = combat.allocate_definition((BasicBulletType::default()).into());
                 {
@@ -25094,20 +25656,16 @@ impl Blocks {
             config.shoot_cone = 20.0;
             config.rotate_speed = 1.5;
             config.limit_range(&mut combat.bullet_types, -55.0);
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Power(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::LUSTRE;
-            let mut config = ContinuousTurret::new(id, "lustre");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Continuous(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.shoot_type = {
                 let bullet_id =
                     combat.allocate_definition((PointLaserBulletType::default()).into());
@@ -25152,20 +25710,16 @@ impl Blocks {
             config.shoot_y = 0.5;
             config.range = 250.0;
             config.unit_sort = crate::entities::unit_sorts::UnitSort::Strongest;
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Continuous(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::SCATHE;
-            let mut config = ItemTurret::new(id, "scathe");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.predict_target = false;
             config.ammo_types = vec![
                 (Items::CARBIDE, {
@@ -25384,23 +25938,19 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Liquid(coolant.clone()));
-                config.block.add_consumer(Consumer::Liquid(coolant));
+                b.add_consumer(Consumer::Liquid(coolant));
             }
             config.limit_range(&mut combat.bullet_types, 9.0);
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Item(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::SMITE;
-            let mut config = ItemTurret::new(id, "smite");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![(Items::SURGE_ALLOY, {
                 let bullet_id =
                     combat.allocate_definition((BasicBulletType::new(7.0, 250.0)).into());
@@ -25807,25 +26357,21 @@ impl Blocks {
                 coolant.base.booster = true;
                 coolant.base.update = false;
                 config.coolant = Some(TurretCoolant::Liquid(coolant.clone()));
-                config.block.add_consumer(Consumer::Liquid(coolant));
+                b.add_consumer(Consumer::Liquid(coolant));
             }
             config.loop_sound = "loopGlow".into();
             config.loop_sound_volume = 0.8;
             config.limit_range(&mut combat.bullet_types, 9.0);
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Item(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         {
             let id = Self::MALIGN;
-            let mut config = PowerTurret::new(id, "malign");
-            let constructor_timers = config.block.timers;
-            config.block = world.blocks[id as usize].clone();
-            config.block.timers = constructor_timers;
+            let reference = world.blocks.current_ref(id);
+            let definition = world.defense.turrets.blocks[&reference.object_id()].clone();
+            let mut definition = definition.borrow_mut();
+            let TurretDefinition::Power(config) = &mut *definition else { unreachable!() };
+            let b = world.blocks.resolve_mut(&reference);
             let halo_progress: PartProgress = PartProgress::Warmup;
             let halo_color: Color = Color::rgba8888(0xd370d3ff);
             let heat_col: Color = Color::PURPLE;
@@ -26376,13 +26922,8 @@ impl Blocks {
             config.recoil = 0.5;
             config.recoil_time = 30.0;
             config.shake = 3.0;
-            config.init(&combat.bullet_types);
-            initialize(&mut config.block, &world.items, &world.liquids);
-            world.blocks[id as usize] = config.block.clone();
-            world
-                .defense
-                .turrets
-                .register(TurretDefinition::Power(config));
+            config.init(b, &combat.bullet_types);
+            initialize(b, &world.items, &world.liquids);
         }
         Ok(())
     }

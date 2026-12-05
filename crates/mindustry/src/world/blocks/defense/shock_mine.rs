@@ -6,12 +6,12 @@ use crate::{
         draw::{DrawList, TextureRegion},
         pal::Pal,
     },
-    world::{Block, Building},
+    world::{Block, Building, Definition},
 };
+use super::runtime::DefenseBlock;
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ShockMine {
-    pub block: Block,
     pub timer_damage: i32,
     pub cooldown: f32,
     pub tile_damage: f32,
@@ -25,8 +25,7 @@ pub struct ShockMine {
     pub team_alpha: f32,
 }
 impl ShockMine {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         let timer_damage = block.timers;
         block.timers += 1;
         block.update = false;
@@ -34,7 +33,6 @@ impl ShockMine {
         block.solid = false;
         block.targetable = false;
         Self {
-            block,
             timer_damage,
             cooldown: 80.0,
             tile_damage: 5.0,
@@ -75,40 +73,46 @@ impl ShockMineBuild {
     pub fn unit_on(
         &self,
         building: &mut Building,
-        block: &ShockMine,
+        definition: &Definition<DefenseBlock>,
         unit_team: TeamId,
         context: &mut impl ShockMineContext,
     ) -> std::io::Result<()> {
         if building.enabled
             && unit_team != building.team
-            && building.timer(block.timer_damage as usize, block.cooldown, context.time())
+            && building.timer(definition.with_shock_mine(|c| c.timer_damage) as usize,
+                definition.with_shock_mine(|c| c.cooldown), context.time())
         {
-            self.triggered(building, block, context)?;
-            context.damage_building(building, block.tile_damage)?;
+            self.triggered(building, definition, context)?;
+            context.damage_building(building, definition.with_shock_mine(|c| c.tile_damage))?;
         }
         Ok(())
     }
     pub fn triggered(
         &self,
         building: &mut Building,
-        block: &ShockMine,
+        definition: &Definition<DefenseBlock>,
         context: &mut impl ShockMineContext,
     ) -> std::io::Result<()> {
-        for _ in 0..block.tendrils {
+        let mut tendril = 0;
+        while tendril < definition.with_shock_mine(|c| c.tendrils) {
             let angle = context.random(360.0);
             context.ground_lightning(
                 building,
-                block.lightning_color,
-                block.damage,
+                definition.with_shock_mine(|c| c.lightning_color),
+                definition.with_shock_mine(|c| c.damage),
                 angle,
-                block.length,
+                definition.with_shock_mine(|c| c.length),
             )?;
+            tendril += 1;
         }
-        if let Some(bullet) = block.bullet {
-            for i in 0..block.shots {
+        if definition.with_shock_mine(|c| c.bullet.is_some()) {
+            let mut i = 0;
+            while i < definition.with_shock_mine(|c| c.shots) {
                 let angle =
-                    360.0 / block.shots as f32 * i as f32 + context.random(block.inaccuracy);
-                context.create_bullet(building, bullet, angle)?;
+                    360.0 / definition.with_shock_mine(|c| c.shots) as f32 * i as f32
+                        + context.random(definition.with_shock_mine(|c| c.inaccuracy));
+                context.create_bullet(building, definition.with_shock_mine(|c| c.bullet.unwrap()), angle)?;
+                i += 1;
             }
         }
         Ok(())

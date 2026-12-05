@@ -47,8 +47,10 @@ impl WaterMoveComp {
                 def.wave_trail_x * sign,
                 def.wave_trail_y,
             ) + unit.y;
-            let floor_id = world.tile_world(x, y).map_or(0, |tile| tile.floor);
-            let width = if world.floors[&floor_id].is_liquid && !flying {
+            let floor_ref = world
+                .tile_world(x, y)
+                .map_or_else(|| world.block_ref(Blocks::AIR), |tile| tile.floor.clone());
+            let width = if world.floor(&floor_ref).unwrap().is_liquid && !flying {
                 1.0
             } else {
                 0.0
@@ -67,12 +69,12 @@ impl WaterMoveComp {
     ) {
         let z = draw.z;
         draw.z = Layer::DEBRIS;
-        let floor_id = world
+        let floor_ref = world
             .tile_world(unit.x, unit.y)
-            .map_or(0, |tile| tile.floor);
-        let floor_color = world.floors[&floor_id].block.map_color;
+            .map_or_else(|| world.block_ref(Blocks::AIR), |tile| tile.floor.clone());
+        let floor_color = world.resolve_block(&floor_ref).map_color;
         let mut color = if floor_color == Color::BLACK {
-            world.floors[&Blocks::WATER].block.map_color
+            world.block(Blocks::WATER).map_color
         } else {
             floor_color
         };
@@ -84,15 +86,16 @@ impl WaterMoveComp {
     }
 
     pub fn floor_speed_multiplier(&self, unit: &Unit, world: &World) -> f32 {
-        let floor_id = if unit.is_flying() {
-            0
+        let air = world.block_ref(Blocks::AIR);
+        let floor_ref = if unit.is_flying() {
+            air
         } else {
             world
                 .tile_world(unit.x, unit.y)
-                .filter(|tile| tile.block == 0)
-                .map_or(0, |tile| tile.floor)
+                .filter(|tile| tile.block == air)
+                .map_or_else(|| air.clone(), |tile| tile.floor.clone())
         };
-        (if world.floors[&floor_id].shallow {
+        (if world.floor(&floor_ref).unwrap().shallow {
             1.0
         } else {
             1.3
@@ -101,13 +104,13 @@ impl WaterMoveComp {
 
     pub fn on_solid(&self, unit: &Unit, world: &World) -> bool {
         world.tile(unit.tile_x(), unit.tile_y()).is_none_or(|tile| {
-            world.solid(tile.x as i32, tile.y as i32) || !world.floors[&tile.floor].is_liquid
+            world.solid(tile.x as i32, tile.y as i32) || !world.floor(&tile.floor).unwrap().is_liquid
         })
     }
 
     pub fn on_liquid(&self, unit: &Unit, world: &World) -> bool {
         world
             .tile_world(unit.x, unit.y)
-            .is_some_and(|tile| world.floors[&tile.floor].is_liquid)
+            .is_some_and(|tile| world.floor(&tile.floor).unwrap().is_liquid)
     }
 }

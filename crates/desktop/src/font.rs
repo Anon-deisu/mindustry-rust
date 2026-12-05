@@ -195,6 +195,151 @@ impl NativeFont {
     }
 }
 
+/// The startup loader's independently loaded tech face. This is the same
+/// FreeType rasterizer used by Fonts, without opening the other UI font files.
+/// Original Fonts.loadFonts modifies FontData.down, not Font.getLineHeight.
+pub(crate) struct TechFont {
+    font: NativeFont,
+}
+
+impl TechFont {
+    pub(crate) fn load(assets: &Path, ui_scale: f32) -> Result<Self, Box<dyn Error>> {
+        let library = Library::init()?;
+        unsafe { freetype::ffi::FT_Set_Default_Properties(library.raw()) };
+        Ok(Self {
+            font: NativeFont::load(
+                &library,
+                Rc::new(fs::read(assets.join("fonts/tech.ttf"))?),
+                (18.0 * ui_scale) as u32,
+                0.0,
+                0,
+                0,
+            )?,
+        })
+    }
+
+    fn resolved(&self, character: char) -> char {
+        if Fonts::character_allowed(FontKind::Tech, character) && self.font.has(character) {
+            character
+        } else {
+            '\0'
+        }
+    }
+
+    pub(crate) fn glyph(&self, character: char) -> Result<RasterGlyph, Box<dyn Error>> {
+        self.font.glyph(self.resolved(character))
+    }
+
+    /// LoadRenderer explicitly enables markup on the tech font. Parse with the
+    /// shared Arc color-markup reader, then apply FontData's UTF-16 glyph rules.
+    pub(crate) fn characters(
+        &self,
+        text: &str,
+        color: Color,
+        markup: bool,
+    ) -> Vec<(char, Color)> {
+        let characters = if markup {
+            crate::renderer::markup_runs(text, color).0
+        } else {
+            text.chars().map(|character| (character, color)).collect()
+        };
+        let mut output = Vec::new();
+        for (character, tint) in characters {
+            let mut units = [0; 2];
+            for &unit in character.encode_utf16(&mut units).iter() {
+                let character = char::from_u32(unit as u32).unwrap_or('\0');
+                if character != '\n' && self.resolved(character) == '\0' {
+                    let missing = self.font.glyph('\0').expect("FreeType missing glyph");
+                    if missing.width == 0 || missing.height == 0 {
+                        continue;
+                    }
+                }
+                output.push((character, tint));
+            }
+        }
+        output
+    }
+
+    pub(crate) fn cap_height(&self) -> f32 {
+        self.font.cap_height as f32
+    }
+
+    pub(crate) fn line_height(&self) -> f32 {
+        self.font.line_height as f32
+    }
+
+    pub(crate) fn line_advance(&self) -> f32 {
+        self.line_height() * 1.5
+    }
+
+    pub(crate) fn advance(&self, character: char) -> f32 {
+        self.glyph(character).expect("FreeType glyph advance").advance
+    }
+
+    pub(crate) fn kern(&self, left: char, right: char) -> f32 {
+        let left = self.resolved(left);
+        let right = self.resolved(right);
+        let amount = self.font.face.get_kerning(
+            self.font.face.get_char_index(left as usize).unwrap_or(0),
+            self.font.face.get_char_index(right as usize).unwrap_or(0),
+            KerningMode::KerningDefault,
+        ).expect("FreeType kerning").x;
+        // Arc stores each kerning amount in a signed byte.
+        ft_int(amount) as i8 as f32
+    }
+
+    pub(crate) fn first_offset(&self, character: char) -> f32 {
+        -self.glyph(character).expect("FreeType glyph metrics").offset[0]
+    }
+
+    pub(crate) fn line_width(&self, line: &[(char, Color)]) -> f32 {
+        let Some(&(first, _)) = line.first() else { return 0.0; };
+        let mut width = self.first_offset(first);
+        for pair in line.windows(2) {
+            width += self.advance(pair[0].0) + self.kern(pair[0].0, pair[1].0);
+        }
+        let last = line.last().unwrap().0;
+        let glyph = self.glyph(last).expect("FreeType glyph metrics");
+        let last_width = if last == ' ' && glyph.width == 0 {
+            glyph.advance
+        } else {
+            glyph.width as f32
+        };
+        width + last_width + glyph.offset[0]
+    }
+
+    /// Original GlyphLayout height, excluding Label's descent padding.
+    pub(crate) fn layout_height(&self, lines: usize) -> f32 {
+        self.cap_height() + (lines - 1) as f32 * self.line_advance()
+    }
+
+    pub(crate) fn width(&self, text: &str) -> f32 {
+        let characters = self.characters(text, Color::WHITE, true);
+        characters.split(|(character, _)| *character == '\n')
+            .map(|line| self.line_width(line))
+            .fold(0.0_f32, f32::max)
+    }
+
+    pub(crate) fn height(&self, text: &str) -> f32 {
+        let characters = self.characters(text, Color::WHITE, true);
+        self.layout_height(characters.split(|(character, _)| *character == '\n').count())
+    }
+}
+
+impl mindustry::graphics::load_renderer::LoadTextMetrics for TechFont {
+    fn width(&self, text: &str) -> f32 {
+        TechFont::width(self, text)
+    }
+
+    fn height(&self, text: &str) -> f32 {
+        TechFont::height(self, text)
+    }
+
+    fn line_height(&self) -> f32 {
+        TechFont::line_height(self)
+    }
+}
+
 fn ft_int(value: freetype::ffi::FT_Pos) -> i32 {
     ((value + 63) >> 6) as i32
 }

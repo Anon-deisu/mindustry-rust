@@ -66,7 +66,7 @@ pub enum TransportKind {
 pub trait TransportWorldView<K: Copy + Eq = TilePosition> {
     fn building(&self, position: K) -> &Building;
     fn same_at(&self, object: K, tile: TilePosition) -> bool;
-    fn block(&self, id: ContentId) -> &Block;
+    fn block(&self, reference: &crate::ctype::ContentRef) -> &Block;
     fn kind(&self, position: K) -> TransportKind;
     fn nearby(&self, position: K, direction: i32) -> Option<K>;
     fn facing_direction(&self, source: K, destination: K) -> i32;
@@ -81,8 +81,8 @@ impl<K: Copy + Eq, T: ItemWorldView<K> + ?Sized> TransportWorldView<K> for T {
     fn same_at(&self, object: K, tile: TilePosition) -> bool {
         ItemWorldView::same_at(self, object, tile)
     }
-    fn block(&self, id: ContentId) -> &Block {
-        ItemWorldView::block(self, id)
+    fn block(&self, reference: &crate::ctype::ContentRef) -> &Block {
+        ItemWorldView::block(self, reference)
     }
     fn kind(&self, position: K) -> TransportKind {
         ItemWorldView::kind(self, position)
@@ -103,7 +103,7 @@ pub trait ItemWorldView<K: Copy + Eq = TilePosition> {
     fn same_at(&self, object: K, tile: TilePosition) -> bool {
         self.building(object).tile == tile
     }
-    fn block(&self, id: ContentId) -> &Block;
+    fn block(&self, reference: &crate::ctype::ContentRef) -> &Block;
     fn kind(&self, position: K) -> TransportKind;
     fn nearby(&self, position: K, direction: i32) -> Option<K>;
     fn proximity(&self, position: K) -> Vec<K>;

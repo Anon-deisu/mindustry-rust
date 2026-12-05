@@ -10,7 +10,7 @@ use super::{
 use crate::{
     arc::{graphics::Color, math::Mathf},
     core::World,
-    ctype::ModOrigin,
+    ctype::{ContentRef, ModOrigin},
     game::Team,
     graphics::{
         block_renderer::BlockRenderer,
@@ -47,7 +47,7 @@ pub trait PayloadDraw {
         alpha: f32,
         draw: &mut DrawList,
     );
-    fn generated_icons(&mut self, block: ContentId) -> Vec<TextureRegion>;
+    fn generated_icons(&mut self, block: &ContentRef) -> Vec<TextureRegion>;
     fn unit_full_icon(&mut self, unit: ContentId) -> TextureRegion;
     fn animate_shields(&self) -> bool;
 }
@@ -55,29 +55,29 @@ pub trait PayloadDraw {
 impl PayloadRuntime {
     pub fn generated_icons(
         &self,
-        id: ContentId,
+        block: &Block,
         regions: &impl RegionSource,
     ) -> Option<Vec<TextureRegion>> {
-        let definition = self.definitions.get(&id)?;
-        let block = definition.block();
+        let guard = self.definitions.get(&block.reference().object_id())?.borrow();
+        let definition = &*guard;
         let region = regions.region(&block.name);
         Some(match definition {
             PayloadDefinition::Conveyor(_) | PayloadDefinition::Router(_) => {
                 vec![regions.region(&format!("{}-icon", block.name))]
             }
             PayloadDefinition::Void(config) => {
-                vec![region, factory_region(&config.payload, "-top", regions)]
+                vec![region, factory_region(&config.payload, block, "-top", regions)]
             }
             PayloadDefinition::Constructor(config) => {
-                producer_icons(&config.producer.payload, regions)
+                producer_icons(&config.producer.payload, block, regions)
             }
             PayloadDefinition::SingleBlockProducer(config) => {
-                producer_icons(&config.producer.payload, regions)
+                producer_icons(&config.producer.payload, block, regions)
             }
-            PayloadDefinition::Loader(config) => loader_icons(&config.payload, regions),
-            PayloadDefinition::Unloader(config) => loader_icons(&config.loader.payload, regions),
-            PayloadDefinition::Units(config) => config.generated_icons(regions),
-            PayloadDefinition::Extra(config) => config.icons(regions),
+            PayloadDefinition::Loader(config) => loader_icons(&config.payload, block, regions),
+            PayloadDefinition::Unloader(config) => loader_icons(&config.loader.payload, block, regions),
+            PayloadDefinition::Units(config) => config.generated_icons(block, regions),
+            PayloadDefinition::Extra(config) => config.icons(block, regions),
             PayloadDefinition::Block(_) => {
                 let region = if block.variants == 0 {
                     region
@@ -107,13 +107,14 @@ impl PayloadRuntime {
         payload_draw: &mut impl PayloadDraw,
         delta: f32,
     ) -> bool {
-        let Some(definition) = self.definitions.get(&building.block) else {
+        let Some(handle) = self.definitions.get(&building.block.object_id()) else {
             return false;
         };
+        let definition = handle.borrow();
         self.draw_state(
             world,
             building,
-            definition,
+            &definition,
             state,
             units,
             game,
@@ -138,7 +139,7 @@ impl PayloadRuntime {
         payload_draw: &mut impl PayloadDraw,
         delta: f32,
     ) {
-        let block = definition.block();
+        let block = world.resolve_block(&building.block);
         let (x, y, rotation) = (building.x, building.y, building.rotation as f32 * 90.0);
         let region = regions.region(&block.name);
         match (definition, state) {
@@ -257,7 +258,7 @@ impl PayloadRuntime {
                     if blends(world, building, block, direction) {
                         sprite(
                             draw,
-                            &factory_region(&config.payload, "-in", regions),
+                            &factory_region(&config.payload, block, "-in", regions),
                             x,
                             y,
                             (direction * 90 - 180) as f32,
@@ -266,7 +267,7 @@ impl PayloadRuntime {
                 }
                 sprite(
                     draw,
-                    &factory_region(&config.payload, "-top", regions),
+                    &factory_region(&config.payload, block, "-top", regions),
                     x,
                     y,
                     0.0,
@@ -278,28 +279,28 @@ impl PayloadRuntime {
             | (PayloadDefinition::SingleBlockProducer(_), PayloadState::Producer(state)) => {
                 let (config, recipe) = match definition {
                     PayloadDefinition::Constructor(config) => {
-                        (&config.producer.payload, state.recipe)
+                        (&config.producer.payload, state.recipe.as_ref())
                     }
                     PayloadDefinition::SingleBlockProducer(config) => {
-                        (&config.producer.payload, Some(config.result))
+                        (&config.producer.payload, Some(&config.result))
                     }
                     _ => unreachable!(),
                 };
                 sprite(draw, &region, x, y, 0.0);
                 sprite(
                     draw,
-                    &factory_region(config, "-out", regions),
+                    &factory_region(config, block, "-out", regions),
                     x,
                     y,
                     rotation,
                 );
-                if let Some(recipe_id) = recipe {
-                    let recipe = world.block(recipe_id);
+                if let Some(recipe_ref) = recipe {
+                    let recipe = world.resolve_block(recipe_ref);
                     let progress = state.progress / recipe.build_time;
                     Drawf::shadow(draw, x, y, recipe.size as f32 * TILE_SIZE * 2.0, progress);
                     draw.z = Layer::BLOCK_BUILDING;
                     draw.color = Pal::ACCENT;
-                    for icon in payload_draw.generated_icons(recipe_id) {
+                    for icon in payload_draw.generated_icons(recipe_ref) {
                         draw.block_build(
                             &icon.name,
                             [x, y],
@@ -325,7 +326,7 @@ impl PayloadRuntime {
                 }
                 draw_block_payload(building, &mut state.payload, draw, payload_draw);
                 draw.z = Layer::BLOCK_BUILDING + 1.1;
-                sprite(draw, &factory_region(config, "-top", regions), x, y, 0.0);
+                sprite(draw, &factory_region(config, block, "-top", regions), x, y, 0.0);
             }
             (PayloadDefinition::Loader(config), PayloadState::Loader(state)) => draw_loader(
                 world,
@@ -349,31 +350,32 @@ impl PayloadRuntime {
         }
     }
 }
-fn producer_icons(block: &PayloadBlock, regions: &impl RegionSource) -> Vec<TextureRegion> {
+fn producer_icons(config: &PayloadBlock, block: &Block, regions: &impl RegionSource) -> Vec<TextureRegion> {
     vec![
-        regions.region(&block.block.name),
-        factory_region(block, "-out", regions),
-        factory_region(block, "-top", regions),
+        regions.region(&block.name),
+        factory_region(config, block, "-out", regions),
+        factory_region(config, block, "-top", regions),
     ]
 }
-fn loader_icons(block: &PayloadBlock, regions: &impl RegionSource) -> Vec<TextureRegion> {
+fn loader_icons(config: &PayloadBlock, block: &Block, regions: &impl RegionSource) -> Vec<TextureRegion> {
     vec![
-        regions.region(&block.block.name),
-        factory_region(block, "-in", regions),
-        factory_region(block, "-out", regions),
-        factory_region(block, "-top", regions),
+        regions.region(&block.name),
+        factory_region(config, block, "-in", regions),
+        factory_region(config, block, "-out", regions),
+        factory_region(config, block, "-top", regions),
     ]
 }
 fn factory_region(
-    block: &PayloadBlock,
+    config: &PayloadBlock,
+    block: &Block,
     suffix: &str,
     regions: &impl RegionSource,
 ) -> TextureRegion {
-    let mod_name = match &block.block.minfo.origin {
+    let mod_name = match &block.minfo.origin {
         Some(ModOrigin::Mod { name, .. }) => Some(name.as_str()),
         _ => None,
     };
-    block.factory_region(suffix, mod_name, regions)
+    config.factory_region(block, suffix, mod_name, regions)
 }
 fn draw_base(building: &Building, block: &Block, regions: &impl RegionSource, draw: &mut DrawList) {
     let name = if block.variants == 0 {
@@ -439,12 +441,13 @@ fn draw_loader(
     draw: &mut DrawList,
     renderer: &mut impl PayloadDraw,
 ) {
+    let block = world.resolve_block(&building.block);
     let (x, y, rotation) = (building.x, building.y, building.rotation as f32 * 90.0);
-    sprite(draw, &regions.region(&config.block.name), x, y, 0.0);
-    let input = factory_region(config, "-in", regions);
+    sprite(draw, &regions.region(&block.name), x, y, 0.0);
+    let input = factory_region(config, block, "-in", regions);
     let mut connected = false;
     for direction in 0..4 {
-        if blends(world, building, &config.block, direction) && direction != building.rotation {
+        if blends(world, building, block, direction) && direction != building.rotation {
             sprite(draw, &input, x, y, (direction * 90 - 180) as f32);
             connected = true;
         }
@@ -454,15 +457,15 @@ fn draw_loader(
     }
     sprite(
         draw,
-        &factory_region(config, "-out", regions),
+        &factory_region(config, block, "-out", regions),
         x,
         y,
         rotation,
     );
-    sprite(draw, &factory_region(config, "-top", regions), x, y, 0.0);
+    sprite(draw, &factory_region(config, block, "-top", regions), x, y, 0.0);
     draw.z = Layer::BLOCK_OVER;
     draw_block_payload(building, state, draw, renderer);
-    let over = format!("{}-over", config.block.name);
+    let over = format!("{}-over", block.name);
     if regions.has_region(&over) {
         draw.z = Layer::BLOCK_OVER + 0.1;
         sprite(draw, &regions.region(&over), x, y, 0.0);
@@ -500,7 +503,7 @@ pub fn blends(world: &World, building: &Building, block: &Block, direction: i32)
     ) else {
         return false;
     };
-    let other_block = world.block(other.block);
+    let other_block = world.resolve_block(&other.block);
     if !other_block.outputs_payload {
         return false;
     }

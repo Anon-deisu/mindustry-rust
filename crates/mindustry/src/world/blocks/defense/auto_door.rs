@@ -1,14 +1,14 @@
 // Source: core/src/mindustry/world/blocks/defense/AutoDoor.java
-use super::wall::Wall;
+use super::{wall::Wall, runtime::DefenseBlock};
 use crate::{
-    ContentId, TeamId,
+    TeamId,
     arc::math::Rand,
     graphics::draw::{DrawList, TextureRegion},
-    world::Building,
+    world::{Block, Building, Definition},
 };
 use std::io::{Read, Write};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct AutoDoor {
     pub wall: Wall,
     pub timer_toggle: i32,
@@ -19,16 +19,16 @@ pub struct AutoDoor {
     pub trigger_margin: f32,
 }
 impl AutoDoor {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut wall = Wall::new(id, name);
-        let timer_toggle = wall.block.timers;
-        wall.block.timers += 1;
-        wall.block.solid = false;
-        wall.block.solidifes = true;
-        wall.block.update = true;
-        wall.block.team_passable = true;
-        wall.block.no_update_disabled = true;
-        wall.block.draw_disabled = true;
+    pub fn new(block: &mut Block) -> Self {
+        let wall = Wall::new(block);
+        let timer_toggle = block.timers;
+        block.timers += 1;
+        block.solid = false;
+        block.solidifes = true;
+        block.update = true;
+        block.team_passable = true;
+        block.no_update_disabled = true;
+        block.draw_disabled = true;
         Self {
             wall,
             timer_toggle,
@@ -43,12 +43,13 @@ impl AutoDoor {
 pub trait AutoDoorContext {
     fn client(&self) -> bool;
     fn time(&self) -> f32;
+    fn block_size(&self, building: &Building) -> i32;
     /// Team tree rectangle query with grounded && !type.allowLegStep predicate.
     fn ground_units_in_rect(&self, team: TeamId, x: f32, y: f32, width: f32, height: f32) -> bool;
     fn toggle(
         &mut self,
         building: &Building,
-        block: &AutoDoor,
+        definition: &Definition<DefenseBlock>,
         state: &mut AutoDoorBuild,
         open: bool,
     ) -> std::io::Result<()>;
@@ -70,16 +71,26 @@ impl AutoDoorBuild {
     pub fn update_tile(
         &mut self,
         building: &mut Building,
-        block: &AutoDoor,
+        definition: &Definition<DefenseBlock>,
         context: &mut impl AutoDoorContext,
     ) -> std::io::Result<()> {
+        let (timer_toggle, check_interval) = {
+            let config = definition.borrow();
+            let DefenseBlock::AutoDoor(config) = &*config else { unreachable!() };
+            (config.timer_toggle, config.check_interval)
+        };
         if building.timer(
-            block.timer_toggle as usize,
-            block.check_interval,
+            timer_toggle as usize,
+            check_interval,
             context.time(),
         ) && !context.client()
         {
-            let side = block.wall.block.size as f32 * 8.0 + block.trigger_margin * 2.0;
+            let trigger_margin = {
+                let config = definition.borrow();
+                let DefenseBlock::AutoDoor(config) = &*config else { unreachable!() };
+                config.trigger_margin
+            };
+            let side = context.block_size(building) as f32 * 8.0 + trigger_margin * 2.0;
             let should_open = context.ground_units_in_rect(
                 building.team,
                 building.x - side / 2.0,
@@ -88,7 +99,7 @@ impl AutoDoorBuild {
                 side,
             );
             if self.open != should_open {
-                context.toggle(building, block, self, should_open)?;
+                context.toggle(building, definition, self, should_open)?;
             }
         }
         Ok(())
@@ -96,19 +107,26 @@ impl AutoDoorBuild {
     pub fn set_open(
         &mut self,
         building: &Building,
-        block: &AutoDoor,
+        definition: &Definition<DefenseBlock>,
         open: bool,
         context: &mut impl AutoDoorContext,
     ) {
         self.open = open;
         context.update_pathfinder(building, self.check_solid());
         if building.was_visible {
-            context.effect(
-                building,
-                if open { &block.openfx } else { &block.closefx },
-                block.wall.block.size,
-            );
-            context.sound(building, &block.door_sound);
+            let effect = {
+                let config = definition.borrow();
+                let DefenseBlock::AutoDoor(config) = &*config else { unreachable!() };
+                if open { config.openfx.clone() } else { config.closefx.clone() }
+            };
+            let size = context.block_size(building);
+            context.effect(building, &effect, size);
+            let sound = {
+                let config = definition.borrow();
+                let DefenseBlock::AutoDoor(config) = &*config else { unreachable!() };
+                config.door_sound.clone()
+            };
+            context.sound(building, &sound);
         }
         context.recache(building);
     }

@@ -2,7 +2,7 @@
 //! Direct Rules scalar/team editing with the source conditions and unit conversions.
 //! Scalar/team rules and content-backed loadout/ban dialogs borrow the canonical game catalog.
 use super::{
-    banned_content_dialog::{BannedCatalog, BannedContentDialog},
+    banned_content_dialog::{BannedCatalog, BannedCatalogMut, BannedContentDialog},
     color_picker::ColorPicker,
     loadout_dialog::{LoadoutAction, LoadoutDialog},
     weather_dialog::WeatherDialog,
@@ -940,14 +940,12 @@ impl CustomRulesDialog {
         } else if self.banned_blocks.shown {
             self.changed |= self.banned_blocks.input(
                 event,
-                BannedCatalog::Blocks(&world.blocks),
-                &mut rules.banned_blocks,
+                BannedCatalogMut::Blocks(&world.blocks, &mut rules.banned_blocks),
             );
         } else if self.banned_units.shown {
             self.changed |= self.banned_units.input(
                 event,
-                BannedCatalog::Units(&units.unit_types),
-                &mut rules.banned_units,
+                BannedCatalogMut::Units(&units.unit_types, &mut rules.banned_units),
             );
         } else if self.weather.shown {
             self.changed |= self
@@ -987,8 +985,7 @@ impl CustomRulesDialog {
         if self.banned_blocks.shown {
             self.banned_blocks.draw(
                 list,
-                BannedCatalog::Blocks(&logic.world.blocks),
-                &rules.banned_blocks,
+                BannedCatalog::Blocks(&logic.world.blocks, &rules.banned_blocks),
                 bundle,
                 styles,
             );
@@ -996,8 +993,7 @@ impl CustomRulesDialog {
         if self.banned_units.shown {
             self.banned_units.draw(
                 list,
-                BannedCatalog::Units(&logic.units.unit_types),
-                &rules.banned_units,
+                BannedCatalog::Units(&logic.units.unit_types, &rules.banned_units),
                 bundle,
                 styles,
             );

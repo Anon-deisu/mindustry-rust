@@ -5,7 +5,7 @@ use super::{
     map_generate_dialog::{GenerateCommand, MapGenerateDialog, button},
 };
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     content::{Blocks, ContentRegistry},
     core::World,
     core::runtime_context::UnitFrameContext,
@@ -21,7 +21,7 @@ use crate::{
         fonts::icon_code,
         grid_image::GridImage,
     },
-    world::blocks::environment::runtime::{EnvironmentBlock, EnvironmentRuntime},
+    world::blocks::environment::runtime::EnvironmentBlock,
 };
 use std::rc::Rc;
 
@@ -40,12 +40,13 @@ pub enum EditorCommand {
     ImportImage,
     LoadMap(usize),
     Export,
+    EditInGame,
     Playtest,
     Exit,
     CopyFilters,
     PasteFilters,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Hit {
     Info,
     Resize,
@@ -56,6 +57,7 @@ enum Hit {
     Generate,
     Import,
     Export,
+    EditInGame,
     Playtest,
     Exit,
     Undo,
@@ -64,7 +66,7 @@ enum Hit {
     Mode(i32),
     Brush(usize),
     Team(u8),
-    Block(ContentId),
+    Block(ContentRef),
     Grid,
     Floor,
     Terrain,
@@ -109,13 +111,13 @@ pub struct MapEditorDialog {
     search: String,
     focused: Option<Hit>,
     block_scroll: f32,
-    color_block: Option<ContentId>,
+    color_block: Option<crate::ctype::ContentRef>,
 }
-impl Default for MapEditorDialog {
-    fn default() -> Self {
+impl MapEditorDialog {
+    pub fn new(stone: ContentRef) -> Self {
         Self {
             shown: false,
-            editor: MapEditor::new(Blocks::STONE),
+            editor: MapEditor::new(stone),
             generate: MapGenerateDialog::default(),
             sector_generate: crate::editor::sector_generate_dialog::SectorGenerateDialog::default(),
             map_load: crate::editor::map_load_dialog::MapLoadDialog::default(),
@@ -199,7 +201,8 @@ impl MapEditorDialog {
     }
 
     pub fn begin_edit(&mut self, world: &mut World) {
-        self.editor.begin_edit(world, 200, 200, Blocks::STONE);
+        let stone = world.block_ref(Blocks::STONE);
+        self.editor.begin_edit(world, 200, 200, stone);
         self.center();
         self.show();
     }
@@ -212,8 +215,9 @@ impl MapEditorDialog {
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
+        let stone = world.block_ref(Blocks::STONE);
         self.editor
-            .begin_edit_map(world, registry, map, Blocks::STONE, combat, access, frame)?;
+            .begin_edit_map(world, registry, map, stone, combat, access, frame)?;
         self.center();
         self.show();
         Ok(())
@@ -287,8 +291,21 @@ impl MapEditorDialog {
         )
     }
     fn project(&self, world: &World) -> (i32, i32) {
-        let bounds = self.map_bounds(world);
-        let half = if world.blocks[self.editor.draw_block as usize].size % 2 == 0
+        let view = self.view_bounds();
+        self.project_view_point(world, self.pointer[0] - view.x, self.pointer[1] - view.y)
+    }
+    /// Original MapView.project coordinates are local to the view. The
+    /// editInGame caller deliberately passes Core.graphics' midpoint directly.
+    pub fn project_view_point(&self, world: &World, x: f32, y: f32) -> (i32, i32) {
+        let view = self.view_bounds();
+        let ratio = 1.0 / (world.width() as f32 / world.height() as f32);
+        let width = view.width.min(view.height) * self.zoom;
+        let height = width * ratio;
+        let x = (x - view.width / 2.0 + width / 2.0 - self.offset[0] * self.zoom)
+            / width * world.width() as f32;
+        let y = (y - view.height / 2.0 + height / 2.0 - self.offset[1] * self.zoom)
+            / height * world.height() as f32;
+        let half = if world.resolve_block(&self.editor.draw_block).size % 2 == 0
             && self.tool != EditorTool::Eraser
         {
             0.5
@@ -296,11 +313,11 @@ impl MapEditorDialog {
             0.0
         };
         (
-            ((self.pointer[0] - bounds.x) / bounds.width * world.width() as f32 - half) as i32,
-            ((self.pointer[1] - bounds.y) / bounds.height * world.height() as f32 - half) as i32,
+            (x - half) as i32,
+            (y - half) as i32,
         )
     }
-    fn blocks(&self, world: &World) -> Vec<ContentId> {
+    fn blocks(&self, world: &World) -> Vec<ContentRef> {
         let search = self.search.to_lowercase();
         world
             .blocks
@@ -319,7 +336,7 @@ impl MapEditorDialog {
                             .to_lowercase()
                             .contains(&search))
             })
-            .map(|block| block.id)
+            .map(|block| block.reference())
             .collect()
     }
     fn controls(&self, world: &World) -> Vec<(Hit, Bounds, String)> {
@@ -335,6 +352,7 @@ impl MapEditorDialog {
                 (3, Hit::Resize, "@editor.resize"),
                 (4, Hit::Import, "@editor.import"),
                 (5, Hit::Export, "@editor.export"),
+                (6, Hit::EditInGame, "@editor.ingame"),
                 (7, Hit::Playtest, "@editor.playtest"),
             ] {
                 out.push((hit, Bounds::new(
@@ -448,7 +466,7 @@ impl MapEditorDialog {
             }
         }
         if matches!(
-            world.environment.definitions.get(&self.editor.draw_block),
+            world.environment.definitions.get(&self.editor.draw_block.object_id()).map(|definition| definition.borrow()).as_deref(),
             Some(EnvironmentBlock::ColoredFloor(_) | EnvironmentBlock::ColoredWall(_))
         ) {
             out.push((
@@ -476,15 +494,14 @@ impl MapEditorDialog {
         if self.color_picker.shown {
             if let Some(color) = self.color_picker.input(event) {
                 let block = self.color_block.take().unwrap();
-                world.blocks[block as usize].last_config =
+                world.resolve_block_mut(&block).last_config =
                     Some(Rc::new(Object::Integer(color.rgba() as i32)));
-                EnvironmentRuntime::refresh_block_base(world, block);
             }
             return Ok(Vec::new());
         }
         if self.generate.shown {
             let mut commands = Vec::new();
-            for command in self.generate.input(event, world) {
+            for command in self.generate.input(event, world, frame.services.registry) {
                 match command {
                     GenerateCommand::Apply => {
                         self.editor.apply_filters(
@@ -544,14 +561,14 @@ impl MapEditorDialog {
                 self.menu_shown = !self.menu_shown;
                 self.focused = None;
             }
-            UiInput::Text(text) => match self.focused {
+            UiInput::Text(text) => match self.focused.as_ref() {
                 Some(Hit::Search) => {
                     self.search.push_str(&text);
                     self.block_scroll = 0.0;
                 }
                 _ => {}
             },
-            UiInput::KeyBackspace => match self.focused {
+            UiInput::KeyBackspace => match self.focused.as_ref() {
                 Some(Hit::Search) => {
                     self.search.pop();
                     self.block_scroll = 0.0;
@@ -576,7 +593,9 @@ impl MapEditorDialog {
                 self.pressed = self.hit(world);
                 self.focused = self
                     .pressed
-                    .filter(|hit| matches!(hit, Hit::Search));
+                    .as_ref()
+                    .filter(|hit| matches!(hit, Hit::Search))
+                    .cloned();
                 if self.pressed.is_none()
                     && !self.menu_shown
                     && self
@@ -649,6 +668,10 @@ impl MapEditorDialog {
                     }
                     Some(Hit::Import) => commands.push(EditorCommand::Import),
                     Some(Hit::Export) => commands.push(EditorCommand::Export),
+                    Some(Hit::EditInGame) => {
+                        self.menu_shown = false;
+                        commands.push(EditorCommand::EditInGame);
+                    }
                     Some(Hit::Playtest) => commands.push(EditorCommand::Playtest),
                     Some(Hit::Exit) => commands.push(EditorCommand::Exit),
                     Some(Hit::Undo) if self.editor.can_undo() => {
@@ -677,9 +700,9 @@ impl MapEditorDialog {
                     }
                     Some(Hit::Rotate) => self.editor.rotation = (self.editor.rotation + 1) % 4,
                     Some(Hit::Color) => {
-                        let block = self.editor.draw_block;
+                        let block = self.editor.draw_block.clone();
                         let Some(Object::Integer(color)) =
-                            world.blocks[block as usize].last_config.as_deref()
+                            world.resolve_block(&block).last_config.as_deref()
                         else {
                             unreachable!()
                         };
@@ -700,25 +723,26 @@ impl MapEditorDialog {
             let bounds = self.map_bounds(world);
             let unit = bounds.width / world.width() as f32;
             list.push_clip(self.view_bounds().rect());
+            let air = world.block_ref(Blocks::AIR);
             for tile in &world.tiles {
                 let x = bounds.x + (tile.x as f32 + 0.5) * unit;
                 let y = bounds.y + (tile.y as f32 + 0.5) * unit;
                 if self.editor.show_floor {
-                    for id in [tile.floor, tile.overlay] {
-                        if id == 0 {
+                    for reference in [&tile.floor, &tile.overlay] {
+                        if reference == &air {
                             continue;
                         }
                         list.color = world
                             .environment
-                            .minimap_color(tile, id)
+                            .minimap_color(tile, reference)
                             .map_or(WHITE, |color| rgba(color as u32));
-                        if let Some(icon) = &world.blocks[id as usize].content.full_icon {
+                        if let Some(icon) = &world.resolve_block(reference).content.full_icon {
                             list.sprite(&icon.name, x, y, unit, unit, 0.0);
                         }
                     }
                 }
-                let block = &world.blocks[tile.block as usize];
-                if tile.block == 0
+                let block = world.resolve_block(&tile.block);
+                if tile.block == air
                     || (block.synthetic() && !self.editor.show_buildings)
                     || (!block.synthetic() && !self.editor.show_terrain)
                 {
@@ -731,7 +755,7 @@ impl MapEditorDialog {
                 let offset = block.offset / crate::world::TILE_SIZE * unit;
                 list.color = world
                     .environment
-                    .minimap_color(tile, block.id)
+                    .minimap_color(tile, &tile.block)
                     .map_or(WHITE, |color| rgba(color as u32));
                 if let Some(icon) = &block.content.full_icon {
                     let rotation = if block.rotate {
@@ -779,12 +803,12 @@ impl MapEditorDialog {
                 );
         }
         for (hit, bounds, label) in self.controls(world) {
-            let checked = match hit {
-                Hit::Tool(tool) => self.tool == tool,
-                Hit::Mode(mode) => self.mode == mode,
-                Hit::Brush(index) => self.editor.brush_size == MapEditor::BRUSH_SIZES[index],
-                Hit::Team(team) => self.editor.draw_team == team,
-                Hit::Block(block) => self.editor.draw_block == block,
+            let checked = match &hit {
+                Hit::Tool(tool) => self.tool == *tool,
+                Hit::Mode(mode) => self.mode == *mode,
+                Hit::Brush(index) => self.editor.brush_size == MapEditor::BRUSH_SIZES[*index],
+                Hit::Team(team) => self.editor.draw_team == *team,
+                Hit::Block(block) => &self.editor.draw_block == block,
                 Hit::Grid => self.grid,
                 Hit::Floor => self.editor.show_floor,
                 Hit::Terrain => self.editor.show_terrain,
@@ -796,14 +820,14 @@ impl MapEditorDialog {
                 styles,
                 bounds,
                 self.scale,
-                self.pressed == Some(hit),
+                self.pressed.as_ref() == Some(&hit),
                 checked,
                 bounds.contains(self.pointer[0], self.pointer[1]),
             );
             list.color = WHITE;
             match hit {
                 Hit::Block(block) => {
-                    if let Some(icon) = &world.blocks[block as usize].content.full_icon {
+                    if let Some(icon) = &world.resolve_block(&block).content.full_icon {
                         list.sprite(
                             &icon.name,
                             bounds.x + bounds.width / 2.0,

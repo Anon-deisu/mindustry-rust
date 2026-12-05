@@ -5,10 +5,9 @@ use crate::{
     EntityId,
     arc::math::{Angles, Vec2},
     core::World,
-    ctype::ContentKey,
     entities::unit_world::UnitWorld,
     world::blocks::payloads::{
-        Payload, PayloadDefinition, PayloadRuntimeError, PayloadState, update::PayloadEvent,
+        Payload, PayloadContent, PayloadDefinition, PayloadRuntimeError, PayloadState, update::PayloadEvent,
     },
 };
 #[derive(Clone, Debug)]
@@ -21,7 +20,7 @@ pub enum UnitAuxEvent {
     },
     PayloadDeposited {
         building: EntityId,
-        content: ContentKey,
+        content: PayloadContent,
         x: f32,
         y: f32,
         rotation: f32,
@@ -41,10 +40,9 @@ impl UnitDefinition {
         let Some(building) = tile.and_then(|tile| world.build_at(tile)) else {
             return Ok(None);
         };
-        if !matches!(
-            world.payloads.definitions.get(&building.block),
-            Some(PayloadDefinition::Units(Self::Assembler(_)))
-        ) {
+        if !world.payloads.definitions.get(&building.block.object_id()).is_some_and(|definition| {
+            matches!(&*definition.borrow(), PayloadDefinition::Units(Self::Assembler(_)))
+        }) {
             return Ok(None);
         }
         let receiver = building.object_ref();

@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/entities/comp/LegsComp.java
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     arc::math::{Angles, Mathf, Rand, Vec2},
     type_::UnitType,
 };
@@ -18,7 +18,7 @@ pub struct LegsComp {
     pub total_length: f32,
     pub move_space: f32,
     pub base_rotation: f32,
-    pub last_deep_floor: Option<ContentId>,
+    pub last_deep_floor: Option<ContentRef>,
     pub cur_move_offset: Vec2,
 }
 impl LegsComp {
@@ -139,6 +139,7 @@ impl LegsComp {
         self.last_deep_floor = None;
         let mut deeps = 0;
         let mut steps = Vec::new();
+        let air = world.block_ref(crate::content::Blocks::AIR);
         for index in 0..self.legs.len() {
             let angle = self.leg_angle(index, def);
             let offset = self.leg_offset(index, def);
@@ -177,10 +178,10 @@ impl LegsComp {
                 Mathf::lerp_delta(leg.stage, 0.0, 0.1, delta)
             };
             if let Some(tile) = world.tile_world(leg.base.x, leg.base.y) {
-                let floor = &world.floors[&tile.floor];
-                if floor.is_deep() {
+                let floor = world.floor(&tile.floor).unwrap();
+                if tile.block == air && floor.is_deep() {
                     deeps += 1;
-                    self.last_deep_floor = Some(tile.floor);
+                    self.last_deep_floor = Some(tile.floor.clone());
                 }
             }
             if leg.group != group {
@@ -231,7 +232,7 @@ impl LegsComp {
         if deeps != self.legs.len()
             || !world
                 .tile_world(unit.x, unit.y)
-                .is_some_and(|tile| world.floors[&tile.floor].is_deep())
+                .is_some_and(|tile| tile.block == air && world.floor(&tile.floor).unwrap().is_deep())
         {
             self.last_deep_floor = None;
         }

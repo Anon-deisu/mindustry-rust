@@ -324,7 +324,7 @@ pub fn register_logic_block_built(events: &SimulationEventBus) {
                 context.world, context.state, event.team, &event.tile,
             );
             if event.team == context.state.rules.default_team {
-                let block = context.world.resolve_tile(&event.tile).block;
+                let block = context.world.resolve_tile(&event.tile).block.clone();
                 let count = context.state.stats.placed_block_count.entry(block).or_default();
                 *count = count.wrapping_add(1);
             }
@@ -344,7 +344,7 @@ pub fn register_logic_block_built(events: &SimulationEventBus) {
             if context.state.is_campaign() && !context.net.client() {
                 let planet = context.state.get_planet() as usize;
                 let stats = context.planets[planet].stat_parent.map_or(planet, |parent| parent as usize);
-                let block = context.world.resolve_tile(&event.tile).block;
+                let block = context.world.resolve_tile(&event.tile).block.clone();
                 let counts = if event.breaking {
                     &mut context.planets[stats].campaign_stats.buildings_deconstructed
                 } else {
@@ -390,7 +390,7 @@ pub fn register_logic_block_destroyed_stats(events: &SimulationEventBus) {
             .map_or(crate::game::team::DERELICT, |reference| context.building(reference).team);
         let block = event.tile.block(context.world);
         crate::game::building_events::record_destroyed_stats(
-            context.state, context.planets, context.net.client(), team, block,
+            context.state, context.planets, context.net.client(), team, &block,
         );
         Ok(())
     }));
@@ -414,7 +414,7 @@ pub fn register_service_building_bullet_destroyed(events: &SimulationEventBus) {
             return Ok(());
         }
         let building = context.building(&event.build);
-        if building.block != crate::content::Blocks::SCATTER
+        if building.block != context.world.block_ref(crate::content::Blocks::SCATTER)
             || building.team != context.state.rules.wave_team
         {
             return Ok(());

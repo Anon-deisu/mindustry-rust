@@ -409,7 +409,7 @@ impl<S: GameService> ServiceRuntime<S> {
             if world.items.iter().all(|item| {
                 !item.is_on_planet(Some(state.get_planet()), Planets::SUN)
                     || core.items.as_ref().unwrap().get(item.id)
-                        >= world.block(core.block).item_capacity
+                        >= world.resolve_block(&core.block).item_capacity
             }) {
                 self.complete(Achievement::FillCoreAllCampaign, context);
                 break;

@@ -1206,7 +1206,7 @@ impl NativeAudio {
         }
         self.ambient_sources.retain(|id, source| {
             let valid = world.buildings.get(id).is_some_and(|building| {
-                !building.dead && world.block(building.block).ambient_sound != "none"
+                !building.dead && world.resolve_block(&building.block).ambient_sound != "none"
             });
             if !valid {
                 source.valid.store(false, Ordering::Release);
@@ -1215,7 +1215,7 @@ impl NativeAudio {
         });
         let mut fresh = Vec::new();
         for (&id, building) in &world.buildings {
-            let block = world.block(building.block);
+            let block = world.resolve_block(&building.block);
             if building.dead || block.ambient_sound == "none" {
                 continue;
             }

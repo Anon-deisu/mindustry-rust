@@ -503,6 +503,7 @@ impl ServerRuntime {
                         })?;
                     Ok((target, action, mindustry::io::type_io::read_object(input)?))
                 })?;
+                let params = params.resolve_blocks(&self.logic.world.blocks, Some);
                 let actor = self.network.connections[&connection].player.unwrap();
                 let target = self
                     .logic
@@ -700,7 +701,12 @@ impl ServerRuntime {
         let packet = mindustry::net::rpc::RpcPacket::new(
             mindustry::net::rpc_schema::RpcId::SetRules,
             |output| {
-                mindustry::io::type_io::write_rules(output, &self.logic.state.rules, &self.content)
+                mindustry::io::type_io::write_rules(
+                    output,
+                    &self.logic.state.rules,
+                    &self.content,
+                    &self.logic.world.blocks,
+                )
             },
         )?;
         self.network.send_rpc(&packet)

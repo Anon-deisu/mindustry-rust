@@ -5,10 +5,8 @@ use crate::asset_runtime::NativeAssetRuntime;
 use mindustry::{
     core::World,
     modding::{
-        data::Asset,
-        data_asset_cache::DataAssetCache,
-        data_manager::DataManager,
-        data_patcher::{self, PatchReport},
+        data::Asset, data_asset_cache::DataAssetCache, data_manager::DataManager,
+        data_patcher::PatchReport,
     },
 };
 use std::io;
@@ -43,8 +41,14 @@ impl super::Application {
     }
 
     pub(super) fn reload_editor_content(&mut self) -> io::Result<PatchReport> {
-        let report =
-            self.with_editor_patch_context(|data, context| data.reload_content(context))?;
+        // MapAssetsDialog content edits defer array repair until its hidden callback.
+        self.reload_editor_content_arrays(false)
+    }
+
+    fn reload_editor_content_arrays(&mut self, reload_arrays: bool) -> io::Result<PatchReport> {
+        let report = self.with_editor_patch_context(|data, context| {
+            data.reload_content_with_arrays(context, reload_arrays)
+        })?;
         let added = self
             .logic
             .state
@@ -69,7 +73,8 @@ impl super::Application {
         self.with_editor_asset_runtime(|data, world, cache, runtime| {
             data.load_resources(assets, world, false, cache, Some(runtime))
         })?;
-        self.reload_editor_content()
+        // DataManager.load applies arrays immediately, unlike the content-edit path.
+        self.reload_editor_content_arrays(true)
     }
 
     pub(super) fn unload_editor_assets(&mut self) -> io::Result<()> {
@@ -92,6 +97,6 @@ impl super::Application {
     }
 
     pub(super) fn finish_editor_asset_dialog(&mut self) -> io::Result<()> {
-        self.with_editor_patch_context(|_data, context| data_patcher::fix_content_arrays(context))
+        self.with_editor_patch_context(|data, context| data.fix_content_arrays(context))
     }
 }

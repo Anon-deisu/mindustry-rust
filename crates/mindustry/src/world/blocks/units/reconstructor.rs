@@ -26,9 +26,8 @@ pub struct Reconstructor {
     pub show_all_commands: bool,
 }
 impl Reconstructor {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut unit = UnitBlock::new(id, name);
-        let block = &mut unit.payload.block;
+    pub fn new(block: &mut Block) -> Self {
+        let unit = UnitBlock::new(block);
         block.region_rotated1 = 1;
         block.region_rotated2 = 2;
         block.commandable = true;
@@ -44,9 +43,8 @@ impl Reconstructor {
             show_all_commands: true,
         }
     }
-    pub fn init_capacities(&mut self, item_count: usize) {
+    pub fn init_capacities(&mut self, block: &mut Block, item_count: usize) {
         self.capacities = vec![0; item_count];
-        let block = &mut self.unit.payload.block;
         block.item_capacity = 10;
         if let Some(Consumer::Items(consumer)) = block
             .consumers
@@ -72,18 +70,14 @@ impl Reconstructor {
             .find(|upgrade| upgrade[0] == unit)
             .map(|upgrade| upgrade[1])
     }
-    pub fn consumption_block(&self, rules: &Rules, team: TeamId) -> Block {
-        let mut block = self.unit.payload.block.clone();
-        for consumer in &mut block.consumers {
-            consumer.base_mut().multiplier = ConsumeMultiplier::Constant(rules.unit_cost(team));
-        }
-        block
+    pub fn consumption_inputs(&self, rules: &Rules, team: TeamId) -> crate::world::consumers::ConsumptionInputs {
+        crate::world::consumers::ConsumptionInputs { items: None, liquids: None, multiplier: Some(rules.unit_cost(team)) }
     }
     pub fn maximum_accepted(&self, item: ContentId, team: TeamId, rules: &Rules) -> i32 {
         (self.capacities[item as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
     }
-    pub fn accept_item(&self, building: &Building, item: ContentId, rules: &Rules) -> bool {
-        self.unit.payload.block.consumes_item(item)
+    pub fn accept_item(&self, base: &Block, building: &Building, item: ContentId, rules: &Rules) -> bool {
+        base.consumes_item(item)
             && building.items.as_ref().unwrap().get(item)
                 < self.maximum_accepted(item, building.team, rules)
     }

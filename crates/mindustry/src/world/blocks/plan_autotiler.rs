@@ -30,7 +30,7 @@ pub fn get_tiling(world: &World, plan: &BuildPlan, plans: &[BuildPlan]) -> Optio
     } else {
         // Schematics.getBuffer overrides BuildPlan.tile(), updating the shorts
         // on Vars.emptyTile. The real tile at these coordinates is not used.
-        preview_tile = Tile::new(plan.x, plan.y);
+        preview_tile = Tile::new(plan.x, plan.y, world.block_ref(crate::content::Blocks::AIR));
         &preview_tile
     };
     let mut directionals = [None; 4];
@@ -38,7 +38,7 @@ pub fn get_tiling(world: &World, plan: &BuildPlan, plans: &[BuildPlan]) -> Optio
         if other.breaking || std::ptr::eq(plan, other) {
             continue;
         }
-        let block = world.block(other.block.unwrap());
+        let block = world.resolve_block(other.block.as_ref().unwrap());
         for (direction, directional) in directionals.iter_mut().enumerate() {
             let [dx, dy] = autotiler::direction(direction as i32);
             let x = plan.x + dx;
@@ -52,7 +52,7 @@ pub fn get_tiling(world: &World, plan: &BuildPlan, plans: &[BuildPlan]) -> Optio
             }
         }
     }
-    let block = world.block(plan.block.unwrap());
+    let block = world.resolve_block(plan.block.as_ref().unwrap());
     let connects = |relative| {
         blends_direction(
             world,
@@ -93,7 +93,7 @@ pub fn get_tiling(world: &World, plan: &BuildPlan, plans: &[BuildPlan]) -> Optio
         if connects(relative)
             && world
                 .build(tile.x as i32 + dx, tile.y as i32 + dy)
-                .is_some_and(|other| !world.block(other.block).square_sprite)
+                .is_some_and(|other| !world.resolve_block(&other.block).square_sprite)
         {
             bits[4] |= 1 << relative;
         }
@@ -120,7 +120,7 @@ fn blends_direction(
             other.x,
             other.y,
             other.rotation,
-            world.block(other.block.unwrap()),
+            world.resolve_block(other.block.as_ref().unwrap()),
         ) {
             return true;
         }
@@ -129,7 +129,9 @@ fn blends_direction(
         return false;
     }
     let [dx, dy] = autotiler::direction(real_direction);
-    let team = tile.build_id().map_or(DERELICT, |id| world.buildings[&id].team);
+    let team = tile
+        .build_id()
+        .map_or(DERELICT, |id| world.buildings[&id].team);
     world
         .build(tile.x as i32 + dx, tile.y as i32 + dy)
         .is_some_and(|other| {
@@ -142,7 +144,7 @@ fn blends_direction(
                     other.tile_x(),
                     other.tile_y(),
                     other.rotation,
-                    world.block(other.block),
+                    world.resolve_block(&other.block),
                 )
         })
 }
@@ -170,8 +172,17 @@ fn blends(
         other_block,
     };
     let outputs_items = || autotiler::outputs_items(world, other_block);
-    let other_definition = world.logistics.definitions.get(&other_block.id);
-    match world.logistics.definitions.get(&block.id) {
+    let other_definition = world
+        .logistics
+        .definitions
+        .get(&other_block.object_id())
+        .map(|handle| handle.borrow());
+    let definition = world
+        .logistics
+        .definitions
+        .get(&block.object_id())
+        .map(|handle| handle.borrow());
+    match definition.as_deref() {
         Some(LogisticsBlock::Conveyor(_)) => {
             (outputs_items() || (view.looking_at() && other_block.has_items))
                 && view.looking_at_either()
@@ -179,7 +190,7 @@ fn blends(
         Some(LogisticsBlock::ArmoredConveyor(_)) => {
             (outputs_items()
                 && view.blends_armored(matches!(
-                    other_definition,
+                    other_definition.as_deref(),
                     Some(LogisticsBlock::Conveyor(_) | LogisticsBlock::ArmoredConveyor(_))
                 )))
                 || (view.looking_at() && other_block.has_items)
@@ -201,10 +212,16 @@ fn blends(
         Some(LogisticsBlock::ArmoredConduit(_)) => {
             (other_block.outputs_liquid && view.blends_armored(true))
                 || (view.looking_at() && other_block.has_liquids)
-                || matches!(other_definition, Some(LogisticsBlock::LiquidJunction))
+                || matches!(
+                    other_definition.as_deref(),
+                    Some(LogisticsBlock::LiquidJunction)
+                )
         }
         Some(LogisticsBlock::StackConveyor(config)) => {
-            let other_stack = matches!(other_definition, Some(LogisticsBlock::StackConveyor(_)));
+            let other_stack = matches!(
+                other_definition.as_deref(),
+                Some(LogisticsBlock::StackConveyor(_))
+            );
             if let Some(state) = tile
                 .build_id()
                 .and_then(|id| stack_state(world, &world.buildings[&id]))

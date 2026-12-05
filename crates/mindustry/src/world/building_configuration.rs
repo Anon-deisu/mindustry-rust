@@ -5,14 +5,14 @@ use crate::{
     ContentId, EntityId,
     arc::math::geom::Point2,
     core::World,
-    ctype::ContentType,
+    ctype::{ContentRef, ContentType},
     game::Rules,
     io::type_io::Object,
     world::{
         blocks::{
             distribution::runtime::{LogisticsBlock, LogisticsState},
             logic::runtime::LogicRuntime,
-            payloads::runtime::{PayloadDefinition, PayloadState},
+            payloads::{PayloadContent, runtime::{PayloadDefinition, PayloadState}},
             power::PowerNode,
             units::{CargoDefinition, CargoState},
         },
@@ -23,7 +23,7 @@ use crate::{
     core::runtime_context::UnitFrameContext,
     entities::{CombatWorld, UnitCombatAccess, UnitWorld, unit_ref::UnitRef},
     world::{
-        Building, BuildingRef,
+        Building, BuildingRef, Definition,
         building_ref::{BuildingRefTarget, with_building_ref_detached},
     },
 };
@@ -62,12 +62,12 @@ impl World {
         }
 
         let building = &self.buildings[&id];
-        let (block, position) = (building.block, building.tile);
-        if matches!(self.logistics.definitions.get(&block),Some(LogisticsBlock::LiquidSource(_))) {
+        let (block, position) = (building.block.clone(), building.tile);
+        if definition_matches(self.logistics.definitions.get(&block.object_id()), |definition| matches!(definition, LogisticsBlock::LiquidSource(_))) {
             let source=match value {Object::Null=>Some(None),Object::Content(ContentType::Liquid,id)=>Some((!self.liquids[*id as usize].removed).then_some(*id)),_=>None};
             if let Some(source)=source {let LogisticsState::LiquidSource(state)=self.logistics.states.get_mut(&position).unwrap() else {unreachable!()};state.source=source;return Ok(());}
         }
-        if matches!(self.cargo.definitions.get(&block), Some(CargoDefinition::UnloadPoint(_))) {
+        if definition_matches(self.cargo.definitions.get(&block.object_id()), |definition| matches!(definition, CargoDefinition::UnloadPoint(_))) {
             let item = match value {
                 Object::Null => Some(None),
                 Object::Content(ContentType::Item, item) => Some(Some(*item)),
@@ -78,25 +78,23 @@ impl World {
                 return Ok(());
             }
         }
-        if let Some(PayloadDefinition::Units(definition)) = self.payloads.definitions.get(&block) {
-            let PayloadState::Units(state) = self.payloads.states.get_mut(&id).unwrap() else {
-                unreachable!("unit block owns its unit production state");
-            };
-            if definition.configure(state, value, context.unit_types) {
-                return Ok(());
+        if let Some(definition) = self.payloads.definitions.get(&block.object_id()).cloned() {
+            let definition = definition.borrow();
+            if let PayloadDefinition::Units(definition) = &*definition {
+                let PayloadState::Units(state) = self.payloads.states.get_mut(&id).unwrap() else {
+                    unreachable!("unit block owns its unit production state");
+                };
+                if definition.configure(self.blocks.resolve(&block), state, value, context.unit_types) {
+                    return Ok(());
+                }
             }
         }
 
-        if matches!(
-            self.logistics.definitions.get(&block),
-            Some(
-                LogisticsBlock::Sorter(_)
+        if definition_matches(self.logistics.definitions.get(&block.object_id()), |definition| matches!(definition, LogisticsBlock::Sorter(_)
                     | LogisticsBlock::DuctRouter(_)
                     | LogisticsBlock::StackRouter(_)
                     | LogisticsBlock::Unloader(_)
-                    | LogisticsBlock::DirectionalUnloader(_)
-            )
-        ) {
+                    | LogisticsBlock::DirectionalUnloader(_))) {
             let item = match value {
                 Object::Null => Some(None),
                 Object::Content(ContentType::Item, item) => Some(Some(*item)),
@@ -104,19 +102,14 @@ impl World {
             };
             if let Some(item) = item {
                 if !self.configure_sorter(position, item) {
-                    return Err(unavailable(self, block, "item configuration state"));
+                    return Err(unavailable(self, &block, "item configuration state"));
                 }
                 return Ok(());
             }
         }
-        if matches!(
-            self.logistics.definitions.get(&block),
-            Some(
-                LogisticsBlock::ItemBridge(_)
+        if definition_matches(self.logistics.definitions.get(&block.object_id()), |definition| matches!(definition, LogisticsBlock::ItemBridge(_)
                     | LogisticsBlock::BufferedItemBridge(_)
-                    | LogisticsBlock::LiquidBridge(_)
-            )
-        ) {
+                    | LogisticsBlock::LiquidBridge(_))) {
             let applied = match value {
                 Object::Integer(link) => Some(self.configure_item_bridge(position, *link)),
                 Object::Point2(offset) => {
@@ -126,7 +119,7 @@ impl World {
             };
             if let Some(applied) = applied {
                 if !applied {
-                    return Err(unavailable(self, block, "bridge configuration state"));
+                    return Err(unavailable(self, &block, "bridge configuration state"));
                 }
                 return Ok(());
             }
@@ -148,35 +141,28 @@ impl World {
                 _ => {}
             }
         }
-        if matches!(
-            self.payloads.definitions.get(&block),
-            Some(PayloadDefinition::Router(_))
-        ) {
+        if definition_matches(self.payloads.definitions.get(&block.object_id()), |definition| matches!(definition, PayloadDefinition::Router(_))) {
             let sorted = match value {
                 Object::Null => Some(None),
-                Object::Content(kind @ (ContentType::Block | ContentType::Unit), content) => {
-                    Some(Some((*kind, *content)))
-                }
+                Object::Block(block) => Some(Some(PayloadContent::Block(block.clone()))),
+                Object::Content(ContentType::Unit, unit) => Some(Some(PayloadContent::Unit(*unit))),
                 _ => None,
             };
             if let Some(sorted) = sorted {
                 if !self.configure_payload_router(id, sorted) {
                     return Err(unavailable(
                         self,
-                        block,
+                        &block,
                         "payload router configuration state",
                     ));
                 }
                 return Ok(());
             }
         }
-        if matches!(
-            self.payloads.definitions.get(&block),
-            Some(PayloadDefinition::Constructor(_))
-        ) {
+        if definition_matches(self.payloads.definitions.get(&block.object_id()), |definition| matches!(definition, PayloadDefinition::Constructor(_))) {
             let recipe = match value {
                 Object::Null => Some(None),
-                Object::Content(ContentType::Block, block) => Some(Some(*block)),
+                Object::Block(block) => Some(Some(block.clone())),
                 _ => None,
             };
             if let Some(recipe) = recipe {
@@ -200,9 +186,9 @@ impl World {
             return Ok(());
         }
 
-        let subclass = self.block(block).subclass.as_deref();
+        let subclass = self.resolve_block(&block).subclass.as_deref();
         if registered_configuration(subclass, value) {
-            return Err(unavailable(self, block, "registered configuration handler"));
+            return Err(unavailable(self, &block, "registered configuration handler"));
         }
         // Building.configured deliberately ignores types with no registered handler.
         Ok(())
@@ -212,15 +198,18 @@ impl World {
     /// behavior used when a Building object is supplied as a configuration.
     pub fn building_configuration(&self, id: EntityId) -> Result<Object, String> {
         let building = &self.buildings[&id];
-        let (block, position) = (building.block, building.tile);
-        if matches!(self.cargo.definitions.get(&block), Some(CargoDefinition::UnloadPoint(_))) {
+        let (block, position) = (building.block.clone(), building.tile);
+        if definition_matches(self.cargo.definitions.get(&block.object_id()), |definition| matches!(definition, CargoDefinition::UnloadPoint(_))) {
             return Ok(cargo_configuration(self, &building.object_ref()));
         }
-        if let Some(PayloadDefinition::Units(definition)) = self.payloads.definitions.get(&block) {
-            let PayloadState::Units(state) = &self.payloads.states[&id] else {
-                unreachable!("unit block owns its unit production state");
-            };
-            return Ok(definition.configuration(state));
+        if let Some(definition) = self.payloads.definitions.get(&block.object_id()).cloned() {
+            let definition = definition.borrow();
+            if let PayloadDefinition::Units(definition) = &*definition {
+                let PayloadState::Units(state) = &self.payloads.states[&id] else {
+                    unreachable!("unit block owns its unit production state");
+                };
+                return Ok(definition.configuration(state));
+            }
         }
 
         if let Some(state) = self.logistics.states.get(&position) {
@@ -240,17 +229,12 @@ impl World {
                 }));
             }
         }
-        if matches!(
-            self.logistics.definitions.get(&block),
-            Some(
-                LogisticsBlock::ItemBridge(_)
+        if definition_matches(self.logistics.definitions.get(&block.object_id()), |definition| matches!(definition, LogisticsBlock::ItemBridge(_)
                     | LogisticsBlock::BufferedItemBridge(_)
-                    | LogisticsBlock::LiquidBridge(_)
-            )
-        ) {
+                    | LogisticsBlock::LiquidBridge(_))) {
             let offset = self
                 .item_bridge_offset(position)
-                .ok_or_else(|| unavailable(self, block, "bridge configuration state"))?;
+                .ok_or_else(|| unavailable(self, &block, "bridge configuration state"))?;
             return Ok(Object::Point2(Point2::new(offset[0], offset[1])));
         }
         if PowerNode::definition(self, position).is_some() {
@@ -261,46 +245,61 @@ impl World {
                     .collect(),
             ));
         }
-        if matches!(
-            self.payloads.definitions.get(&block),
-            Some(PayloadDefinition::Router(_))
-        ) {
+        if definition_matches(self.payloads.definitions.get(&block.object_id()), |definition| matches!(definition, PayloadDefinition::Router(_))) {
             let PayloadState::Router(state) = &self.payloads.states[&id] else {
                 unreachable!()
             };
             return Ok(state
                 .sorted
-                .map_or(Object::Null, |(kind, id)| Object::Content(kind, id)));
+                .as_ref()
+                .map_or(Object::Null, payload_content_object));
         }
-        if matches!(
-            self.payloads.definitions.get(&block),
-            Some(PayloadDefinition::Constructor(_))
-        ) {
+        if definition_matches(self.payloads.definitions.get(&block.object_id()), |definition| matches!(definition, PayloadDefinition::Constructor(_))) {
             let PayloadState::Producer(state) = &self.payloads.states[&id] else {
                 unreachable!()
             };
             return Ok(state
                 .recipe
-                .map_or(Object::Null, |id| Object::Content(ContentType::Block, id)));
+                .as_ref()
+                .map_or(Object::Null, |block| Object::Block(block.clone())));
         }
         if let Some(value) =
             LogicRuntime::configuration(self, id).map_err(|error| error.to_string())?
         {
             return Ok(value);
         }
-        if has_configuration(self.block(block).subclass.as_deref()) {
-            return Err(unavailable(self, block, "Building.config override"));
+        if has_configuration(self.resolve_block(&block).subclass.as_deref()) {
+            return Err(unavailable(self, &block, "Building.config override"));
         }
         Ok(Object::Null)
     }
 }
 
-fn unavailable(world: &World, block: ContentId, operation: &str) -> String {
+// Variant checks release the original config borrow before handler callbacks.
+fn definition_matches<T>(
+    definition: Option<&Definition<T>>,
+    predicate: impl FnOnce(&T) -> bool,
+) -> bool {
+    definition.cloned().is_some_and(|definition| {
+        let body = definition.borrow();
+        predicate(&body)
+    })
+}
+
+fn unavailable(world: &World, block: &ContentRef, operation: &str) -> String {
     format!(
         "Unsupported {operation} for block '{}' ({:?})",
-        world.block(block).name,
-        world.block(block).subclass
+        world.resolve_block(block).name,
+        world.resolve_block(block).subclass
     )
+}
+
+fn payload_content_object(content: &PayloadContent) -> Object {
+    match content {
+        PayloadContent::Block(block) => Object::Block(block.clone()),
+        PayloadContent::Unit(unit) => Object::Content(ContentType::Unit, *unit),
+        PayloadContent::Other(content) => Object::Content(content.content_type, content.id),
+    }
 }
 
 fn cargo_configuration(world: &World, reference: &BuildingRef) -> Object {
@@ -337,7 +336,7 @@ pub fn configuration_for_reference_detached(
         .find_map(|unit| crate::world::building_ref::find_in_unit(unit, reference))
         .or_else(|| parts.find_payload(reference));
     let building = parts.resolve(reference, detached_buildings, detached_units, &[]);
-    if matches!(world.cargo.definitions.get(&building.block), Some(CargoDefinition::UnloadPoint(_))) {
+    if definition_matches(world.cargo.definitions.get(&building.block.object_id()), |definition| matches!(definition, CargoDefinition::UnloadPoint(_))) {
         return Ok(cargo_configuration(world, reference));
     }
     let logistics = world
@@ -401,9 +400,9 @@ pub fn configuration_for_reference_detached(
     if let Some(state) = state {
         match state {
             PayloadState::Units(state) => {
-                let PayloadDefinition::Units(definition) =
-                    &world.payloads.definitions[&building.block]
-                else {
+                let definition = world.payloads.definitions[&building.block.object_id()].clone();
+                let definition = definition.borrow();
+                let PayloadDefinition::Units(definition) = &*definition else {
                     unreachable!()
                 };
                 return Ok(definition.configuration(state));
@@ -411,23 +410,22 @@ pub fn configuration_for_reference_detached(
             PayloadState::Router(state) => {
                 return Ok(state
                     .sorted
-                    .map_or(Object::Null, |(kind, id)| Object::Content(kind, id)));
+                    .as_ref()
+                    .map_or(Object::Null, payload_content_object));
             }
             PayloadState::Producer(state)
-                if matches!(
-                    world.payloads.definitions.get(&building.block),
-                    Some(PayloadDefinition::Constructor(_))
-                ) =>
+                if definition_matches(world.payloads.definitions.get(&building.block.object_id()), |definition| matches!(definition, PayloadDefinition::Constructor(_))) =>
             {
                 return Ok(state
                     .recipe
-                    .map_or(Object::Null, |id| Object::Content(ContentType::Block, id)));
+                    .as_ref()
+                    .map_or(Object::Null, |block| Object::Block(block.clone())));
             }
             PayloadState::Extra(state) => {
                 use crate::world::blocks::payloads::extra_runtime::PayloadExtraConfig;
                 return Ok(match state.config(building) {
                     Some(PayloadExtraConfig::Content(Some(content))) => {
-                        Object::Content(content.content_type, content.id)
+                        payload_content_object(&content)
                     }
                     Some(PayloadExtraConfig::Relative(x, y)) => Object::Point2(Point2::new(x, y)),
                     Some(PayloadExtraConfig::Packed(link)) => Object::Integer(link),
@@ -455,12 +453,12 @@ pub fn configuration_for_reference_detached(
         }
         _ => {}
     }
-    if has_configuration(world.block(building.block).subclass.as_deref()) {
+    if has_configuration(world.resolve_block(&building.block).subclass.as_deref()) {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             unavailable(
                 world,
-                building.block,
+                &building.block,
                 "strong-reference Building.config override",
             ),
         ));
@@ -501,8 +499,8 @@ pub fn configured_parts_detached(
                 .update_last_access(frame.players.player(player));
         }
     }
-    let block = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_deref().as_slice(), &[]).block;
-    if matches!(world.cargo.definitions.get(&block), Some(CargoDefinition::UnloadPoint(_))) {
+    let block = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_deref().as_slice(), &[]).block.clone();
+    if definition_matches(world.cargo.definitions.get(&block.object_id()), |definition| matches!(definition, CargoDefinition::UnloadPoint(_))) {
         let item = match value {
             Object::Null => Some(None),
             Object::Content(ContentType::Item, item) => Some(Some(*item)),
@@ -513,12 +511,9 @@ pub fn configured_parts_detached(
             return Ok(());
         }
     }
-    if matches!(
-        world.defense.blocks.get(&block),
-        Some(crate::world::blocks::defense::runtime::DefenseBlock::Door(
+    if definition_matches(world.defense.blocks.get(&block.object_id()), |definition| matches!(definition, crate::world::blocks::defense::runtime::DefenseBlock::Door(
             _
-        ))
-    ) {
+        ))) {
         if let Object::Boolean(open) = value {
             return crate::world::blocks::defense::runtime::DefenseRuntime::configured_door_detached(
                 world, units, combat, frame, reference, *open, detached.as_deref_mut(),
@@ -545,7 +540,7 @@ pub fn configured_parts_detached(
     }
 
     if configure_logistics_reference(world, units, frame, reference, value, detached.as_deref_mut()) {
-        if matches!(world.logistics.definitions.get(&block), Some(LogisticsBlock::ItemSource(_))) {
+        if definition_matches(world.logistics.definitions.get(&block.object_id()), |definition| matches!(definition, LogisticsBlock::ItemSource(_))) {
             let building = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_deref().as_slice(), &[]);
             frame.recache_building(world, building);
         }
@@ -580,7 +575,7 @@ pub fn configured_parts_detached(
             return Ok(());
         }
     }
-    if world.logistics.definitions.get(&block).and_then(LogisticsBlock::power_node).is_some() {
+    if definition_matches(world.logistics.definitions.get(&block.object_id()), |definition| definition.power_node().is_some()) {
         if matches!(value, Object::Integer(_) | Object::Point2Array(_)) {
             let mut access = UnitCombatAccess::new(units);
             match value {
@@ -613,10 +608,10 @@ pub fn configured_parts_detached(
         }
         return Ok(());
     }
-    if registered_configuration(world.block(block).subclass.as_deref(), value) {
+    if registered_configuration(world.resolve_block(&block).subclass.as_deref(), value) {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            unavailable(world, block, "strong-reference configuration handler"),
+            unavailable(world, &block, "strong-reference configuration handler"),
         ));
     }
     Ok(())
@@ -631,8 +626,8 @@ fn configure_logistics_reference(
     detached: Option<&mut crate::entities::Unit>,
 ) -> bool {
     let building = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_deref().as_slice(), &[]);
-    let block = building.block;
-    if !world.logistics.definitions.contains_key(&block) {
+    let block = building.block.clone();
+    if !world.logistics.definitions.contains_key(&block.object_id()) {
         return false;
     }
     let liquid = match value {Object::Null=>Some(None),Object::Content(ContentType::Liquid,id)=>Some((!world.liquids[*id as usize].removed).then_some(*id)),_=>None};
@@ -641,10 +636,7 @@ fn configure_logistics_reference(
         Object::Content(ContentType::Item, id) => Some(Some(*id)),
         _ => None,
     };
-    let landing = matches!(
-        world.logistics.definitions.get(&block),
-        Some(LogisticsBlock::LandingPad(_))
-    );
+    let landing = definition_matches(world.logistics.definitions.get(&block.object_id()), |definition| matches!(definition, LogisticsBlock::LandingPad(_)));
     let landing_allowed = if landing {
         crate::world::blocks::campaign::landing_pad::LandingPadBuild::accessible(
             building,
@@ -668,7 +660,7 @@ fn configure_logistics_reference(
         }
         _ => None,
     };
-    let item = if matches!(world.logistics.definitions.get(&block), Some(LogisticsBlock::ItemSource(_))) { item.map(|entry| entry.filter(|id| !world.items[*id as usize].removed)) } else { item };
+    let item = if definition_matches(world.logistics.definitions.get(&block.object_id()), |definition| matches!(definition, LogisticsBlock::ItemSource(_))) { item.map(|entry| entry.filter(|id| !world.items[*id as usize].removed)) } else { item };
     let mut access = UnitCombatAccess::new(units);
     let Some(state) = crate::world::blocks::distribution::state_refs::state_mut(
         world,
@@ -726,8 +718,8 @@ fn configure_payload_reference(
         extra_runtime::{PayloadExtraConfig, PayloadExtraDefinition},
         payload_source::PayloadSourceSelection,
     };
-    let block = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_deref().as_slice(), &[]).block;
-    let Some(definition) = world.payloads.definitions.get(&block) else {
+    let block = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_deref().as_slice(), &[]).block.clone();
+    let Some(definition) = world.payloads.definitions.get(&block.object_id()).cloned() else {
         return false;
     };
     let visibility = crate::core::logic::frame_build_visibility(world, frame);
@@ -738,26 +730,29 @@ fn configure_payload_reference(
     );
     let planet = frame.state.rules.sector.map(|sector| sector.planet);
     let sun = crate::content::Planets::SUN;
-    if let PayloadDefinition::Extra(definition) = definition {
-        let config = match (definition, value) {
-            (PayloadExtraDefinition::Source(_), Object::Null) => Some(PayloadExtraConfig::Clear),
-            (
-                PayloadExtraDefinition::Source(_),
-                Object::Content(kind @ (ContentType::Block | ContentType::Unit), id),
-            ) => Some(PayloadExtraConfig::Content(Some(
-                crate::ctype::ContentKey {
-                    content_type: *kind,
-                    id: *id,
-                },
-            ))),
-            (PayloadExtraDefinition::MassDriver(_), Object::Integer(link)) => {
-                Some(PayloadExtraConfig::Packed(*link))
-            }
-            (PayloadExtraDefinition::MassDriver(_), Object::Point2(point)) => {
-                Some(PayloadExtraConfig::Relative(point.x, point.y))
-            }
+    let extra_config = {
+        let definition = definition.borrow();
+        match &*definition {
+            PayloadDefinition::Extra(definition) => Some(match (definition, value) {
+                (PayloadExtraDefinition::Source(_), Object::Null) => Some(PayloadExtraConfig::Clear),
+                (PayloadExtraDefinition::Source(_), Object::Block(block)) => {
+                    Some(PayloadExtraConfig::Content(Some(PayloadContent::Block(block.clone()))))
+                }
+                (PayloadExtraDefinition::Source(_), Object::Content(ContentType::Unit, unit)) => {
+                    Some(PayloadExtraConfig::Content(Some(PayloadContent::Unit(*unit))))
+                }
+                (PayloadExtraDefinition::MassDriver(_), Object::Integer(link)) => {
+                    Some(PayloadExtraConfig::Packed(*link))
+                }
+                (PayloadExtraDefinition::MassDriver(_), Object::Point2(point)) => {
+                    Some(PayloadExtraConfig::Relative(point.x, point.y))
+                }
+                _ => None,
+            }),
             _ => None,
-        };
+        }
+    };
+    if let Some(config) = extra_config {
         if let Some(config) = config {
             let selection = PayloadSourceSelection {
                 rules: &frame.state.rules,
@@ -775,20 +770,23 @@ fn configure_payload_reference(
     // producer state; no copied World/Rules or temporary live registration.
     let recipe = match value {
         Object::Null => Some(None),
-        Object::Content(ContentType::Block, id) => Some(Some(*id)),
+        Object::Block(block) => Some(Some(block.clone())),
         _ => None,
     };
-    let recipe_allowed = match (definition, recipe) {
-        (PayloadDefinition::Constructor(definition), Some(Some(id))) => {
-            let block = world.block(id);
-            definition.can_produce(
-                block,
-                block.is_visible(&frame.state.rules, Some(&visibility), advanced),
-                block.is_banned(&frame.state.rules),
-                block.environment_buildable(planet, sun),
-            )
+    let recipe_allowed = {
+        let definition = definition.borrow();
+        match (&*definition, &recipe) {
+            (PayloadDefinition::Constructor(definition), Some(Some(reference))) => {
+                let block = world.resolve_block(reference);
+                definition.can_produce(
+                    block,
+                    block.is_visible(&frame.state.rules, Some(&visibility), advanced),
+                    block.is_banned(&frame.state.rules),
+                    block.environment_buildable(planet, sun),
+                )
+            }
+            _ => false,
         }
-        _ => false,
     };
     with_building_ref_detached(world, units, reference, detached, |target, world, units, _| {
         let (building, state) = match target {
@@ -800,15 +798,20 @@ fn configure_payload_reference(
                 (&payload.build, payload.payloads.as_deref_mut().unwrap())
             }
         };
-        match (&world.payloads.definitions[&building.block], state) {
+        let definition = world.payloads.definitions[&building.block.object_id()].clone();
+        let definition = definition.borrow();
+        match (&*definition, state) {
             (PayloadDefinition::Units(definition), PayloadState::Units(state)) => {
-                definition.configure(state, value, &units.unit_types)
+                definition.configure(world.blocks.resolve(&building.block), state, value, &units.unit_types)
             }
             (PayloadDefinition::Router(_), PayloadState::Router(state)) => {
                 match value {
                     Object::Null => state.sorted = None,
-                    Object::Content(kind @ (ContentType::Block | ContentType::Unit), id) => {
-                        state.sorted = Some((*kind, *id))
+                    Object::Block(block) => {
+                        state.sorted = Some(PayloadContent::Block(block.clone()))
+                    }
+                    Object::Content(ContentType::Unit, unit) => {
+                        state.sorted = Some(PayloadContent::Unit(*unit))
                     }
                     _ => return false,
                 }
@@ -883,11 +886,11 @@ fn registered_configuration(class: Option<&str>, value: &Object) -> bool {
         Some("MessageBlock") => matches!(value, Object::String(_) | Object::StringUtf16(_)),
         Some("LightBlock") => matches!(value, Object::Integer(_)),
         Some("Constructor") => {
-            matches!(value, Object::Null | Object::Content(ContentType::Block, _))
+            matches!(value, Object::Null | Object::Block(_))
         }
         Some("PayloadRouter" | "PayloadSource") => matches!(
             value,
-            Object::Null | Object::Content(ContentType::Block | ContentType::Unit, _)
+            Object::Null | Object::Block(_) | Object::Content(ContentType::Unit, _)
         ),
         Some("Reconstructor") => matches!(value, Object::Null | Object::UnitCommand(_)),
         Some("UnitFactory") => matches!(

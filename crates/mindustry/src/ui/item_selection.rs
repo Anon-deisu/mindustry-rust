@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     ContentId,
-    ctype::{ContentKey, UnlockContext, UnlockableContent},
+    ctype::{ContentValue, UnlockContext, UnlockableContent},
     graphics::draw::{DrawList, FontKind, align},
 };
 
@@ -26,7 +26,7 @@ pub struct ItemSelection {
     scale: f32,
     bounds: Bounds,
     pointer: [f32; 2],
-    pressed: Option<ContentKey>,
+    pressed: Option<ContentValue>,
     search_focused: bool,
     search_cursor: usize,
     search_anchor: Option<usize>,
@@ -73,7 +73,7 @@ impl ItemSelection {
         unlocks: &impl UnlockContext,
         planet: ContentId,
         sun: ContentId,
-    ) -> Vec<ContentKey> {
+    ) -> Vec<ContentValue> {
         let search = self.search.to_lowercase();
         items
             .iter()
@@ -83,7 +83,7 @@ impl ItemSelection {
                     && item.content.is_on_planet(Some(planet), sun)
                     && !item.hidden
             })
-            .map(|item| item.content.key())
+            .map(|item| item.content.content_value())
             .collect()
     }
     pub fn set_bounds(&mut self, x: f32, top: f32, scale: f32, count: usize) {
@@ -179,25 +179,25 @@ impl ItemSelection {
         self.pane().contains(point[0], point[1])
             || left_button && self.search_shown && self.search_field().contains(point[0], point[1])
     }
-    fn hit(&self, ids: &[ContentKey]) -> Option<ContentKey> {
+    fn hit(&self, ids: &[ContentValue]) -> Option<ContentValue> {
         if !self.pane().contains(self.pointer[0], self.pointer[1]) {
             return None;
         }
         ids.iter()
             .enumerate()
             .find(|(index, _)| self.cell(*index).contains(self.pointer[0], self.pointer[1]))
-            .map(|(_, id)| *id)
+            .map(|(_, id)| id.clone())
     }
     /// Returns Some(None) for deselection and None when no change was submitted.
     pub fn input(
         &mut self,
         event: UiInput,
-        holder: Option<ContentKey>,
+        holder: Option<&ContentValue>,
         items: &[SelectableContent<'_>],
         unlocks: &impl UnlockContext,
         planet: ContentId,
         sun: ContentId,
-    ) -> Option<Option<ContentKey>> {
+    ) -> Option<Option<ContentValue>> {
         let ids = self.filtered(items, unlocks, planet, sun);
         match event {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
@@ -220,7 +220,7 @@ impl ItemSelection {
                 let pressed = self.pressed.take();
                 if pressed == self.hit(&ids) {
                     if let Some(id) = pressed {
-                        return Some(if holder == Some(id) { None } else { Some(id) });
+                        return Some(if holder == Some(&id) { None } else { Some(id) });
                     }
                 }
             }
@@ -310,7 +310,7 @@ impl ItemSelection {
         Some(
             items
                 .iter()
-                .find(|item| item.content.key() == id)
+                .find(|item| item.content.content_value() == id)
                 .unwrap()
                 .content
                 .localized_name
@@ -320,7 +320,7 @@ impl ItemSelection {
     pub fn draw(
         &self,
         list: &mut DrawList,
-        holder: Option<ContentKey>,
+        holder: Option<&ContentValue>,
         items: &[SelectableContent<'_>],
         unlocks: &impl UnlockContext,
         planet: ContentId,
@@ -420,13 +420,13 @@ impl ItemSelection {
         {
             let item = items
                 .iter()
-                .find(|item| item.content.key() == id)
+                .find(|item| item.content.content_value() == id)
                 .unwrap()
                 .content;
             let cell = self.cell(index);
-            let state = if self.pressed == Some(id) {
+            let state = if self.pressed.as_ref() == Some(&id) {
                 "down"
-            } else if holder == Some(id) {
+            } else if holder == Some(&id) {
                 "checked"
             } else if cell.contains(self.pointer[0], self.pointer[1]) {
                 "over"

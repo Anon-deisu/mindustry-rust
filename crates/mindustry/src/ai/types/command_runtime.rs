@@ -124,8 +124,8 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         let statuses = &self.units.status_effects;
         let dangerous = |x, y| {
             let tile = world.tiles.getn(x, y);
-            let floor = &world.floors[&tile.floor];
-            !world.block(tile.block).solid
+            let floor = world.floor(&tile.floor).unwrap();
+            !world.resolve_block(&tile.block).solid
                 && (floor.is_deep() || floor.damages(|id| statuses[id as usize].damage))
         };
         let result = self.units.ai.control_pathfinder.get_path_position(
@@ -230,7 +230,7 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         building: EntityId,
     ) -> Result<bool, CommandError> {
         let build = &self.world.buildings[&building];
-        let block = self.world.block(build.block);
+        let block = self.world.resolve_block(&build.block);
         self.world
             .building_can_pickup(building)
             .map(|can_pickup| {

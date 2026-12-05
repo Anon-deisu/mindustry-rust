@@ -39,12 +39,14 @@ pub fn read_filters(
 ) -> Result<Vec<Filter>, String> {
     if serialized.is_empty() {
         let mut filters = Vec::new();
-        for block in &world.blocks {
+        for block in world.blocks.active() {
             if block.is_floor() && block.in_editor {
-                if let Some(decoration) = world.floors[&block.id].decoration {
-                    if decoration != Blocks::AIR {
-                        let mut filter = ScatterFilter::new(Blocks::AIR);
-                        filter.floor_onto = block.id;
+                if let Some(decoration) =
+                    world.floor(&block.reference()).unwrap().decoration.clone()
+                {
+                    if decoration != world.block_ref(Blocks::AIR) {
+                        let mut filter = ScatterFilter::new(world.block_ref(Blocks::AIR));
+                        filter.floor_onto = block.reference();
                         filter.block = decoration;
                         filters.push(Filter::new(FilterKind::Scatter(filter)));
                     }
@@ -65,22 +67,29 @@ pub fn read_filters(
 }
 
 pub fn add_default_ores(filters: &mut Vec<Filter>, world: &World) {
-    for block in &world.blocks {
-        if block.is_overlay() && world.floors[&block.id].ore_default {
-            let floor = &world.floors[&block.id];
-            let mut filter = OreFilter::new(Blocks::ORE_COPPER, Blocks::AIR);
+    for block in world.blocks.active() {
+        if block.is_overlay() && world.floor(&block.reference()).unwrap().ore_default {
+            let floor = world.floor(&block.reference()).unwrap();
+            let mut filter = OreFilter::new(
+                world.block_ref(Blocks::ORE_COPPER),
+                world.block_ref(Blocks::AIR),
+            );
             filter.threshold = floor.ore_threshold;
             filter.scale = floor.ore_scale;
-            filter.ore = block.id;
+            filter.ore = block.reference();
             filters.push(Filter::new(FilterKind::Ore(filter)));
         }
     }
 }
 
-pub fn write_filters(filters: &[Filter], registry: &ContentRegistry) -> Result<String, String> {
+pub fn write_filters(
+    filters: &[Filter],
+    registry: &ContentRegistry,
+    blocks: &crate::world::BlockStore,
+) -> Result<String, String> {
     let values = filters
         .iter()
-        .map(|filter| filter.to_json(registry))
+        .map(|filter| filter.to_json(registry, blocks))
         .collect::<Result<Vec<_>, _>>()?;
     serde_json::to_string(&serde_json::Value::Array(values)).map_err(|error| error.to_string())
 }
@@ -241,13 +250,14 @@ pub fn refresh_attributes(map: &mut Map, world: &World) {
     for x in 0..map.width {
         for y in 0..map.height {
             let tile = world.tiles.getn(x, y);
-            if world.blocks[tile.block as usize]
+            if world
+                .resolve_block(&tile.block)
                 .flags
                 .contains(&crate::world::meta::BlockFlag::Core)
             {
                 map.teams.insert(world.build(x, y).unwrap().team as i32);
             }
-            if tile.overlay == Blocks::SPAWN {
+            if tile.overlay == world.block_ref(Blocks::SPAWN) {
                 map.spawns += 1;
             }
         }

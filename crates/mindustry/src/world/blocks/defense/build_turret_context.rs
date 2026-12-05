@@ -3,7 +3,8 @@
 // Source: core/src/mindustry/world/blocks/ControlBlock.java
 use super::{block_unit_world::BlockUnitWorldContext, build_turret::BuildTurretContext};
 use crate::{
-    ContentId, EntityId, TeamId,
+    EntityId, TeamId,
+    ctype::ContentRef,
     arc::math::{Mathf, Rect},
     entities::{
         Unit,
@@ -12,7 +13,7 @@ use crate::{
         units::{BuildPlan, BuildPlanRef},
     },
     game::{Team, teams::BlockPlanRef},
-    world::{Block, Building, BuildingRef, build::Build},
+    world::{Building, BuildingRef, build::Build},
 };
 
 /// BuildTurret keeps its Building in World during update. Only its extra subclass state
@@ -45,13 +46,13 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
             .units
             .resolve_ref_mut(self.core.world, reference, None)
     }
-    fn bind_unit(&mut self, reference: &UnitRef, building: &BuildingRef, block: &Block) {
+    fn bind_unit(&mut self, reference: &UnitRef, building: &BuildingRef) {
         let mut proxy = self.core.units.block_units.remove(&reference.id()).unwrap();
         let building = self
             .core
             .world
             .resolve_building_ref(self.core.units, building, None);
-        proxy.tile(building, block);
+        proxy.tile(building, self.core.world.resolve_block(&building.block));
         // The building already owns this team, so BlockUnit.team's forwarding condition is false.
         proxy.unit.team = building.team;
         self.core.units.block_units.insert(reference.id(), proxy);
@@ -85,7 +86,7 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
     }
     fn check_suppression(&mut self, reference: &BuildingRef) -> bool {
         let building = self.building(reference);
-        let block = self.core.world.block(building.block);
+        let block = self.core.world.resolve_block(&building.block);
         if !building.is_heal_suppressed(block.suppressable, self.core.world.time) {
             return false;
         }
@@ -129,7 +130,7 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
         let plan = plans.remove(index).unwrap();
         plans.push_back(plan);
     }
-    fn valid_place(&self, team: TeamId, x: i32, y: i32, block: ContentId, rotation: i32) -> bool {
+    fn valid_place(&self, team: TeamId, x: i32, y: i32, block: &ContentRef, rotation: i32) -> bool {
         let visibility =
             crate::core::logic::frame_build_visibility(self.core.world, self.core.frame);
         let environment = crate::core::logic::frame_build_environment(
@@ -151,7 +152,7 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
     fn valid_break(&self, team: TeamId, x: i32, y: i32) -> bool {
         Build::valid_break_with_rules(self.core.world, &self.core.frame.state.rules, team, x, y)
     }
-    fn can_afford(&self, team: TeamId, block: ContentId) -> bool {
+    fn can_afford(&self, team: TeamId, block: &ContentRef) -> bool {
         let rules = &self.core.frame.state.rules;
         if rules.is_infinite_resources(team) {
             return true;
@@ -165,7 +166,7 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
                 self.core.units,
             )
             .has_stacks(
-                &self.core.world.block(block).requirements,
+                &self.core.world.resolve_block(block).requirements,
                 rules.build_cost_multiplier,
             )
     }
@@ -176,7 +177,7 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
             plan.x as i32,
             plan.y as i32,
             plan.rotation as i32,
-            self.core.world.block(plan.block),
+            self.core.world.resolve_block(&plan.block),
             plan.config.clone(),
         );
         drop(plan);
@@ -213,7 +214,7 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
             .world
             .build(plan.x, plan.y)
             .and_then(|building| self.core.world.construction.states.get(&building.id))
-            .is_some_and(|state| Some(state.current) == plan.block)
+            .is_some_and(|state| plan.block.as_ref() == Some(&state.current))
     }
     fn player_breaking_same_plan(&self, team: TeamId, plan: &BuildPlan) -> bool {
         self.core

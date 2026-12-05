@@ -1,28 +1,26 @@
 // Source: core/src/mindustry/world/blocks/environment/Cliff.java
 use crate::{
-    ContentId,
     arc::graphics::Color,
     graphics::draw::{DrawList, RegionSource},
     world::{Block, Tile, draw::sprite},
 };
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Cliff {
-    pub block: Block,
     pub size: f32,
 }
 impl Cliff {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.breakable = false;
         block.always_replace = false;
         block.solid = true;
         block.cache_layer = 8;
         block.fills_tile = false;
         block.has_shadow = false;
-        Self { block, size: 11.0 }
+        Self { size: 11.0 }
     }
     pub fn draw_base(
         &self,
+        _block: &Block,
         tile: &Tile,
         floor_color: Color,
         regions: &impl RegionSource,

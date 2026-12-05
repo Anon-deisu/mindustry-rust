@@ -77,9 +77,9 @@ pub type EffectRenderer =
     for<'world> fn(&mut EffectContainer<'world>, &mut DrawList, &mut LightRenderer, &Lighting);
 
 /// A content reference, resolved against the canonical World at render time.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct BlockEffectData {
-    pub block: crate::ContentId,
+    pub block: crate::ctype::ContentRef,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -89,7 +89,7 @@ pub struct ItemEffectData {
 
 #[derive(Clone)]
 pub enum PayloadEffectContent {
-    Block(crate::ContentId),
+    Block(crate::ctype::ContentRef),
     UnitType(std::sync::Arc<crate::type_::UnitType>),
 }
 /// UnitAssembler.YeetData captures spawn.cpy(), but retains the actual content.

@@ -46,8 +46,8 @@ impl LiquidSource {
             unit.as_deref(),
             building.as_deref(),
         )
-        .block;
-        let capacity = world.block(block).liquid_capacity;
+        .block.clone();
+        let capacity = world.resolve_block(&block).liquid_capacity;
         let liquids = resolve_building_mut(
             world,
             access,

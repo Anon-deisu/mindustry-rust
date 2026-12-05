@@ -3,12 +3,12 @@ use crate::{
     ContentId, EntityId, TeamId,
     arc::graphics::Color,
     graphics::draw::{BlendMode, DrawList, RegionSource},
-    world::{Block, Building, meta::BlockGroup},
+    world::{Block, Building, Definition, meta::BlockGroup},
 };
+use super::runtime::DefenseBlock;
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Wall {
-    pub block: Block,
     pub lightning_chance: f32,
     pub lightning_damage: f32,
     pub lightning_length: i32,
@@ -22,8 +22,7 @@ pub struct Wall {
 }
 
 impl Wall {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut block = Block::new(id, name);
+    pub fn new(block: &mut Block) -> Self {
         block.solid = true;
         block.destructible = true;
         block.group = BlockGroup::Walls;
@@ -34,7 +33,6 @@ impl Wall {
         block.crush_damage_multiplier = 5.0;
         block.env_enabled = -1;
         Self {
-            block,
             lightning_chance: -1.0,
             lightning_damage: 20.0,
             lightning_length: 17,
@@ -47,14 +45,14 @@ impl Wall {
             autotile: false,
         }
     }
-    pub fn init(&mut self) {
-        if self.block.size == 2 && self.block.destroy_sound == "unset" {
-            self.block.destroy_sound = "blockExplodeWall".into();
+    pub fn init(&mut self, block: &mut Block) {
+        if block.size == 2 && block.destroy_sound == "unset" {
+            block.destroy_sound = "blockExplodeWall".into();
         }
         if !self.flash_hit {
-            self.block.draw_dynamic = false;
+            block.draw_dynamic = false;
         }
-        self.block.draw_cached = true;
+        block.draw_cached = true;
     }
 }
 
@@ -93,30 +91,31 @@ pub trait WallPostContext {
     fn building(&self) -> &Building;
     fn hit(&mut self);
     fn chance(&mut self, probability: f64) -> bool;
-    fn lightning(&mut self, wall: &Wall, rotation: f32) -> std::io::Result<()>;
+    fn lightning(&mut self, definition: &Definition<DefenseBlock>, rotation: f32) -> std::io::Result<()>;
     fn sound(&mut self, name: &str);
 }
 impl Wall {
     /// Wall.collision after the inherited Building.collision has completed synchronously.
     pub fn post_collision(
-        &self,
+        definition: &Definition<DefenseBlock>,
         bullet: &mut dyn WallBullet,
         context: &mut impl WallPostContext,
     ) -> std::io::Result<bool> {
         context.hit();
-        if self.lightning_chance > 0.0 && context.chance(self.lightning_chance as f64) {
-            context.lightning(self, bullet.rotation() + 180.0)?;
-            context.sound(&self.lightning_sound);
+        if definition.with_wall(|wall| wall.lightning_chance) > 0.0
+            && context.chance(definition.with_wall(|wall| wall.lightning_chance) as f64) {
+            context.lightning(definition, bullet.rotation() + 180.0)?;
+            context.sound(&definition.with_wall(|wall| wall.lightning_sound.clone()));
         }
-        if self.chance_deflect > 0.0 {
+        if definition.with_wall(|wall| wall.chance_deflect) > 0.0 {
             let (vx, vy) = bullet.velocity();
             if (vx * vx + vy * vy).sqrt() <= 0.1 || !bullet.reflectable() {
                 return Ok(true);
             }
-            if !context.chance((self.chance_deflect / bullet.damage()) as f64) {
+            if !context.chance((definition.with_wall(|wall| wall.chance_deflect) / bullet.damage()) as f64) {
                 return Ok(true);
             }
-            context.sound(&self.deflect_sound);
+            context.sound(&definition.with_wall(|wall| wall.deflect_sound.clone()));
             let (bx, by) = bullet.position();
             let (bx, by) = (bx - vx, by - vy);
             bullet.set_position(bx, by);
@@ -182,12 +181,13 @@ impl WallBuild {
         }
     }
 
-    pub fn draw(&mut self, wall: &Wall, delta: f32, paused: bool, draw: &mut DrawList) {
-        Self::draw_fields(&self.base, wall, &mut self.hit, delta, paused, draw);
+    pub fn draw(&mut self, wall: &Wall, block: &Block, delta: f32, paused: bool, draw: &mut DrawList) {
+        Self::draw_fields(&self.base, wall, block, &mut self.hit, delta, paused, draw);
     }
     pub fn draw_fields(
         building: &Building,
         wall: &Wall,
+        block: &Block,
         hit: &mut f32,
         delta: f32,
         paused: bool,
@@ -197,7 +197,7 @@ impl WallBuild {
             draw.color = wall.flash_color;
             draw.color.a = alpha;
             draw.blend = BlendMode::Additive;
-            let size = wall.block.size as f32 * 8.0;
+            let size = block.size as f32 * 8.0;
             draw.rect(building.x - size / 2.0, building.y - size / 2.0, size, size);
             draw.blend = BlendMode::Normal;
             draw.reset();
@@ -207,6 +207,7 @@ impl WallBuild {
     pub fn draw_cached_fields(
         building: &Building,
         wall: &Wall,
+        block: &Block,
         autotile_bits: u8,
         regions: &dyn RegionSource,
         draw: &mut DrawList,
@@ -215,7 +216,7 @@ impl WallBuild {
         if wall.autotile {
             let region = regions.region(&format!(
                 "{}-{}",
-                wall.block.name,
+                block.name,
                 super::super::tile_bitmask::VALUES[autotile_bits as usize]
             ));
             draw.sprite(

@@ -70,12 +70,12 @@ impl LogicRuntime {
                     |target, world, units| match target {
                         BuildingRefTarget::Live(id) => {
                             let base = &world.buildings[&id];
-                            let Some(definition) = self.definitions.get(&base.block) else {
+                            let Some(definition) = self.definitions.get(&base.block.object_id()) else {
                                 return Ok(());
                             };
                             let mut state = self.states.remove(&id).unwrap();
                             let result = state.finish_read(
-                                definition,
+                                &definition.borrow(),
                                 base,
                                 world,
                                 rules,
@@ -87,12 +87,12 @@ impl LogicRuntime {
                             result
                         }
                         BuildingRefTarget::Payload(payload) => {
-                            let Some(definition) = self.definitions.get(&payload.build.block)
+                            let Some(definition) = self.definitions.get(&payload.build.block.object_id())
                             else {
                                 return Ok(());
                             };
                             payload.logic.as_mut().unwrap().finish_read(
-                                definition,
+                                &definition.borrow(),
                                 &payload.build,
                                 world,
                                 rules,
@@ -194,6 +194,7 @@ impl LogicState {
             (Self::Memory(state), LogicDefinition::Memory(_)) => {
                 state.finish_read(
                     content,
+                    &|id| content(ContentType::Block, id).map(|id| world.block_ref(id)),
                     &|position| world.build_at(position).map(|building| building.id),
                     unit_exists,
                 );

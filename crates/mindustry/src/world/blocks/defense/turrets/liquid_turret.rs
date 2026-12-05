@@ -2,7 +2,7 @@
 use super::Turret;
 use crate::{ContentId, entities::bullet::BulletDefinition, world::Building};
 use std::collections::BTreeMap;
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct LiquidTurret {
     pub turret: Turret,
     pub ammo_types: Vec<(ContentId, ContentId)>,
@@ -21,9 +21,9 @@ impl std::ops::DerefMut for LiquidTurret {
     }
 }
 impl LiquidTurret {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut turret = Turret::new(id, name);
-        turret.block.has_liquids = true;
+    pub fn new(block: &mut crate::world::Block) -> Self {
+        let mut turret = Turret::new(block);
+        block.has_liquids = true;
         turret.loop_sound = "loopSpray".into();
         turret.shoot_sound = "none".into();
         turret.smoke_effect = Some("none".into());
@@ -41,19 +41,19 @@ impl LiquidTurret {
             .find(|entry| entry.0 == liquid)
             .map(|entry| entry.1)
     }
-    pub fn init(&mut self, bullets: &[BulletDefinition]) {
+    pub fn init(&mut self, block: &mut crate::world::Block, bullets: &[BulletDefinition]) {
         for &(liquid, bullet) in &self.ammo_types {
             self.ammo_multipliers
                 .insert(liquid, bullets[bullet as usize].ammo_multiplier);
             if self.turret.target_ground {
-                self.turret.block.place_overlap_range = self.turret.block.place_overlap_range.max(
+                block.place_overlap_range = block.place_overlap_range.max(
                     self.turret.range
                         + bullets[bullet as usize].range_change
                         + self.turret.place_overlap_margin,
                 );
             }
         }
-        self.turret.init();
+        self.turret.init(block);
     }
     pub fn accept_liquid(&self, building: &Building, liquid: ContentId) -> bool {
         let liquids = building.liquids.as_ref().unwrap();
@@ -65,7 +65,7 @@ impl LiquidTurret {
                     .get(&current)
                     .is_none_or(|mult| liquids.get(current) <= 1.0 / mult + 0.001))
     }
-    pub fn ammo_fraction(&self, building: &Building) -> f32 {
-        building.liquids.as_ref().unwrap().current_amount() / self.block.liquid_capacity
+    pub fn ammo_fraction(&self, block: &crate::world::Block, building: &Building) -> f32 {
+        building.liquids.as_ref().unwrap().current_amount() / block.liquid_capacity
     }
 }

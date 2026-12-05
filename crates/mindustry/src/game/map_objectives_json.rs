@@ -4,17 +4,18 @@ use super::{MapObjective, MapObjectiveKind, MapObjectives, ObjectiveMarker, Obje
 use crate::{
     ContentId,
     content::ContentRegistry,
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentKey, ContentRef, ContentType, ContentValue},
+    world::BlockStore,
 };
 use serde_json::{Map, Value};
 
 impl MapObjectives {
-    pub fn to_json(&self, registry: &ContentRegistry) -> Result<Value, String> {
+    pub fn to_json(&self, registry: &ContentRegistry, blocks: &BlockStore) -> Result<Value, String> {
         let all = self.all();
         let mut array = Vec::with_capacity(all.len());
         for reference in all.iter() {
             let objective = reference.borrow();
-            let mut value = objective_to_json(&objective, registry)?;
+            let mut value = objective_to_json(&objective, registry, blocks)?;
             let object = value.as_object_mut().unwrap();
             object.insert("parents".into(), Value::Array(objective.parents.iter().map(|parent| {
                 all.iter().position(|entry| entry == parent)
@@ -58,8 +59,8 @@ impl MapObjectives {
 impl MapObjective {
     /// JsonIO.json.toJson(objective, Object.class), not the MapObjectives
     /// sequence serializer. Parents and editor coordinates are transient.
-    pub fn to_clipboard_json(&self, registry: &ContentRegistry) -> Result<Value, String> {
-        objective_to_json(self, registry)
+    pub fn to_clipboard_json(&self, registry: &ContentRegistry, blocks: &BlockStore) -> Result<Value, String> {
+        objective_to_json(self, registry, blocks)
     }
     pub fn from_clipboard_json(value: &Value, registry: &ContentRegistry) -> Result<Option<Self>, String> {
         if value.is_null() {
@@ -84,6 +85,7 @@ impl MapObjective {
 fn objective_to_json(
     objective: &MapObjective,
     registry: &ContentRegistry,
+    blocks: &BlockStore,
 ) -> Result<Value, String> {
     let mut object = Map::new();
     object.insert("class".into(), objective.kind.type_name().into());
@@ -110,7 +112,7 @@ fn objective_to_json(
             objective
                 .markers
                 .iter()
-                .map(|marker| marker.to_json(registry))
+                .map(|marker| marker.to_json(registry, blocks))
                 .collect::<Result<_, _>>()?,
         ),
     );
@@ -119,7 +121,7 @@ fn objective_to_json(
         MapObjectiveKind::Research { content } | MapObjectiveKind::Produce { content } => {
             object.insert(
                 "content".into(),
-                name(registry, content.content_type, content.id)?.into(),
+                content_name(registry, blocks, content)?.into(),
             );
         }
         MapObjectiveKind::Item { item, amount } | MapObjectiveKind::CoreItem { item, amount } => {
@@ -132,7 +134,7 @@ fn objective_to_json(
         MapObjectiveKind::BuildCount { block, count } => {
             object.insert(
                 "block".into(),
-                name(registry, ContentType::Block, *block)?.into(),
+                blocks.resolve(block).name.clone().into(),
             );
             object.insert("count".into(), (*count).into());
         }
@@ -163,7 +165,7 @@ fn objective_to_json(
             object.insert("team".into(), (*team).into());
             object.insert(
                 "block".into(),
-                name(registry, ContentType::Block, *block)?.into(),
+                blocks.resolve(block).name.clone().into(),
             );
         }
         MapObjectiveKind::DestroyBlocks {
@@ -183,7 +185,7 @@ fn objective_to_json(
             object.insert("team".into(), (*team).into());
             object.insert(
                 "block".into(),
-                name(registry, ContentType::Block, *block)?.into(),
+                blocks.resolve(block).name.clone().into(),
             );
         }
         MapObjectiveKind::Flag { flag, text } => {
@@ -209,11 +211,11 @@ fn objective_from_json(
             let content = object
                 .get("content")
                 .and_then(Value::as_str)
-                .and_then(|name| registry.by_name(name))
-                .unwrap_or(ContentKey {
+                .and_then(|name| registry.by_name_value(name))
+                .unwrap_or(ContentValue::Other(ContentKey {
                     content_type: ContentType::Item,
                     id: 0,
-                });
+                }));
             if class == "Research" {
                 Research { content }
             } else {
@@ -235,7 +237,7 @@ fn objective_from_json(
             }
         }
         "BuildCount" => BuildCount {
-            block: content(object, "block", ContentType::Block, "conveyor", registry)?,
+            block: block_content(object, "block", "conveyor", registry)?,
             count: read(object, "count", 1)?,
         },
         "UnitCount" => UnitCount {
@@ -259,7 +261,7 @@ fn objective_from_json(
                 x,
                 y,
                 team: read::<i32>(object, "team", 2)? as u8,
-                block: content(object, "block", ContentType::Block, "router", registry)?,
+                block: block_content(object, "block", "router", registry)?,
             }
         }
         "DestroyBlocks" => {
@@ -275,7 +277,7 @@ fn objective_from_json(
             DestroyBlocks {
                 positions,
                 team: read::<i32>(object, "team", 2)? as u8,
-                block: content(object, "block", ContentType::Block, "router", registry)?,
+                block: block_content(object, "block", "router", registry)?,
             }
         }
         "DestroyCore" => DestroyCore,
@@ -321,6 +323,25 @@ fn name(registry: &ContentRegistry, kind: ContentType, id: ContentId) -> Result<
     registry
         .name(kind, id)
         .ok_or_else(|| format!("Unknown {kind} ID {id}"))
+}
+fn content_name<'a>(
+    registry: &'a ContentRegistry,
+    blocks: &'a BlockStore,
+    value: &ContentValue,
+) -> Result<&'a str, String> {
+    match value {
+        ContentValue::Block(reference) => Ok(&blocks.resolve(reference).name),
+        ContentValue::Other(key) => name(registry, key.content_type, key.id),
+    }
+}
+fn block_content(
+    object: &Map<String, Value>,
+    key: &str,
+    default: &str,
+    registry: &ContentRegistry,
+) -> Result<ContentRef, String> {
+    content(object, key, ContentType::Block, default, registry)
+        .map(|id| registry.block_reference(id))
 }
 fn content(
     object: &Map<String, Value>,

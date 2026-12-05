@@ -1,8 +1,9 @@
 // Source: core/src/mindustry/world/blocks/ConstructBlock.java
 use crate::{
-    ContentId, TeamId,
+    TeamId,
     arc::{graphics::Color, util::Time},
     core::{World, runtime_context::UnitFrameContext},
+    ctype::ContentRef,
     entities::{CombatWorld, combat_world::CombatEvent},
     world::TileRef,
 };
@@ -12,7 +13,7 @@ use crate::{
 pub fn finish(
     world: &mut World,
     tile: &TileRef,
-    block: ContentId,
+    block: &ContentRef,
     team: TeamId,
     breaking: bool,
     combat: &mut CombatWorld,
@@ -40,9 +41,9 @@ pub fn finish(
     }
 
     let original = world.resolve_tile(tile);
-    let current_block = world.block(original.block);
+    let current_block = world.resolve_block(&original.block);
     let (x, y) = (original.drawx(current_block), original.drawy(current_block));
-    let definition = world.block(block);
+    let definition = world.resolve_block(block);
     let effect = if breaking {
         &definition.break_effect
     } else {
@@ -57,9 +58,9 @@ pub fn finish(
 
     if world.construction.sounds.should_play(Time::millis()) {
         let change_pitch = if breaking {
-            world.block(block).break_pitch_change
+            world.resolve_block(block).break_pitch_change
         } else {
-            world.block(block).place_pitch_change
+            world.resolve_block(block).place_pitch_change
         };
         let pitch = if change_pitch {
             world
@@ -70,9 +71,9 @@ pub fn finish(
             1.0
         };
         let original = world.resolve_tile(tile);
-        let current_block = world.block(original.block);
+        let current_block = world.resolve_block(&original.block);
         let (x, y) = (original.drawx(current_block), original.drawy(current_block));
-        let definition = world.block(block);
+        let definition = world.resolve_block(block);
         combat.events.push(CombatEvent::Sound {
             name: if breaking {
                 definition.break_sound.clone()

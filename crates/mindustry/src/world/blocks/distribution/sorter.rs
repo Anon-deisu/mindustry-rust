@@ -60,7 +60,7 @@ impl SorterBuild {
         if direction == -1 {
             return None;
         }
-        let instant = |id: K| world.block(world.building(id).block).instant_transfer;
+        let instant = |id: K| world.block(&world.building(id).block).instant_transfer;
         if ((Some(item) == self.sort_item) != block.invert) == world.building(position).enabled {
             let target = world.nearby(position, direction);
             if instant(source) && target.is_some_and(instant) {

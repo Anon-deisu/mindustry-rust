@@ -33,6 +33,7 @@ use crate::{
         math::{Interp, Rand},
     },
     core::World,
+    ctype::ContentRef,
     entities::{comp::unit_comp::Unit, unit_world::UnitWorld},
     game::GameState,
     type_::UnitType,
@@ -199,19 +200,18 @@ impl<'w, 'r, B: PayloadGraphics> PayloadRenderer<'w, 'r, B> {
             draw,
             payload.build.x,
             payload.build.y,
-            world.block(payload.build.block).size as f32 * TILE_SIZE * 1.85,
+            world.resolve_block(&payload.build.block).size as f32 * TILE_SIZE * 1.85,
             1.0,
         );
         draw.z = previous_z;
         draw.set_z_transform(Some(ZTransform::BuildPayload { base_z: previous_z }));
         payload.build.bind_tile_ref(world.empty_tile_ref());
 
-        let block = world.block(payload.build.block);
+        let block = world.resolve_block(&payload.build.block);
         let regions = BackendRegions(Rc::clone(&self.backend));
-        if matches!(
-            world.payloads.definitions.get(&payload.build.block),
-            Some(PayloadDefinition::Conveyor(_) | PayloadDefinition::Router(_))
-        ) {
+        if world.payloads.definitions.get(&payload.build.block.object_id()).is_some_and(|handle| {
+            matches!(&*handle.borrow(), PayloadDefinition::Conveyor(_) | PayloadDefinition::Router(_))
+        }) {
             // PayloadConveyor.payloadDraw is inherited by PayloadRouter.
             let icon = block
                 .full_icon
@@ -274,7 +274,7 @@ impl<'w, 'r, B: PayloadGraphics> PayloadRenderer<'w, 'r, B> {
     }
 
     fn draw_inherited_payload(&self, payload: &BuildPayload, draw: &mut DrawList, z: f32) {
-        let block = self.unit_context.world.block(payload.build.block);
+        let block = self.unit_context.world.resolve_block(&payload.build.block);
         let regions = BackendRegions(Rc::clone(&self.backend));
         if block.draw_cached {
             draw.z = block.building_cache_layer.layer();
@@ -329,7 +329,7 @@ impl<'w, 'r, B: PayloadGraphics> PayloadRenderer<'w, 'r, B> {
         if !handled {
             BlockRenderer::draw_building_default(
                 &payload.build,
-                world.block(payload.build.block),
+                world.resolve_block(&payload.build.block),
                 &regions,
                 draw,
             );
@@ -356,7 +356,7 @@ impl<B: PayloadGraphics> PayloadDraw for PayloadRenderer<'_, '_, B> {
             Payload::Build(payload) => self
                 .unit_context
                 .world
-                .block(payload.build.block)
+                .resolve_block(&payload.build.block)
                 .full_icon
                 .as_ref()
                 .expect("Block full icons loaded before rendering")
@@ -385,12 +385,12 @@ impl<B: PayloadGraphics> PayloadDraw for PayloadRenderer<'_, '_, B> {
                 draw,
                 transform.x,
                 transform.y,
-                self.unit_context.world.block(payload.build.block).size as f32 * TILE_SIZE * 1.85,
+                self.unit_context.world.resolve_block(&payload.build.block).size as f32 * TILE_SIZE * 1.85,
                 alpha,
             ),
         }
     }
-    fn generated_icons(&mut self, block: ContentId) -> Vec<TextureRegion> {
+    fn generated_icons(&mut self, block: &ContentRef) -> Vec<TextureRegion> {
         BlockRenderer::generated_icons(
             self.unit_context.world,
             block,

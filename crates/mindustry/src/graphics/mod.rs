@@ -17,6 +17,7 @@ pub mod inverse_kinematics;
 pub mod launch_renderer;
 pub mod layer;
 pub mod light_renderer;
+pub mod load_renderer;
 pub mod lod;
 pub mod menu_renderer;
 pub mod minimap_renderer;

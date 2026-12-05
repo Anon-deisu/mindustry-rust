@@ -79,17 +79,19 @@ pub fn generate_images(
     read: impl Fn(&str) -> Option<RgbaImage>,
 ) -> Result<Vec<(String, RgbaImage)>, TileImageError> {
     let mut output = Vec::new();
-    for block in &world.blocks {
-        let floor = world.floors.get(&block.id);
-        let autotile = floor.is_some_and(|floor| floor.autotile)
+    for block in world.blocks.active() {
+        let reference = block.reference();
+        let floor = world.floor(&reference);
+        let autotile = floor.as_ref().is_some_and(|floor| floor.autotile)
             || world
-                .static_walls
-                .get(&block.id)
+                .static_wall(&reference)
                 .is_some_and(|wall| wall.autotile);
         if !autotile {
             continue;
         }
-        let variants = floor.map_or(1, |floor| floor.autotile_variants.max(1));
+        let variants = floor
+            .as_ref()
+            .map_or(1, |floor| floor.autotile_variants.max(1));
         for variant in 0..variants {
             let source = format!(
                 "{}-autotile{}",

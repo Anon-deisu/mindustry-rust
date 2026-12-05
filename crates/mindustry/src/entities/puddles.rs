@@ -325,7 +325,8 @@ impl Puddles {
         let Some(tile) = world.tile_at(target) else {
             return Ok(());
         };
-        let (tile_x, tile_y, tile_floor) = (tile.worldx(), tile.worldy(), tile.floor);
+        let tile_reference = tile.object_ref();
+        let (tile_x, tile_y, tile_floor) = (tile.worldx(), tile.worldy(), tile.floor.clone());
         let source_tile = world
             .tile_at(source)
             .expect("A liquid deposit source is an existing tile");
@@ -373,40 +374,44 @@ impl Puddles {
             }
             return Ok(());
         }
-        let floor = &world.floors[&tile_floor];
-        if floor.is_liquid {
-            if let Some(floor_liquid) = floor.liquid_drop {
-                if !liquid.can_stay_on.contains(&floor_liquid) {
-                    Self::react(
-                        world,
-                        combat,
-                        access,
-                        frame,
-                        floor_liquid,
-                        liquid_id,
-                        amount,
-                        target,
-                        x,
-                        y,
-                        context,
-                        owner.as_deref_mut(),
-                        owner_building.as_deref_mut(),
-                    )?;
-                    let time = world.time;
-                    if initial {
-                        if let Some(puddle) = Self::get_mut(world, target) {
-                            if puddle.last_ripple <= time - 40.0 {
-                                puddle.last_ripple = time;
-                                let color = world.liquids[floor_liquid as usize].color;
-                                Self::effect(world, "ripple", x, y, 1.0, color);
-                            }
+        let floor_liquid = {
+            let floor = world.floor(&tile_floor).unwrap();
+            floor.is_liquid.then_some(floor.liquid_drop).flatten()
+        };
+        if let Some(floor_liquid) = floor_liquid {
+            if !liquid.can_stay_on.contains(&floor_liquid) {
+                Self::react(
+                    world,
+                    combat,
+                    access,
+                    frame,
+                    floor_liquid,
+                    liquid_id,
+                    amount,
+                    target,
+                    x,
+                    y,
+                    context,
+                    owner.as_deref_mut(),
+                    owner_building.as_deref_mut(),
+                )?;
+                let time = world.time;
+                if initial {
+                    if let Some(puddle) = Self::get_mut(world, target) {
+                        if puddle.last_ripple <= time - 40.0 {
+                            puddle.last_ripple = time;
+                            let current_floor = &world.resolve_tile(&tile_reference).floor;
+                            let current_floor_liquid =
+                                world.floor(current_floor).unwrap().liquid_drop.unwrap();
+                            let color = world.liquids[current_floor_liquid as usize].color;
+                            Self::effect(world, "ripple", x, y, 1.0, color);
                         }
                     }
-                    return Ok(());
                 }
+                return Ok(());
             }
         }
-        if floor.block.solid {
+        if world.resolve_block(&tile_floor).solid {
             return Ok(());
         }
         let existing = Self::get(world, target)

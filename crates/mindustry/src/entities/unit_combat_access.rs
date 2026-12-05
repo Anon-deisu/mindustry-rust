@@ -140,21 +140,25 @@ impl<'a> UnitCombatAccess<'a> {
                         };
                         let (block, state) = match target {
                             BuildingRefTarget::Live(id) => (
-                                world.buildings[&id].block,
+                                world.buildings[&id].block.clone(),
                                 world.defense.states.get_mut(&id),
                             ),
                             BuildingRefTarget::Payload(payload) => (
-                                payload.build.block,
+                                payload.build.block.clone(),
                                 payload
                                     .defense
                                     .as_mut()
                                     .and_then(|state| state.defense.as_mut()),
                             ),
                         };
-                        if matches!(
-                            world.defense.blocks.get(&block),
-                            Some(DefenseBlock::TargetDummy(_))
-                        ) {
+                        if world
+                            .defense
+                            .blocks
+                            .get(&block.object_id())
+                            .is_some_and(|definition| {
+                                matches!(&*definition.borrow(), DefenseBlock::TargetDummy(_))
+                            })
+                        {
                             let DefenseState::TargetDummy(dummy) =
                                 state.expect("TargetDummy building retains its subclass state")
                             else {

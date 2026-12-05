@@ -311,7 +311,7 @@ impl TileDamageWorld for WaveBuildingDamage<'_, '_, '_> {
         Some(ExplosionBuilding {
             id: building.id,
             team: building.team,
-            size: self.world.block(building.block).size,
+            size: self.world.resolve_block(&building.block).size,
             health: building.health,
         })
     }

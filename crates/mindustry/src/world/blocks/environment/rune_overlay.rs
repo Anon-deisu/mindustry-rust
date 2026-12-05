@@ -1,12 +1,12 @@
 // Source: core/src/mindustry/world/blocks/environment/RuneOverlay.java
 use super::{OverlayFloor, character_overlay::CharacterOverlay};
 use crate::{
-    ContentId,
     arc::graphics::Color,
     graphics::draw::{DrawList, RegionSource},
     world::{Tile, draw::sprite},
 };
-#[derive(Clone, Debug)]
+use crate::{ctype::ContentRef, world::Block};
+#[derive(Debug)]
 pub struct RuneOverlay {
     pub overlay: OverlayFloor,
     pub color: Color,
@@ -15,9 +15,8 @@ pub struct RuneOverlay {
 impl RuneOverlay {
     pub const CHARACTERS: u32 = 109;
     pub const UNICODE_OFFSET: u32 = 0x142b;
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut overlay = OverlayFloor::new(id, name);
-        let block = &mut overlay.floor.block;
+    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
+        let overlay = OverlayFloor::new(block, air);
         block.save_data = true;
         block.variants = 0;
         block.save_config = true;
@@ -60,8 +59,15 @@ impl RuneOverlay {
                 .parse::<u32>()
                 .is_ok_and(|value| value < Self::CHARACTERS)
     }
-    pub fn draw_base(&self, tile: &Tile, regions: &impl RegionSource, draw: &mut DrawList) {
+    pub fn draw_base(
+        &self,
+        block: &Block,
+        tile: &Tile,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+    ) {
         self.draw_character(
+            block,
             tile.overlay_data as u8 as u32,
             tile.worldx(),
             tile.worldy(),
@@ -71,6 +77,7 @@ impl RuneOverlay {
     }
     pub fn draw_plan(
         &self,
+        block: &Block,
         x: f32,
         y: f32,
         config: Option<i32>,
@@ -78,10 +85,11 @@ impl RuneOverlay {
         draw: &mut DrawList,
     ) {
         let index = config.unwrap_or(0) as i8 as u8 as u32;
-        self.draw_character(index, x, y, regions, draw);
+        self.draw_character(block, index, x, y, regions, draw);
     }
     fn draw_character(
         &self,
+        block: &Block,
         index: u32,
         x: f32,
         y: f32,
@@ -90,7 +98,7 @@ impl RuneOverlay {
     ) {
         draw.color = self.color;
         if index < Self::CHARACTERS {
-            let name = format!("{}{}", self.overlay.floor.block.name, index);
+            let name = format!("{}{}", block.name, index);
             let name = if regions.has_region(&name) {
                 name
             } else {

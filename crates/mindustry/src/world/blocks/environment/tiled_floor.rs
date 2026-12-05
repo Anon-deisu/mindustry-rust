@@ -4,33 +4,33 @@ use crate::{
     core::World,
     graphics::draw::{DrawList, RegionSource},
     world::Tile,
-    ContentId,
 };
+use crate::{ctype::ContentRef, world::Block};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TiledFloor {
     pub floor: Floor,
     pub max_size: i32,
 }
 impl TiledFloor {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
+    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
         Self {
-            floor: Floor::new(id, name),
+            floor: Floor::new(block, air),
             max_size: 3,
         }
     }
     pub fn with_variants(
-        id: ContentId,
-        name: impl Into<String>,
+        block: &mut Block,
+        air: &ContentRef,
         variants: i32,
         max_size: i32,
     ) -> Self {
-        let mut floor = Self::new(id, name);
-        floor.floor.block.variants = variants;
+        let mut floor = Self::new(block, air);
+        block.variants = variants;
         floor.max_size = max_size;
         floor
     }
-    pub fn floor_changed(&self, world: &World, tile: &Tile, headless: bool) {
+    pub fn floor_changed(&self, block: &Block, world: &World, tile: &Tile, headless: bool) {
         if headless {
             return;
         }
@@ -41,7 +41,7 @@ impl TiledFloor {
             scan(
                 world,
                 tile,
-                self.floor.block.id,
+                &block.reference(),
                 self.max_size,
                 false,
                 headless,
@@ -50,6 +50,7 @@ impl TiledFloor {
     }
     pub fn draw_main(
         &self,
+        block: &Block,
         world: &World,
         tile: &Tile,
         regions: &impl RegionSource,
@@ -57,19 +58,12 @@ impl TiledFloor {
     ) {
         let mut state = world.tiles.get_tmp_floor_state(tile.array(world.width()));
         if TiledState::changes(state) != world.floor_changes {
-            scan(
-                world,
-                tile,
-                self.floor.block.id,
-                self.max_size,
-                false,
-                false,
-            );
+            scan(world, tile, &block.reference(), self.max_size, false, false);
             state = world.tiles.get_tmp_floor_state(tile.array(world.width()));
         }
         draw_tiled(
-            &self.floor.block.name,
-            self.floor.block.variants,
+            &block.name,
+            block.variants,
             self.max_size,
             state,
             tile,
@@ -102,7 +96,7 @@ impl TiledState {
 pub(super) fn scan(
     world: &World,
     tile: &Tile,
-    id: ContentId,
+    reference: &ContentRef,
     max_size: i32,
     wall: bool,
     headless: bool,
@@ -113,7 +107,7 @@ pub(super) fn scan(
     } else {
         world.floor_changes
     };
-    let overlay = tile.overlay == id;
+    let overlay = &tile.overlay == reference;
     let state = |tile: &Tile| {
         if wall {
             world.tiles.get_tmp_block_state(tile.array(world.width()))
@@ -128,12 +122,12 @@ pub(super) fn scan(
             let other = world.tile(tile.x as i32 + cx, tile.y as i32 + cy);
             if other.is_none_or(|other| {
                 (if wall {
-                    other.block
+                    &other.block
                 } else if overlay {
-                    other.overlay
+                    &other.overlay
                 } else {
-                    other.floor
-                }) != id
+                    &other.floor
+                }) != reference
                     || TiledState::changes(state(other)) == changes
             }) {
                 size = size.min(cx.max(cy));

@@ -1,0 +1,197 @@
+{
+  "reviewed_utc": "2026-12-05T03:46:50.200482+00:00",
+  "scope": "Publication integrity readback; no image visual inspection, game run, Cargo/tests, source or Git operation",
+  "source_manifest_sha256": "c4afb422f97a6c03cf8f6e9274241ed722ebdbc823dea858e8093a12c8d6f7a4",
+  "executable_sha256": "9e6fa0e6ec963cabf1cfcfb20a70cf736227dc38b671ad5edabe296fe5c2cbed",
+  "acceptance_sha256": "f458b743c7947ec968ff02d3ad420a0b6bd065e84e378728a97acc2955c7eb9f",
+  "verified_files": {
+    "target/verification/native109b-editor-run.json": "c0e380d9b2e794a169c797e96c2fdf0ab329cdf517846209af25c01eaf73d5a6",
+    "target/verification/snapshot109b-src.json": "c4afb422f97a6c03cf8f6e9274241ed722ebdbc823dea858e8093a12c8d6f7a4",
+    "target/verification/snapshot109b-bin/Mindustry.exe": "9e6fa0e6ec963cabf1cfcfb20a70cf736227dc38b671ad5edabe296fe5c2cbed",
+    "target/verification/build109b-evidence.json": "e381de80536034111d691b6b44222ae44401b6bfaa746f194f9d3eca3a1b89ad",
+    "target/verification/build109b-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "target/verification/native109b-editor.stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "target/verification/native109b-editor.stderr.log": "81471c678c0d9a8994817768a787bc8d93720b873d6b769fc8479b6b6ef2677e",
+    "target/verification/native109b-editor.events": "aaa709d0206d51f68f57b317770b050c795b170660ae928334fa87e10e0c349c",
+    "target/verification/native109b-editor-assets-bundle.png": "3fcba7473adbc2d39433f527a491e988ff3fe603c4257b14575ff4808560c8f4",
+    "target/verification/native109b-editor-assets-content.png": "794255589ba49abc22f65aba2af3b98f178e1487ca2513055087be57cf774958",
+    "target/verification/native109b-editor-assets-image.png": "f1f27bfe301c0b1844c46d0863a08abf1cc819f6d9423d25885b4b670ed59d27",
+    "target/verification/native109b-editor-assets-music.png": "7854a1d771dc6f5350512e002d5ab8c61250a0763a1bdaa99039d2b1a32271a2",
+    "target/verification/native109b-editor-assets-patch.png": "c61daa3cdc95f86b84904bcc34cb1cebd132da317c2fe4467f52836cce46eb4d",
+    "target/verification/native109b-editor-assets-return.png": "ed415a9c9594062521f45d450d4678e367911a6798bdea773f3a175353c37e57",
+    "target/verification/native109b-editor-assets-sound.png": "443e52ed63999e562888c13a9fa7b05a0fd781c5ec93fe1c395287ee1cfcab5e",
+    "target/verification/native109b-editor-created.png": "b9ac1e70058e29906e42c7cd1aef3f9543e1e84c8d0cf22c4f95f2cb783c60af",
+    "target/verification/native109b-editor-final.png": "6a73930326103ce703c75c3afd4fcb95b459dd9c27242d3a315cc276b23e3be8",
+    "target/verification/native109b-editor-info.png": "5c4e74dfe20975b7d78316c9f969c31fd0f03c709cb70dc89b46e966f90fc407",
+    "target/verification/native109b-editor-library.png": "351759342c006496abc5b23590960ce794dcff27b1066917d241461be9c4242b",
+    "target/verification/native109b-editor-menu.png": "9b2c38542214ce9e4f4977a7461012c440935752fa2310149447cac29ed9652b",
+    "target/verification/native109b-editor-metadata.png": "29373b6fb8e059dbb17e7a01a7c28864f81e038d8dd627bba10b112857a814d2",
+    "target/verification/native109b-editor-name.png": "b0856382f4a0fc7a7d66292e1346409012abbac69bc6a943187c240596770908",
+    "target/verification/native109b-editor-saved.png": "b9eb611c654fc96fb4c7615da8133a66f1e0ab47aae183ffc424a54577e8add9",
+    "target/verification/native109b-editor-data/maps/Native109bEditor.msav": "df4e2b438cd283562558a98315c8e7b2766fc581819014a5b23383cba1a6345a",
+    "target/verification/native109b-editor-data/previews/archipelago-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native109b-editor-data/previews/archipelago_v2.png": "5864b2feb225fe14f9300e2dde1d701632bd2f17a32a7f37562d13b9936787d8",
+    "target/verification/native109b-editor-data/previews/caldera-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native109b-editor-data/previews/caldera_v2.png": "3b22ef583f5bc4f1b4bf3bc4734b35a79d01905c55f0b47828c2a19ee0514758",
+    "target/verification/native109b-editor-data/previews/debrisField-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native109b-editor-data/previews/debrisField_v2.png": "31cbe4874591c0a6a2338c78f930734295353ee8c717292aff009aeca4fc3c64",
+    "target/verification/native109b-editor-data/previews/domain-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native109b-editor-data/previews/domain_v2.png": "4daf5b832c9bbd5530be22901254f42e4c9679979e9d6e21223ac604a247a0a5",
+    "target/verification/native109b-editor-data/previews/fork-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native109b-editor-data/previews/fork_v2.png": "063b214d51f8de06c72002fa03c3fe4235895b4c15ce2e1c8d62c4bd7415e3bf",
+    "target/verification/native109b-editor-data/previews/fortress-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native109b-editor-data/previews/fortress_v2.png": "a72b4c6fce75d2fa99667b01893f718956ae31a3f36da261a3e50dd9be6148be",
+    "target/verification/native109b-editor-data/previews/glacier-cache_v2.dat": "b376b46d1e21e2dc138486eac2c97af7e7ce9cc17ebfcb7ebf7a44fb4ae35d14",
+    "target/verification/native109b-editor-data/previews/glacier_v2.png": "90b85d7da3684bce9b84c3ba89660bd5da7f78f2a808d48436df8b7ca8d91a46",
+    "target/verification/native109b-editor-data/previews/islands-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native109b-editor-data/previews/islands_v2.png": "29a8368e524e0ae94a8086d2da44e8b33d8458ced7116d1676757e1fe0c9b112",
+    "target/verification/native109b-editor-data/previews/labyrinth-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native109b-editor-data/previews/labyrinth_v2.png": "e91c5010569a56f6cccb701ac45c69dfc69965baea857106b6600947d4fd82bd",
+    "target/verification/native109b-editor-data/previews/maze-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native109b-editor-data/previews/maze_v2.png": "67866260bf0a707e62b3284bd09c172e4d6dcaf4a3b576c0cf3cde0941d5de26",
+    "target/verification/native109b-editor-data/previews/moltenLake-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native109b-editor-data/previews/moltenLake_v2.png": "a522e149bea865c65a887893223e9111455f28b995ce9c8d1307318008ecc5e9",
+    "target/verification/native109b-editor-data/previews/mudFlats-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native109b-editor-data/previews/mudFlats_v2.png": "fad875facde5ead9b3f06df5f8a2292ae7ca50bd96e2009f2d5c4ce0b31bbced",
+    "target/verification/native109b-editor-data/previews/Native109bEditor-cache_v2.dat": "b0f66adc83641586656866813fd9dd0b8ebb63796075661ba45d1aa8089e1d44",
+    "target/verification/native109b-editor-data/previews/Native109bEditor_v2.png": "efaf8d8951b4a186c15b0216b1aaf494cec4ddd088622017f8a39e65f3cd250b",
+    "target/verification/native109b-editor-data/previews/passage-cache_v2.dat": "ce101bbb363cb26dfe32360ce5ec12bcfa8e420718df783e0e50dee5ee515553",
+    "target/verification/native109b-editor-data/previews/passage_v2.png": "aa6beec18fa004898cb72d0a8270db870099a3b73097e939a8e224463e304e48",
+    "target/verification/native109b-editor-data/previews/shattered-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native109b-editor-data/previews/shattered_v2.png": "d75c6158107d92b76928420ced45be746824361cb6197e4f7a46c1e79dd0e8b3",
+    "target/verification/native109b-editor-data/previews/tendrils-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native109b-editor-data/previews/tendrils_v2.png": "eeb926f36a40dff46d50ec13af63b85a15ea88b49e2629401503b497db699553",
+    "target/verification/native109b-editor-data/previews/triad-cache_v2.dat": "ef0ff7a743b11db57afd005c8d92d6bf22f393d263e0f9999a5deac9d6f6ba17",
+    "target/verification/native109b-editor-data/previews/triad_v2.png": "fa2565b8b4c5c09a8055cf514d4e66e65976833e107d5555292c94e5c4b3d9b5",
+    "target/verification/native109b-editor-data/previews/veins-cache_v2.dat": "b376b46d1e21e2dc138486eac2c97af7e7ce9cc17ebfcb7ebf7a44fb4ae35d14",
+    "target/verification/native109b-editor-data/previews/veins_v2.png": "89efdaeaec8c8e75afa9b425d9e91756df669d0d1f6c3314f1fe0392f29ef2f1",
+    "target/verification/native109b-editor-data/previews/wasteland-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native109b-editor-data/previews/wasteland_v2.png": "73c3af598db91daa584b762b4f39eaa69dc0ed37ffb6e0e93d3b733e4c409260",
+    "target/verification/native109b-editor-data/settings.bin": "a605360f11f7b4ff1f6e47bf4625c9263c1845c7c74fff54874f80e5ae9acdc0",
+    "target/verification/native109b-editor-data/settings_backups/1796442079351.bin": "f83c0469c46eed94e77fa4ea718f5087ae6fd549d34179a8099515e4f801acd7"
+  },
+  "png_records": [
+    {
+      "file": "native109b-editor-assets-bundle.png",
+      "width": 1350,
+      "height": 1050,
+      "crc_valid": true
+    },
+    {
+      "file": "native109b-editor-assets-content.png",
+      "width": 1350,
+      "height": 1050,
+      "crc_valid": true
+    },
+    {
+      "file": "native109b-editor-assets-image.png",
+      "width": 1350,
+      "height": 1050,
+      "crc_valid": true
+    },
+    {
+      "file": "native109b-editor-assets-music.png",
+      "width": 1350,
+      "height": 1050,
+      "crc_valid": true
+    },
+    {
+      "file": "native109b-editor-assets-patch.png",
+      "width": 1350,
+      "height": 1050,
+      "crc_valid": true
+    },
+    {
+      "file": "native109b-editor-assets-return.png",
+      "width": 1350,
+      "height": 1050,
+      "crc_valid": true
+    },
+    {
+      "file": "native109b-editor-assets-sound.png",
+      "width": 1350,
+      "height": 1050,
+      "crc_valid": true
+    },
+    {
+      "file": "native109b-editor-created.png",
+      "width": 1350,
+      "height": 1050,
+      "crc_valid": true
+    },
+    {
+      "file": "native109b-editor-final.png",
+      "width": 1350,
+      "height": 1050,
+      "crc_valid": true
+    },
+    {
+      "file": "native109b-editor-info.png",
+      "width": 1350,
+      "height": 1050,
+      "crc_valid": true
+    },
+    {
+      "file": "native109b-editor-library.png",
+      "width": 1350,
+      "height": 1050,
+      "crc_valid": true
+    },
+    {
+      "file": "native109b-editor-menu.png",
+      "width": 1350,
+      "height": 1050,
+      "crc_valid": true
+    },
+    {
+      "file": "native109b-editor-metadata.png",
+      "width": 1350,
+      "height": 1050,
+      "crc_valid": true
+    },
+    {
+      "file": "native109b-editor-name.png",
+      "width": 1350,
+      "height": 1050,
+      "crc_valid": true
+    },
+    {
+      "file": "native109b-editor-saved.png",
+      "width": 1350,
+      "height": 1050,
+      "crc_valid": true
+    }
+  ],
+  "metadata": {
+    "version": 13,
+    "metadata_bytes": 3250,
+    "tags_without_rules": {
+      "author": "Native109bAuthor",
+      "build": "-1",
+      "controlGroups": "[null,null,null,null,null,null,null,null,null,null]",
+      "controlledType": "null",
+      "description": "Native109bDescription",
+      "hasExternalAssets": "false",
+      "height": "200",
+      "locales": "{}",
+      "mapname": "unknown",
+      "mods": "[]",
+      "name": "Native109bEditor",
+      "nocores": "true",
+      "playerteam": "1",
+      "playtime": "0",
+      "saved": "1796442109976",
+      "sectorPreset": "",
+      "stats": "{\"enemyUnitsDestroyed\":0,\"wavesLasted\":0,\"buildingsBuilt\":0,\"buildingsDeconstructed\":0,\"buildingsDestroyed\":0,\"unitsCreated\":0,\"coreItemCount\":{},\"placedBlockCount\":{},\"destroyedBlockCount\":{}}",
+      "tick": "0",
+      "viewpos": "(0,0)",
+      "wave": "1",
+      "wavetime": "0",
+      "width": "200"
+    },
+    "rules_valid_json": true
+  },
+  "input_template_exact_except_prefix_and_names": true,
+  "natural_exit": true,
+  "native109a_runs_remain_separately_dated": true
+}

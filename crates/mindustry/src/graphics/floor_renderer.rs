@@ -8,11 +8,11 @@ use super::{
     draw::{DrawList, RegionSource},
 };
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     arc::math::Mathf,
     core::World,
     world::{
-        BlockKind, Tile,
+        Block, BlockKind, Tile,
         blocks::{environment::Floor, tile_bitmask::TileBitmask},
     },
 };
@@ -155,13 +155,13 @@ impl FloorRenderer {
         for x in (cx * 30 - 1).max(0)..((cx + 1) * 30 + 1).min(world.width()) {
             for y in (cy * 30 - 1).max(0)..((cy + 1) * 30 + 1).min(world.height()) {
                 let tile = world.raw_tile(x, y);
-                let block = world.block(tile.block);
+                let block = world.resolve_block(&tile.block);
                 let wall = !ignore_walls && block.cache_layer != CacheLayer::NORMAL;
                 if wall {
                     used.insert(block.cache_layer);
                 }
                 if !wall || world.is_accessible(x, y) {
-                    used.insert(world.block(tile.floor).cache_layer);
+                    used.insert(world.resolve_block(&tile.floor).cache_layer);
                 }
             }
         }
@@ -176,8 +176,9 @@ impl FloorRenderer {
             for x in cx * 30..((cx + 1) * 30).min(world.width()) {
                 for y in cy * 30..((cy + 1) * 30).min(world.height()) {
                     let tile = world.raw_tile(x, y);
-                    let block = world.block(tile.block);
-                    let floor = &world.floors[&tile.floor];
+                    let block = world.resolve_block(&tile.block);
+                    let floor = world.floor(&tile.floor).unwrap();
+                    let floor_block = world.resolve_block(&tile.floor);
                     let darkened = world.environment.is_darkened(tile).unwrap_or_else(|| {
                         block.solid
                             && ((!block.synthetic() && block.fills_tile) || block.force_dark)
@@ -189,15 +190,15 @@ impl FloorRenderer {
                         super::block_renderer::BlockRenderer::draw_default_tile(
                             world, tile, regions, &mut draw,
                         );
-                    } else if floor.block.cache_layer == layer
+                    } else if floor_block.cache_layer == layer
                         && (ignore_walls
                             || world.is_accessible(x, y)
                             || block.cache_layer != CacheLayer::WALLS
                             || !block.fills_tile)
                     {
-                        Self::draw_base(world, floor, tile, regions, &mut draw);
-                    } else if floor.block.cache_layer != layer && layer != CacheLayer::WALLS {
-                        Self::draw_non_layer(world, floor, tile, layer, regions, &mut draw);
+                        Self::draw_base(world, floor_block, &floor, tile, regions, &mut draw);
+                    } else if floor_block.cache_layer != layer && layer != CacheLayer::WALLS {
+                        Self::draw_non_layer(world, floor_block, &floor, tile, layer, regions, &mut draw);
                     }
                 }
             }
@@ -207,6 +208,7 @@ impl FloorRenderer {
     }
     pub fn draw_base(
         world: &World,
+        block: &Block,
         floor: &Floor,
         tile: &Tile,
         regions: &impl RegionSource,
@@ -214,56 +216,58 @@ impl FloorRenderer {
     ) {
         if world
             .environment
-            .draw(world, tile, floor.block.id, regions, draw)
+            .draw(world, tile, &block.reference(), regions, draw)
         {
             return;
         }
-        Self::draw_base_inherited(world, floor, tile, regions, draw);
+        Self::draw_base_inherited(world, block, floor, tile, regions, draw);
     }
     /// Floor.drawBase body without virtual redispatch, for original subclass
     /// super.drawBase calls such as ColoredFloor.
     pub fn draw_base_inherited(
         world: &World,
+        block: &Block,
         floor: &Floor,
         tile: &Tile,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        if floor.block.id == 0 {
+        if block.id == 0 {
             return;
         }
-        if floor.block.subclass.as_deref() == Some("SpawnBlock") {
+        if block.subclass.as_deref() == Some("SpawnBlock") {
             return;
         }
-        if floor.block.subclass.as_deref() == Some("EmptyFloor") {
-            Self::draw_edges(world, floor, tile, regions, draw);
-            if tile.overlay != 0 && tile.overlay != floor.block.id {
-                Self::draw_base(world, &world.floors[&tile.overlay], tile, regions, draw);
+        if block.subclass.as_deref() == Some("EmptyFloor") {
+            Self::draw_edges(world, block, floor, tile, regions, draw);
+            if !world.resolve_block(&tile.overlay).is_air() && tile.overlay.object_id() != block.object_id() {
+                Self::draw_base(world, world.resolve_block(&tile.overlay), &world.floor(&tile.overlay).unwrap(), tile, regions, draw);
             }
             return;
         }
-        Self::draw_main(world, floor, tile, regions, draw);
+        Self::draw_main(world, block, floor, tile, regions, draw);
         if floor.draw_edge_in {
-            Self::draw_edges(world, floor, tile, regions, draw);
+            Self::draw_edges(world, block, floor, tile, regions, draw);
         }
         // ColoredFloor.drawOverlay resets tint before the inherited overlay pass.
         if matches!(
-            world.environment.definitions.get(&floor.block.id),
+            world.environment.definitions.get(&block.object_id()).map(|definition| definition.borrow()).as_deref(),
             Some(crate::world::blocks::environment::EnvironmentBlock::ColoredFloor(_))
         ) {
             draw.color = crate::arc::graphics::Color::WHITE;
         }
-        if tile.overlay != 0 && tile.overlay != floor.block.id {
-            Self::draw_base(world, &world.floors[&tile.overlay], tile, regions, draw);
+        if !world.resolve_block(&tile.overlay).is_air() && tile.overlay.object_id() != block.object_id() {
+            Self::draw_base(world, world.resolve_block(&tile.overlay), &world.floor(&tile.overlay).unwrap(), tile, regions, draw);
         }
-        if tile.overlay != 0 && tile.floor == floor.block.id && floor.is_liquid {
+        if !world.resolve_block(&tile.overlay).is_air() && tile.floor.object_id() == block.object_id() && floor.is_liquid {
             draw.color.a = 1.0 - floor.overlay_alpha;
-            Self::draw_main(world, floor, tile, regions, draw);
+            Self::draw_main(world, block, floor, tile, regions, draw);
             draw.reset();
         }
     }
     pub fn draw_main(
         world: &World,
+        block: &Block,
         floor: &Floor,
         tile: &Tile,
         regions: &impl RegionSource,
@@ -271,13 +275,13 @@ impl FloorRenderer {
     ) {
         if world
             .environment
-            .draw_floor_main(world, floor, tile, regions, draw)
+            .draw_floor_main(world, block, tile, regions, draw)
         {
             return;
         }
         let x = tile.x as i32;
         let y = tile.y as i32;
-        let name = &floor.block.name;
+        let name = &block.name;
         if floor.tiling_variants > 0 {
             let base = regions.region(&format!("{name}-tile1"));
             let tile_size = (base.width / 32.0) as i32;
@@ -303,15 +307,15 @@ impl FloorRenderer {
                     let other = world.tile(x + dx, y + dy);
                     let same = world
                         .environment
-                        .check_floor_autotile_same(world, floor, tile, other)
+                        .check_floor_autotile_same(world, block, tile, other)
                         .unwrap_or_else(|| {
                             other.is_some_and(|other| {
-                                let id = if floor.block.id == tile.floor {
-                                    other.floor
+                                let id = if block.object_id() == tile.floor.object_id() {
+                                    &other.floor
                                 } else {
-                                    other.overlay
+                                    &other.overlay
                                 };
-                                world.floors[&id].blend_group == floor.blend_group
+                                world.floor(id).unwrap().blend_group == floor.blend_group
                             })
                         });
                     if same {
@@ -334,8 +338,8 @@ impl FloorRenderer {
                 } else {
                     format!("{name}-{bit}")
                 }
-            } else if floor.block.variants > 0 {
-                format!("{name}{}", floor.variant(x, y, floor.block.variants) + 1)
+            } else if block.variants > 0 {
+                format!("{name}{}", floor.variant(x, y, block.variants) + 1)
             } else {
                 name.clone()
             };
@@ -352,120 +356,108 @@ impl FloorRenderer {
         draw.color.a = 1.0;
     }
     fn edge_name(world: &World, floor: &Floor) -> String {
-        format!("{}-edge", world.floors[&floor.blend_group].block.name)
+        format!("{}-edge", world.resolve_block(&floor.blend_group).name)
     }
     fn real_blend(world: &World, floor: &Floor, tile: &Tile) -> i32 {
-        if world.floors[&tile.floor].is_liquid
-            && tile.overlay != 0
-            && world.block(tile.overlay).kind != BlockKind::OreBlock
+        let tile_floor = world.floor(&tile.floor).unwrap();
+        if tile_floor.is_liquid
+            && !world.resolve_block(&tile.overlay).is_air()
+            && world.resolve_block(&tile.overlay).kind != BlockKind::OreBlock
         {
-            -(world.floors[&tile.overlay].blend_id | (world.floors[&tile.floor].blend_id << 15))
+            -(world.floor(&tile.overlay).unwrap().blend_id | (tile_floor.blend_id << 15))
         } else {
             floor.blend_id
         }
     }
-    fn neighbor_floor<'a>(world: &'a World, floor: &Floor, tile: &Tile, other: &Tile) -> &'a Floor {
-        &world.floors[&if floor.block.id == tile.floor || other.overlay == 0 {
-            other.floor
+    fn neighbor_floor<'a>(world: &'a World, block: &Block, tile: &Tile, other: &Tile) -> (&'a Block, std::cell::Ref<'a, Floor>) {
+        let reference = if block.object_id() == tile.floor.object_id() || world.resolve_block(&other.overlay).is_air() {
+            &other.floor
         } else {
-            other.overlay
-        }]
+            &other.overlay
+        };
+        (world.resolve_block(reference), world.floor(reference).unwrap())
     }
     fn draw_edges(
         world: &World,
+        block: &Block,
         floor: &Floor,
         tile: &Tile,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        let mut blenders = BTreeSet::new();
-        let mut dirs = [0; 8];
-        let real_cache = world.block(tile.floor).cache_layer;
+        let mut blenders = BTreeMap::new();
+        let mut dirs = [None; 8];
+        let real_cache = world.resolve_block(&tile.floor).cache_layer;
         for (i, [dx, dy]) in D8.into_iter().enumerate() {
-            let Some(other) = world.tile(tile.x as i32 + dx, tile.y as i32 + dy) else {
-                continue;
-            };
-            let ob = Self::neighbor_floor(world, floor, tile, other);
-            let do_edge = Self::real_blend(world, ob, other) > Self::real_blend(world, floor, tile)
+            let Some(other) = world.tile(tile.x as i32 + dx, tile.y as i32 + dy) else { continue; };
+            let (other_block, ob) = Self::neighbor_floor(world, block, tile, other);
+            let do_edge = Self::real_blend(world, &ob, other) > Self::real_blend(world, floor, tile)
                 || !regions.has_region(&Self::edge_name(world, floor));
-            if ob.draw_edge_out
-                && do_edge
-                && world.block(other.floor).cache_layer == real_cache
-                && regions.has_region(&Self::edge_name(world, ob))
+            if ob.draw_edge_out && do_edge
+                && world.resolve_block(&other.floor).cache_layer == real_cache
+                && regions.has_region(&Self::edge_name(world, &ob))
             {
-                blenders.insert(ob.block.id);
-                dirs[i] = ob.block.id;
+                blenders.insert(other_block.object_id(), other_block.reference());
+                dirs[i] = Some(other_block.object_id());
             }
         }
-        Self::draw_blended(world, floor, tile, regions, draw, blenders, dirs, true);
+        Self::draw_blended(world, block, tile, regions, draw, blenders, dirs, true);
     }
     fn draw_non_layer(
         world: &World,
-        floor: &Floor,
+        block: &Block,
+        _floor: &Floor,
         tile: &Tile,
         layer: i32,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        let mut blenders = BTreeSet::new();
-        let mut dirs = [0; 8];
+        let mut blenders = BTreeMap::new();
+        let mut dirs = [None; 8];
         for (i, [dx, dy]) in D8.into_iter().enumerate() {
-            let Some(other) = world.tile(tile.x as i32 + dx, tile.y as i32 + dy) else {
-                continue;
-            };
-            let ob = &world.floors[&other.floor];
-            if ob.draw_edge_out
-                && ob.block.cache_layer == layer
-                && regions.has_region(&Self::edge_name(world, ob))
-                && blenders.insert(ob.block.id)
+            let Some(other) = world.tile(tile.x as i32 + dx, tile.y as i32 + dy) else { continue; };
+            let other_block = world.resolve_block(&other.floor);
+            let ob = world.floor(&other.floor).unwrap();
+            if ob.draw_edge_out && other_block.cache_layer == layer
+                && regions.has_region(&Self::edge_name(world, &ob))
+                && !blenders.contains_key(&other_block.object_id())
             {
-                dirs[i] = ob.block.id;
+                blenders.insert(other_block.object_id(), other.floor.clone());
+                dirs[i] = Some(other_block.object_id());
             }
         }
-        Self::draw_blended(world, floor, tile, regions, draw, blenders, dirs, false);
+        Self::draw_blended(world, block, tile, regions, draw, blenders, dirs, false);
     }
     fn draw_blended(
         world: &World,
-        floor: &Floor,
+        block: &Block,
         tile: &Tile,
         regions: &impl RegionSource,
         draw: &mut DrawList,
-        blenders: BTreeSet<ContentId>,
-        dirs: [ContentId; 8],
+        blenders: BTreeMap<u64, ContentRef>,
+        dirs: [Option<u64>; 8],
         check_id: bool,
     ) {
-        let mut blenders: Vec<_> = blenders.into_iter().collect();
-        blenders.sort_by_key(|&id| {
-            id as i32
-                + if floor.block.id != tile.floor && id == tile.floor {
-                    99999
-                } else {
-                    0
-                }
+        let mut blenders: Vec<_> = blenders.into_values().collect();
+        blenders.sort_by_key(|reference| {
+            world.resolve_block(reference).id as i32
+                + if block.object_id() != tile.floor.object_id() && reference == &tile.floor { 99999 } else { 0 }
         });
-        for id in blenders {
+        for reference in blenders {
             for (i, [dx, dy]) in D8.into_iter().enumerate() {
-                let Some(other) = world.tile(tile.x as i32 + dx, tile.y as i32 + dy) else {
-                    continue;
-                };
-                let ob = Self::neighbor_floor(world, floor, tile, other);
-                if ob.block.id == id && (!check_id || dirs[i] == id) {
-                    let name = Self::edge_name(world, ob);
+                let Some(other) = world.tile(tile.x as i32 + dx, tile.y as i32 + dy) else { continue; };
+                let (other_block, ob) = Self::neighbor_floor(world, block, tile, other);
+                if other_block.object_id() == reference.object_id()
+                    && (!check_id || dirs[i] == Some(reference.object_id()))
+                {
+                    let name = Self::edge_name(world, &ob);
                     let region = regions.region(&name);
                     let cell_w = region.width / 3.0;
                     let cell_h = region.height / 3.0;
-                    draw.sprite_slice(
-                        name,
-                        [
-                            (1 - dx) as f32 * cell_w,
-                            (1 + dy) as f32 * cell_h,
-                            cell_w,
-                            cell_h,
-                        ],
+                    draw.sprite_slice(name,
+                        [(1-dx) as f32 * cell_w, (1+dy) as f32 * cell_h, cell_w, cell_h],
                         [tile.worldx(), tile.worldy()],
-                        [cell_w * region.scale, cell_h * region.scale],
-                        0.0,
-                    );
+                        [cell_w * region.scale, cell_h * region.scale], 0.0);
                 }
             }
         }

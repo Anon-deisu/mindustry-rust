@@ -4,6 +4,7 @@ use super::{
     team::{CRUX, DERELICT, NEOPLASTIC},
 };
 use crate::entities::unit_ref::UnitRef;
+use crate::ctype::ContentRef;
 use crate::{ContentId, EntityId, TeamId};
 use crate::{entities::UnitWorld, world::BuildingRef};
 use std::collections::{HashMap, VecDeque};
@@ -19,7 +20,7 @@ pub type TeamBuildingIndices = [TeamBuildingIndexRef; 256];
 #[derive(Debug, Default)]
 pub struct TeamBuildingIndex {
     pub buildings: Vec<EntityId>,
-    pub building_types: HashMap<ContentId, Vec<EntityId>>,
+    pub building_types: HashMap<ContentRef, Vec<EntityId>>,
     pub unit_cap: i32,
     indices: HashMap<EntityId, (usize, usize)>,
 }
@@ -32,8 +33,8 @@ impl TeamBuildingIndex {
     }
 
     /// BlockIndexer.process: append to both unordered sequences and cache their indices.
-    pub fn process(&mut self, id: EntityId, block: ContentId, unit_cap_modifier: i32) {
-        let target_types = self.building_types.entry(block).or_default();
+    pub fn process(&mut self, id: EntityId, block: &ContentRef, unit_cap_modifier: i32) {
+        let target_types = self.building_types.entry(block.clone()).or_default();
         self.indices
             .insert(id, (self.buildings.len(), target_types.len()));
         self.buildings.push(id);
@@ -42,7 +43,7 @@ impl TeamBuildingIndex {
     }
 
     /// BlockIndexer.removeIndex: use the cached index, then the source identity search.
-    pub fn remove(&mut self, id: EntityId, block: ContentId, unit_cap_modifier: i32) {
+    pub fn remove(&mut self, id: EntityId, block: &ContentRef, unit_cap_modifier: i32) {
         // A newly created Java Building has both cached index fields initialized to zero.
         let (build_index, type_index) = self.indices.remove(&id).unwrap_or((0, 0));
         let index = if self.buildings.get(build_index) == Some(&id) {
@@ -56,7 +57,7 @@ impl TeamBuildingIndex {
                 self.indices.get_mut(&moved).unwrap().0 = index;
             }
         }
-        let target_types = self.building_types.entry(block).or_default();
+        let target_types = self.building_types.entry(block.clone()).or_default();
         let index = if target_types.get(type_index) == Some(&id) {
             Some(type_index)
         } else {
@@ -109,16 +110,16 @@ impl TeamData {
     pub fn buildings(&self) -> Ref<'_, Vec<EntityId>> {
         Ref::map(self.building_index.borrow(), |index| &index.buildings)
     }
-    pub fn get_buildings(&self, block: ContentId) -> RefMut<'_, Vec<EntityId>> {
+    pub fn get_buildings(&self, block: &ContentRef) -> RefMut<'_, Vec<EntityId>> {
         RefMut::map(self.building_index.borrow_mut(), |index| {
-            index.building_types.entry(block).or_default()
+            index.building_types.entry(block.clone()).or_default()
         })
     }
-    pub fn get_count(&self, block: ContentId) -> usize {
+    pub fn get_count(&self, block: &ContentRef) -> usize {
         self.building_index
             .borrow()
             .building_types
-            .get(&block)
+            .get(block)
             .map_or(0, Vec::len)
     }
     pub fn unit_cap(&self) -> i32 {
@@ -450,7 +451,7 @@ pub struct BlockPlan {
     pub x: i16,
     pub y: i16,
     pub rotation: i16,
-    pub block: ContentId,
+    pub block: crate::ctype::ContentRef,
     pub config: Option<Rc<crate::io::type_io::Object>>,
     pub removed: bool,
 }
@@ -459,7 +460,7 @@ impl BlockPlan {
         x: i32,
         y: i32,
         rotation: i16,
-        block: ContentId,
+        block: crate::ctype::ContentRef,
         config: crate::io::type_io::Object,
     ) -> Self {
         Self {

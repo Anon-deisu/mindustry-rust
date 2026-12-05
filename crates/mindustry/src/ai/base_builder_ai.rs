@@ -7,7 +7,7 @@ use crate::{
         util::Interval,
     },
     core::{World, runtime_context::UnitFrameContext},
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentKey, ContentRef, ContentType},
     entities::{UnitWorld, unit_creation::UnitCreateContext},
     game::{BlockPlan, BlockPlanRef, Schematics},
     io::type_io::Object,
@@ -61,7 +61,7 @@ impl BaseBuilderAI {
         now_ms: u64,
         effects: &mut Vec<WaveSpawnEvent>,
         mut point_config: impl FnMut(
-            ContentId,
+            &ContentRef,
             &Object,
             &mut dyn FnMut(&mut Point2),
         ) -> Result<Object, E>,
@@ -205,7 +205,7 @@ impl BaseBuilderAI {
                         if tile.build_id().is_some_and(|id| {
                             let building = &world.buildings[&id];
                             building.team != self.team
-                                && world.block(building.block).flags.contains(&BlockFlag::Core)
+                                && world.resolve_block(&building.block).flags.contains(&BlockFlag::Core)
                         }) {
                             self.calculating = false;
                             self.calc_count = 0;
@@ -292,7 +292,7 @@ impl BaseBuilderAI {
         world: &mut World,
         units: &UnitWorld,
         environment: &BuildEnvironment<'_>,
-        point_config: impl FnMut(ContentId, &Object, &mut dyn FnMut(&mut Point2)) -> Result<Object, E>,
+        point_config: impl FnMut(&ContentRef, &Object, &mut dyn FnMut(&mut Point2)) -> Result<Object, E>,
     ) -> Result<bool, E> {
         let rotation = world.rng.range_int(2);
         let source = part.schematic.borrow();
@@ -312,7 +312,7 @@ impl BaseBuilderAI {
             let (rx, ry) = (tile.x as i32 + cx, tile.y as i32 + cy);
             if !Build::valid_place(
                 &context,
-                tile.block,
+                &tile.block,
                 self.team,
                 rx,
                 ry,
@@ -322,7 +322,7 @@ impl BaseBuilderAI {
             ) {
                 return Ok(false);
             }
-            let block = world.block(tile.block);
+            let block = world.resolve_block(&tile.block);
             if is_payload_block(block.subclass.as_deref()) {
                 for point in edges::get_edges(block.size) {
                     // The source intentionally checks schematic-local tile coordinates.
@@ -354,7 +354,7 @@ impl BaseBuilderAI {
         }) = part.required
         {
             for tile in &result.tiles {
-                let block = world.block(tile.block);
+                let block = world.resolve_block(&tile.block);
                 if matches!(block.subclass.as_deref(), Some("Drill" | "BurstDrill")) {
                     any_drills = true;
                     for dx in 0..block.size {
@@ -384,7 +384,7 @@ impl BaseBuilderAI {
                     cx + tile.x as i32,
                     cy + tile.y as i32,
                     tile.rotation as i16,
-                    tile.block,
+                    tile.block.clone(),
                     tile.config.clone(),
                 )));
         }
@@ -394,8 +394,9 @@ impl BaseBuilderAI {
 
 pub(crate) fn core_unit_type(world: &World, units: &UnitWorld, core: &BuildingRef) -> ContentId {
     let building = world.resolve_building_ref(units, core, None);
+    let definition = world.logistics.definitions[&building.block.object_id()].borrow();
     let crate::world::blocks::distribution::runtime::LogisticsBlock::Core(config) =
-        &world.logistics.definitions[&building.block]
+        &*definition
     else {
         unreachable!()
     };

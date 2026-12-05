@@ -524,8 +524,8 @@ impl PatchObject for Block {
     }
 }
 
-impl PatchObject for Floor {
-    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+impl super::patch_blocks::BlockPatch for Floor {
+    fn block_field<'a>(&'a mut self, canonical: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
             "edge" => Field::Text(&mut self.edge),
             "speedMultiplier" => Field::F32(&mut self.speed_multiplier),
@@ -547,12 +547,12 @@ impl PatchObject for Floor {
             "supportsOverlay" => Field::Bool(&mut self.supports_overlay),
             "supportsBeingOverlaid" => Field::Bool(&mut self.supports_being_overlaid),
             "shallow" => Field::Bool(&mut self.shallow),
-            "blendGroup" => Field::Content(&mut self.blend_group, ContentType::Block),
+            "blendGroup" => Field::Block(&mut self.blend_group),
             "oreDefault" => Field::Bool(&mut self.ore_default),
             "oreScale" => Field::F32(&mut self.ore_scale),
             "oreThreshold" => Field::F32(&mut self.ore_threshold),
-            "wall" => Field::Content(&mut self.wall, ContentType::Block),
-            "decoration" => Field::OptionalContent(&mut self.decoration, ContentType::Block),
+            "wall" => Field::OptionalBlock(&mut self.wall),
+            "decoration" => Field::OptionalBlock(&mut self.decoration),
             "canShadow" => Field::Bool(&mut self.can_shadow),
             "forceDrawLight" => Field::Bool(&mut self.force_draw_light),
             "needsSurface" => Field::Bool(&mut self.needs_surface),
@@ -565,7 +565,7 @@ impl PatchObject for Floor {
             "autotileVariants" => Field::I32(&mut self.autotile_variants),
             "drawEdgeIn" => Field::Bool(&mut self.draw_edge_in),
             "drawEdgeOut" => Field::Bool(&mut self.draw_edge_out),
-            _ => return self.block.field(name),
+            _ => return canonical.field(name),
         })
     }
 }

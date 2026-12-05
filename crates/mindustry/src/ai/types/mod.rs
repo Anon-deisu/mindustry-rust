@@ -398,7 +398,7 @@ impl AiContext<'_> {
         if !self.state.rules.static_fog || !self.state.rules.fog {
             return true;
         }
-        let size = self.world.block(building.block).size;
+        let size = self.world.resolve_block(&building.block).size;
         let discovered = |x, y| {
             self.fog.is_discovered(
                 Some(viewer),
@@ -464,10 +464,10 @@ impl AiContext<'_> {
                     team: building.team,
                     position: Vec2::new(building.x, building.y),
                     delta: Vec2::ZERO,
-                    hit_size: self.world.block(building.block).size as f32 * 8.0,
-                    priority: self.world.block(building.block).priority,
+                    hit_size: self.world.resolve_block(&building.block).size as f32 * 8.0,
+                    priority: self.world.resolve_block(&building.block).priority,
                     flying: false,
-                    under_bullets: self.world.block(building.block).under_bullets,
+                    under_bullets: self.world.resolve_block(&building.block).under_bullets,
                     valid: !building.dead,
                 })
             }
@@ -517,7 +517,7 @@ impl AiContext<'_> {
             range,
             |unit, _| unit.check_target(air, ground),
             |building| {
-                ground && (target_under_blocks || !self.world.block(building.block).under_bullets)
+                ground && (target_under_blocks || !self.world.resolve_block(&building.block).under_bullets)
             },
         )
     }
@@ -588,7 +588,7 @@ impl AiContext<'_> {
                 y,
                 range,
                 self.state.rules.core_capture,
-                |building| self.world.block(building.block).priority,
+                |building| self.world.resolve_block(&building.block).priority,
                 building_predicate,
                 |building| self.building_discovered(building, team),
                 None,
@@ -659,7 +659,7 @@ impl AiContext<'_> {
             .into_iter()
             .map(|id| &self.world.buildings[&id])
             .filter(|building| {
-                let block = self.world.block(building.block);
+                let block = self.world.resolve_block(&building.block);
                 !active
                     || ((building.items.as_ref().is_some_and(|items| items.any())
                         || building_status(self.world, building, self.state)

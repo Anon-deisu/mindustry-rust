@@ -5,7 +5,7 @@
 // Source: core/src/mindustry/editor/data/MapBundlesView.java
 //! Native chooser/clipboard operations over the original map DataManager.
 use mindustry::{
-    ctype::{ContentKey, ContentType},
+    ctype::ContentType,
     editor::{
         map_assets_dialog::{MapAssetImport, MapAssetKey, MapAssetsCommand},
         map_assets_io::{self, AssetImportReport, FileImport, ImageImportCodec},
@@ -100,12 +100,12 @@ impl super::Application {
         let data = self.logic.state.data.borrow();
         for asset in &data.assets {
             if let Asset::Content(asset) = asset {
-                if let Some(id) = asset.content {
-                    let key = ContentKey {
-                        content_type: asset.content_type,
-                        id,
+                if let Some(target) = &asset.content {
+                    let key = target.key();
+                    let content = match target {
+                        mindustry::modding::data_patcher::PatchTarget::Block(reference) => &self.logic.world.resolve_block(reference).content,
+                        mindustry::modding::data_patcher::PatchTarget::Other(_) => context.content(key),
                     };
-                    let content = context.content(key);
                     let renderer = &self.native.as_ref().unwrap().renderer;
                     if let Some(region) = content
                         .ui_icon

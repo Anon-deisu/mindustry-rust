@@ -12,7 +12,6 @@
 
 use super::Application;
 use mindustry::{
-    ContentId,
     arc::{graphics::Color, math::Mat},
     core::Logic,
     ctype::{ContentType, UnlockableContent},
@@ -130,6 +129,9 @@ impl Application {
         }
         if self.ui.editor.processors.shown {
             use mindustry::editor::map_processors_dialog::MapProcessorsCommand;
+            if matches!(&event, UiInput::Scroll { .. }) {
+                self.ui.editor.processors.scroll_horizontal(self.input.scroll_event_x);
+            }
             let commands = self.ui.editor.processors.input(event, &self.ui.bundle,
                 self.native.as_ref().unwrap().renderer.font_metrics());
             let mut actions = Vec::new();
@@ -646,7 +648,7 @@ impl Application {
             self.ui.editor.objectives.draw(&mut self.draw_list, &self.ui.bundle, &self.ui.styles,
                 native.renderer.font_metrics(), &native.renderer, &context, delta_ticks, self.logic.world.time);
         }
-        let power = |id| displayed_power_production(&self.logic, id);
+        let power = |reference: &mindustry::ctype::ContentRef| displayed_power_production(&self.logic, reference);
         if self.ui.editor.resize_dialog.shown {
             self.ui.editor.resize_dialog.draw(
                 &mut self.draw_list, &self.ui.bundle, &self.ui.styles,
@@ -1022,7 +1024,7 @@ impl Application {
         }
         let visibility = super::visibility(&self.logic);
         let advanced = super::advanced_launch_unlocked(&self.logic);
-        for block in &self.logic.world.blocks {
+        for block in self.logic.world.blocks.iter() {
             add(
                 &block.content,
                 block.is_hidden(&self.logic.state.rules, Some(&visibility), advanced),
@@ -1045,7 +1047,7 @@ impl Application {
         let cursor = self.camera.world_point(self.input.pointer,native_size.width,native_size.height);
         let scene_has_mouse = self.native_world_mouse_captured();
         self.ui.placement.update_building_hover(
-            &self.logic,self.local_player_id,cursor,scene_has_mouse,self.desktop_input.handler.block,
+            &self.logic,self.local_player_id,cursor,scene_has_mouse,self.desktop_input.handler.block.as_ref(),
         );
         let objectives = mindustry::game::objective_text::hud_objective_texts(
             &mut self.logic,
@@ -1096,16 +1098,17 @@ impl Application {
         };
         self.ui.placement.draw(
             &mut self.draw_list,
-            self.desktop_input.handler.block,
+            self.desktop_input.handler.block.as_ref(),
             &context,
             &self.ui.bundle,
             &self.ui.styles,
         );
         self.ui.placement.draw_building_hover(
-            &mut self.draw_list,self.desktop_input.handler.block,&self.logic,
+            &mut self.draw_list,self.desktop_input.handler.block.as_ref(),&self.logic,
             self.logic.players.player(self.local_player_id).team,self.net.active(),
             &self.ui.bundle,&self.ui.styles,self.native.as_ref().unwrap().renderer.font_metrics(),
             mindustry::graphics::draw::RegionSource::region(&self.native.as_ref().unwrap().renderer, "bar-top").width,
+            &self.planets, &self.sector_presets,
         );
         self.ui
             .config
@@ -1131,8 +1134,9 @@ impl Application {
     }
 }
 
-fn displayed_power_production(logic: &Logic, id: ContentId) -> f32 {
-    match logic.world.logistics.definitions.get(&id) {
+fn displayed_power_production(logic: &Logic, reference: &mindustry::ctype::ContentRef) -> f32 {
+    let definition = logic.world.logistics.definitions.get(&reference.object_id()).map(|definition| definition.borrow());
+    match definition.as_deref() {
         Some(LogisticsBlock::SolarGenerator(block)) => block.generator.power_production,
         Some(LogisticsBlock::ThermalGenerator(block)) => block.displayed_power_production(),
         Some(LogisticsBlock::ConsumeGenerator(block)) => block.generator.power_production,
@@ -1163,9 +1167,8 @@ fn hud_player_display(logic: &Logic, player_id: mindustry::EntityId) -> HudPlaye
                 let core = logic
                     .world
                     .resolve_building_ref(&logic.units, &reference, None);
-                let LogisticsBlock::Core(definition) =
-                    &logic.world.logistics.definitions[&core.block]
-                else {
+                let config = logic.world.logistics.definitions[&core.block.object_id()].borrow();
+                let LogisticsBlock::Core(definition) = &*config else {
                     unreachable!("Player.bestCore selects a CoreBlock")
                 };
                 definition.unit_type
@@ -1177,7 +1180,7 @@ fn hud_player_display(logic: &Logic, player_id: mindustry::EntityId) -> HudPlaye
             logic
                 .world
                 .resolve_building_ref(&logic.units, proxy.tile.as_ref().unwrap(), None);
-        logic.world.blocks[building.block as usize]
+        logic.world.resolve_block(&building.block)
             .ui_icon
             .as_ref()
             .unwrap()

@@ -1,9 +1,7 @@
 // Source: core/src/mindustry/world/blocks/environment/SteamVent.java
 use super::Floor;
 use crate::{
-    ContentId,
     arc::graphics::Color,
-    content::Blocks,
     core::World,
     graphics::{
         Pal,
@@ -12,11 +10,12 @@ use crate::{
     },
     world::{TILE_SIZE, Tile, Tiles, meta::BlockFlag},
 };
+use crate::{ctype::ContentRef, world::Block};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct SteamVent {
     pub floor: Floor,
-    pub parent: ContentId,
+    pub parent: Option<ContentRef>,
     pub effect: String,
     pub effect_color: Color,
     pub effect_spacing: f32,
@@ -33,13 +32,13 @@ impl SteamVent {
         (-1, -2),
         (0, -2),
     ];
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut floor = Floor::new(id, name);
-        floor.block.variants = 2;
-        floor.block.flags = vec![BlockFlag::SteamVent];
+    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
+        let floor = Floor::new(block, air);
+        block.variants = 2;
+        block.flags = vec![BlockFlag::SteamVent];
         Self {
             floor,
-            parent: Blocks::AIR,
+            parent: Some(air.clone()),
             effect: "ventSteam".into(),
             effect_color: Pal::VENT,
             effect_spacing: 15.0,
@@ -48,22 +47,30 @@ impl SteamVent {
 
     pub fn draw_main(
         &self,
+        block: &Block,
         world: &World,
         tile: &Tile,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        if let Some(parent) = world.floors.get(&self.parent) {
-            FloorRenderer::draw_main(world, parent, tile, regions, draw);
+        if let Some(parent_ref) = &self.parent {
+            if let Some(parent) = world.floor(parent_ref) {
+                FloorRenderer::draw_main(world, world.resolve_block(parent_ref), &parent, tile, regions, draw);
+            }
         }
-        if self.check_adjacent(&world.tiles, tile.x as i32, tile.y as i32) {
-            let region_name = if self.floor.block.variants > 0 {
-                let index =
-                    self.floor
-                        .variant(tile.x as i32, tile.y as i32, self.floor.block.variants);
-                format!("{}{}", self.floor.block.name, index + 1)
+        if self.check_adjacent(
+            &block.reference(),
+            &world.tiles,
+            tile.x as i32,
+            tile.y as i32,
+        ) {
+            let region_name = if block.variants > 0 {
+                let index = self
+                    .floor
+                    .variant(tile.x as i32, tile.y as i32, block.variants);
+                format!("{}{}", block.name, index + 1)
             } else {
-                self.floor.block.name.clone()
+                block.name.clone()
             };
             let region = regions.region(&region_name);
             draw.sprite(
@@ -77,29 +84,30 @@ impl SteamVent {
         }
     }
 
-    pub fn update_render(&self, tiles: &Tiles, x: i32, y: i32) -> bool {
-        self.check_adjacent(tiles, x, y)
+    pub fn update_render(&self, reference: &ContentRef, tiles: &Tiles, x: i32, y: i32) -> bool {
+        self.check_adjacent(reference, tiles, x, y)
     }
 
-    pub fn should_index(&self, tiles: &Tiles, x: i32, y: i32) -> bool {
-        self.is_center_vent(tiles, x, y)
+    pub fn should_index(&self, reference: &ContentRef, tiles: &Tiles, x: i32, y: i32) -> bool {
+        self.is_center_vent(reference, tiles, x, y)
     }
 
-    pub fn check_adjacent(&self, tiles: &Tiles, x: i32, y: i32) -> bool {
+    pub fn check_adjacent(&self, reference: &ContentRef, tiles: &Tiles, x: i32, y: i32) -> bool {
         Self::OFFSETS.iter().all(|&(dx, dy)| {
             tiles
                 .get(x + dx, y + dy)
-                .is_some_and(|tile| tile.floor == self.floor.block.id)
+                .is_some_and(|tile| &tile.floor == reference)
         })
     }
-    pub fn is_center_vent(&self, tiles: &Tiles, x: i32, y: i32) -> bool {
+    pub fn is_center_vent(&self, reference: &ContentRef, tiles: &Tiles, x: i32, y: i32) -> bool {
         let tile = tiles.getn(x, y);
         tiles.get(x + 1, y + 1).is_some_and(|top_right| {
-            top_right.floor == tile.floor && self.check_adjacent(tiles, x + 1, y + 1)
+            top_right.floor == tile.floor && self.check_adjacent(reference, tiles, x + 1, y + 1)
         })
     }
     pub fn render_update(
         &self,
+        air: &ContentRef,
         tiles: &Tiles,
         x: i32,
         y: i32,
@@ -108,7 +116,7 @@ impl SteamVent {
     ) -> Option<(f32, f32)> {
         if tiles
             .get(x - 1, y - 1)
-            .is_some_and(|tile| tile.block == Blocks::AIR)
+            .is_some_and(|tile| &tile.block == air)
         {
             *data += delta;
             if *data >= self.effect_spacing {

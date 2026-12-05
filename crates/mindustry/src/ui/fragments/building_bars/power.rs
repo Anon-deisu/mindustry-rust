@@ -55,7 +55,7 @@ pub(super) fn overrides(
     world: &World,
     building: &Building,
 ) -> Vec<(String, Option<PowerBarKind>)> {
-    let Some(definition) = world.logistics.definitions.get(&building.block) else {
+    let Some(definition) = world.logistics.definition(&building.block) else {
         return Vec::new();
     };
     let mut result = Vec::new();
@@ -67,7 +67,7 @@ pub(super) fn overrides(
         ]);
         return result;
     }
-    if matches!(definition, LogisticsBlock::BeamNode(_)) {
+    if matches!(&*definition, LogisticsBlock::BeamNode(_)) {
         result.extend([
             ("power".into(), Some(PowerBarKind::NodeBalance)),
             ("batteries".into(), Some(PowerBarKind::NodeBatteries)),
@@ -76,7 +76,7 @@ pub(super) fn overrides(
     }
 
     let generator = matches!(
-        definition,
+        &*definition,
         LogisticsBlock::SolarGenerator(_)
             | LogisticsBlock::ThermalGenerator(_)
             | LogisticsBlock::ConsumeGenerator(_)
@@ -85,12 +85,12 @@ pub(super) fn overrides(
             | LogisticsBlock::ImpactReactor(_)
             | LogisticsBlock::VariableReactor(_)
     );
-    let block = world.block(building.block);
+    let block = world.resolve_block(&building.block);
     if generator && block.has_power && block.outputs_power {
         result.push(("power".into(), Some(PowerBarKind::Generation)));
     }
 
-    let output = match definition {
+    let output = match &*definition {
         LogisticsBlock::ConsumeGenerator(config) => config.output_liquid.as_ref(),
         LogisticsBlock::HeaterGenerator(config) => config.consumer.output_liquid.as_ref(),
         _ => None,
@@ -101,7 +101,7 @@ pub(super) fn overrides(
             Some(PowerBarKind::OutputLiquid(output.liquid)),
         ));
     }
-    match definition {
+    match &*definition {
         LogisticsBlock::NuclearReactor(_) => {
             result.push(("heat".into(), Some(PowerBarKind::NuclearHeat)));
         }
@@ -183,9 +183,8 @@ pub(super) fn sample(
         }
         PowerBarKind::Generation => {
             let state = state(world, units, building);
-            let production = state
-                .generated_power(&world.logistics.definitions[&building.block], building)
-                .unwrap();
+            let definition = world.logistics.definition(&building.block).unwrap();
+            let production = state.generated_power(&definition, building).unwrap();
             Bar::new(
                 bundle.format(
                     "bar.poweroutput",
@@ -196,7 +195,8 @@ pub(super) fn sample(
             )
         }
         PowerBarKind::ImpactGeneration => {
-            let LogisticsBlock::ImpactReactor(config) = &world.logistics.definitions[&building.block] else {
+            let definition = world.logistics.definition(&building.block).unwrap();
+            let LogisticsBlock::ImpactReactor(config) = &*definition else {
                 unreachable!();
             };
             let LogisticsState::ImpactReactor(state) = state(world, units, building) else {
@@ -217,7 +217,8 @@ pub(super) fn sample(
             Bar::new(bundle.get("bar.instability").unwrap(), Pal::SAP, state.instability)
         }
         PowerBarKind::VariableHeat => {
-            let LogisticsBlock::VariableReactor(config) = &world.logistics.definitions[&building.block] else {
+            let definition = world.logistics.definition(&building.block).unwrap();
+            let LogisticsBlock::VariableReactor(config) = &*definition else {
                 unreachable!();
             };
             let LogisticsState::VariableReactor(state) = state(world, units, building) else {
@@ -236,7 +237,8 @@ pub(super) fn sample(
             )
         }
         PowerBarKind::HeaterHeat => {
-            let LogisticsBlock::HeaterGenerator(config) = &world.logistics.definitions[&building.block] else {
+            let definition = world.logistics.definition(&building.block).unwrap();
+            let LogisticsBlock::HeaterGenerator(config) = &*definition else {
                 unreachable!();
             };
             let LogisticsState::HeaterGenerator(state) = state(world, units, building) else {

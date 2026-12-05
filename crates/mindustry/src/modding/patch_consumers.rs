@@ -3,10 +3,9 @@
 //! subclass reinitializeConsumers dispatch after these source-order edits.
 use super::patch_fields::{Field, PatchObject, number, string};
 use crate::{
-    ContentId,
     content::ContentRegistry,
     core::World,
-    ctype::ContentType,
+    ctype::{ContentRef, ContentType},
     io::json_reader::Jval,
     world::{Block, consumers::*},
 };
@@ -20,11 +19,8 @@ pub(crate) struct Snapshot {
     accepts_items: bool,
 }
 
-pub(crate) fn snapshot(world: &World, id: ContentId) -> Snapshot {
-    let block = world
-        .floors
-        .get(&id)
-        .map_or(&world.blocks[id as usize], |floor| &floor.block);
+pub(crate) fn snapshot(world: &World, reference: &ContentRef) -> Snapshot {
+    let block = world.resolve_block(reference);
     Snapshot {
         consumers: block.consumers.clone(),
         has_items: block.has_items,
@@ -33,49 +29,35 @@ pub(crate) fn snapshot(world: &World, id: ContentId) -> Snapshot {
         accepts_items: block.accepts_items,
     }
 }
-pub(crate) fn restore(world: &mut World, id: ContentId, snapshot: Snapshot) {
-    let block = if let Some(floor) = world.floors.get_mut(&id) {
-        &mut floor.block
-    } else {
-        &mut world.blocks[id as usize]
-    };
+pub(crate) fn restore(world: &mut World, reference: &ContentRef, snapshot: Snapshot, registry: &ContentRegistry) {
+    let block = world.blocks.resolve_mut(reference);
+    // DataPatcher.java resetCons deliberately leaves data-patch content unchanged.
+    if block.content.is_patch_content() { return; }
     block.consumers = snapshot.consumers;
-    block.reinitialize_consumers(&world.items, &world.liquids);
+    block.reinitialize_consumers(&world.items[..registry.count(ContentType::Item)], &world.liquids[..registry.count(ContentType::Liquid)]);
     block.has_items = snapshot.has_items;
     block.has_liquids = snapshot.has_liquids;
     block.has_power = snapshot.has_power;
     block.accepts_items = snapshot.accepts_items;
-    refresh(world, id);
 }
 pub(crate) fn apply(
     world: &mut World,
-    id: ContentId,
+    reference: &ContentRef,
     value: &Jval,
     registry: &ContentRegistry,
 ) -> Result<(), String> {
-    let previous = snapshot(world, id);
-    let block = if let Some(floor) = world.floors.get_mut(&id) {
-        &mut floor.block
-    } else {
-        &mut world.blocks[id as usize]
-    };
+    let previous = snapshot(world, reference);
+    let block = world.blocks.resolve_mut(reference);
     // DataPatcher's special consumes branch resets only this capability before
     // parsing. Consumer.apply or outputsPower restore it in reinitialization.
     block.has_power = false;
     if let Err(error) = read(block, value, registry) {
         // This restoration is the original DataPatcher resetCons exception path.
-        restore(world, id, previous);
+        restore(world, reference, previous, registry);
         return Err(error);
     }
-    block.reinitialize_consumers(&world.items, &world.liquids);
-    refresh(world, id);
+    block.reinitialize_consumers(&world.items[..registry.count(ContentType::Item)], &world.liquids[..registry.count(ContentType::Liquid)]);
     Ok(())
-}
-fn refresh(world: &mut World, id: ContentId) {
-    if let Some(floor) = world.floors.get(&id) {
-        world.blocks[id as usize] = floor.block.clone();
-    }
-    super::data_patcher::refresh_block_views(world, id);
 }
 
 pub(crate) fn read(

@@ -56,11 +56,7 @@ impl MessageConfigDialog {
     }
     pub fn show(&mut self, reference: BuildingRef, world: &World, units: &UnitWorld, metrics: &impl TextMetrics) {
         let build = world.resolve_building_ref(units, &reference, None);
-        let LogicDefinition::Message(definition) =
-            &world.processors.definitions[&build.block]
-        else {
-            unreachable!()
-        };
+        let definition = world.processors.definitions[&build.block.object_id()].clone();
         let LogicState::Message(state) = super::building_view::logic_state(world, units, &reference) else {
             unreachable!()
         };
@@ -72,17 +68,29 @@ impl MessageConfigDialog {
             .map(|&character| if character == 13 { 10 } else { character })
             .collect();
         area.set_text_utf16(&initial, metrics);
-        let max_newlines = definition.max_newlines;
+        let max_text_length = {
+            let definition = definition.borrow();
+            let LogicDefinition::Message(message) = &*definition else {
+                unreachable!()
+            };
+            message.max_text_length
+        };
         area.filter = Some(TextFieldFilter::Custom(Rc::new(move |field, character| {
-            character != 10
-                || (field
-                    .text_utf16()
-                    .iter()
-                    .filter(|&&character| character == 10)
-                    .count() as i32)
-                    < max_newlines
+            if character != 10 {
+                return true;
+            }
+            let definition = definition.borrow();
+            let LogicDefinition::Message(message) = &*definition else {
+                unreachable!()
+            };
+            (field
+                .text_utf16()
+                .iter()
+                .filter(|&&character| character == 10)
+                .count() as i32)
+                < message.max_newlines
         })));
-        area.max_length = definition.max_text_length;
+        area.max_length = max_text_length;
         area.set_focused(true);
         area.set_bounds(self.area_bounds(), metrics);
         self.area = area;

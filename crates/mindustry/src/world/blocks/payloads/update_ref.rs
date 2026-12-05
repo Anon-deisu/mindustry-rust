@@ -4,22 +4,24 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadUnloader.java
 // Source: core/src/mindustry/world/blocks/payloads/PayloadVoid.java
 use super::{
-    payload_loader::PayloadLoader,
-    payload_unloader::PayloadUnloader,
-    update::{payload_state, resolve_payload_build, with_payload_state, PayloadEvent},
     BlockProducer, BuildPayload, Payload, PayloadDefinition, PayloadRuntime, PayloadRuntimeError,
     PayloadState,
+    payload_loader::PayloadLoader,
+    payload_unloader::PayloadUnloader,
+    update::{
+        PayloadEvent, payload_state, resolve_payload_build, with_payload_state,
+        with_payload_state_base,
+    },
 };
 use crate::{
     arc::math::{Mathf, Vec2},
-    core::{runtime_context::UnitFrameContext, World},
-    entities::{combat_world::CombatWorld, unit_world::UnitWorld, Unit},
+    core::{World, runtime_context::UnitFrameContext},
+    entities::{Unit, combat_world::CombatWorld, unit_world::UnitWorld},
     world::{
-        building_ref::{with_building_ref_detached, BuildingRefTarget},
-        consumers::{ConsumeItems, Consumer, ConsumerContext},
-        BuildingRef, ItemContext, TILE_SIZE,
+        BuildingRef, Definition, ItemContext, TILE_SIZE,
+        building_ref::{BuildingRefTarget, with_building_ref_detached},
+        consumers::{ConsumerContext, ConsumptionInputs},
     },
-    ContentId, EntityId,
 };
 
 impl PayloadRuntime {
@@ -36,14 +38,16 @@ impl PayloadRuntime {
         mut detached: Option<&mut Unit>,
     ) -> Result<(), PayloadRuntimeError> {
         let building = resolve_payload_build(world, units, receiver, detached.as_deref());
-        let definition = world.payloads.definitions[&building.block].clone();
+        let definition = world.payloads.definitions[&building.block.object_id()].clone();
         let holder = building.id;
         let reference_update = payload_state(world, units, receiver, detached.as_deref())
             .payload()
             .and_then(|payload| super::reference_update::needs_reference_update(payload, world));
         if let Some(payload_reference) = reference_update {
             let block = payload_state(world, units, receiver, detached.as_deref())
-                .payload().unwrap().content_id();
+                .payload()
+                .unwrap()
+                .content_id();
             super::reference_update::update_power_payload_ref(
                 world,
                 combat,
@@ -53,14 +57,25 @@ impl PayloadRuntime {
                 delta,
                 false,
                 detached.as_deref_mut(),
-            ).map_err(|error| PayloadRuntimeError::Event { block, error: error.to_string() })?;
+            )
+            .map_err(|error| PayloadRuntimeError::Event {
+                block,
+                error: error.to_string(),
+            })?;
             // Java reads this.payload again after the synchronous update.
             if payload_state(world, units, receiver, detached.as_deref())
-                .payload().unwrap().is_dead()
+                .payload()
+                .unwrap()
+                .is_dead()
             {
                 let payload = with_payload_state(
-                    world, units, receiver, detached.as_deref_mut(), |_, state| state.take(),
-                ).unwrap();
+                    world,
+                    units,
+                    receiver,
+                    detached.as_deref_mut(),
+                    |_, state| state.take(),
+                )
+                .unwrap();
                 units.retire_payload(world, payload);
             }
         } else {
@@ -72,7 +87,16 @@ impl PayloadRuntime {
                 |_, state| state.take(),
             );
             if let Some(payload) = payload {
-                match payload.update(world, units, combat, frame, detached.as_deref_mut(), None, Some(holder), delta) {
+                match payload.update(
+                    world,
+                    units,
+                    combat,
+                    frame,
+                    detached.as_deref_mut(),
+                    None,
+                    Some(holder),
+                    delta,
+                ) {
                     Ok(payload) if payload.is_dead() => units.retire_payload(world, payload),
                     Ok(payload) => with_payload_state(
                         world,
@@ -94,9 +118,25 @@ impl PayloadRuntime {
                 }
             }
         }
-        match definition {
-            PayloadDefinition::Extra(config) => {
-                let events = config.update_ref(
+        let kind = {
+            let config = definition.borrow();
+            match &*config {
+                PayloadDefinition::Extra(_) => 0,
+                PayloadDefinition::Units(_) => 1,
+                PayloadDefinition::Conveyor(_) => 2,
+                PayloadDefinition::Router(_) => 3,
+                PayloadDefinition::Block(_) => 4,
+                PayloadDefinition::Constructor(_) => 5,
+                PayloadDefinition::SingleBlockProducer(_) => 6,
+                PayloadDefinition::Loader(_) => 7,
+                PayloadDefinition::Unloader(_) => 8,
+                PayloadDefinition::Void(_) => 9,
+            }
+        };
+        match kind {
+            0 => {
+                let events = super::extra_runtime::PayloadExtraDefinition::update_ref(
+                    &definition,
                     world,
                     units,
                     combat,
@@ -110,7 +150,7 @@ impl PayloadRuntime {
                     .events
                     .extend(events.into_iter().map(PayloadEvent::Extra));
             }
-            PayloadDefinition::Units(_) => {
+            1 => {
                 if let Some(event) = crate::world::blocks::units::UnitDefinition::update_tile_ref(
                     world,
                     units,
@@ -123,24 +163,24 @@ impl PayloadRuntime {
                     world.payloads.events.push(PayloadEvent::UnitCreated(event));
                 }
             }
-            PayloadDefinition::Conveyor(block) => Self::update_conveyor_ref(
+            2 => Self::update_conveyor_ref(
                 world,
                 units,
                 combat,
                 frame,
                 receiver,
-                &block,
+                &definition,
                 delta,
                 detached.as_deref_mut(),
             )?,
-            PayloadDefinition::Router(block) => {
+            3 => {
                 Self::update_conveyor_ref(
                     world,
                     units,
                     combat,
                     frame,
                     receiver,
-                    &block.conveyor,
+                    &definition,
                     delta,
                     detached.as_deref_mut(),
                 )?;
@@ -163,30 +203,28 @@ impl PayloadRuntime {
                     },
                 );
             }
-            PayloadDefinition::Block(_) => {}
-            PayloadDefinition::Constructor(config) => Self::update_producer_ref(
+            4 => {}
+            5 => Self::update_producer_ref(
                 world,
                 units,
                 combat,
                 frame,
                 receiver,
-                &config.producer,
-                None,
+                &definition,
                 delta,
                 detached.as_deref_mut(),
             )?,
-            PayloadDefinition::SingleBlockProducer(config) => Self::update_producer_ref(
+            6 => Self::update_producer_ref(
                 world,
                 units,
                 combat,
                 frame,
                 receiver,
-                &config.producer,
-                Some(config.result),
+                &definition,
                 delta,
                 detached.as_deref_mut(),
             )?,
-            PayloadDefinition::Loader(block) => {
+            7 => {
                 let building = resolve_payload_build(world, units, receiver, detached.as_deref());
                 let PayloadState::Loader(state) =
                     payload_state(world, units, receiver, detached.as_deref())
@@ -200,7 +238,7 @@ impl PayloadRuntime {
                         combat,
                         frame,
                         receiver,
-                        &block.payload,
+                        &definition,
                         delta,
                         detached.as_deref_mut(),
                     )?;
@@ -209,7 +247,7 @@ impl PayloadRuntime {
                         world,
                         units,
                         receiver,
-                        &block,
+                        &definition,
                         delta,
                         ItemContext {
                             rules: &frame.state.rules,
@@ -218,7 +256,7 @@ impl PayloadRuntime {
                     )?;
                 }
             }
-            PayloadDefinition::Unloader(block) => {
+            8 => {
                 with_payload_state(
                     world,
                     units,
@@ -241,12 +279,12 @@ impl PayloadRuntime {
                     else {
                         unreachable!()
                     };
-                    let payload_block = world.block(payload.build.block);
+                    let payload_block = world.resolve_block(&payload.build.block);
                     if payload_block.instant_deconstruct {
                         let base =
                             resolve_payload_build(world, units, receiver, detached.as_deref());
                         let event = PayloadEvent::Deconstruct {
-                            block: payload_block.id,
+                            block: payload_block.reference(),
                             x: base.x,
                             y: base.y,
                             size: payload_block.size as f32,
@@ -267,7 +305,7 @@ impl PayloadRuntime {
                             combat,
                             frame,
                             receiver,
-                            &block.loader.payload,
+                            &definition,
                             delta,
                             detached.as_deref_mut(),
                         )?;
@@ -277,7 +315,7 @@ impl PayloadRuntime {
                         world,
                         units,
                         receiver,
-                        &block,
+                        &definition,
                         delta,
                         detached.as_deref_mut(),
                     );
@@ -288,22 +326,26 @@ impl PayloadRuntime {
                     combat,
                     frame,
                     receiver,
-                    &block,
+                    &definition,
                     delta,
                     detached.as_deref_mut(),
                 )?;
             }
-            PayloadDefinition::Void(block) => {
-                let removed = with_payload_state(
+            _ => {
+                let removed = with_payload_state_base(
                     world,
                     units,
                     receiver,
                     detached.as_deref_mut(),
-                    |building, state| {
+                    |base, building, state| {
+                        let guard = definition.borrow();
+                        let PayloadDefinition::Void(block) = &*guard else {
+                            unreachable!()
+                        };
                         let PayloadState::Void(state) = state else {
                             unreachable!()
                         };
-                        if state.move_in_payload(building, &block.payload, delta, false)
+                        if state.move_in_payload(building, base, &block.payload, delta, false)
                             && building.efficiency > 0.0
                         {
                             Some((
@@ -321,8 +363,8 @@ impl PayloadRuntime {
                     units.retire_payload(world, payload);
                     world.payloads.events.push(PayloadEvent::Incinerate {
                         building,
-                        effect: block.incinerate_effect,
-                        sound: block.incinerate_sound,
+                        effect: void_config(&definition).incinerate_effect.clone(),
+                        sound: void_config(&definition).incinerate_sound.clone(),
                         x,
                         y,
                     });
@@ -339,8 +381,7 @@ impl PayloadRuntime {
         frame: &mut UnitFrameContext<'_, '_>,
 
         receiver: &BuildingRef,
-        block: &BlockProducer,
-        fixed_recipe: Option<ContentId>,
+        definition: &Definition<PayloadDefinition>,
         delta: f32,
         mut detached: Option<&mut Unit>,
     ) -> Result<(), PayloadRuntimeError> {
@@ -350,14 +391,18 @@ impl PayloadRuntime {
         else {
             unreachable!()
         };
-        let recipe = fixed_recipe.or(state.recipe);
+        let recipe = match &*definition.borrow() {
+            PayloadDefinition::Constructor(_) => state.recipe.clone(),
+            PayloadDefinition::SingleBlockProducer(config) => Some(config.result.clone()),
+            _ => unreachable!(),
+        };
         let producing =
             recipe.is_some() && building.efficiency > 0.0 && state.payload.payload.is_none();
         let edelta = building.edelta(delta);
         let scaled_delta = building.delta(delta);
         if producing {
             let recipe = recipe.unwrap();
-            let build_time = world.block(recipe).build_time;
+            let build_time = world.resolve_block(&recipe).build_time;
             let complete = with_payload_state(
                 world,
                 units,
@@ -367,15 +412,15 @@ impl PayloadRuntime {
                     let PayloadState::Producer(state) = state else {
                         unreachable!()
                     };
-                    state.progress += block.build_speed * edelta;
+                    state.progress += producer_config(definition).build_speed * edelta;
                     state.progress >= build_time
                 },
             );
             if complete {
-                let mut consumed = block.payload.block.clone();
-                consumed.consumers.push(Consumer::Items(ConsumeItems::new(
-                    BlockProducer::requirements(Some(world.block(recipe)), &frame.state.rules),
-                )));
+                let requirements = producer_config(definition).requirements(
+                    Some(world.resolve_block(&recipe)),
+                    &frame.state.rules,
+                );
                 with_building_ref_detached(
                     world,
                     units,
@@ -386,18 +431,22 @@ impl PayloadRuntime {
                             BuildingRefTarget::Live(id) => world.buildings.get_mut(&id).unwrap(),
                             BuildingRefTarget::Payload(payload) => &mut payload.build,
                         };
-                        building.consume(
-                            &consumed,
+                        building.consume_inputs(
+                            world.blocks.resolve(&building.block),
                             ConsumerContext {
                                 items: &world.items,
                                 liquids: &world.liquids,
+                            },
+                            ConsumptionInputs {
+                                items: Some(requirements),
+                                ..ConsumptionInputs::default()
                             },
                         );
                     },
                 );
                 let building = resolve_payload_build(world, units, receiver, detached.as_deref());
                 let (team, x, y, id) = (building.team, building.x, building.y, building.id);
-                let graph_id = if world.block(recipe).has_power {
+                let graph_id = if world.resolve_block(&recipe).has_power {
                     let graph = crate::world::blocks::power::PowerGraph::new();
                     let id = graph.id();
                     world.logistics.graphs.insert(id, graph);
@@ -407,7 +456,7 @@ impl PayloadRuntime {
                     0
                 };
                 let mut payload = BuildPayload::new(
-                    world.block(recipe),
+                    world.resolve_block(&recipe),
                     team,
                     (world.item_count, world.liquid_count),
                     graph_id,
@@ -454,14 +503,7 @@ impl PayloadRuntime {
             },
         );
         Self::move_out_ref(
-            world,
-            units,
-            combat,
-            frame,
-            receiver,
-            &block.payload,
-            delta,
-            detached,
+            world, units, combat, frame, receiver, definition, delta, detached,
         )
     }
 }
@@ -470,7 +512,7 @@ fn load_contents_ref(
     world: &mut World,
     units: &mut UnitWorld,
     receiver: &BuildingRef,
-    block: &PayloadLoader,
+    definition: &Definition<PayloadDefinition>,
     delta: f32,
     context: ItemContext<'_>,
     detached: Option<&mut Unit>,
@@ -489,11 +531,25 @@ fn load_contents_ref(
                 let PayloadState::Loader(loader) = &mut state else {
                     unreachable!()
                 };
-                let result = if loader
-                    .base
-                    .move_in_payload(&building, &block.payload, delta, true)
-                {
-                    block.load_contents(world, &mut building, loader, delta, context)
+                let arrived = {
+                    let block = loader_config(definition);
+                    loader.base.move_in_payload(
+                        &building,
+                        world.resolve_block(&building.block),
+                        &block.payload,
+                        delta,
+                        true,
+                    )
+                };
+                let result = if arrived {
+                    PayloadLoader::load_contents(
+                        definition,
+                        world,
+                        &mut building,
+                        loader,
+                        delta,
+                        context,
+                    )
                 } else {
                     Ok(())
                 };
@@ -506,11 +562,25 @@ fn load_contents_ref(
                 else {
                     unreachable!()
                 };
-                if loader
-                    .base
-                    .move_in_payload(&receiver.build, &block.payload, delta, true)
-                {
-                    block.load_contents(world, &mut receiver.build, loader, delta, context)
+                let arrived = {
+                    let block = loader_config(definition);
+                    loader.base.move_in_payload(
+                        &receiver.build,
+                        world.resolve_block(&receiver.build.block),
+                        &block.payload,
+                        delta,
+                        true,
+                    )
+                };
+                if arrived {
+                    PayloadLoader::load_contents(
+                        definition,
+                        world,
+                        &mut receiver.build,
+                        loader,
+                        delta,
+                        context,
+                    )
                 } else {
                     Ok(())
                 }
@@ -523,7 +593,7 @@ fn unload_contents_ref(
     world: &mut World,
     units: &mut UnitWorld,
     receiver: &BuildingRef,
-    block: &PayloadUnloader,
+    definition: &Definition<PayloadDefinition>,
     delta: f32,
     detached: Option<&mut Unit>,
 ) {
@@ -541,12 +611,14 @@ fn unload_contents_ref(
         let PayloadState::Unloader(state) = state else {
             unreachable!()
         };
+        let base = world.blocks.resolve(&building.block);
+        let block = unloader_config(definition);
         if state
             .loader
             .base
-            .move_in_payload(building, &block.loader.payload, delta, true)
+            .move_in_payload(building, base, &block.loader.payload, delta, true)
         {
-            block.unload_contents(building, state, &world.blocks, world.time, delta);
+            block.unload_contents(building, base, state, &world.blocks, world.time, delta);
         }
     });
 }
@@ -557,15 +629,64 @@ fn dump_contents_ref(
     combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     receiver: &BuildingRef,
-    block: &PayloadUnloader,
+    definition: &Definition<PayloadDefinition>,
     delta: f32,
     detached: Option<&mut Unit>,
 ) -> Result<(), PayloadRuntimeError> {
     let mut access = crate::entities::UnitCombatAccess::new(units);
-    block
-        .dump_contents(world, combat, &mut access, frame, receiver, delta, detached)
-        .map_err(|error| PayloadRuntimeError::Event {
-            block: block.loader.payload.block.id,
-            error: error.to_string(),
-        })
+    PayloadUnloader::dump_contents(
+        definition,
+        world,
+        combat,
+        &mut access,
+        frame,
+        receiver,
+        delta,
+        detached,
+    )
+    .map_err(|error| PayloadRuntimeError::Event {
+        block: definition.content_ref().id(),
+        error: error.to_string(),
+    })
+}
+
+fn loader_config(definition: &Definition<PayloadDefinition>) -> std::cell::Ref<'_, PayloadLoader> {
+    std::cell::Ref::map(definition.borrow(), |definition| {
+        let PayloadDefinition::Loader(config) = definition else {
+            unreachable!("loader operation uses its original definition")
+        };
+        config
+    })
+}
+
+fn unloader_config(
+    definition: &Definition<PayloadDefinition>,
+) -> std::cell::Ref<'_, PayloadUnloader> {
+    std::cell::Ref::map(definition.borrow(), |definition| {
+        let PayloadDefinition::Unloader(config) = definition else {
+            unreachable!("unloader operation uses its original definition")
+        };
+        config
+    })
+}
+
+fn producer_config(
+    definition: &Definition<PayloadDefinition>,
+) -> std::cell::Ref<'_, BlockProducer> {
+    std::cell::Ref::map(definition.borrow(), |definition| match definition {
+        PayloadDefinition::Constructor(config) => &config.producer,
+        PayloadDefinition::SingleBlockProducer(config) => &config.producer,
+        _ => unreachable!("producer operation uses its original definition"),
+    })
+}
+
+fn void_config(
+    definition: &Definition<PayloadDefinition>,
+) -> std::cell::Ref<'_, super::PayloadVoid> {
+    std::cell::Ref::map(definition.borrow(), |definition| {
+        let PayloadDefinition::Void(config) = definition else {
+            unreachable!("void operation uses its original definition")
+        };
+        config
+    })
 }

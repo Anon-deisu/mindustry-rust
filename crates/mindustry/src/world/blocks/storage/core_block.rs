@@ -76,18 +76,21 @@ impl CoreBlock {
         player: &crate::entities::entity_pool::EntityHandle,
     ) -> io::Result<()> {
         use crate::net::{rpc::RpcPacket, rpc_schema::RpcId};
-        let building = world.resolve_building_ref(units, core, None);
-        let crate::world::blocks::distribution::runtime::LogisticsBlock::Core(config) =
-            &world.logistics.definitions[&building.block]
-        else {
-            unreachable!("CoreBuild.requestSpawn requires its CoreBlock definition")
+        let position = {
+            let building = world.resolve_building_ref(units, core, None);
+            let definition = world.logistics.definitions[&building.block.object_id()].borrow();
+            let crate::world::blocks::distribution::runtime::LogisticsBlock::Core(config) =
+                &*definition
+            else {
+                unreachable!("CoreBuild.requestSpawn requires its CoreBlock definition")
+            };
+            if !units.unit_type(config.unit_type).supports_env(frame.state.rules.env)
+                || !config.allow_spawn
+            {
+                return Ok(());
+            }
+            building.tile
         };
-        if !units.unit_type(config.unit_type).supports_env(frame.state.rules.env)
-            || !config.allow_spawn
-        {
-            return Ok(());
-        }
-        let position = building.tile;
         if frame.services.net.invokes_locally(RpcId::PlayerSpawn) {
             Self::player_spawn(world, units, combat, frame, Some(position), Some(player))?;
         }
@@ -115,12 +118,21 @@ impl CoreBlock {
         let Some(building) = world.build_at(position) else {
             return Ok(());
         };
-        let Some(crate::world::blocks::distribution::runtime::LogisticsBlock::Core(config)) =
-            world.logistics.definitions.get(&building.block)
+        let Some(definition) =
+            world.logistics.definitions.get(&building.block.object_id())
         else {
             return Ok(());
         };
-        let spawn_type = units.unit_type_ref(config.unit_type);
+        let unit_type = {
+            let definition = definition.borrow();
+            let crate::world::blocks::distribution::runtime::LogisticsBlock::Core(config) =
+                &*definition
+            else {
+                return Ok(());
+            };
+            config.unit_type
+        };
+        let spawn_type = units.unit_type_ref(unit_type);
         let (team, x, y) = (building.team, building.x, building.y);
         if building.was_visible {
             frame.emit_position_effect(world, "spawn", x, y, 0.0, crate::arc::graphics::Color::WHITE);

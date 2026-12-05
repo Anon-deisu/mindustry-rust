@@ -154,7 +154,7 @@ impl super::Application {
             &self.config.assets,
             &self.logic.world,
             &self.content,
-            |id| SchematicBlockKind::for_block(&self.logic.world.blocks[id as usize]),
+            |reference| SchematicBlockKind::for_block(self.logic.world.resolve_block(reference)),
         )?;
         // These are the same schematic objects, not a second loadout library.
         let loadouts = Loadouts {
@@ -278,6 +278,7 @@ impl super::Application {
                 &planet.unlockable.mappable.name,
                 &mut self.ui.settings.settings,
                 &self.content,
+                &self.logic.world.blocks,
             )?;
         }
         Ok(())
@@ -330,13 +331,12 @@ impl super::Application {
             }
             PlanetCommand::ConfigureLaunch { from, to, core } => {
                 self.save_before_campaign_selection();
-                let core = if matches!(
-                    self.logic.world.logistics.definitions.get(&core),
-                    Some(LogisticsBlock::Core(_))
-                ) {
+                let core = if self.logic.world.logistics.definitions.get(&core.object_id())
+                    .is_some_and(|definition| matches!(&*definition.borrow(), LogisticsBlock::Core(_)))
+                {
                     core
                 } else {
-                    self.planets.all[from.planet as usize].default_core
+                    self.planets.all[from.planet as usize].default_core.clone()
                 };
                 let context = LaunchUiContext {
                     logic: &self.logic,
@@ -392,6 +392,7 @@ impl super::Application {
                     &planet.unlockable.mappable.name,
                     &mut self.ui.settings.settings,
                     &self.content,
+                    &self.logic.world.blocks,
                 )?;
             }
             PlanetCommand::SetSectorIcon {
@@ -407,6 +408,7 @@ impl super::Application {
                     &planet.unlockable.mappable.name,
                     &mut self.ui.settings.settings,
                     &self.content,
+                    &self.logic.world.blocks,
                 )?;
             }
             PlanetCommand::AbandonSector(key) => {
@@ -423,6 +425,7 @@ impl super::Application {
                         &planet.unlockable.mappable.name,
                         &mut self.ui.settings.settings,
                         &self.content,
+                        &self.logic.world.blocks,
                     )?;
                 }
             }
@@ -522,28 +525,28 @@ impl super::Application {
     }
 
     fn remove_campaign_launch_items(&mut self, from: SectorId, items: &ItemSeq) -> io::Result<()> {
-        let position = self
-            .logic
-            .state
-            .teams
-            .get(self.logic.player_team)
-            .and_then(|team| team.core())
-            .map(|reference| {
-                self.logic
-                    .world
-                    .resolve_building_ref(&self.logic.units, reference, None)
-                    .tile
-            });
-        let capacity =
-            position.map(
-                |position| match &self.logic.world.logistics.states[&position] {
-                    LogisticsState::Core(core) => core.storage_capacity,
-                    _ => unreachable!("Registered core owns CoreBuild storage"),
-                },
-            );
-        let live = position
-            .and_then(|position| self.logic.world.build_at_mut(position))
-            .and_then(|building| building.items.as_mut())
+        let core = self.logic.state.teams.get(self.logic.player_team)
+            .and_then(|team| team.core()).cloned();
+        let capacity = core.as_ref().map(|reference| {
+            let state = self.logic.world.logistics.states.get_ref(reference)
+                .or_else(|| self.logic.world.building_ref_parts(&self.logic.units)
+                    .find_payload(reference).and_then(|payload| payload.logistics.as_deref()))
+                .expect("Registered core retains its original storage state");
+            match state {
+                LogisticsState::Core(core) => core.storage_capacity,
+                _ => unreachable!("Registered core owns CoreBuild storage"),
+            }
+        });
+        let live = core.as_ref().map(|reference| {
+            mindustry::world::building_ref::BuildingRefPartsMut {
+                buildings: &mut self.logic.world.buildings,
+                retired_buildings: &mut self.logic.world.retired_buildings,
+                payloads: &mut self.logic.world.payloads.states,
+                units: &mut self.logic.units.units,
+                block_units: &mut self.logic.units.block_units,
+                retired_units: &mut self.logic.units.retired_units,
+            }.resolve(reference, None)
+        }).and_then(|building| building.items.as_mut())
             .map(|items| (items, capacity.unwrap()));
         let planet = &mut self.planets.all[from.planet as usize];
         planet.sectors[from.id as usize].remove_items(
@@ -554,6 +557,7 @@ impl super::Application {
             &planet.unlockable.mappable.name,
             &mut self.ui.settings.settings,
             &self.content,
+            &self.logic.world.blocks,
         )
     }
 
@@ -605,11 +609,14 @@ impl super::Application {
             .logic
             .world
             .resolve_building_ref(&self.logic.units, &core, None)
-            .block;
-        let LogisticsBlock::Core(config) = &self.logic.world.logistics.definitions[&block] else {
-            unreachable!("Planet launch animation uses the selected canonical CoreBuild")
+            .block.clone();
+        let duration = {
+            let definition = self.logic.world.logistics.definitions[&block.object_id()].borrow();
+            let LogisticsBlock::Core(config) = &*definition else {
+                unreachable!("Planet launch animation uses the selected canonical CoreBuild")
+            };
+            config.land_duration
         };
-        let duration = config.land_duration;
         self.show_launch(core)?;
         self.schedule_campaign(duration - 8.0, CampaignTask::BeginTravel { from, to });
         Ok(())
@@ -953,7 +960,7 @@ impl super::Application {
         key: SectorId,
         position: mindustry::TilePosition,
     ) -> io::Result<RetainedSector> {
-        let core = self.planets.all[key.planet as usize].default_core;
+        let core = self.planets.all[key.planet as usize].default_core.clone();
         self.with_simulation(|logic, services| {
             let mut frame = UnitFrameContext {
                 state: &mut logic.state,
@@ -967,7 +974,7 @@ impl super::Application {
             };
             let team = frame.state.rules.default_team;
             let mut access = UnitCombatAccess::new(&mut logic.units);
-            logic.world.set_block(
+            logic.world.set_block_ref(
                 position >> 16,
                 position as i16 as i32,
                 core,
@@ -1057,7 +1064,7 @@ impl super::Application {
             for reference in retained.derelicts {
                 let building = logic.world.resolve_building_ref(access.world, &reference, None);
                 let (x, y, block, rotation) = (
-                    building.tile_x(), building.tile_y(), building.block, building.rotation,
+                    building.tile_x(), building.tile_y(), building.block.clone(), building.rotation,
                 );
                 let valid = {
                     let visibility =
@@ -1073,7 +1080,7 @@ impl super::Application {
                         .is_some_and(|tile| tile.build.is_none())
                         && Build::valid_place(
                             &environment.context(&logic.world, access.world),
-                            block,
+                            &block,
                             DERELICT,
                             x,
                             y,
@@ -1110,7 +1117,7 @@ impl super::Application {
             for reference in &retained.buildings {
                 let building = logic.world.resolve_building_ref(access.world, reference, None);
                 let (x, y, block, rotation) = (
-                    building.tile_x(), building.tile_y(), building.block, building.rotation,
+                    building.tile_x(), building.tile_y(), building.block.clone(), building.rotation,
                 );
                 let valid = {
                     let visibility =
@@ -1126,7 +1133,7 @@ impl super::Application {
                         .is_some_and(|tile| tile.build.is_none())
                         && Build::valid_place(
                             &environment.context(&logic.world, access.world),
-                            block,
+                            &block,
                             frame.state.rules.default_team,
                             x,
                             y,

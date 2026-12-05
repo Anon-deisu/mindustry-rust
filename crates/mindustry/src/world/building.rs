@@ -1,10 +1,10 @@
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
 use super::{
     Block, Tile,
-    consumers::{ConsumerContext, ConsumptionState},
+    consumers::{ConsumerContext, ConsumptionInputs, ConsumptionState},
     modules::{BlockModule, ItemModule, LiquidModule, PowerModule},
 };
-use crate::{ContentId, EntityId, TeamId, TilePosition};
+use crate::{ContentId, EntityId, TeamId, TilePosition, ctype::ContentRef};
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -17,7 +17,8 @@ pub struct Building {
     pub reference: super::building_ref::BuildingRef,
     pub tile: TilePosition,
     tile_reference: Option<super::TileRef>,
-    pub block: ContentId,
+    /// The Block captured by Building.create; Tile remapping does not replace it.
+    pub block: ContentRef,
     pub team: TeamId,
     pub x: f32,
     pub y: f32,
@@ -66,7 +67,7 @@ impl Building {
             reference: super::building_ref::BuildingRef::new(object_id, 0),
             tile: 0,
             tile_reference: None,
-            block: block.id,
+            block: block.reference(),
             team,
             x: 0.0,
             y: 0.0,
@@ -251,9 +252,11 @@ impl Building {
         self.liquids.as_mut().unwrap().add(liquid, amount);
     }
     pub fn consume(&mut self, block: &Block, content: ConsumerContext<'_>) {
-        for consumer in &block.consumers {
-            consumer.trigger(self, content);
-        }
+        self.consume_inputs(block, content, ConsumptionInputs::default());
+    }
+    pub fn consume_inputs(&mut self, block: &Block, content: ConsumerContext<'_>, inputs: ConsumptionInputs) {
+        for consumer in &block.consumers { consumer.trigger_with_multiplier(self, content, inputs.multiplier); }
+        inputs.trigger(self);
     }
     pub fn can_consume(&self) -> bool {
         self.potential_efficiency > 0.0
@@ -292,6 +295,7 @@ impl Building {
             delta,
             state,
             content,
+            ConsumptionInputs::default(),
             None::<fn(&Building) -> f32>,
             |building| {
                 building.efficiency *= state.efficiency_scale;
@@ -307,7 +311,7 @@ impl Building {
         content: ConsumerContext<'_>,
         extra: impl FnOnce(&Building) -> f32,
     ) {
-        self.update_consumption_internal(block, delta, state, content, Some(extra), |building| {
+        self.update_consumption_internal(block, delta, state, content, ConsumptionInputs::default(), Some(extra), |building| {
             building.efficiency *= state.efficiency_scale;
             building.optional_efficiency *= state.efficiency_scale;
         });
@@ -323,8 +327,19 @@ impl Building {
         multiplier: impl FnOnce(&mut Building),
     ) {
         self.update_consumption_internal(
-            block, delta, state, content, None::<fn(&Building) -> f32>, multiplier,
+            block, delta, state, content, ConsumptionInputs::default(), None::<fn(&Building) -> f32>, multiplier,
         );
+    }
+    /// Dynamic requirements borrow the original plan; the Block and its consumers stay canonical.
+    pub fn update_consumption_inputs(
+        &mut self, block: &Block, delta: f32, state: ConsumptionState,
+        content: ConsumerContext<'_>, inputs: ConsumptionInputs, extra: Option<f32>,
+    ) {
+        self.update_consumption_internal(block, delta, state, content, inputs,
+            extra.map(|value| move |_: &Building| value), |building| {
+                building.efficiency *= state.efficiency_scale;
+                building.optional_efficiency *= state.efficiency_scale;
+            });
     }
     fn update_consumption_internal(
         &mut self,
@@ -332,10 +347,11 @@ impl Building {
         delta: f32,
         state: ConsumptionState,
         content: ConsumerContext<'_>,
+        inputs: ConsumptionInputs,
         extra: Option<impl FnOnce(&Building) -> f32>,
         multiplier: impl FnOnce(&mut Building),
     ) {
-        if (!block.has_consumers && extra.is_none()) || state.cheating {
+        if (!block.has_consumers && !inputs.has_consumers() && extra.is_none()) || state.cheating {
             self.potential_efficiency = if self.enabled && state.production_valid {
                 1.0
             } else {
@@ -375,7 +391,7 @@ impl Building {
             .iter()
             .filter(|c| !c.ignore() && !c.base().optional)
         {
-            let result = consumer.efficiency(self, delta, state, content);
+            let result = consumer.efficiency_with_multiplier(self, delta, state, content, inputs.multiplier);
             if !consumer.is_power() && result <= 0.0000001 {
                 self.should_consume_power = false;
             }
@@ -388,7 +404,12 @@ impl Building {
         {
             self.optional_efficiency = self
                 .optional_efficiency
-                .min(consumer.efficiency(self, delta, state, content));
+                .min(consumer.efficiency_with_multiplier(self, delta, state, content, inputs.multiplier));
+        }
+        if inputs.has_consumers() {
+            let result = inputs.efficiency(self, delta, state.trigger_valid, state.efficiency_scale);
+            if result <= 0.0000001 { self.should_consume_power = false; }
+            min_efficiency = min_efficiency.min(result);
         }
         self.efficiency = min_efficiency;
         self.optional_efficiency = self.optional_efficiency.min(min_efficiency);
@@ -404,8 +425,9 @@ impl Building {
                 .iter()
                 .filter(|c| !c.ignore() && c.base().update)
             {
-                consumer.update(self, delta, content);
+                consumer.update_with_multiplier(self, delta, content, inputs.multiplier);
             }
+            inputs.update(self, delta);
         }
     }
     pub fn module_bitmask(&self) -> u8 {

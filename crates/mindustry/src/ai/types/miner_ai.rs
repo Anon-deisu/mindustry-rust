@@ -208,16 +208,20 @@ impl MinerAI {
             );
         }
         if !definition.flying {
-            let floor_id = world
+            let air = world.block_ref(crate::content::Blocks::AIR);
+            let floor_ref = world
                 .tile_world(unit.x, unit.y)
-                .filter(|tile| tile.block == crate::content::Blocks::AIR)
-                .map_or(crate::content::Blocks::AIR, |tile| tile.floor);
-            let floor = &world.floors[&floor_id];
+                .filter(|tile| tile.block == air)
+                .map_or_else(|| air.clone(), |tile| tile.floor.clone());
+            let boost_floor = {
+                let floor = world.floor(&floor_ref).unwrap();
+                world.resolve_block(&floor_ref).is_duct
+                    || floor.damage_taken > 0.0
+                    || floor.is_deep()
+            };
             unit.update_boosting(
                 definition.boost_when_mining
-                    || world.block(floor_id).is_duct
-                    || floor.damage_taken > 0.0
-                    || floor.is_deep(),
+                    || boost_floor,
                 false,
                 definition,
                 world,

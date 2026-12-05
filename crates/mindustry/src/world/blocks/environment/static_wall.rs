@@ -1,17 +1,16 @@
 // Source: core/src/mindustry/world/blocks/environment/StaticWall.java
 use super::Prop;
-use crate::{arc::math::Mathf, world::Block, ContentId};
+use crate::{arc::math::Mathf, core::World, ctype::ContentRef, world::Block};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct StaticWall {
     pub prop: Prop,
     pub autotile: bool,
     pub autotile_mid_variants: i32,
 }
 impl StaticWall {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut prop = Prop::new(id, name);
-        let block = &mut prop.block;
+    pub fn new(block: &mut Block) -> Self {
+        let prop = Prop::new(block);
         block.breakable = false;
         block.always_replace = false;
         block.unit_move_breakable = false;
@@ -29,28 +28,29 @@ impl StaticWall {
             autotile_mid_variants: 1,
         }
     }
-    pub fn can_replace(&self, other: &Block) -> bool {
-        other.is_static() || self.prop.block.can_replace(other)
+    pub fn can_replace(&self, world: &World, block: &Block, other: &Block) -> bool {
+        world.static_wall(&other.reference()).is_some() || block.can_replace(other)
     }
     pub fn variant(&self, x: i32, y: i32, max: i32) -> i32 {
         let position = ((x as i16 as i32) << 16) | ((y as i16 as u16) as i32);
         Mathf::random_seed_i32(position as i64, 0, (max - 1).max(0))
     }
-    pub fn check_autotile_same(&self, other: Option<&Block>) -> bool {
-        other.is_some_and(|block| block.id == self.prop.block.id)
+    pub fn check_autotile_same(&self, reference: &ContentRef, other: Option<&Block>) -> bool {
+        other.is_some_and(|block| &block.reference() == reference)
     }
     pub fn large_region_matches(
         &self,
+        reference: &ContentRef,
         x: i32,
         y: i32,
         width: i32,
         height: i32,
-        mut block_at: impl FnMut(i32, i32) -> ContentId,
+        mut block_at: impl FnMut(i32, i32) -> ContentRef,
     ) -> bool {
         x < width - 1
             && y < height - 1
             && [(x + 1, y), (x, y + 1), (x, y), (x + 1, y + 1)]
                 .iter()
-                .all(|&(tx, ty)| block_at(tx, ty) == self.prop.block.id)
+                .all(|&(tx, ty)| &block_at(tx, ty) == reference)
     }
 }

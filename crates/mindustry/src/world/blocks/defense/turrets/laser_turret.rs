@@ -4,7 +4,7 @@ use super::{
     turret::{BulletEntry, TurretEvent},
 };
 use crate::{
-    ContentId, EntityId,
+    EntityId,
     arc::{
         graphics::Color,
         math::{Angles, Mathf},
@@ -14,7 +14,7 @@ use crate::{
     world::{Building, consumers::Consumer},
 };
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct LaserTurret {
     pub power: PowerTurret,
     pub firing_move_fract: f32,
@@ -32,8 +32,8 @@ impl std::ops::DerefMut for LaserTurret {
     }
 }
 impl LaserTurret {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut power = PowerTurret::new(id, name);
+    pub fn new(block: &mut crate::world::Block) -> Self {
+        let mut power = PowerTurret::new(block);
         power.coolant_multiplier = 1.0;
         Self {
             power,
@@ -43,14 +43,14 @@ impl LaserTurret {
     }
     pub fn init(
         &mut self,
+        block: &mut crate::world::Block,
         bullets: &[BulletDefinition],
         initialize_block: impl FnOnce(&mut crate::world::Block),
     ) {
-        self.power.init(bullets);
-        initialize_block(&mut self.power.turret.base.base.block);
+        self.power.init(block, bullets);
+        initialize_block(block);
         if self.coolant.is_none() {
-            self.power.coolant = self
-                .block
+            self.power.coolant = block
                 .consumers
                 .iter()
                 .find_map(|consumer| match consumer {
@@ -152,10 +152,11 @@ impl LaserState {
                     used * world.liquids[liquid as usize].heat_capacity * config.coolant_multiplier;
                 building.liquids.as_mut().unwrap().remove(liquid, used);
                 if Mathf::chance(&mut world.rng, (0.06 * used) as f64) {
+                    let size = world.resolve_block(&building.block).size;
                     events.push(TurretEvent::Effect {
                         name: config.cool_effect.clone(),
-                        x: building.x + world.rng.range(config.block.size as f32 * 4.0),
-                        y: building.y + world.rng.range(config.block.size as f32 * 4.0),
+                        x: building.x + world.rng.range(size as f32 * 4.0),
+                        y: building.y + world.rng.range(size as f32 * 4.0),
                         rotation: 0.0,
                         color: Color::WHITE,
                     });

@@ -94,14 +94,15 @@ pub fn could_connect(
     target_y: i32,
 ) -> bool {
     let building = resolve_building(world, access, receiver, None, None);
-    let LogisticsBlock::BeamNode(config) = &world.logistics.definitions[&building.block] else {
+    let definition = world.logistics.definitions[&building.block.object_id()].borrow();
+    let LogisticsBlock::BeamNode(config) = &*definition else {
         unreachable!()
     };
     let offset = -(target.size - 1) / 2;
     let (min_x, min_y) = (target_x + offset, target_y + offset);
     let (max_x, max_y) = (min_x + target.size - 1, min_y + target.size - 1);
     let (dx, dy) = DIRECTIONS[direction];
-    let start = world.block(building.block).size / 2;
+    let start = world.resolve_block(&building.block).size / 2;
     let tile = world.resolve_tile(building.tile_ref());
     for j in 1 + start..=config.range + start {
         let Some(other) = world
@@ -114,9 +115,9 @@ pub fn could_connect(
             .build
             .as_ref()
             .map(|r| resolve_building(world, access, r, None, None));
-        if other_build.is_some_and(|b| world.block(b.block).insulated)
-            || (world.block(other.block).has_power
-                && world.block(other.block).connected_power
+        if other_build.is_some_and(|b| world.resolve_block(&b.block).insulated)
+            || (world.resolve_block(&other.block).has_power
+                && world.resolve_block(&other.block).connected_power
                 && other_build.map_or(crate::game::team::DERELICT, |b| b.team) == building.team)
         {
             return false;
@@ -162,10 +163,8 @@ pub fn get_node_links(
             .intersect_team_buildings(world, team, bounds)
         {
             let b = resolve_building(world, access, &reference, None, None);
-            if matches!(
-                world.logistics.definitions.get(&b.block),
-                Some(LogisticsBlock::BeamNode(_))
-            ) && could_connect(
+            if world.logistics.definitions.get(&b.block.object_id())
+                .is_some_and(|definition| matches!(&*definition.borrow(), LogisticsBlock::BeamNode(_))) && could_connect(
                 world,
                 access,
                 &reference,
@@ -293,11 +292,12 @@ fn update_directions(
             detached_unit.as_deref(),
             detached_building.as_deref(),
         );
-        let LogisticsBlock::BeamNode(config) = &world.logistics.definitions[&building.block] else {
-            unreachable!()
+        let offset = world.resolve_block(&building.block).size / 2;
+        let range = {
+            let definition = world.logistics.definitions[&building.block.object_id()].borrow();
+            let LogisticsBlock::BeamNode(config) = &*definition else { unreachable!() };
+            config.range
         };
-        let offset = world.block(building.block).size / 2;
-        let range = config.range;
         let team = building.team;
         let tile = world.resolve_tile(building.tile_ref());
         let (x, y) = (tile.x as i32, tile.y as i32);
@@ -312,14 +312,14 @@ fn update_directions(
                     detached_unit.as_deref(),
                     detached_building.as_deref(),
                 );
-                let block = world.block(other_build.block);
+                let block = world.resolve_block(&other_build.block);
                 if block.insulated {
                     break;
                 }
                 if block.has_power
                     && block.connected_power
                     && other_build.team == team
-                    && world.logistics.definitions.get(&other_build.block).and_then(LogisticsBlock::power_node).is_none()
+                    && super::PowerNode::definition_ref(world, &other_build.block).is_none()
                 {
                     let other = other.clone();
                     let tile = tile.unwrap().object_ref();

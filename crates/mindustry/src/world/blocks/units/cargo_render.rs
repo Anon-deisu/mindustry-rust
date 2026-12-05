@@ -16,14 +16,16 @@ pub fn draw(
     regions: &impl RegionSource,
     draw: &mut DrawList,
 ) {
-    match (&world.cargo.definitions[&building.block], &*state.borrow()) {
+    let definition = world.cargo.definitions[&building.block.object_id()].borrow();
+    let base = world.resolve_block(&building.block);
+    match (&*definition, &*state.borrow()) {
         (CargoDefinition::Loader(config), CargoState::Loader(state)) => {
-            state.draw(config, building, units, regions, world.time, draw);
+            state.draw(config, base, building, units, regions, world.time, draw);
         }
         (CargoDefinition::UnloadPoint(config), CargoState::UnloadPoint(state)) => {
             BlockRenderer::draw_building_default(
                 building,
-                world.block(building.block),
+                base,
                 regions,
                 draw,
             );

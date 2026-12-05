@@ -276,9 +276,10 @@ pub fn draw_splashes(
         let [x, y] = wrap(x, y, bounds);
         if centered(x, y, life * 4.0).overlaps(camera) {
             if let Some(tile) = world.tile_world(x, y) {
-                let floor = &world.floors[&tile.floor];
+                let floor = world.floor(&tile.floor).unwrap();
+                let base = world.resolve_block(&tile.floor);
                 if floor.liquid_drop == Some(config.liquid) {
-                    draw.color = floor.block.map_color;
+                    draw.color = base.map_color;
                     draw.color.mul(1.5);
                     draw.color.a = state.opacity;
                     let region =
@@ -291,7 +292,7 @@ pub fn draw_splashes(
                         region.height * region.scale,
                         0.0,
                     );
-                } else if floor.liquid_drop.is_none() && !floor.block.solid {
+                } else if floor.liquid_drop.is_none() && !base.solid {
                     draw.color = config.color;
                     draw.color.a = Mathf::slope(life) * state.opacity;
                     for sign in [-1.0, 1.0] {

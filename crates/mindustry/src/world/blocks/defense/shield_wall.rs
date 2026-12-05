@@ -2,6 +2,7 @@
 use super::{Wall, WallBuild, lerp_delta, read_f32};
 use crate::{
     ContentId,
+    world::Block,
     arc::{graphics::Color, math::Mathf},
     graphics::{
         draw::{BlendMode, DrawList, Primitive, TextureRegion},
@@ -10,7 +11,7 @@ use crate::{
 };
 use std::io::{Read, Write};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ShieldWall {
     pub wall: Wall,
     pub shield_health: f32,
@@ -21,9 +22,9 @@ pub struct ShieldWall {
     pub glow_scl: f32,
 }
 impl ShieldWall {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut wall = Wall::new(id, name);
-        wall.block.update = true;
+    pub fn new(block: &mut Block) -> Self {
+        let wall = Wall::new(block);
+        block.update = true;
         Self {
             wall,
             shield_health: 900.0,
@@ -34,9 +35,9 @@ impl ShieldWall {
             glow_scl: 8.0,
         }
     }
-    pub fn init(&mut self) {
-        self.wall.init();
-        self.wall.block.draw_dynamic = true;
+    pub fn init(&mut self, block: &mut Block) {
+        self.wall.init(block);
+        block.draw_dynamic = true;
     }
 }
 
@@ -81,6 +82,7 @@ impl ShieldWallBuild {
     pub fn draw(
         &self,
         block: &ShieldWall,
+        base: &Block,
         glow: &TextureRegion,
         team_color: Color,
         time: f32,
@@ -90,6 +92,7 @@ impl ShieldWallBuild {
         Self::draw_fields(
             &self.wall.base,
             block,
+            base,
             self.wall.hit,
             self.shield_radius,
             glow,
@@ -102,6 +105,7 @@ impl ShieldWallBuild {
     pub fn draw_fields(
         building: &crate::world::Building,
         block: &ShieldWall,
+        base: &Block,
         hit: f32,
         shield_radius: f32,
         glow: &TextureRegion,
@@ -111,7 +115,7 @@ impl ShieldWallBuild {
         draw: &mut DrawList,
     ) {
         if shield_radius > 0.0 {
-            let radius = shield_radius * block.wall.block.size as f32 * 4.0;
+            let radius = shield_radius * base.size as f32 * 4.0;
             let (x, y) = (building.x, building.y);
             draw.z = Layer::SHIELDS;
             draw.color = team_color;

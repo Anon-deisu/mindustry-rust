@@ -1,0 +1,102 @@
+{
+  "created_utc": "2026-12-05T03:28:04.942164+00:00",
+  "accepted": false,
+  "status": "startup_failed_stack_overflow",
+  "game_process_count": 1,
+  "source_snapshot": "snapshot107-src",
+  "source_manifest_sha256": "d4da7ed02d494613c1ca22c909a05f7410eabec072f177018badab49ae6b589a",
+  "executable_sha256": "e38404b99b696166018acb692438ce899a138dbb1261420e6054861df0969d34",
+  "build_evidence_sha256": "1c70595201a6175034d70d67bbe3e7f6b697c1c1d50844a4eed79519593868e1",
+  "build_exit_code": 0,
+  "build_exit_sha256": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+  "preparation_sha256": "a44b4eb782c7e4169bfe794b932bc2881ceaddbecc37f9a02e42033635ca0d96",
+  "runner_preflight_note": "Initial Python gate lookup stopped before Popen because build exit is in build107-exit.txt rather than evidence JSON. Gate adjusted to the actual artifact fields; exactly one game process was then launched.",
+  "runs": {
+    "native107-startup": {
+      "record": "native107-startup-run.json",
+      "record_sha256": "c0808df88d030cee9f169bbab485a7db3e4869c40e1112104ee063a2850fe0ab",
+      "pid": 28264,
+      "exit_code": 3221225725,
+      "exit_hex": "0xc00000fd",
+      "termination": "natural_exit",
+      "start_utc": "2026-12-05T03:27:13.342169+00:00",
+      "end_utc": "2026-12-05T03:27:16.990116+00:00",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "63e25e841d3ed639e89b90fa1a364defa87dadd516b093543316e161f61c4946",
+      "stderr_verbatim": "[LoadingCapture] stage_index=0 stage=settings completed=0/31 image=D:\\MDT\\mindustryrust\\target\\verification\\native107-loading\\loading-00-settings.png metadata=D:\\MDT\\mindustryrust\\target\\verification\\native107-loading\\loading-00-settings.json\n[LoadingCapture] stage_index=2 stage=tech completed=2/31 image=D:\\MDT\\mindustryrust\\target\\verification\\native107-loading\\loading-02-tech.png metadata=D:\\MDT\\mindustryrust\\target\\verification\\native107-loading\\loading-02-tech.json\n\nthread 'main' (49196) has overflowed its stack\n",
+      "menu_capture_produced": false,
+      "stages": [
+        {
+          "metadata_file": "native107-loading\\loading-00-settings.json",
+          "metadata_sha256": "af9a9481210869cb8df4a9bab3b7764bddafe1e429ac510e2e983dfef30e42c6",
+          "image_file": "native107-loading\\loading-00-settings.png",
+          "image_sha256": "ea0c9e8e109b2f1ab30387f3838db8eabaa600e245c395eb12fca04137a96cac",
+          "stage_index": 0,
+          "stage_name": "settings",
+          "completed_tasks": 0,
+          "remaining_tasks": 31,
+          "total_tasks": 31,
+          "width": 1350,
+          "height": 1050,
+          "scale_factor": 1.5,
+          "ui_scale": 1,
+          "elapsed_ms": 35,
+          "source": "real-default-framebuffer-before-swap"
+        },
+        {
+          "metadata_file": "native107-loading\\loading-02-tech.json",
+          "metadata_sha256": "ac42f28c9e0a9793117f0be9a5181da4191353d6ad8509ca92ffb01d1bcdd4c4",
+          "image_file": "native107-loading\\loading-02-tech.png",
+          "image_sha256": "1820d3a9daadd6cb1111983923d3062270eca1ebb29ad0e2c2d1fb1ebbe34f8e",
+          "stage_index": 2,
+          "stage_name": "tech",
+          "completed_tasks": 2,
+          "remaining_tasks": 29,
+          "total_tasks": 31,
+          "width": 1350,
+          "height": 1050,
+          "scale_factor": 1.5,
+          "ui_scale": 1,
+          "elapsed_ms": 201,
+          "source": "real-default-framebuffer-before-swap"
+        }
+      ]
+    }
+  },
+  "save_scenario": {
+    "status": "not_run_startup_failed",
+    "profile_empty": true,
+    "prepared_input": "native107-save.events",
+    "input_sha256": "b78a23d0469d837f7fc522a759d7933037623a8b88f6702a0f54a90327c18fe8",
+    "baseline_input": "native102-save.events",
+    "changes": "capture output prefix only"
+  },
+  "source_capture_contract": {
+    "audited_files_sha256": {
+      "crates/desktop/src/startup_launcher.rs": "2d063b64ba2e7339bc50ea2a6077a5c42a714091fae39df36b64ae033fa337bc",
+      "crates/desktop/src/load_renderer_gpu.rs": "6041637031f7b6189ca9745a5a7effbee7513fb66d7f1cbce563580b808710ec",
+      "crates/desktop/src/main.rs": "7c10e03418596b60c91a574ba3a9472b8c7cbd5f0ac7e1be6883cb0ea073caf4",
+      "crates/desktop/src/desktop_launcher.rs": "4597cbdb34aeab02c12448c8369384da0657289a158cfb733b2d5bb55f6861b8"
+    },
+    "draw_capture_swap": "startup_launcher.rs:184-190: scene.draw -> gpu.render -> capture_frame -> swap_buffers",
+    "default_framebuffer_draw": "load_renderer_gpu.rs:675-681: bind default framebuffer -> final draw_arrays",
+    "readback": "startup_launcher.rs:208-216: gl.read_pixels RGBA -> vertical flip -> PNG",
+    "metadata": "startup_launcher.rs:223-245: actual stage, queue status, dimensions, scale, time; emits LoadingCapture",
+    "scope": "startup_launcher.rs:308 enables only initial startup; main.rs:2274-2288 counts ordinary Application frames separately",
+    "queue": "31 tasks; 50 ms update budget can skip captures of fast stages; at most 32 stage PNG/JSON pairs",
+    "observed_stage_limit": "Last captured stage tech is not a proven overflow location; the queue may execute several later tasks inside its update budget."
+  },
+  "visual_observations": [
+    "loading-00-settings.png: actual dark gold diamond/grid loading background and empty central black band.",
+    "loading-02-tech.png: actual glowing gold grid/diamond and central chevrons; no text is visible while tech font remains current.",
+    "No completed loading frame or final menu image was produced."
+  ],
+  "operations": {
+    "source_modified": false,
+    "cargo_or_tests_run_by_runner": false,
+    "git_used": false,
+    "root_executable_replaced": false,
+    "game_state_injected": false,
+    "repeat_attempts": 0
+  }
+}

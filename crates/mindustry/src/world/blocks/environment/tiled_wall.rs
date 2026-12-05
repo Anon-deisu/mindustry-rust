@@ -1,38 +1,32 @@
 // Source: core/src/mindustry/world/blocks/environment/TiledWall.java
 use super::{
-    tiled_floor::{draw_tiled, scan, TiledState},
     StaticWall,
+    tiled_floor::{TiledState, draw_tiled, scan},
 };
 use crate::{
     core::World,
     graphics::draw::{DrawList, RegionSource},
-    world::Tile,
-    ContentId,
+    world::{Block, Tile},
 };
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TiledWall {
     pub wall: StaticWall,
     pub max_size: i32,
 }
 impl TiledWall {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
+    pub fn new(block: &mut Block) -> Self {
         Self {
-            wall: StaticWall::new(id, name),
+            wall: StaticWall::new(block),
             max_size: 3,
         }
     }
-    pub fn with_variants(
-        id: ContentId,
-        name: impl Into<String>,
-        variants: i32,
-        max_size: i32,
-    ) -> Self {
-        let mut wall = Self::new(id, name);
-        wall.wall.prop.block.variants = variants;
+    pub fn with_variants(block: &mut Block, variants: i32, max_size: i32) -> Self {
+        let mut wall = Self::new(block);
+        block.variants = variants;
         wall.max_size = max_size;
         wall
     }
-    pub fn block_changed(&self, world: &World, tile: &Tile, headless: bool) {
+    pub fn block_changed(&self, block: &Block, world: &World, tile: &Tile, headless: bool) {
         if headless {
             return;
         }
@@ -43,7 +37,7 @@ impl TiledWall {
             scan(
                 world,
                 tile,
-                self.wall.prop.block.id,
+                &block.reference(),
                 self.max_size,
                 true,
                 headless,
@@ -52,6 +46,7 @@ impl TiledWall {
     }
     pub fn draw_base(
         &self,
+        block: &Block,
         world: &World,
         tile: &Tile,
         regions: &impl RegionSource,
@@ -59,19 +54,12 @@ impl TiledWall {
     ) {
         let mut state = world.tiles.get_tmp_block_state(tile.array(world.width()));
         if TiledState::changes(state) != world.tile_changes {
-            scan(
-                world,
-                tile,
-                self.wall.prop.block.id,
-                self.max_size,
-                true,
-                false,
-            );
+            scan(world, tile, &block.reference(), self.max_size, true, false);
             state = world.tiles.get_tmp_block_state(tile.array(world.width()));
         }
         draw_tiled(
-            &self.wall.prop.block.name,
-            self.wall.prop.block.variants,
+            &block.name,
+            block.variants,
             self.max_size,
             state,
             tile,

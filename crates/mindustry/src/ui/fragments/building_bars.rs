@@ -188,17 +188,21 @@ fn kinds(world: &World, building: &Building, block: &Block) -> Vec<(String, BarK
 
     // These subclasses remove only the named inherited entry, never every
     // bar associated with that module (fixed liquid inputs remain visible).
-    match world.logistics.definitions.get(&block.id) {
-        Some(LogisticsBlock::LiquidJunction | LogisticsBlock::LiquidSource(_) | LogisticsBlock::LiquidVoid(_)) => {
-            kinds.retain(|(key, _)| key != "liquid");
+    if let Some(definition) = world.logistics.definition(&building.block) {
+        match &*definition {
+            LogisticsBlock::LiquidJunction | LogisticsBlock::LiquidSource(_) | LogisticsBlock::LiquidVoid(_) => {
+                kinds.retain(|(key, _)| key != "liquid");
+            }
+            LogisticsBlock::ItemSource(_) | LogisticsBlock::Unloader(_) | LogisticsBlock::DirectionalUnloader(_) => {
+                kinds.retain(|(key, _)| key != "items");
+            }
+            _ => {}
         }
-        Some(LogisticsBlock::ItemSource(_) | LogisticsBlock::Unloader(_) | LogisticsBlock::DirectionalUnloader(_)) => {
-            kinds.retain(|(key, _)| key != "items");
-        }
-        _ => {}
     }
-    if matches!(world.defense.blocks.get(&block.id), Some(crate::world::blocks::defense::runtime::DefenseBlock::TargetDummy(_))) {
-        kinds.retain(|(key, _)| key != "health");
+    if let Some(handle) = world.defense.blocks.get(&building.block.object_id()) {
+        if matches!(&*handle.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::TargetDummy(_)) {
+            kinds.retain(|(key, _)| key != "health");
+        }
     }
 
     apply_overrides(&mut kinds, power::overrides(world, building), BarKind::Special);
@@ -235,7 +239,7 @@ impl BuildingBars {
         if building.team != team {
             return;
         }
-        let block = world.block(building.block);
+        let block = world.resolve_block(&building.block);
         for (_, kind) in kinds(world, building, block) {
             if let Some(liquid) = kind.liquid() {
                 if !world.liquids[liquid as usize].unlocked_now_rules(
@@ -265,7 +269,7 @@ impl BuildingBars {
         delta: f32, top_width: f32, environment_attributes: &Attributes,
     ) {
         let building = world.resolve_building_ref(units, reference, None);
-        let block = world.block(building.block);
+        let block = world.resolve_block(&building.block);
         let mut y = bounds.y + bounds.height;
         for (kind, bar) in &mut self.bars {
             let sampled = kind.sample(world, units, building, block, bundle, delta, environment_attributes);

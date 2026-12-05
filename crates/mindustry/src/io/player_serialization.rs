@@ -209,7 +209,7 @@ fn write_fields(
             Field::MouseX => output.write_f32(player.mouse_x)?,
             Field::MouseY => output.write_f32(player.mouse_y)?,
             Field::Name => type_io::write_string(output, player.name.as_deref())?,
-            Field::SelectedBlock => output.write_i16(player.selected_block.unwrap_or(-1))?,
+            Field::SelectedBlock => output.write_i16(player.selected_block.as_ref().map_or(-1, |block| block.id()))?,
             Field::SelectedRotation => output.write_i32(player.selected_rotation)?,
             Field::Shooting => output.write_bool(player.shooting)?,
             Field::Team => output.write_u8(player.team)?,
@@ -271,7 +271,7 @@ fn read_fields(
             Field::Name => player.name = type_io::read_string(input)?,
             Field::SelectedBlock => {
                 let id = input.read_i16()?;
-                let value = world.blocks.get(id as usize).map(|_| id);
+                let value = world.blocks.get(id as usize).map(|block| block.reference());
                 if !local {
                     player.selected_block = value;
                 }

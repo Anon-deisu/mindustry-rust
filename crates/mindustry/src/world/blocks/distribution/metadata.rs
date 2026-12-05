@@ -5,7 +5,8 @@
 // Source: core/src/mindustry/world/blocks/distribution/Junction.java
 use super::runtime::{LogisticsBlock, LogisticsRuntime, LogisticsState};
 use crate::{
-    ContentId, TeamId,
+    TeamId,
+    ctype::ContentRef,
     arc::util::strings,
     core::World,
     game::Rules,
@@ -19,15 +20,15 @@ use crate::{
 
 impl LogisticsRuntime {
     pub fn is_accessible(&self, block: &Block) -> Option<bool> {
-        match self.definitions.get(&block.id) {
+        match self.definition(&block.reference()).as_deref() {
             Some(LogisticsBlock::Conveyor(_) | LogisticsBlock::ArmoredConveyor(_)) => Some(true),
             _ => None,
         }
     }
     pub fn ambient_volume(world: &World, building: &crate::world::Building) -> Option<f32> {
-        let definition = world.logistics.definitions.get(&building.block)?;
+        let definition = world.logistics.definition(&building.block)?;
         if !matches!(
-            definition,
+            &*definition,
             LogisticsBlock::Conveyor(_)
                 | LogisticsBlock::StackConveyor(_)
                 | LogisticsBlock::ArmoredConveyor(_)
@@ -41,7 +42,7 @@ impl LogisticsRuntime {
         ) {
             return None;
         }
-        let state = &world.logistics.states[&building.tile];
+        let state = world.logistics.states.get_ref(&building.object_ref()).unwrap();
         let (audible, volume) = match state {
             super::runtime::LogisticsState::StackConveyor(state) => {
                 (state.should_ambient_sound(), building.efficiency)
@@ -73,7 +74,7 @@ impl LogisticsRuntime {
             _ => unreachable!("a registered ambient override has its matching building state"),
         };
         Some(if audible {
-            world.block(building.block).ambient_sound_volume * volume
+            world.resolve_block(&building.block).ambient_sound_volume * volume
         } else {
             0.0
         })
@@ -81,16 +82,16 @@ impl LogisticsRuntime {
     pub fn can_place_on(
         &self,
         world: &World,
-        id: ContentId,
+        reference: &ContentRef,
         x: i32,
         y: i32,
         _rotation: i32,
         team: TeamId,
         rules: &Rules,
     ) -> Option<bool> {
-        let definition = self.definitions.get(&id)?;
-        let block = world.block(id);
-        match definition {
+        let definition = self.definition(reference)?;
+        let block = world.resolve_block(reference);
+        match &*definition {
             LogisticsBlock::Core(config) => {
                 let Some(tile) = world.tile(x, y) else {
                     return Some(false);
@@ -106,12 +107,9 @@ impl LogisticsRuntime {
                         let Some(part) = world.tile(x + offset + dx, y + offset + dy) else {
                             return Some(false);
                         };
-                        all_zone &= world
-                            .floors
-                            .get(&part.floor)
-                            .is_some_and(|floor| floor.allow_core_placement);
+                        all_zone &= world.floor(&part.floor).is_some_and(|floor| floor.allow_core_placement);
                         existing_core |= matches!(
-                            self.definitions.get(&part.block),
+                            self.definition(&part.block).as_deref(),
                             Some(LogisticsBlock::Core(_))
                         );
                     }
@@ -135,9 +133,9 @@ impl LogisticsRuntime {
                 }
                 Some(
                     matches!(
-                        self.definitions.get(&tile.block),
+                        self.definition(&tile.block).as_deref(),
                         Some(LogisticsBlock::Core(_))
-                    ) && block.size > world.block(tile.block).size
+                    ) && block.size > world.resolve_block(&tile.block).size
                         && (!config.requires_core_zone || all_zone),
                 )
             }
@@ -149,7 +147,7 @@ impl LogisticsRuntime {
                         let Some(tile) = world.tile(x + offset + dx, y + offset + dy) else {
                             return Some(false);
                         };
-                        sum += world.block(tile.floor).attributes.get(config.attribute);
+                        sum += world.resolve_block(&tile.floor).attributes.get(config.attribute);
                     }
                 }
                 Some(config.can_place_on(sum))
@@ -160,12 +158,12 @@ impl LogisticsRuntime {
     pub fn can_break(
         &self,
         world: &World,
-        id: ContentId,
+        reference: &ContentRef,
         x: i32,
         y: i32,
         rules: &Rules,
     ) -> Option<bool> {
-        if !matches!(self.definitions.get(&id), Some(LogisticsBlock::Core(_))) {
+        if !matches!(self.definition(reference).as_deref(), Some(LogisticsBlock::Core(_))) {
             return None;
         }
         Some(
@@ -173,7 +171,7 @@ impl LogisticsRuntime {
                 || (rules.core_build_and_config
                     && world.build(x, y).is_some_and(|building| {
                         matches!(
-                            self.definitions.get(&building.block),
+                            self.definition(&building.block).as_deref(),
                             Some(LogisticsBlock::Core(_))
                         ) && world.team_core_positions(building.team).len() > 1
                     })),
@@ -181,23 +179,23 @@ impl LogisticsRuntime {
     }
     pub fn can_replace(&self, block: &Block, other: &Block) -> Option<bool> {
         if matches!(
-            self.definitions.get(&block.id),
+            self.definition(&block.reference()).as_deref(),
             Some(LogisticsBlock::Core(_))
         ) {
             Some(
                 block.can_replace(other)
                     || (matches!(
-                        self.definitions.get(&other.id),
+                        self.definition(&other.reference()).as_deref(),
                         Some(LogisticsBlock::Core(_))
                     ) && block.size >= other.size
-                        && block.id != other.id),
+                        && block.reference() != other.reference()),
             )
         } else {
             None
         }
     }
-    pub fn stats_time_period(&self, id: ContentId) -> Option<f32> {
-        match self.definitions.get(&id) {
+    pub fn stats_time_period(&self, reference: &ContentRef) -> Option<f32> {
+        match self.definition(reference).as_deref() {
             Some(LogisticsBlock::ConsumeGenerator(config)) => Some(config.item_duration),
             Some(LogisticsBlock::HeaterGenerator(config)) => Some(config.consumer.item_duration),
             Some(LogisticsBlock::NuclearReactor(config)) => Some(config.item_duration),
@@ -205,11 +203,11 @@ impl LogisticsRuntime {
             _ => None,
         }
     }
-    pub fn append_stats(&self, id: ContentId, block: &Block, stats: &mut Stats) {
-        let Some(definition) = self.definitions.get(&id) else {
+    pub fn append_stats(&self, reference: &ContentRef, block: &Block, stats: &mut Stats) {
+        let Some(definition) = self.definition(reference) else {
             return;
         };
-        match definition {
+        match &*definition {
             LogisticsBlock::ItemSource(config) => config.set_stats(stats),
             LogisticsBlock::MassDriver(config) => {
                 stats.add_number(
@@ -412,7 +410,7 @@ impl LogisticsRuntime {
                 if let Some(output) = &config.output_liquid {
                     stats.add_liquid(Stat::OUTPUT, output.liquid, output.amount * 60.0, true);
                 }
-                if let LogisticsBlock::HeaterGenerator(config) = definition {
+                if let LogisticsBlock::HeaterGenerator(config) = &*definition {
                     stats.add_number(Stat::OUTPUT, config.heat_output, StatUnit::HEAT_UNITS);
                 }
             }
@@ -426,13 +424,13 @@ impl LogisticsRuntime {
     /// `show_heat_output` is the caller's live planet selection/game condition.
     pub fn append_localized_stats(
         &self,
-        id: ContentId,
+        reference: &ContentRef,
         block: &Block,
         stats: &mut Stats,
         bundle: &Bundle,
         show_heat_output: bool,
     ) {
-        match self.definitions.get(&id) {
+        match self.definition(reference).as_deref() {
             Some(LogisticsBlock::MassDriver(config)) => {
                 stats.add(
                     Stat::RELOAD,
@@ -501,11 +499,11 @@ impl LogisticsRuntime {
 
     pub fn reactor_stat_tooltip(
         &self,
-        id: ContentId,
+        reference: &ContentRef,
         stat: &Stat,
         bundle: &Bundle,
     ) -> Option<String> {
-        match self.definitions.get(&id) {
+        match self.definition(reference).as_deref() {
             Some(LogisticsBlock::ImpactReactor(config)) if stat == &Stat::WARMUP_TIME => {
                 Some(config.warmup_tooltip(bundle))
             }
@@ -521,8 +519,8 @@ impl LogisticsRuntime {
         bundle: &Bundle,
     ) -> Option<(&'static str, Bar)> {
         match (
-            self.definitions.get(&building.block)?,
-            &self.states[&building.tile],
+            &*self.definition(&building.block)?,
+            self.states.get_ref(&building.object_ref()).unwrap(),
         ) {
             (LogisticsBlock::NuclearReactor(_), LogisticsState::NuclearReactor(state)) => {
                 Some(("heat", state.heat_bar(bundle)))
@@ -549,7 +547,8 @@ impl LogisticsRuntime {
         building: &crate::world::Building,
         bundle: &Bundle,
     ) -> Option<[(&'static str, Bar); 2]> {
-        let LogisticsBlock::VariableReactor(config) = self.definitions.get(&building.block)? else {
+        let definition = self.definition(&building.block)?;
+        let LogisticsBlock::VariableReactor(config) = &*definition else {
             return None;
         };
         let LogisticsState::VariableReactor(state) = self.states.get_ref(&building.object_ref()).unwrap() else {
@@ -585,7 +584,7 @@ impl LogisticsRuntime {
         world: &World,
         building: &crate::world::Building,
     ) -> Option<crate::world::meta::BlockStatus> {
-        if !matches!(world.logistics.definitions.get(&building.block), Some(LogisticsBlock::BeamNode(_))) {
+        if !matches!(world.logistics.definition(&building.block).as_deref(), Some(LogisticsBlock::BeamNode(_))) {
             return None;
         }
         use crate::world::meta::BlockStatus;
@@ -607,8 +606,8 @@ impl LogisticsRuntime {
         building: &crate::world::Building,
         bundle: &Bundle,
     ) -> Option<[(&'static str, Bar); 2]> {
-        let definition = world.logistics.definitions.get(&building.block)?;
-        if definition.power_node().is_none() && !matches!(definition, LogisticsBlock::BeamNode(_)) {
+        let definition = world.logistics.definition(&building.block)?;
+        if definition.power_node().is_none() && !matches!(&*definition, LogisticsBlock::BeamNode(_)) {
             return None;
         }
         let graph = world.power_graph(building.power.as_ref().unwrap().graph);
@@ -640,7 +639,8 @@ impl LogisticsRuntime {
         building: &crate::world::Building,
         bundle: &Bundle,
     ) -> Option<(&'static str, Bar)> {
-        let config = world.logistics.definitions.get(&building.block)?.power_node()?;
+        let definition = world.logistics.definition(&building.block)?;
+        let config = definition.power_node()?;
         let links = building.power.as_ref().unwrap().links.len();
         Some(("connections", Bar::new(
             bundle.format("bar.powerlines", &[&links.to_string(), &config.max_nodes.to_string()]),

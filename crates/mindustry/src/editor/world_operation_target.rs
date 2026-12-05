@@ -16,8 +16,17 @@ pub struct WorldOperationTarget<'a, 'units, 'frame, 'services> {
 
 impl EditorInvalidations {
     pub(crate) fn invalidate_linked(&mut self, world: &World, x: i32, y: i32) {
-        let tile = world.tiles.getn(x, y);
-        let block = &world.blocks[tile.block as usize];
+        let tile = world.tiles.getn(x, y).object_ref();
+        self.invalidate_linked_ref(world, &tile);
+    }
+    pub(crate) fn invalidate_linked_ref(
+        &mut self,
+        world: &World,
+        reference: &crate::world::TileRef,
+    ) {
+        let tile = world.resolve_tile(reference);
+        let (x, y) = (tile.x as i32, tile.y as i32);
+        let block = world.resolve_block(&tile.block);
         if block.is_multiblock() {
             for dx in 0..block.size {
                 for dy in 0..block.size {
@@ -40,9 +49,9 @@ impl EditorOperationTarget for WorldOperationTarget<'_, '_, '_, '_> {
     fn get_tile_value(&self, x: i32, y: i32, operation: OperationType) -> i32 {
         let tile = self.world.tiles.getn(x, y);
         match operation {
-            OperationType::Floor => tile.floor as i32,
-            OperationType::Block => tile.block as i32,
-            OperationType::Overlay => tile.overlay as i32,
+            OperationType::Floor => self.world.resolve_block(&tile.floor).id as i32,
+            OperationType::Block => self.world.resolve_block(&tile.block).id as i32,
+            OperationType::Overlay => self.world.resolve_block(&tile.overlay).id as i32,
             OperationType::Rotation => self
                 .world
                 .build(x, y)
@@ -73,24 +82,27 @@ impl EditorOperationTarget for WorldOperationTarget<'_, '_, '_, '_> {
         }
         match operation {
             OperationType::Floor => {
-                if self.world.blocks[value as usize].is_floor() {
-                    self.world.set_floor(x, y, value as i16);
+                let floor = self.world.block_ref(value as i16);
+                if self.world.resolve_block(&floor).is_floor() {
+                    self.world.set_floor_ref(x, y, floor);
                 }
             }
             OperationType::Overlay => {
-                if self.world.blocks[value as usize].is_floor() {
-                    self.world.set_overlay(x, y, value as i16);
+                let overlay = self.world.block_ref(value as i16);
+                if self.world.resolve_block(&overlay).is_floor() {
+                    self.world.set_overlay_ref(x, y, overlay);
                 }
             }
             OperationType::Block => {
+                let block = self.world.block_ref(value as i16);
                 let (team, rotation) = self
                     .world
                     .build(x, y)
                     .map_or((0, 0), |build| (build.team, build.rotation));
-                self.world.set_block(
+                self.world.set_block_ref(
                     x,
                     y,
-                    value as i16,
+                    block,
                     team,
                     rotation,
                     self.combat,

@@ -1,6 +1,7 @@
 pub mod block_config_fragment;
 pub mod block_inventory_fragment;
 pub mod building_bars;
+pub mod building_consumption;
 pub mod building_flow_view;
 pub mod chat_fragment;
 pub mod hud_fragment;

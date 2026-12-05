@@ -12,7 +12,7 @@
 //! lastConfig, authorization, configured(), ConfigEvent and network delivery.
 
 use mindustry::{
-    ctype::{ContentKey, ContentType},
+    ctype::ContentValue,
     io::type_io::Object,
     ui::{
         UiAction,
@@ -118,24 +118,22 @@ impl super::Application {
                     &mut self.net,
                     &self.logic.state.rules,
                     &self.content,
+                    &self.logic.world.blocks,
                 )?;
             }
-            UiAction::ShowContentInfo(key) => self.show_native_content_info(key)?,
-            UiAction::ShowBlockInfo(id) => self.show_native_content_info(ContentKey {
-                content_type: ContentType::Block,
-                id,
-            })?,
+            UiAction::ShowContentInfo(value) => self.show_native_content_info(&value)?,
+            UiAction::ShowBlockInfo(reference) => self.show_native_content_info(&ContentValue::Block(reference))?,
             action => return Ok(Some(action)),
         }
         Ok(None)
     }
 
-    fn show_native_content_info(&mut self, key: ContentKey) -> Result<(), Box<dyn Error>> {
+    fn show_native_content_info(&mut self, value: &ContentValue) -> Result<(), Box<dyn Error>> {
         self.ui.show_content_info(
             &mut self.logic,
             &self.planets,
             &self.sector_presets,
-            key,
+            value,
             self.native.as_ref().unwrap().renderer.content_icons(),
         )?;
         if (self.ui.database.shown || self.ui.mod_content.shown) && self.ui.content_info.shown {
@@ -172,6 +170,10 @@ impl super::Application {
                     self.ui.logic_dialog.applied();
                     return Ok(());
                 }
+                let previous_editor = self.logic.state.rules.editor;
+                if self.ui.logic_dialog.force_editor_submission && self.ui.logic_dialog.edited_code().is_some() {
+                    self.logic.state.rules.editor = true;
+                }
                 if let Some((building, configuration)) = self
                     .ui
                     .logic_dialog
@@ -190,6 +192,8 @@ impl super::Application {
                         ));
                     } else {
                         self.submit_tile_configuration(building, configuration)?;
+                        // LogicBuild.showEditDialog restores only after successful configure.
+                        self.logic.state.rules.editor = previous_editor;
                     }
                 }
                 self.ui.logic_dialog.applied();

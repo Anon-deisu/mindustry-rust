@@ -1,19 +1,19 @@
 // Source: core/src/mindustry/world/blocks/production/SingleBlockProducer.java
-use crate::ContentId;
+use crate::ctype::ContentRef;
 use crate::world::blocks::payloads::BlockProducer;
 #[derive(Clone, Debug)]
 pub struct SingleBlockProducer {
     pub producer: BlockProducer,
-    pub result: ContentId,
+    pub result: ContentRef,
 }
 impl SingleBlockProducer {
-    pub fn new(producer: BlockProducer, router: ContentId) -> Self {
+    pub fn new(block: &mut crate::world::Block, router: ContentRef) -> Self {
         Self {
-            producer,
+            producer: BlockProducer::new(block),
             result: router,
         }
     }
-    pub fn recipe(&self) -> ContentId {
-        self.result
+    pub fn recipe(&self) -> ContentRef {
+        self.result.clone()
     }
 }

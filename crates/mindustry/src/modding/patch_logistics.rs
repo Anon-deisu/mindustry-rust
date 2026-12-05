@@ -61,8 +61,8 @@ macro_rules! inherited_fields {
 
 root_fields!(Conveyor,
     "speed" => F32(speed), "displayedSpeed" => F32(displayed_speed), "pushUnits" => Bool(push_units),
-    "junctionReplacement" => OptionalContent(junction_replacement, ContentType::Block),
-    "bridgeReplacement" => OptionalContent(bridge_replacement, ContentType::Block),
+    "junctionReplacement" => OptionalBlock(junction_replacement),
+    "bridgeReplacement" => OptionalBlock(bridge_replacement),
 );
 root_fields!(Router, "speed" => F32(speed));
 root_fields!(ItemSource, "itemsPerSecond" => I32(items_per_second));
@@ -85,7 +85,7 @@ root_fields!(LandingPad,
     "landSound" => SoundName(land_sound),
 );
 root_fields!(Accelerator,
-    "launchBlock" => Content(launch_block, ContentType::Block),
+    "launchBlock" => Block(launch_block),
     "powerBufferRequirement" => F32(power_buffer_requirement),
     "launchCandidates" => OptionalContentVec(launch_candidates, ContentType::Planet),
     "lightningSoundVolume" => F32(lightning_sound_volume),
@@ -221,8 +221,8 @@ inherited_fields!(LiquidBridge, bridge,);
 root_fields!(Duct,
     "speed" => F32(speed),
     "armored" => Bool(armored),
-    "bridgeReplacement" => OptionalContent(bridge_replacement, ContentType::Block),
-    "junctionReplacement" => OptionalContent(junction_replacement, ContentType::Block),
+    "bridgeReplacement" => OptionalBlock(bridge_replacement),
+    "junctionReplacement" => OptionalBlock(junction_replacement),
 );
 root_fields!(DuctJunction, "speed" => F32(speed), "transparentColor" => Color(transparent_color));
 root_fields!(DuctRouter, "speed" => F32(speed));
@@ -236,9 +236,9 @@ root_fields!(Unloader, "speed" => F32(speed), "allowCoreUnload" => Bool(allow_co
 root_fields!(DirectionalUnloader, "speed" => F32(speed), "allowCoreUnload" => Bool(allow_core_unload));
 root_fields!(Conduit,
     "padCorners" => Bool(pad_corners), "leaks" => Bool(leaks), "botColor" => Color(bottom_color),
-    "junctionReplacement" => OptionalContent(junction_replacement, ContentType::Block),
-    "bridgeReplacement" => OptionalContent(bridge_replacement, ContentType::Block),
-    "rotBridgeReplacement" => OptionalContent(rot_bridge_replacement, ContentType::Block),
+    "junctionReplacement" => OptionalBlock(junction_replacement),
+    "bridgeReplacement" => OptionalBlock(bridge_replacement),
+    "rotBridgeReplacement" => OptionalBlock(rot_bridge_replacement),
 );
 root_fields!(LiquidRouter, "liquidPadding" => F32(liquid_padding));
 root_fields!(StorageBlock, "coreMerge" => Bool(core_merge));

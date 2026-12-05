@@ -7,11 +7,11 @@ use crate::{
         math::{Angles, Mathf, Vec3},
         settings::Settings,
     },
-    content::{Blocks, ContentRegistry},
-    ctype::{ContentKey, ContentType, UnlockableContent},
+    content::ContentRegistry,
+    ctype::{ContentRef, ContentType, ContentValue, UnlockableContent},
     game::{CampaignRules, CampaignStats, GameState, Rules},
     graphics::g3d::planet_grid::PlanetGrid,
-    world::{blocks::Attributes, meta::env},
+    world::{BlockStore, blocks::Attributes, meta::env},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -59,8 +59,8 @@ pub enum PlanetMeshSpec {
         pieces: i32,
         scale: f32,
         tint_threshold: f32,
-        base: ContentId,
-        tint: ContentId,
+        base: ContentRef,
+        tint: ContentRef,
     },
 }
 #[derive(Clone, Debug)]
@@ -148,19 +148,19 @@ pub struct Planet {
     pub launch_music: String,
     pub ambient_music: Option<Vec<String>>,
     pub dark_music: Option<Vec<String>>,
-    pub default_core: ContentId,
+    pub default_core: ContentRef,
     pub parent: Option<ContentId>,
     pub solar_system: ContentId,
     pub children: Vec<ContentId>,
     pub tech_tree: Option<usize>,
     pub launch_candidates: Vec<ContentId>,
-    pub unlocked_on_land: Vec<ContentKey>,
+    pub unlocked_on_land: Vec<ContentValue>,
     pub stat_parent: Option<ContentId>,
     pub update_group: HashSet<ContentId>,
     pub campaign_rules: CampaignRules,
     pub campaign_rule_defaults: CampaignRules,
     pub rule_setter: fn(&mut Rules),
-    pub sector_capture_replacements: HashMap<ContentId, ContentId>,
+    pub sector_capture_replacements: HashMap<ContentRef, ContentRef>,
     pub data: Option<PlanetData>,
     pub campaign_stats: CampaignStats,
 }
@@ -172,6 +172,7 @@ impl Planet {
         parent: Option<ContentId>,
         radius: f32,
         existing: &mut [Planet],
+        default_core: ContentRef,
     ) -> Self {
         let orbit_radius = parent.map_or(0.0, |parent| {
             let parent = &existing[parent as usize];
@@ -257,7 +258,7 @@ impl Planet {
             launch_music: "launch".into(),
             ambient_music: None,
             dark_music: None,
-            default_core: Blocks::CORE_SHARD,
+            default_core,
             parent,
             solar_system,
             children: Vec::new(),
@@ -281,14 +282,14 @@ impl Planet {
         planet.allow_campaign_rules = planet.is_vanilla();
         planet
     }
-    pub fn set_sector_grid(&mut self, sector_size: usize, item_count: usize) {
+    pub fn set_sector_grid(&mut self, sector_size: usize, item_count: usize, core_shard: ContentRef) {
         if sector_size > 0 {
             let grid = PlanetGrid::create(sector_size);
             self.sectors = grid
                 .tiles
                 .iter()
                 .cloned()
-                .map(|tile| Sector::new(self.id, self.radius, tile, &grid, item_count))
+                .map(|tile| Sector::new(self.id, self.radius, tile, &grid, item_count, core_shard.clone()))
                 .collect();
             let first = &self.sectors[0].tile;
             self.sector_approx_radius = first.v.dst(grid.corners[first.corners[0]].v);
@@ -498,13 +499,14 @@ impl Planet {
         planets: &[Planet],
         settings: &mut Settings,
         registry: &ContentRegistry,
+        blocks: &BlockStore,
     ) -> io::Result<()> {
         if let Some(parent) = self.stat_parent.filter(|&id| id != self.id) {
-            planets[parent as usize].save_stats(planets, settings, registry)
+            planets[parent as usize].save_stats(planets, settings, registry, blocks)
         } else {
             let value = self
                 .campaign_stats
-                .to_json(registry)
+                .to_json(registry, blocks)
                 .map_err(io::Error::other)?;
             settings.put_json(&format!("{}-campaign-stats", self.name), &value)
         }
@@ -514,15 +516,16 @@ impl Planet {
         planets: &mut [Planet],
         settings: &mut Settings,
         registry: &ContentRegistry,
+        blocks: &BlockStore,
     ) -> io::Result<()> {
         if let Some(parent) = planets[id as usize]
             .stat_parent
             .filter(|&parent| parent != id)
         {
-            Self::clear_stats(parent, planets, settings, registry)
+            Self::clear_stats(parent, planets, settings, registry, blocks)
         } else {
             planets[id as usize].campaign_stats = CampaignStats::default();
-            planets[id as usize].save_stats(planets, settings, registry)
+            planets[id as usize].save_stats(planets, settings, registry, blocks)
         }
     }
     pub fn update_base_coverage(&mut self, state: &GameState, presets: &[SectorPreset]) {

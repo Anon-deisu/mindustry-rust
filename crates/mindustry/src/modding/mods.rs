@@ -439,7 +439,7 @@ pub struct Mods {
     pub mods: Vec<LoadedMod>,
     pub bundles: HashMap<String, Vec<PathBuf>>,
     research: Vec<super::content_research::PendingResearch>,
-    pending_initialization: Vec<(ContentLoadRun, crate::ctype::ContentKey)>,
+    pending_initialization: Vec<(ContentLoadRun, super::data_patcher::PatchTarget)>,
     // A name identifies the currently installed LoadedMod in this owner. Reinstall
     // removes the previous entry before appending the replacement, preserving the
     // original newImports order rather than the separately sorted mods list.
@@ -1076,14 +1076,14 @@ impl Mods {
                         self.research
                             .push(super::content_research::PendingResearch {
                                 run: run.clone(),
-                                content: content.key,
+                                content: content.target.clone(),
                                 value,
                             });
                     }
                     initialized.push((run, content));
                 }
                 Err(message) => {
-                    let value = unlockable_mut(world, units.as_deref_mut(), content.key)
+                    let value = unlockable_mut(world, units.as_deref_mut(), &content.target)
                         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
                     value.minfo.error = Some(format!("{}: {message}", run.file.display()));
                     value.minfo.base_error = Some(message.clone());
@@ -1096,24 +1096,23 @@ impl Mods {
             }
         }
         for (run, content) in initialized {
-            if let Some(entry) = self.pending_initialization.iter_mut().find(|entry| entry.1 == content.key) {
+            if let Some(entry) = self.pending_initialization.iter_mut().find(|entry| entry.1 == content.target) {
                 entry.0 = run;
             } else {
-                self.pending_initialization.push((run, content.key));
+                self.pending_initialization.push((run, content.target));
             }
         }
         // Content is loaded before live buildings exist. Their fixed-size
         // modules and the consumer filters must see the final item/liquid set.
         world.item_count = world.items.len();
         world.liquid_count = world.liquids.len();
-        for block in &mut world.blocks {
-            if !self.pending_initialization.iter().any(|(_, key)| key.content_type == ContentType::Block && key.id == block.id) {
+        world.blocks.for_each_active_mut(|block| {
+            if !self.pending_initialization.iter().any(|(_, target)| matches!(target,
+                super::data_patcher::PatchTarget::Block(reference) if reference == &block.reference()
+            )) {
                 block.check_content_array_capacity(world.item_count, world.liquid_count);
             }
-        }
-        for index in 0..world.blocks.len() {
-            super::data_patcher::refresh_block_views(world, index as crate::ContentId);
-        }
+        });
         world.processors.register_blocks(&world.blocks, registry);
         Ok(report)
     }
@@ -1124,25 +1123,30 @@ impl Mods {
         mut units: Option<&mut crate::entities::UnitWorld>,
     ) -> io::Result<ModLoadReport> {
         let mut pending = std::mem::take(&mut self.pending_initialization);
-        pending.sort_by_key(|(_, key)| (key.content_type as u8, key.id));
+        pending.sort_by_key(|(_, target)| {
+            let key = target.key();
+            (key.content_type as u8, key.id)
+        });
         let mut report = ModLoadReport::default();
         let pending_blocks: HashSet<_> = pending.iter()
-            .filter(|(_, key)| key.content_type == ContentType::Block)
-            .map(|(_, key)| key.id).collect();
-        for (run, key) in pending {
-            if let Err(message) = super::content_parser::initialize_init(world, units.as_deref_mut(), key) {
-                self.content_error(&run, Some(key), message.clone());
+            .filter_map(|(_, target)| match target {
+                super::data_patcher::PatchTarget::Block(reference) => Some(reference.clone()),
+                super::data_patcher::PatchTarget::Other(_) => None,
+            }).collect();
+        for (run, target) in pending {
+            if let Err(message) = super::content_parser::initialize_init(world, units.as_deref_mut(), &target) {
+                self.content_error(&run, Some(target.key()), message.clone());
                 report.failures.push(ModLoadFailure { file: run.file, message });
             }
         }
         // Built-in content currently constructs its consumer views earlier.
         // Reapply those existing consumers at the final-content init boundary:
         // merely resizing false entries misses mod flammable/coolant items.
-        for block in &mut world.blocks {
-            if !pending_blocks.contains(&block.id) {
+        world.blocks.for_each_active_mut(|block| {
+            if !pending_blocks.contains(&block.reference()) {
                 block.apply_consumers(&world.items, &world.liquids);
             }
-        }
+        });
         Ok(report)
     }
     /// Applies files to their matching locale layer, in dependency override order.
@@ -1185,14 +1189,14 @@ impl Mods {
         let mut nodes = Vec::new();
         for pending in std::mem::take(&mut self.research) {
             let run = pending.run.clone();
-            let key = pending.content;
+            let target = pending.content.clone();
             match pending.declare(tree, context, registry) {
                 Ok(node) => nodes.push(node),
                 Err(message) => {
-                    self.content_error(&run, Some(key), message.clone());
-                    context.content_mut(key).minfo.error =
+                    self.content_error(&run, Some(target.key()), message.clone());
+                    context.content_mut(&target).minfo.error =
                         Some(format!("{}: {message}", run.file.display()));
-                    context.content_mut(key).minfo.base_error = Some(message.clone());
+                    context.content_mut(&target).minfo.base_error = Some(message.clone());
                     report.failures.push(ModLoadFailure {
                         file: run.file,
                         message,
@@ -1205,11 +1209,11 @@ impl Mods {
                 Ok(warnings) => report.warnings.extend(warnings),
                 Err(message) => {
                     let run = &node.pending.run;
-                    let key = node.pending.content;
-                    self.content_error(run, Some(key), message.clone());
-                    context.content_mut(key).minfo.error =
+                    let target = &node.pending.content;
+                    self.content_error(run, Some(target.key()), message.clone());
+                    context.content_mut(target).minfo.error =
                         Some(format!("{}: {message}", run.file.display()));
-                    context.content_mut(key).minfo.base_error = Some(message.clone());
+                    context.content_mut(target).minfo.base_error = Some(message.clone());
                     report.failures.push(ModLoadFailure {
                         file: run.file.clone(),
                         message,

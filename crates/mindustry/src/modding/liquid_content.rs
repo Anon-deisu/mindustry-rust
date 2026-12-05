@@ -7,6 +7,7 @@ use crate::{
     ContentId,
     content::Blocks,
     core::World,
+    ctype::ContentRef,
     world::{
         Block,
         blocks::{
@@ -32,40 +33,54 @@ pub(super) fn construct(class: &str, id: ContentId, name: &str) -> (Block, Logis
     (base, definition)
 }
 
-pub(super) fn initialize(world: &mut World, id: ContentId) {
+pub(super) fn initialize(world: &mut World, reference: &ContentRef) {
     // Conduit.init performs super.init before nullable replacement resolution;
     // the remaining supported liquid classes inherit that base init unchanged.
-    world.blocks[id as usize].initialize_content(&world.items, &world.liquids, false);
-    let replacement = match &world.logistics.definitions[&id] {
-        LogisticsBlock::Conduit(config) | LogisticsBlock::ArmoredConduit(config) => {
-            config.bridge_replacement
+    world
+        .blocks
+        .resolve_mut(reference)
+        .initialize_content(&world.items, &world.liquids, false);
+    let object_id = reference.object_id();
+    let replacement = {
+        let definition = world.logistics.definitions[&object_id].borrow();
+        match &*definition {
+            LogisticsBlock::Conduit(config) | LogisticsBlock::ArmoredConduit(config) => {
+                config.bridge_replacement.clone()
+            }
+            LogisticsBlock::LiquidBlock
+            | LogisticsBlock::LiquidRouter(_)
+            | LogisticsBlock::LiquidJunction => return,
+            _ => unreachable!("liquid init requires its actual subtype"),
         }
-        LogisticsBlock::LiquidBlock
-        | LogisticsBlock::LiquidRouter(_)
-        | LogisticsBlock::LiquidJunction => return,
-        _ => unreachable!("liquid init requires its actual subtype"),
     };
     // LiquidBridge and BufferedItemBridge both inherit ItemBridge. A
     // DirectionLiquidBridge is not an ItemBridge and belongs in rotBridgeReplacement.
     let valid_bridge = replacement.is_some_and(|replacement| {
-        matches!(
-            world.logistics.definitions.get(&replacement),
-            Some(
-                LogisticsBlock::ItemBridge(_)
-                    | LogisticsBlock::BufferedItemBridge(_)
-                    | LogisticsBlock::LiquidBridge(_)
-            )
-        )
+        world
+            .logistics
+            .definitions
+            .get(&replacement.object_id())
+            .is_some_and(|definition| {
+                matches!(
+                    &*definition.borrow(),
+                    LogisticsBlock::ItemBridge(_)
+                        | LogisticsBlock::BufferedItemBridge(_)
+                        | LogisticsBlock::LiquidBridge(_)
+                )
+            })
     });
+    let junction = world.block_ref(Blocks::LIQUID_JUNCTION);
+    let bridge = world.block_ref(Blocks::BRIDGE_CONDUIT);
+    let mut definition = world.logistics.definitions[&object_id].borrow_mut();
     let (LogisticsBlock::Conduit(config) | LogisticsBlock::ArmoredConduit(config)) =
-        world.logistics.definitions.get_mut(&id).unwrap()
+        &mut *definition
     else {
         unreachable!()
     };
     if config.junction_replacement.is_none() {
-        config.junction_replacement = Some(Blocks::LIQUID_JUNCTION);
+        config.junction_replacement = Some(junction);
     }
     if !valid_bridge {
-        config.bridge_replacement = Some(Blocks::BRIDGE_CONDUIT);
+        config.bridge_replacement = Some(bridge);
     }
 }

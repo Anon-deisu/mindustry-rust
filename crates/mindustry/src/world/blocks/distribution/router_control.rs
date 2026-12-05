@@ -84,7 +84,7 @@ impl World {
                 detached_unit.as_deref(),
                 detached_building.as_deref(),
             );
-            proxy.tile(building, self.block(building.block));
+            proxy.tile(building, self.resolve_block(&building.block));
         }
         let result = proxy.unit.unit_ref();
         units.block_units.insert(id, proxy);

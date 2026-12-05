@@ -205,17 +205,17 @@ impl ContentIconPacker for ModIconPacker<'_> {
 /// block_icons::generate (which also scales UI icons and computes block_colors).
 pub(crate) fn create_block_icons(
     world: &mut mindustry::core::World,
-    id: mindustry::ContentId,
+    reference: &mindustry::ctype::ContentRef,
     packer: &mut impl ContentIconPacker,
     linear: bool,
 ) -> Result<(), Box<dyn Error>> {
-    if !world.block(id).synthetic() {
-        let pixels = packer.pixels(&world.block(id).full_icon.as_ref().unwrap().name)?;
-        world.blocks[id as usize].map_color = Color::rgba8888(u32::from_be_bytes(
+    if !world.resolve_block(reference).synthetic() {
+        let pixels = packer.pixels(&world.resolve_block(reference).full_icon.as_ref().unwrap().name)?;
+        world.resolve_block_mut(reference).map_color = Color::rgba8888(u32::from_be_bytes(
             pixels.get_raw(pixels.width / 2, pixels.height / 2),
         ));
     }
-    let block = world.block(id);
+    let block = world.resolve_block(reference);
     let team_region = packer.region(&format!("{}-team", block.name));
     if packer.is_found(&team_region) {
         for team in mindustry::game::Team::all() {
@@ -243,7 +243,7 @@ pub(crate) fn create_block_icons(
             }
         }
     }
-    let icons = mindustry::graphics::BlockRenderer::generated_icons(world, id, packer);
+    let icons = mindustry::graphics::BlockRenderer::generated_icons(world, reference, packer);
     let mut last = None;
     if block.outline_icon {
         let index = if block.outlined_icon >= 0 {
@@ -260,7 +260,7 @@ pub(crate) fn create_block_icons(
             packer.add(IconPage::Main, region.name.clone(), image)?;
         }
     }
-    let outlines = mindustry::graphics::BlockRenderer::outline_regions(world, id, packer);
+    let outlines = mindustry::graphics::BlockRenderer::outline_regions(world, reference, packer);
     for region in outlines {
         if packer.is_found(&region) {
             let mut image = packer.pixels(&region.name)?
@@ -544,9 +544,10 @@ impl Renderer {
             let pregenerated = enabled.iter().find(|m| m.name == *name).unwrap().meta.pregenerated;
             world.blocks[index].load_icon(&Shadow { packers: &packers, atlas: self });
             if world.blocks[index].generate_icons && !pregenerated {
+                let reference = world.blocks.current_ref(index as mindustry::ContentId);
                 create_block_icons(
                     world,
-                    index as mindustry::ContentId,
+                    &reference,
                     &mut ModIconPacker { packers: &mut packers, atlas: self },
                     linear,
                 )?;

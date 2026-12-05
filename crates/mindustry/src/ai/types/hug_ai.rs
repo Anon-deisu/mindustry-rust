@@ -28,7 +28,7 @@ impl HugAI {
             if unit.within(
                 core.x,
                 core.y,
-                definition.max_range / 1.1 + context.world.block(core.block).size as f32 * 4.0,
+                definition.max_range / 1.1 + context.world.resolve_block(&core.block).size as f32 * 4.0,
             ) {
                 self.base.target = Some(WeaponTargetId::Building(core.id));
                 for mount in &mut unit.mounts {

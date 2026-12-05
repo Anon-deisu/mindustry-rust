@@ -1,10 +1,10 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadSource.java
-use super::{PayloadBlock, PayloadBlockState};
+use super::{PayloadBlock, PayloadBlockState, PayloadContent};
 use crate::{
     ContentId,
     arc::math::Vec2,
     core::World,
-    ctype::{ContentKey, ContentType, ModOrigin},
+    ctype::{ContentRef, ContentType, ModOrigin},
     entities::unit_world::UnitWorld,
     game::Rules,
     graphics::draw::{DrawList, RegionSource, TextureRegion},
@@ -28,9 +28,8 @@ pub struct PayloadSourceSelection<'a> {
 }
 
 impl PayloadSource {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
-        let mut payload = PayloadBlock::new(id, name);
-        let block = &mut payload.block;
+    pub fn new(block: &mut Block) -> Self {
+        let payload = PayloadBlock::new(block);
         block.size = 3;
         block.update = true;
         block.outputs_payload = true;
@@ -48,16 +47,16 @@ impl PayloadSource {
         Self { payload }
     }
 
-    pub fn can_produce_block(&self, block: &Block, context: &PayloadSourceSelection<'_>) -> bool {
+    pub fn can_produce_block(&self, base: &Block, block: &Block, context: &PayloadSourceSelection<'_>) -> bool {
         !block.removed
             && block.is_visible(
                 context.rules,
                 context.visibility,
                 context.advanced_launch_pad_unlocked,
             )
-            && block.size < self.payload.block.size
+            && block.size < base.size
             && block.allowed_in_payloads
-            && !context.rules.is_block_banned(block.id)
+            && !context.rules.is_block_banned(&block.reference())
             && block.environment_buildable(context.planet, context.sun)
     }
 
@@ -70,64 +69,60 @@ impl PayloadSource {
 
     pub fn plan_configs(
         &self,
+        base: &Block,
         world: &World,
         units: &UnitWorld,
         context: &PayloadSourceSelection<'_>,
-    ) -> Vec<ContentKey> {
+    ) -> Vec<PayloadContent> {
         world
             .blocks
             .iter()
-            .filter(|block| self.can_produce_block(block, context))
-            .map(|block| ContentKey {
-                content_type: ContentType::Block,
-                id: block.id,
-            })
+            .filter(|block| self.can_produce_block(base, block, context))
+            .map(|block| PayloadContent::Block(block.reference()))
             .chain(
                 units
                     .unit_types
                     .values()
                     .filter(|unit| self.can_produce_unit(unit, context.rules))
-                    .map(|unit| ContentKey {
-                        content_type: ContentType::Unit,
-                        id: unit.id,
-                    }),
+                    .map(|unit| PayloadContent::Unit(unit.id)),
             )
             .collect()
     }
 
-    pub fn icons(&self, regions: &impl RegionSource) -> Vec<TextureRegion> {
+    pub fn icons(&self, base: &Block, regions: &impl RegionSource) -> Vec<TextureRegion> {
         vec![
-            regions.region(&self.payload.block.name),
-            self.region("-out", regions),
-            self.region("-top", regions),
+            regions.region(&base.name),
+            self.region(base, "-out", regions),
+            self.region(base, "-top", regions),
         ]
     }
 
-    fn region(&self, suffix: &str, regions: &impl RegionSource) -> TextureRegion {
-        let mod_name = match &self.payload.block.minfo.origin {
+    fn region(&self, base: &Block, suffix: &str, regions: &impl RegionSource) -> TextureRegion {
+        let mod_name = match &base.minfo.origin {
             Some(ModOrigin::Mod { name, .. }) => Some(name.as_str()),
             _ => None,
         };
-        self.payload.factory_region(suffix, mod_name, regions)
+        self.payload.factory_region(base, suffix, mod_name, regions)
     }
 
     pub fn draw_plan(
         &self,
+        base: &Block,
         x: f32,
         y: f32,
         rotation: i32,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        sprite(draw, &regions.region(&self.payload.block.name), x, y, 0.0);
+        sprite(draw, &regions.region(&base.name), x, y, 0.0);
         sprite(
             draw,
-            &self.region("-out", regions),
+            &self.region(base, "-out", regions),
             x,
             y,
             rotation as f32 * 90.0,
         );
-        sprite(draw, &self.region("-top", regions), x, y, 0.0);
+        sprite(draw, &self.region(base, "-top", regions), x, y, 0.0);
     }
 }
 
@@ -135,7 +130,7 @@ impl PayloadSource {
 pub struct PayloadSourceState {
     pub base: PayloadBlockState,
     pub unit: Option<ContentId>,
-    pub config_block: Option<ContentId>,
+    pub config_block: Option<ContentRef>,
     pub command_position: Option<CommandPositionRef>,
     pub scale: f32,
 }
@@ -143,29 +138,21 @@ pub struct PayloadSourceState {
 impl PayloadSourceState {
     pub const VERSION: u8 = 1;
 
-    pub fn config(&self) -> Option<ContentKey> {
-        self.unit
-            .map(|id| ContentKey {
-                content_type: ContentType::Unit,
-                id,
-            })
-            .or_else(|| {
-                self.config_block.map(|id| ContentKey {
-                    content_type: ContentType::Block,
-                    id,
-                })
-            })
+    pub fn config(&self) -> Option<PayloadContent> {
+        self.unit.map(PayloadContent::Unit)
+            .or_else(|| self.config_block.clone().map(PayloadContent::Block))
     }
 
     pub fn configure_block(
         &mut self,
         source: &PayloadSource,
-        block: ContentId,
+        base: &Block,
+        block: ContentRef,
         context: &PayloadSourceSelection<'_>,
         world: &mut World,
         units: &mut UnitWorld,
     ) {
-        if source.can_produce_block(world.block(block), context) && self.config_block != Some(block)
+        if source.can_produce_block(base, world.resolve_block(&block), context) && self.config_block.as_ref() != Some(&block)
         {
             self.config_block = Some(block);
             self.unit = None;
@@ -211,12 +198,13 @@ impl PayloadSourceState {
     pub fn draw(
         &mut self,
         source: &PayloadSource,
+        base: &Block,
         building: &Building,
         regions: &impl RegionSource,
         draw: &mut DrawList,
         renderer: &mut impl super::render::PayloadDraw,
     ) {
-        source.draw_plan(building.x, building.y, building.rotation, regions, draw);
+        source.draw_plan(base, building.x, building.y, building.rotation, regions, draw);
         draw.scale = [self.scale, self.scale];
         super::render::draw_block_payload(building, &mut self.base, draw, renderer);
         draw.reset();
@@ -225,7 +213,7 @@ impl PayloadSourceState {
     /// PayloadBlock fields precede these subclass bytes.
     pub fn write_extra(&self, output: &mut dyn Write) -> io::Result<()> {
         output.write_all(&self.unit.unwrap_or(-1).to_be_bytes())?;
-        output.write_all(&self.config_block.unwrap_or(-1).to_be_bytes())?;
+        output.write_all(&self.config_block.as_ref().map_or(-1, ContentRef::id).to_be_bytes())?;
         let position = self
             .command_position
             .as_ref()
@@ -238,7 +226,7 @@ impl PayloadSourceState {
         &mut self,
         input: &mut dyn Read,
         revision: u8,
-        map_content: &mut dyn FnMut(ContentType, ContentId) -> Option<ContentId>,
+        map_content: &mut dyn FnMut(ContentType, ContentId) -> Option<PayloadContent>,
     ) -> io::Result<()> {
         let mut content = [0; 2];
         input.read_exact(&mut content)?;
@@ -246,14 +234,14 @@ impl PayloadSourceState {
         self.unit = if unit == -1 {
             None
         } else {
-            map_content(ContentType::Unit, unit)
+            map_content(ContentType::Unit, unit).map(|content| match content { PayloadContent::Unit(id) => id, _ => unreachable!("unit decoder returns its original content kind") })
         };
         input.read_exact(&mut content)?;
         let block = i16::from_be_bytes(content);
         self.config_block = if block == -1 {
             None
         } else {
-            map_content(ContentType::Block, block)
+            map_content(ContentType::Block, block).map(|content| match content { PayloadContent::Block(reference) => reference, _ => unreachable!("block decoder binds a canonical Block reference") })
         };
         if revision >= 1 {
             let mut number = [0; 4];

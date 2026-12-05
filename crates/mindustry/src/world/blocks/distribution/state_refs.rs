@@ -80,7 +80,7 @@ pub fn incinerate_effect(
         block_unit_world::resolve_building(world, access, source, detached_unit, detached_building);
     let edge = crate::world::edges::get_facing_edge(
         &world.tiles,
-        world.block(from.block).size,
+        world.resolve_block(&from.block).size,
         from.tile_x(),
         from.tile_y(),
         building.tile_x(),
@@ -88,7 +88,7 @@ pub fn incinerate_effect(
     );
     let edge2 = crate::world::edges::get_facing_edge(
         &world.tiles,
-        world.block(building.block).size,
+        world.resolve_block(&building.block).size,
         building.tile_x(),
         building.tile_y(),
         from.tile_x(),
@@ -130,10 +130,13 @@ pub fn handle_core_item(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    let LogisticsBlock::Core(config) = &world.logistics.definitions[&building.block] else {
+    let definition = world.logistics.definitions[&building.block.object_id()].clone();
+        let definition_body = definition.borrow();
+        let LogisticsBlock::Core(config) = &*definition_body else {
         unreachable!()
     };
     let incinerate = config.incinerate_non_buildable && !world.items[item as usize].buildable;
+    drop(definition_body);
     let team = building.team;
     if team == frame.state.rules.default_team {
         *frame.state.stats.core_item_count.entry(item).or_insert(0) += 1;
@@ -220,8 +223,9 @@ pub fn stack_load_effect(
         detached_unit,
         detached_building,
     );
-    let LogisticsBlock::StackConveyor(config) = &world.logistics.definitions[&building.block]
-    else {
+    let definition = world.logistics.definitions[&building.block.object_id()].clone();
+        let definition_body = definition.borrow();
+        let LogisticsBlock::StackConveyor(config) = &*definition_body else {
         unreachable!()
     };
     let (position, x, y, name) = (
@@ -273,10 +277,13 @@ pub fn handle_core_stack(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    let LogisticsBlock::Core(config) = &world.logistics.definitions[&building.block] else {
+    let definition = world.logistics.definitions[&building.block.object_id()].clone();
+        let definition_body = definition.borrow();
+        let LogisticsBlock::Core(config) = &*definition_body else {
         unreachable!()
     };
     let incinerate = config.incinerate_non_buildable && !world.items[item as usize].buildable;
+    drop(definition_body);
     let LogisticsState::Core(core) = state(
         world,
         access,

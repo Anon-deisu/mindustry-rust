@@ -10,29 +10,28 @@ use crate::{
 };
 
 impl RepairTurret {
-    pub fn init(&mut self, initialize_block: impl FnOnce(&mut Block)) {
+    pub fn init(&mut self, block: &mut Block, initialize_block: impl FnOnce(&mut Block)) {
         if self.accept_coolant {
-            self.block.has_liquids = true;
+            block.has_liquids = true;
             let mut coolant = ConsumeCoolant::new(self.coolant_use);
             coolant.base = coolant.base.optional(true, true);
-            self.block.add_consumer(Consumer::Coolant(coolant));
+            block.add_consumer(Consumer::Coolant(coolant));
         }
 
         // RepairPointBuild's target predicate is evaluated by the real power
         // request dispatch; the consumer stores the original configured usage.
-        self.block.add_consumer(Consumer::Power(ConsumePower::new(
+        block.add_consumer(Consumer::Power(ConsumePower::new(
             self.power_use,
             0.0,
             false,
         )));
-        self.block.clip_size = self
-            .block
+        block.clip_size = block
             .clip_size
-            .max(self.block.size as f32 * TILE_SIZE + (self.repair_radius + TILE_SIZE) * 2.0);
-        initialize_block(&mut self.block);
+            .max(block.size as f32 * TILE_SIZE + (self.repair_radius + TILE_SIZE) * 2.0);
+        initialize_block(block);
     }
 
-    pub fn append_stats(&self, stats: &mut Stats, liquids: &[Liquid], strength_label: &str) {
+    pub fn append_stats(&self, block: &Block, stats: &mut Stats, liquids: &[Liquid], strength_label: &str) {
         stats.add_number(
             Stat::RANGE,
             self.repair_radius / TILE_SIZE,
@@ -54,7 +53,7 @@ impl RepairTurret {
                     strength: true,
                     liquids: liquids
                         .iter()
-                        .filter(|liquid| self.block.consumes_liquid(liquid.id))
+                        .filter(|liquid| block.consumes_liquid(liquid.id))
                         .map(|liquid| liquid.id)
                         .collect(),
                 },
