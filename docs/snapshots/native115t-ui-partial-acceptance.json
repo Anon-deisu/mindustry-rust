@@ -1,0 +1,57 @@
+{
+  "created_utc": "2026-12-05T13:19:58.385835+00:00",
+  "status": "JOIN_PASS_CORE_NOT_YET_VERIFIED",
+  "snapshot": "diagnostic115t",
+  "source_manifest_sha256": "37347e1ecaf4e322f1382895944e159795a11dbace68a9024cad8f31bfaa8b38",
+  "exe_sha256": "787c2db4d2f3cf38b1b3a57b2a55317587f8587ed7915b5716822e7da22573c5",
+  "join": {
+    "accepted": true,
+    "run": "user-join-crash/native115t-join-fixed/run.json",
+    "run_sha256": "2ed15d3fe99dc2a0dcc1ae0172b02ed5e40fb8b21c942a3a91794551b83f23c2",
+    "pid": 53640,
+    "exit_code": 0,
+    "source_settings_unchanged": true,
+    "screenshot_sha256": "c13a52a2940202ab12871e53e38c83255300722184780f80cc10ea07347660c0",
+    "ocr_file": "user-join-crash/native115t-join-fixed/join-ocr.json",
+    "ocr_sha256": "790ac31896b721ea29e4a826333fbf4930f18a3cf4879481a88b570b7582a3e6",
+    "method": "Windows.Media.Ocr recognizes actual GPU capture. view_image content was not visually rendered to the agent, so no direct visual claim.",
+    "recognized_page_labels": [
+      "加 入 游 戏",
+      "名 称 ：",
+      "本 地 服 务 器",
+      "搜 索 服 务 器 中",
+      "远 程 服 务 器",
+      "社 区 服 务 器",
+      "搜 索 ："
+    ]
+  },
+  "core": {
+    "accepted": false,
+    "reason": "Actual inventory resource panel not established from captures; no anchor movement verdict.",
+    "runs": [
+      {
+        "path": "user-core-anchor\\native115t-core/run.json",
+        "sha256": "55a2d6f710738c7c0a93359f8043ee327ddc20c11ec368a3d7cf146ce24b4634",
+        "pid": 47620,
+        "exit_code": 1,
+        "note": "inspection key d rejected before first frame"
+      },
+      {
+        "path": "user-core-anchor\\native115t-core-visible/run.json",
+        "sha256": "978ed83144161ccfe82a82b18eeb1528cd448d0dc4667208073acbc7b1f3ca3d",
+        "pid": 2432,
+        "exit_code": 0,
+        "note": "Real focused Win32 input and movement; panel not established; not a pass"
+      },
+      {
+        "path": "user-core-anchor\\native115t-core-edge/run.json",
+        "sha256": "f5be1c5b41a2b4d688c704f1457eb42e0e9e8ea566c1625035877482d1a346f8",
+        "pid": 16228,
+        "exit_code": 0,
+        "note": "Real focused Win32 input and movement; panel not established; not a pass"
+      }
+    ]
+  },
+  "root_dist_modified": false,
+  "cargo_tests_git_run": false
+}

@@ -1150,7 +1150,7 @@ impl super::Application {
                     fetch_community_servers(bleeding_edge).map_err(|error| error.to_string());
                 let _ = sender.send(result);
             })?;
-        self.ui.join.community_status = self.ui.bundle.resolve("@servers.global.refreshing").into();
+        self.ui.join.community_status.clear();
         self.ui_actions.community = Some(CommunityFetch { generation, result });
         Ok(())
     }

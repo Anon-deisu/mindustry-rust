@@ -1,126 +1,39 @@
 {
+  "snapshot": "diagnostic115t",
   "executable": "Mindustry.exe",
+  "sha256": "787c2db4d2f3cf38b1b3a57b2a55317587f8587ed7915b5716822e7da22573c5",
+  "source_snapshot": "diagnostic115t-src",
+  "source_manifest": "target/verification/diagnostic115t-src.json",
+  "source_manifest_sha256": "37347e1ecaf4e322f1382895944e159795a11dbace68a9024cad8f31bfaa8b38",
+  "previous_snapshot": "diagnostic115s",
+  "previous_sha256": "0197ccdfb5681fdcc59c007d2eec6ac6bd22f4a7e0a43bac92e7ccdebb729724",
+  "previous_artifact_record": "target/verification/root-artifact-115s.json",
   "launcher": "Play-Mindustry.cmd",
-  "snapshot": "diagnostic115s",
-  "source_snapshot": "diagnostic115s-src",
-  "base_source_commit": "c06a08326020ecb85321e8d0705c5c98cdd0921b",
-  "source_binding": "Exact immutable115s source: verified115r plus complete Builder runtime layer; no116/117/120 or115q diagnostics included.",
-  "source_manifest": "target/verification/diagnostic115s-src.json",
-  "source_manifest_sha256": "a29029c04be9d0370cff281d712cbc2caed751d15caca21bc76bf523a4a11c99",
-  "source_files": 1791,
-  "sha256": "0197ccdfb5681fdcc59c007d2eec6ac6bd22f4a7e0a43bac92e7ccdebb729724",
   "assets": "target/assets",
+  "updated_utc": "2026-12-05T13:13:44.883460+00:00",
   "verification": [
-    "target/verification/diagnostic115s-src.json",
-    "target/verification/check115s-exit.txt",
-    "target/verification/check115s-evidence.json",
-    "target/verification/build115s-exit.txt",
-    "target/verification/build115s-evidence.json",
-    "target/verification/build115s-server-exit.txt",
-    "target/verification/build115s-server-evidence.json",
-    "target/verification/diagnostic115s-handoff.json",
-    "target/verification/native115s-network-acceptance.json",
-    "target/verification/network115s-run.json",
-    "target/verification/network115s-world-readback.json",
-    "target/verification/network115s-builder-readback.json"
+    "target/verification/check115t-evidence.json",
+    "target/verification/build115t-evidence.json",
+    "target/verification/user-join-crash/native115t-join-fixed/run.json",
+    "target/verification/user-core-anchor/native115t-core-pan/run.json"
   ],
-  "verification_sha256": {
-    "diagnostic115s-src.json": "a29029c04be9d0370cff281d712cbc2caed751d15caca21bc76bf523a4a11c99",
-    "check115s-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
-    "check115s-evidence.json": "8b2521d4fea2f9402d7715c370dc6d927d7560efe9da029fd4d19b07d421512f",
-    "build115s-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
-    "build115s-evidence.json": "82e25770def36944bf04b5c388765c270694a1d33be43f916a80817bc606ee13",
-    "build115s-server-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
-    "build115s-server-evidence.json": "c613e45a82704d79b8a4097630c7b9ae28b229c6d2921f9bfecb209fa9e7cc01",
-    "diagnostic115s-handoff.json": "713d1afba8eb61f9ad5d257c55f4c3b39f293d952fb30f9f6a46e49b2ac86542",
-    "native115s-network-acceptance.json": "4020f953c15a9dcfcb8cb5e74df1f278e46204f249091029318a9555c3631eed",
-    "network115s-run.json": "9edbf9bf0f5e26c04bff87914c6222378c4b5e7d8ea664be28a1b8ef90266b64",
-    "network115s-world-readback.json": "0a9c62a6ca370876914e43eee4896968cac7455daa14cd2cc218b3a5b7c2a7f9",
-    "network115s-builder-readback.json": "e22987f60c3dc8450f8aacebc77b5922854d94ba8dfca17685dcf021b6163868"
-  },
-  "verified_scope": "One115s server and one115s desktop: real Join UI, actual127.0.0.1 peer, original Maze sandbox world/player, actual completed Duo builds, PayloadSource416 configured to Evoke58, factory initialization and released-unit continuous running, real client Save UI, matching server/client map and unit evidence, then natural process exits. Known active-Quit error notice is recorded, not accepted as clean UX.",
-  "not_full_game_or_complete_ai_behavior_acceptance": true,
-  "native_evidence_dates": {
-    "network115s": {
-      "file": "network115s-run.json",
-      "sha256": "9edbf9bf0f5e26c04bff87914c6222378c4b5e7d8ea664be28a1b8ef90266b64",
-      "session": 35800,
-      "completed": true,
-      "command_log_file": "network115s-commands.jsonl",
-      "command_log_sha256": "72d59357fe99a77f004171a07456a0621d8178e2c337598ac7a496a749464226",
-      "completed_ui_and_server_commands": 87,
-      "client_pid": 2016,
-      "client_hwnd": 20123004,
-      "server_pid": 30520,
-      "client_exit_code": 0,
-      "server_exit_code": 0,
-      "client_termination": "natural_exit",
-      "server_termination": "natural_exit",
-      "client_end_utc": "2026-12-05T09:56:05.216942+00:00",
-      "server_end_utc": "2026-12-05T09:56:05.267797+00:00",
-      "client_executable_sha256": "0197ccdfb5681fdcc59c007d2eec6ac6bd22f4a7e0a43bac92e7ccdebb729724",
-      "server_executable_sha256": "c2dfee0a86c02081f2ab055d5144c6713b96cff5aa6b04848cefe88ac75a30dc",
-      "client_command": [
-        "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115s-bin\\Mindustry.exe",
-        "--assets",
-        "D:\\MDT\\mindustryrust\\target\\assets",
-        "--locale",
-        "zh_CN",
-        "-width",
-        "900",
-        "-height",
-        "700",
-        "-maximized",
-        "false",
-        "--data-dir",
-        "D:\\MDT\\mindustryrust\\target\\verification\\network115s-client-profile"
-      ],
-      "server_command": [
-        "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115s-bin\\mindustry-server.exe",
-        "config port 6567,host Maze sandbox,status,players,save before"
-      ],
-      "initial_client_preferences": {
-        "ip": "127.0.0.1",
-        "communityservers": false
-      },
-      "owned_window_title": "Mindustry - network115s verification - PID 2016"
-    }
-  },
-  "known_remaining_issues": [
-    {
-      "name": "active_quit_connection_closed_notice",
-      "actual_sequence": "Client Save UI completed, Escape to Pause, Quit and confirmation, serverplayers0, then main-menu Connection closed error notice. Server was still running. Confirming the notice and pressing menu Quit exited client0; only then server received exit and exited0.",
-      "screenshot": "network115s-disconnected-menu.png",
-      "owner": "/root/network_quit_notice120",
-      "requires_new_native_run_for_this_acceptance": false
+  "verified_scope": "Actual same user-settings copy with community servers default enabled: Play/Join click115s failed exit101 at bundle.rs205;115t ran500 frames and exited0. Official Maze fresh-profile320-frame native startup, player/core, core click and camera pan completed exit0. Core panel relative visual drift not yet verified; turret fidelity not fixed in this build.",
+  "join_fix": "Remove nonexistent servers.global.refreshing localization lookup in community refresh, matching original clear behavior; network features unchanged.",
+  "core_fix": "Reproject inventory layout using final current-frame world_view; source and compilation complete, relative visual acceptance pending.",
+  "native_runs": {
+    "join": {
+      "pid": 53640,
+      "exit_code": 0,
+      "record_sha256": "2ed15d3fe99dc2a0dcc1ae0172b02ed5e40fb8b21c942a3a91794551b83f23c2"
     },
-    {
-      "name": "minimap_shutdown_diagnostic",
-      "actual_stderr_line": "Minimap pixmap is not initialized",
-      "scope": "Observed client stderr line retained; process exit was0. No suppression or clean-log claim."
+    "core": {
+      "pid": 12192,
+      "exit_code": 0,
+      "record_sha256": "77c373b2ede2213b15945cdf43ade035424c6aef12ed0cd91922363924ef63df"
     }
-  ],
-  "root_visual_approval": {
-    "authority": "Root explicitly accepted actual Source/released Evoke/client-save images and both save readbacks, then authorized115s installation after both natural exits0.",
-    "acceptance_record": "target/verification/native115s-network-acceptance.json"
   },
-  "historical_feature_evidence": {
-    "frame_pacing": "target/verification/native115r-visible-acceptance.json",
-    "process_performance_drag_scale": "target/verification/native115p-performance-acceptance.json"
-  },
-  "historical_evidence_note": "115r FPS and115p drag/scale/persistence evidence retains its original dates; these were not rerun or relabelled115s. Earlier failure records are unchanged.",
-  "previous_sha256": "b9e75957156ab0bd7b8aa5329397905054465a2d1c90c371f3be18e2c6e821b4",
-  "previous_snapshot": "diagnostic115r",
-  "previous_current_build_sha256": "393ec5700764853cf9c0c5de45fbdf09981baf0cc9bf8b88fe6a71584e38385c",
-  "previous_artifact_record": "target/verification/root-artifact-115r.json",
-  "previous_artifact_record_sha256": "393ec5700764853cf9c0c5de45fbdf09981baf0cc9bf8b88fe6a71584e38385c",
-  "updated_utc": "2026-12-05T10:35:40.860300+00:00",
-  "replacement_policy": "Replace only after successful builds and root-approved real native acceptance; leave user data and launcher unchanged.",
-  "installed_from": "target/verification/diagnostic115s-bin/Mindustry.exe",
-  "installed_root_sha256": "0197ccdfb5681fdcc59c007d2eec6ac6bd22f4a7e0a43bac92e7ccdebb729724",
-  "copied_bytes": 47584256,
+  "user_settings_unchanged": true,
   "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
-  "bundled_artifact_record": "dist/Mindustry-Bundled-manifest.json",
-  "bundled_update_owner": "Separate bundle owner; root install does not write dist.",
-  "installation_scope": "Only Mindustry.exe,current-build.json,target/verification/root-artifact-115s.json written. No Cargo/native/tests/Git. Launcher,user data,assets,fixed sources,old evidence and dist unchanged."
+  "root_visual_approval": false,
+  "installed_root_sha256": "787c2db4d2f3cf38b1b3a57b2a55317587f8587ed7915b5716822e7da22573c5"
 }

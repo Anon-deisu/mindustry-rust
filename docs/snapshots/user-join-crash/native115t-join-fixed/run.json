@@ -1,0 +1,29 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115t-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\user-join-crash\\native115t-join-fixed\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--frames",
+    "500",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\user-join-crash\\native115t-join-fixed\\input.events"
+  ],
+  "source_settings": "C:\\Users\\yuyu\\AppData\\Roaming\\MindustryRust\\settings.bin",
+  "source_settings_sha256": "13e30407486c93ddc9d909d6651252f37a7128ad6aa2dc3bbb0daa5c1601e428",
+  "exe_sha256": "787c2db4d2f3cf38b1b3a57b2a55317587f8587ed7915b5716822e7da22573c5",
+  "started_utc": "2026-12-05T12:18:59.438964+00:00",
+  "pid": 53640,
+  "exit_code": 0,
+  "ended_utc": "2026-12-05T12:19:08.925442+00:00",
+  "source_settings_sha256_after": "13e30407486c93ddc9d909d6651252f37a7128ad6aa2dc3bbb0daa5c1601e428"
+}

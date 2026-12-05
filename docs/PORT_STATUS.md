@@ -1,3 +1,5 @@
+> Latest115t: same-settings Join crash replay passed; core projection source fix included, visual acceptance pending; turret detail not fixed. Root/bundle115t. [SNAPSHOT115T](SNAPSHOT115T.md).
+
 # 逐文件移植状态
 
 由 `python tools/port_inventory.py` 生成；本表不是游戏功能验收报告。

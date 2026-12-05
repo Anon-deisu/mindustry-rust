@@ -1,3 +1,7 @@
+# Latest checkpoint:115t (Join crash fix; core projection correction)
+
+Exact3-file increment over115s. Join first-click with actual settings reaches the server browser and exits normally. Core projection source fix is included, but visual acceptance is pending; turret-detail work is not included. Root/bundle115t. See [scope and evidence](docs/SNAPSHOT115T.md).
+
 # Latest checkpoint:115s (Builder runtime and real network build/save)
 
 Exact52-file increment over115r. Fixed workspace check and desktop/server builds passed. Actual loopback Maze build, Evoke factory/release/continued runtime, both saved worlds and natural exits0/0 accepted. This is not complete AI behavior approval. Active-Quit Connection closed notice remains a known UI issue. Root/bundle are115s; no new wrapper native. See [115s scope and evidence](docs/SNAPSHOT115S.md). Earlier FPS/resize/native records retain their original dates and scopes.

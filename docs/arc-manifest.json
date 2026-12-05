@@ -7,8 +7,8 @@
   },
   "rust_source_scope": {
     "mode": "explicit_snapshot",
-    "snapshot": "docs/snapshots/diagnostic115s-src.json",
-    "sha256": "a29029c04be9d0370cff281d712cbc2caed751d15caca21bc76bf523a4a11c99",
+    "snapshot": "docs/snapshots/diagnostic115t-src.json",
+    "sha256": "37347e1ecaf4e322f1382895944e159795a11dbace68a9024cad8f31bfaa8b38",
     "files": {
       "Cargo.lock": "23b921043b4b5408090105229d6d4a65256212e47f592fc8c2f2fe863ade081d",
       "Cargo.toml": "64f09d8b5a9502b38d7e5daba11b9d0709bdb7a40017b2cb5d91a9595fa3ef7f",
@@ -43,7 +43,7 @@
       "crates/desktop/src/load_renderer_gpu.rs": "6041637031f7b6189ca9745a5a7effbee7513fb66d7f1cbce563580b808710ec",
       "crates/desktop/src/logic_gpu.rs": "ef706e10d0ed630b847906fac88bc7f692c7bed568f17ddb38c28c143bd09a1d",
       "crates/desktop/src/logic_payload_gpu.rs": "ad5321ef985f7eb3ded5e03a1f86421c87e11acf5f559dde703cc74d77a8a9e9",
-      "crates/desktop/src/main.rs": "b56121e3d714c0fa128d7daf7748a34c1c9862a451bc3cc390d026c58c45773f",
+      "crates/desktop/src/main.rs": "8e006bbceec65354b586bf8e6856dd139798eac5a12568645b99a1458a7d978a",
       "crates/desktop/src/map_assets_editor.rs": "7ff053f181c4312bf996fc2c52d0d555c3cebed5d8fe00094505fb69dfb55f07",
       "crates/desktop/src/map_assets_icons.rs": "5bf8e68a498953c6363aaf4760ae2d806eedc9eff01830fe58940765bbff1f7a",
       "crates/desktop/src/map_assets_runtime.rs": "81312592b717936d481080b8363593016b7790c80147b5c4117f29449dadcddf",
@@ -85,7 +85,7 @@
       "crates/desktop/src/schematic_gpu.rs": "683f162d7f5c9fc2f65eb496e79df85984efd70c9aea22dac32f74100f8679d1",
       "crates/desktop/src/sector_generate.rs": "86c65010ae0d607e482784372c50adbfe08701e12d35d3f02fb8c31ffc654462",
       "crates/desktop/src/startup_launcher.rs": "accf093b625ecc8e14b14262872e4fe69cc4e35907e9b2d3bc9e2aab215dc063",
-      "crates/desktop/src/ui_actions.rs": "8d689b54efe15cc26813d1f3616a9d71e9b3e5c80ae828036c172cc34a7fbe20",
+      "crates/desktop/src/ui_actions.rs": "f531df8b1e271e2860a0e6f2aecb2df4344b05c3281c7ab9a77d3ee58f9ceb26",
       "crates/ios/Cargo.toml": "fcad97db0aa1ad618694bf2e5382939761fa5f4fcbf18922843352799856e9d9",
       "crates/ios/src/ios_launcher.rs": "7f81ef4a540577950be9de5e5ebe50badd5b77960ee089f4c3b199816d63d52a",
       "crates/ios/src/lib.rs": "951e73915b07933c1331f7da1681ffd85cf7eb24687f8863040bfc57ea65c709",
@@ -830,7 +830,7 @@
       "crates/mindustry/src/ui/dialogs/trace_dialog.rs": "e160c501816447b7cc8b8e01139a4098f8077dca4cd4a8467f6d7f1c03003480",
       "crates/mindustry/src/ui/dialogs/weather_dialog.rs": "d821b85e5bdcaead4ef7e1ad4090944e8121c16ee5cc0be433121421dc695c21",
       "crates/mindustry/src/ui/fragments/block_config_fragment.rs": "1f366f5afe94413ee1d13eb0407a3a2167ce4919ccd0b807bc4af9e1543e5d7c",
-      "crates/mindustry/src/ui/fragments/block_inventory_fragment.rs": "32d3fea208c09b5efe877cbe505a1c601bd1e3f11a72008b925de4b12e402197",
+      "crates/mindustry/src/ui/fragments/block_inventory_fragment.rs": "0455cfa0dc86c32f264ad2519a038f68a6c112872b841482cbe8d2c1eee2933c",
       "crates/mindustry/src/ui/fragments/building_bars.rs": "2e52388f3f547bc55826c89e3a00a2fb76fdafc9d5d4b393a1f28a2945676c1f",
       "crates/mindustry/src/ui/fragments/building_consumption.rs": "50d52b1740068a5e55a17197c0738b882360b8e6b60127ed42b381ba86e4b086",
       "crates/mindustry/src/ui/fragments/building_flow_view.rs": "293a62a3e034fedb487842b5f858a4776b7bbf0a7e97c19c987b024d6ce6d768",
@@ -1802,7 +1802,7 @@
       "vendor/freetype-2.14.3/src/winfonts/winfnt.h": "00075b8fb7bd0c1bc2f952bc7e7e7c9ba93f62f272f7debe88457cc849eb3be7",
       "crates/desktop/src/frame_rate.rs": "175c85f2edeecdb67a9934d04f7d9e4cfe973100b9c0fa8530f0516e6bad8e2c"
     },
-    "source_root": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115s-src"
+    "source_root": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115t-src"
   },
   "non_file_source_references": [],
   "files": [

@@ -1,0 +1,30 @@
+{
+  "status": "CHECK_DESKTOP_BUILD_SUCCESS_READY_FOR_JOIN_AND_CORE_NATIVE",
+  "completed_utc": "2026-12-05T12:16:54.173710+00:00",
+  "snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115t-src",
+  "source_files": 1791,
+  "changed_files": 3,
+  "manifest_sha256": "37347e1ecaf4e322f1382895944e159795a11dbace68a9024cad8f31bfaa8b38",
+  "desktop": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115t-bin\\Mindustry.exe",
+  "desktop_sha256": "787c2db4d2f3cf38b1b3a57b2a55317587f8587ed7915b5716822e7da22573c5",
+  "check_exit_code": 0,
+  "desktop_build_exit_code": 0,
+  "errors": 0,
+  "native_acceptance": "PENDING_ROOT_ACTUAL_JOIN_CLICK_AND_CORE_ANCHOR",
+  "hashes": {
+    "diagnostic115t-src.json": "37347e1ecaf4e322f1382895944e159795a11dbace68a9024cad8f31bfaa8b38",
+    "diagnostic115t-freeze-result.json": "67de344b2c83101d55a74242a23b1ffcb98bafc634a33a3e45bd5f2f985cb06e",
+    "check115t-evidence.json": "6861ab5e764891c82d43dfe1542f078554d7092ffd33318fbadca69dc836794d",
+    "build115t-evidence.json": "501253fdd5a971503cc037d577d595bdcaf6ee935f2101ab910c45a7440fea51",
+    "check115t-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "build115t-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "user-join-crash/manifest/join-first-click.json": "e65b7c396c83791ea1158584c59226cd688718cc22d94733480b0a42ac8c43f0",
+    "user-core-anchor/manifest/core-inventory-anchor.json": "9b13ad92c5a5354ecad046e092623bbf407357b9c4b176ab75a9b61b5ce324cb"
+  },
+  "root_executable_sha256_unchanged": "0197ccdfb5681fdcc59c007d2eec6ac6bd22f4a7e0a43bac92e7ccdebb729724",
+  "root_dist_not_written": true,
+  "ran_server_build": false,
+  "ran_native": false,
+  "ran_tests": false,
+  "ran_git": false
+}

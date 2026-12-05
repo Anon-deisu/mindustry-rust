@@ -2154,6 +2154,19 @@ impl Application {
             || self.camera.view(size.width, size.height),
             |frame| frame.view,
         );
+        // UI positions must use the same final projection as this frame's core,
+        // after camera following, zoom, shake and pixelator snapping.
+        if self.logic.state.is_game() {
+            self.ui.inventory.layout(
+                &self.logic.world, &self.logic.units,
+                native.window.scale_factor() as f32 * self.ui_scale,
+                [self.ui.menu.platform.margin_left, self.ui.menu.platform.margin_bottom],
+                |x, y| [
+                    ((x - world_view.x) / world_view.width + 0.5) * size.width as f32,
+                    ((y - world_view.y) / world_view.height + 0.5) * size.height as f32,
+                ],
+            );
+        }
         let lighting = mindustry::graphics::light_renderer::Lighting {
             lighting: self.logic.state.is_game() && self.logic.state.rules.lighting,
             ambient_light: self.logic.state.rules.ambient_light,

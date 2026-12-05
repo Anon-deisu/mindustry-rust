@@ -234,6 +234,20 @@ impl BlockInventoryFragment {
             height,
         );
     }
+    /// Reproject the live table after the renderer has finalized this frame's camera.
+    /// This is layout only: inventory timers and withdrawal still run once in update.
+    pub fn layout(
+        &mut self,
+        world: &World,
+        units: &UnitWorld,
+        scale: f32,
+        margins: [f32; 2],
+        world_to_screen: impl Fn(f32, f32) -> [f32; 2],
+    ) {
+        if self.visible && !self.hiding {
+            self.update_position(world, units, scale, margins, &world_to_screen);
+        }
+    }
     pub fn update(
         &mut self,
         delta_ticks: f32,
