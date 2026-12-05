@@ -1,111 +1,126 @@
 {
   "executable": "Mindustry.exe",
   "launcher": "Play-Mindustry.cmd",
-  "snapshot": "diagnostic115p",
-  "source_snapshot": "diagnostic115p-src",
+  "snapshot": "diagnostic115r",
+  "source_snapshot": "diagnostic115r-src",
   "base_source_commit": "f385ab7de5b2ea658ead3514c445ca0927fb423b",
-  "source_binding": "Exact immutable 115p source manifest: verified 115c plus the five-file user performance UI layer. Base commit is historical, not the final artifact source.",
-  "source_manifest": "target/verification/diagnostic115p-src.json",
-  "source_manifest_sha256": "9a715c9d4f6dfe5588563574e8ff44acb6c95f77b29754d5f7e377d3f9293add",
+  "source_binding": "Exact immutable115r manifest: verified115p plus two-file main/renderer user frame-pacing layer. Base commit is historical. The115q instrumentation is excluded.",
+  "source_manifest": "target/verification/diagnostic115r-src.json",
+  "source_manifest_sha256": "bbcc1744e4c06256a8a9d50c3ae032a92ac0a801fe90cb57d38cc67f3f2b9ca0",
   "source_files": 1791,
-  "sha256": "d00f58593a9ab2406b045132e8ef97ae009c23126cff2223ca105e99ca767f98",
+  "sha256": "b9e75957156ab0bd7b8aa5329397905054465a2d1c90c371f3be18e2c6e821b4",
   "assets": "target/assets",
   "verification": [
-    "target/verification/diagnostic115p-src.json",
-    "target/verification/check115p-exit.txt",
-    "target/verification/check115p-evidence.json",
-    "target/verification/build115p-exit.txt",
-    "target/verification/build115p-evidence.json",
-    "target/verification/diagnostic115p-handoff.json",
-    "target/verification/native115p-performance-acceptance.json",
-    "target/verification/native115p-performance-run.json",
-    "target/verification/native115p-performance-settings.json",
-    "target/verification/native115p-performance-reopen-run.json",
-    "target/verification/native115p-performance-reopen-settings.json",
-    "target/verification/native115p-performance-geometry.json"
+    "target/verification/diagnostic115r-src.json",
+    "target/verification/check115r-exit.txt",
+    "target/verification/check115r-evidence.json",
+    "target/verification/build115r-exit.txt",
+    "target/verification/build115r-evidence.json",
+    "target/verification/diagnostic115r-handoff.json",
+    "target/verification/native115r-visible-acceptance.json",
+    "target/verification/native115r-visible-run.json",
+    "target/verification/native115r-visible-commands.jsonl"
   ],
   "verification_sha256": {
-    "diagnostic115p-src.json": "9a715c9d4f6dfe5588563574e8ff44acb6c95f77b29754d5f7e377d3f9293add",
-    "check115p-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
-    "check115p-evidence.json": "6a61ae666dfc0c4223fd057ad415c217041d01fd4407352859cd113115959ae0",
-    "build115p-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
-    "build115p-evidence.json": "90b9b6eb802f4fe7b2a8aeeb81fc384f6797f1884c2a054100edf081d6fe06ce",
-    "diagnostic115p-handoff.json": "08c1b13df9727370af5e6b73eabbab6d62fe8fc4f45556768aa4bccdb5c85f4a",
-    "native115p-performance-acceptance.json": "077acfc9700a4981f58879110091b37523d6975023ebcb4c6755c92a1a5c25cf",
-    "native115p-performance-run.json": "2b2157dd1bb2410016d0869eb3d8cbec009351616a64cbc32ef8418bddc060b8",
-    "native115p-performance-settings.json": "f8e125cccc420ba557661d3d40cb2d161d6056e47cb975a0b754c95815036bef",
-    "native115p-performance-reopen-run.json": "b608b5123ff3cedb17409ca0faf17727ac2c4ba06d42b29d384be60814923638",
-    "native115p-performance-reopen-settings.json": "84a7466e08641324959a5855a14c477d4252fe45bed772aeaa4d98abdf3abfcb",
-    "native115p-performance-geometry.json": "711440e068aaa31ff694374cce055b5d4edb8234c98ad9df61667dbc841ad973"
+    "diagnostic115r-src.json": "bbcc1744e4c06256a8a9d50c3ae032a92ac0a801fe90cb57d38cc67f3f2b9ca0",
+    "check115r-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "check115r-evidence.json": "3dcd51548f66bc34630c2cfa48151d100773aed4947f0abcc0052bbff8fd7082",
+    "build115r-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "build115r-evidence.json": "97d6d4b87b87537862ffe71a596b9a6c1e6ce3e570156608e436fabaa5be15ce",
+    "diagnostic115r-handoff.json": "2d2942305963f01ce4f966191e1577df164b9ba659edd74da5e084c9b92b2f50",
+    "native115r-visible-acceptance.json": "61899ea86f176370698b5f2ae8a5e3ec19d4ce78ec13c10e07632b1532e43bc6",
+    "native115r-visible-run.json": "f6d766ef11bda6dfa6b68ac3adf9774f35147c9dbbbcd46b5ce44a546944979b",
+    "native115r-visible-commands.jsonl": "3f6dc251ec0c80f5fc6cbb36814559ca3aae48679b15d5cb43781c337e046511"
   },
-  "verified_scope": "115p user performance UI only: actual Developer checkbox enabled statistics; presentation FPS changed while the simulation remained Paused at the same tick; plus/minus buttons, title drag and wheel changed the full panel; actual Settings persisted normalized x/y and scale. One 260-frame primary run and one 40-frame no-input reopen exited naturally with code 0; the reopened panel restored the exact reduced header position and size.",
+  "verified_scope": "115r user frame pacing and ordered sprite batching: one truly foreground visible process; actual Settings UI cap/VSync changes; actual screen FPS; original Wasteland Core/terrain/HUD visual rendering; normal UI exit. Not full-game completion.",
+  "frame_pacing_feature": {
+    "source_changes": "Consecutive equal-state sprite batching preserving all ordering barriers; fpscap changes immediately reset the deadline; native RedrawRequested obeys cap; 1..=240 uses WaitUntil and other values Poll. Existing runtime VSync wiring retained.",
+    "actual_fps_visually_read": {
+      "unlimited": 80.2,
+      "cap30": 29.8,
+      "cap60": 59.0,
+      "cap120": 78.5,
+      "vsync-on": 30.0,
+      "vsync-off": 78.6
+    },
+    "cap120_observation": "78.5FPS at120 cap; workload did not reach120FPS.",
+    "foreground": true,
+    "world_visual": "Wasteland Core, terrain/floor/ore/walls and HUD visible; no new build/save/campaign baseline replay.",
+    "vsync_runtime_response": "Actual checkbox on:30.0FPS; off:78.6FPS. WMI CurrentRefreshRate29 is recorded environment data, not a physical-monitor measurement.",
+    "comparative_speedup_claim": null
+  },
   "performance_feature": {
-    "render_fps": "Successful native buffer-swap frequency measured with Instant over 500 ms, separate from simulation ticks and the existing 1 Hz OS sampler.",
-    "controls": "Drag title; use plus/minus buttons or mouse wheel for whole-panel scale.",
-    "persisted_settings": {
-      "process-performance-stats": true,
-      "process-performance-stats-x": 0.37735849618911743,
-      "process-performance-stats-y": 0.319642037153244,
-      "process-performance-stats-scale": 1.0999999046325684
+    "retained_115p_source_feature": {
+      "render_fps": "Successful native buffer-swap frequency measured with Instant over 500 ms, separate from simulation ticks and the existing 1 Hz OS sampler.",
+      "controls": "Drag title; use plus/minus buttons or mouse wheel for whole-panel scale.",
+      "persisted_settings": {
+        "process-performance-stats": true,
+        "process-performance-stats-x": 0.37735849618911743,
+        "process-performance-stats-y": 0.319642037153244,
+        "process-performance-stats-scale": 1.0999999046325684
+      },
+      "paused_tick": 36.46864222432487,
+      "restored_header": {
+        "header_left": 296,
+        "header_top": 203,
+        "header_width": 576,
+        "header_height": 67
+      },
+      "settings_after_primary_and_reopen_sha256": "b773d35788bb18982c7956fcb5e3d9f36b41062aaee2a8049f15fd96ec58a7c5"
     },
-    "paused_tick": 36.46864222432487,
-    "restored_header": {
-      "header_left": 296,
-      "header_top": 203,
-      "header_width": 576,
-      "header_height": 67
-    },
-    "settings_after_primary_and_reopen_sha256": "b773d35788bb18982c7956fcb5e3d9f36b41062aaee2a8049f15fd96ec58a7c5"
+    "acceptance_record": "target/verification/native115p-performance-acceptance.json",
+    "acceptance_sha256": "077acfc9700a4981f58879110091b37523d6975023ebcb4c6755c92a1a5c25cf",
+    "historical_note": "115p drag/scale/persistence retained and not rerun or relabelled115r."
   },
   "native_evidence_dates": {
-    "native115p-performance": {
-      "start_utc": "2026-12-05T07:48:15.576232+00:00",
-      "end_utc": "2026-12-05T07:48:29.031715+00:00",
-      "pid": 34016,
-      "frames": 260,
-      "exit_code": 0,
-      "termination": "natural_exit"
-    },
-    "native115p-performance-reopen": {
-      "start_utc": "2026-12-05T07:49:54.961515+00:00",
-      "end_utc": "2026-12-05T07:50:00.135314+00:00",
-      "pid": 45748,
-      "frames": 40,
+    "native115r-visible": {
+      "start_utc": "2026-12-05T08:16:42.556562+00:00",
+      "end_utc": "2026-12-05T08:20:28.701453+00:00",
+      "pid": 24992,
+      "hwnd": 789768,
       "exit_code": 0,
       "termination": "natural_exit"
     }
   },
   "root_visual_approval": {
-    "approved": true,
-    "authority": "Root explicitly viewed fps-a/fps-b/button-plus/dragged/enlarged/reduced and reopen-final, checked actual paused traces/settings, and approved complete requested feature before install.",
+    "authority": "Root explicitly viewed the eight accepted115r actual foreground captures and approved installation after normal UI exit.",
     "captures": {
-      "native115p-performance-fps-a.png": "2e365cd1afc160f54a397c76a321437f5d071c381bf8b52b2face4edca69ea49",
-      "native115p-performance-fps-b.png": "7435c6e44b03c8b08f996b7bd3e1f7a6b44291d00ac76c214d4a85d8bef17d4d",
-      "native115p-performance-button-plus.png": "5d0c356124d1aec40f5e481bfdc8014d431ff3398aa15cd2c580be2ad6c2f615",
-      "native115p-performance-dragged.png": "46b74d8804979d193a6ba4db9803fad7ebb1c2dabe4fe92ede6b39aa2e0457f7",
-      "native115p-performance-enlarged.png": "84739f1916f40743ab650ab8b6063f4fec67bd5980ced05f140a2d6bb2beb375",
-      "native115p-performance-reduced.png": "4092c0337f6d569bf1b74a157d594da5afa2557f2ec1998768844f307c8a193e",
-      "native115p-performance-reopen-final.png": "b52360aa9a138ad5c7c47f1f3d411af40da0fd2d9cecb7c3b7c36a74ce9521a4"
+      "native115r-visible-unlimited.png": "4eda42b583e48e9051d1247833d416018c94d4e0fe66838d07cf0e0a53e27b95",
+      "native115r-visible-cap30.png": "d89542d97651b0b66dfeaabb0921be6f1202cd6746dd112d88debdfde6b112f5",
+      "native115r-visible-cap120.png": "ce859a08c398f35e9613f0cda56af2d255bfc3361090a69bd53ed9e33309d220",
+      "native115r-visible-vsync-on.png": "67aed571f3ca88f49f6b651d02a7c444f037ee45f6186f883698b3411f463cbe",
+      "native115r-visible-vsync-off.png": "0a1df433f86f81e8ad204bfb71b2a74e8092acf7576a99412faebe03eab3d143",
+      "native115r-visible-menu-ready.png": "623d97ac8a250d4a34ec5bdd30f7645350f070f2dfd0a598faff5652606ba762",
+      "native115r-visible-cap60.png": "022da6352132412dfca93440f9db22a9d64c05dd18f3404a8d326374d5446573",
+      "native115r-visible-world-observed-wasteland.png": "dcc790fba254c16278752f7c96d0fea55ee12b64226dad00464f684a9d3c8c77"
     }
   },
-  "previous_sha256": "e9bc5f00acb81b476475da9bc76613f779319fc5353b1422ce5bc767e2c5ef7b",
-  "previous_snapshot": "diagnostic115c",
-  "previous_current_build_sha256": "b441fb5545a74910bda7c7bef16cdf3ba5a962b2e27bac719e377af04eb1972f",
-  "previous_artifact_record": "target/verification/root-artifact-115c.json",
-  "previous_artifact_record_sha256": "b441fb5545a74910bda7c7bef16cdf3ba5a962b2e27bac719e377af04eb1972f",
-  "historical_evidence_note": "115c maze building/save/reset/load/cached CopperWall and Planet/Research runs remain historical at their original timestamps in root-artifact-115c.json. They were not rerun or relabelled as 115p. Older campaign/editor/startup evidence and retained failures remain in their original records.",
+  "actual_world": "Wasteland",
+  "maze_pass_claimed": false,
+  "misleading_filename_corrections": {
+    "maze-search": "Actually main menu: performance overlay correctly consumed the covered Play click.",
+    "maze-world": "Actually main menu, not a world.",
+    "maze-search-confirmed": "Actually map selection with empty search and Wasteland first card; Unicode SendInput packet did not populate search.",
+    "maze-world-confirmed": "Actually initial Wasteland world, not Maze."
+  },
+  "previous_sha256": "d00f58593a9ab2406b045132e8ef97ae009c23126cff2223ca105e99ca767f98",
+  "previous_snapshot": "diagnostic115p",
+  "previous_current_build_sha256": "2ac9472d5c8cf97d8d919b26d846dad6a4db04e9c6a0b06e4725513db87ce38c",
+  "previous_artifact_record": "target/verification/root-artifact-115p.json",
+  "previous_artifact_record_sha256": "2ac9472d5c8cf97d8d919b26d846dad6a4db04e9c6a0b06e4725513db87ce38c",
+  "historical_evidence_note": "115p performance260+reopen40,115q diagnostic background timing, and115c build/save/reset/load/Planet evidence remain in their original versioned records and timestamps.115q is diagnostic-only and not included in115r; earlier background runs are not treated as comparable foreground speed baselines.",
   "retained_failure_evidence": {
     "native113b-acceptance.json": "099984dba51901e81c2e3436a9a8c22f2a28a836e0e8e6ab5be0fa6a623928fc",
     "native113c-acceptance.json": "069e102ebc3bca2d9b66e07d1f5b929ae96e1d21ac9e4f618eafa09621552396",
     "native115b-acceptance.json": "8a58efa45f2ef4630e6b4f441c8a58cdbd914cac57d7f48dfbadeab6d4e83eab"
   },
-  "updated_utc": "2026-12-05T07:52:52.400760+00:00",
-  "replacement_policy": "Root explicitly approved installation after the 115p performance primary and persistence reopen scenes and seven captured images.",
-  "installed_from": "target/verification/diagnostic115p-bin/Mindustry.exe",
-  "installed_root_sha256": "d00f58593a9ab2406b045132e8ef97ae009c23126cff2223ca105e99ca767f98",
-  "copied_bytes": 47506432,
+  "updated_utc": "2026-12-05T08:23:44.043709+00:00",
+  "replacement_policy": "Root explicit115r install authorization after true foreground UI cap/VSync and Wasteland visual acceptance followed by naturalexit0.",
+  "installed_from": "target/verification/diagnostic115r-bin/Mindustry.exe",
+  "installed_root_sha256": "b9e75957156ab0bd7b8aa5329397905054465a2d1c90c371f3be18e2c6e821b4",
+  "copied_bytes": 47508480,
   "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
   "bundled_artifact_record": "dist/Mindustry-Bundled-manifest.json",
-  "bundled_update_owner": "Separate root-authorized bundle owner; this root installation does not modify dist.",
-  "installation_scope": "Only root Mindustry.exe/current-build.json and target/verification/root-artifact-115p.json written. Launcher, user data, assets, fixed source, older evidence and dist not written; no Cargo/native/tests/Git run by installer."
+  "bundled_update_owner": "Separate root-authorized bundle owner; this root install does not modify dist.",
+  "installation_scope": "Only root Mindustry.exe/current-build.json and target/verification/root-artifact-115r.json written. Launcher,user data,assets,fixed sources,older evidence and dist not written; no Cargo/native/tests/Git run by installer."
 }

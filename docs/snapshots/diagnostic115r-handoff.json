@@ -1,0 +1,32 @@
+{
+  "status": "USER_FRAME_PACING_CHECK_BUILD_SUCCESS_READY_FOR_VISIBLE_NATIVE",
+  "completed_utc": "2026-12-05T08:13:46.961262+00:00",
+  "snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115r-src",
+  "source_files": 1791,
+  "manifest_sha256": "bbcc1744e4c06256a8a9d50c3ae032a92ac0a801fe90cb57d38cc67f3f2b9ca0",
+  "executable": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115r-bin\\Mindustry.exe",
+  "executable_sha256": "b9e75957156ab0bd7b8aa5329397905054465a2d1c90c371f3be18e2c6e821b4",
+  "check_exit_code": 0,
+  "build_exit_code": 0,
+  "errors": 0,
+  "source_scope": "115p plus main/renderer user layer, consecutive equal-state sprite batching and real cap deadline behavior. No115q instrumentation and no116/117/118.",
+  "native_acceptance": "PENDING_VISIBLE_SETTINGS_FPS_ACCEPTANCE",
+  "hashes": {
+    "diagnostic115r-src.json": "bbcc1744e4c06256a8a9d50c3ae032a92ac0a801fe90cb57d38cc67f3f2b9ca0",
+    "check115r-evidence.json": "3dcd51548f66bc34630c2cfa48151d100773aed4947f0abcc0052bbff8fd7082",
+    "check115r-command.json": "9b339a401a478599501d8ed25a977abec2f38123c0c4459ceb84e624c4f653f6",
+    "check115r-stdout.log": "9de2bd712a7b5a4e9a0495323a01664e4e14ca7ea1c856b5f3a7734f96ba248b",
+    "check115r-stderr.log": "8d50baab3b3bd4d3ad02c28a0866e66f0717c38416a04a7e23c217aa1437579c",
+    "check115r-errors.json": "a5338d955b09046ec0b16f3a9625b7955c763aae07dc722e474e6078745f932f",
+    "build115r-evidence.json": "97d6d4b87b87537862ffe71a596b9a6c1e6ce3e570156608e436fabaa5be15ce",
+    "build115r-command.json": "830bfb33d5ee3149ee2b4629f83bdf04e4cb85148b94516f88f41dd3ba1bdce2",
+    "build115r-stdout.log": "723eca319e0714c32548baf0cef1bcc0612387d9e7a9261bf7e3df4a5e7a9050",
+    "build115r-stderr.log": "427421768189986385b8c2f99c1e958c988c2e5b36c805fc5a3e062e40d38679",
+    "build115r-errors.json": "a5338d955b09046ec0b16f3a9625b7955c763aae07dc722e474e6078745f932f",
+    "diagnostic115r-bin/Mindustry.exe": "b9e75957156ab0bd7b8aa5329397905054465a2d1c90c371f3be18e2c6e821b4"
+  },
+  "root_and_dist_115p_not_written": true,
+  "ran_tests": false,
+  "ran_native": false,
+  "ran_git": false
+}

@@ -1,0 +1,41 @@
+{
+  "verified_utc": "2026-12-05T08:22:40.742223+00:00",
+  "candidate": "target/verification/bundled115r/candidate/Mindustry-Bundled.exe",
+  "bytes": 73591296,
+  "sha256": "943070bab69fae2eed6640322b596ad114b5196e8124e7c7a430bf45c50d4a7f",
+  "embedded_game_sha256": "b9e75957156ab0bd7b8aa5329397905054465a2d1c90c371f3be18e2c6e821b4",
+  "source_manifest_sha256": "bbcc1744e4c06256a8a9d50c3ae032a92ac0a801fe90cb57d38cc67f3f2b9ca0",
+  "source_file_count": 1791,
+  "source_zip_sha256": "1994e4ee73b483a936880f9d737d1f230c1527a26526f059e1669908e1d23265",
+  "source_zip_bytes": 5855544,
+  "build_evidence_sha256": "eb73573cadf453451bca09d7c6645032cd8c7d96153902ed322be0e2afb5651d",
+  "package_integrity_sha256": "c983e3f59b7cb8a61b34a0968742a6e38e5f095aef6008f9a7c023805eb34e48",
+  "embedded_files_verified": 2923,
+  "unchanged_bootstrap_sources": {
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "only_changed_generated_constants": [
+    "BUNDLE_ID",
+    "GAME_SHA256"
+  ],
+  "unchanged_log_tag": "[Bundled114c]",
+  "assets_same_paths_lengths_and_hashes": true,
+  "asset_files_compared": 2881,
+  "official_asset_files_verified": 2874,
+  "historical_bootstrap_native_acceptance": {
+    "record": "target/verification/bundled114c-native-acceptance.json",
+    "sha256": "f75d378cd181847f5e0b2ed8c994619310b788754da8030ae8cdd19c3b893173",
+    "start_utc": "2026-12-05T06:31:42.428461+00:00",
+    "end_utc": "2026-12-05T06:31:48.570913+00:00",
+    "bootstrap_pid": 27948,
+    "child_pid": 940,
+    "note": "Original114c evidence retained at its actual date, not represented as a new115r wrapper run."
+  },
+  "current_bundle_native_executions": 0,
+  "root_authority": "Root accepted actual115r foreground FPS/VSync and Wasteland world images, authorized composition after naturalexit0; final metadata awaits native owner acceptance record.",
+  "dist_changed": false,
+  "current_dist_sha256": "f52de33a62e40c7f0b212d512da2ccac4be18dabe776426a7c1c31f4a271308e"
+}

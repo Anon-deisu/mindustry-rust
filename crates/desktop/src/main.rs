@@ -1527,7 +1527,10 @@ impl Application {
     fn apply_setting(&mut self, name: &str) -> Result<(), Box<dyn Error>> {
         let settings = &self.ui.settings.settings;
         match name {
-            "fpscap" => self.fps_cap = settings.get_int("fpscap"),
+            "fpscap" => {
+                self.fps_cap = settings.get_int("fpscap");
+                self.next_frame = Instant::now();
+            }
             "uiEdgePadding" => {
                 let padding = settings.get_int("uiEdgePadding") as f32;
                 self.ui.menu.platform.margin_top = padding;
@@ -2006,10 +2009,10 @@ impl Application {
         let now = Instant::now();
         let delta = (now - self.last_frame).as_secs_f32();
         self.last_frame = now;
-        self.next_frame = if self.fps_cap > 240 {
-            now
-        } else {
+        self.next_frame = if (1..=240).contains(&self.fps_cap) {
             now + std::time::Duration::from_secs_f64(1.0 / self.fps_cap as f64)
+        } else {
+            now
         };
         self.update_native_ui();
         self.sync_native_text_focus();
@@ -2841,8 +2844,10 @@ impl ApplicationHandler for Application {
                 }
             }
             WindowEvent::RedrawRequested => {
-                if let Err(error) = self.redraw(event_loop) {
-                    self.fail(event_loop, error);
+                if Instant::now() >= self.next_frame {
+                    if let Err(error) = self.redraw(event_loop) {
+                        self.fail(event_loop, error);
+                    }
                 }
             }
             _ => {}
@@ -2861,10 +2866,10 @@ impl ApplicationHandler for Application {
             if Instant::now() >= self.next_frame {
                 native.window.request_redraw();
             }
-            event_loop.set_control_flow(if self.fps_cap > 240 {
-                ControlFlow::Poll
-            } else {
+            event_loop.set_control_flow(if (1..=240).contains(&self.fps_cap) {
                 ControlFlow::WaitUntil(self.next_frame)
+            } else {
+                ControlFlow::Poll
             });
         }
     }

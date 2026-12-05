@@ -1,3 +1,7 @@
+# Latest checkpoint:115r (sprite batching and frame pacing)
+
+Exact two-file increment over115p: consecutive equal-state sprite batching and real cap deadlines. Fixed check/build and actual focused cap/VSync UI plus visible Wasteland world passed with natural exit0. Cap120 displayed78.5FPS, not120FPS; no unfocused-baseline speedup multiplier. Root and bundle are115r, with no new wrapper native. See [115r scope and evidence](docs/SNAPSHOT115R.md). Earlier records retain original dates/scopes.
+
 # Latest checkpoint:115p (performance FPS, drag and resize)
 
 Fixed115p check/build and actual performance UI acceptance passed: true Developer enable, presentation FPS while simulation stays paused, +/- buttons, title dragging, wheel scaling and same-profile geometry restoration. Installed root and delivered bundle are115p. No new wrapper native or campaign run. See [115p scope and evidence](docs/SNAPSHOT115P.md). Earlier records retain original dates/scopes.

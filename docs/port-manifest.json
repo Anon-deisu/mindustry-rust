@@ -17,8 +17,8 @@
   "rust_source_files": 1225,
   "rust_source_scope": {
     "mode": "explicit_snapshot",
-    "snapshot": "docs/snapshots/diagnostic115p-src.json",
-    "sha256": "9a715c9d4f6dfe5588563574e8ff44acb6c95f77b29754d5f7e377d3f9293add",
+    "snapshot": "docs/snapshots/diagnostic115r-src.json",
+    "sha256": "bbcc1744e4c06256a8a9d50c3ae032a92ac0a801fe90cb57d38cc67f3f2b9ca0",
     "files": {
       "Cargo.lock": "23b921043b4b5408090105229d6d4a65256212e47f592fc8c2f2fe863ade081d",
       "Cargo.toml": "64f09d8b5a9502b38d7e5daba11b9d0709bdb7a40017b2cb5d91a9595fa3ef7f",
@@ -53,7 +53,7 @@
       "crates/desktop/src/load_renderer_gpu.rs": "6041637031f7b6189ca9745a5a7effbee7513fb66d7f1cbce563580b808710ec",
       "crates/desktop/src/logic_gpu.rs": "ef706e10d0ed630b847906fac88bc7f692c7bed568f17ddb38c28c143bd09a1d",
       "crates/desktop/src/logic_payload_gpu.rs": "ad5321ef985f7eb3ded5e03a1f86421c87e11acf5f559dde703cc74d77a8a9e9",
-      "crates/desktop/src/main.rs": "049ecbb0f25858154f77fd30989c1810f19eb6d74d3e8bcf3a5f6535cdc8aaa7",
+      "crates/desktop/src/main.rs": "5c64cc9d1cda37aaf66e090aa5a4f86bb2e2e4d81b52c784620cf79648551509",
       "crates/desktop/src/map_assets_editor.rs": "7ff053f181c4312bf996fc2c52d0d555c3cebed5d8fe00094505fb69dfb55f07",
       "crates/desktop/src/map_assets_icons.rs": "5bf8e68a498953c6363aaf4760ae2d806eedc9eff01830fe58940765bbff1f7a",
       "crates/desktop/src/map_assets_runtime.rs": "81312592b717936d481080b8363593016b7790c80147b5c4117f29449dadcddf",
@@ -90,7 +90,7 @@
       "crates/desktop/src/pixelator_gpu.rs": "59a47d186c08b3b5e3db379c9e0d3be89399f75d6e5603fda66d3272d26b54ef",
       "crates/desktop/src/planet_gpu.rs": "23aa5b2764af402493eea8452b2fd209c4e3429b4b51b529b9415d825ee475dc",
       "crates/desktop/src/process_metrics.rs": "7bba57839505a620897c17d81249a2fb7feff9548ea3280004777596b785877a",
-      "crates/desktop/src/renderer.rs": "2786053f709bd807502dc938802a32f96956fee7cfda01f26de89eaf8d25de5a",
+      "crates/desktop/src/renderer.rs": "bb082cdc9ee9f6db0242f9c95c38a728bba59548775d58ce9a1dba51bebfba2a",
       "crates/desktop/src/save_controller.rs": "90d0ced40d8a223f23d2df0b2438d588af7872d8a344ee00293b81dec2916348",
       "crates/desktop/src/schematic_gpu.rs": "683f162d7f5c9fc2f65eb496e79df85984efd70c9aea22dac32f74100f8679d1",
       "crates/desktop/src/sector_generate.rs": "fbd566cf217a4b421ea5767f888e41a017862d953810c9dcadf2ef17061e0b59",
@@ -1812,7 +1812,7 @@
       "vendor/freetype-2.14.3/src/winfonts/winfnt.h": "00075b8fb7bd0c1bc2f952bc7e7e7c9ba93f62f272f7debe88457cc849eb3be7",
       "crates/desktop/src/frame_rate.rs": "175c85f2edeecdb67a9934d04f7d9e4cfe973100b9c0fa8530f0516e6bad8e2c"
     },
-    "source_root": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115p-src"
+    "source_root": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115r-src"
   },
   "non_file_source_references": [
     {

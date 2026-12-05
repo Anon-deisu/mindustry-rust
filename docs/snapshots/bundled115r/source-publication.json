@@ -1,0 +1,8 @@
+{
+  "snapshot": "diagnostic115r-src",
+  "source_manifest": "target/verification/diagnostic115r-src.json",
+  "source_manifest_sha256": "bbcc1744e4c06256a8a9d50c3ae032a92ac0a801fe90cb57d38cc67f3f2b9ca0",
+  "base_source_commit": "1f99cecbebad61de169f58daab2f53af6963bef6",
+  "exact_source": "Mindustry-Bundled-Source.zip/game + game-source-manifest.json",
+  "publication_status": "Complete corresponding115r source is included independently of concurrent Git publication; no115q diagnostic source is included."
+}

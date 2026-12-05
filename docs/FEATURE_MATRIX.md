@@ -1,3 +1,5 @@
+> Latest115r: two-file sprite-batching/cap-deadline correction; focused cap/VSync UI and real Wasteland scene accepted with natural exit0. Root/bundle115r; no new wrapper native. Cap120 observed78.5FPS. See [SNAPSHOT115R](SNAPSHOT115R.md); older scopes retain original dates.
+
 > Latest115p: accepted presentation FPS during pause, title drag, +/- and wheel scaling, persistent geometry. Root and bundle115p; no repeated wrapper native. See [SNAPSHOT115P](SNAPSHOT115P.md). Older records retain original dates and scopes.
 
 > Latest115c: fixed check/build, original build/save/reset/load plus cached CopperWall, and Planet/Research-return passed. Root EXE115c; bundle114c. No115c Launch. See [SNAPSHOT115C](SNAPSHOT115C.md); older records below retain their original dates and scopes.

@@ -91,6 +91,23 @@ impl Texture {
         if self.disposed { None } else { Some(self.id) }
     }
 }
+
+struct SpriteRun {
+    texture: Texture,
+    mix: Color,
+    blend: BlendMode,
+    transform: Mat,
+}
+impl SpriteRun {
+    fn matches(&self, other: &Self) -> bool {
+        self.texture.binding() == other.texture.binding()
+            && self.blend == other.blend
+            && [self.mix.r, self.mix.g, self.mix.b, self.mix.a]
+                == [other.mix.r, other.mix.g, other.mix.b, other.mix.a]
+            && self.transform == other.transform
+    }
+}
+
 #[derive(Clone)]
 struct Region {
     identity: RegionIdentity,
@@ -781,8 +798,11 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         let mut composited = false;
         let mut light_composited = false;
         let mut pixel_finished = pixel_size.is_none();
+        let mut sprite_run = None;
+        let mut sprite_vertices = Vec::new();
         for step in steps {
             if !light_composited && step.z >= mindustry::graphics::Layer::LIGHT {
+                self.flush_sprite_run(&mut sprite_run, &mut sprite_vertices);
                 if let Some(ambient) = self.light_ambient {
                     self.light.composite(&self.gl, ambient, extent[0], extent[1], target);
                     unsafe {
@@ -793,6 +813,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 light_composited = true;
             }
             if !composited && step.z >= mindustry::graphics::Layer::FOG_OF_WAR {
+                self.flush_sprite_run(&mut sprite_run, &mut sprite_vertices);
                 if let Some((frame, view)) = fog {
                     self.fog.composite(&self.gl, frame, view, extent[0], extent[1], target);
                     unsafe {
@@ -805,6 +826,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             // register() is queued at Layer.end, before world end overlays and
             // the full-resolution UI. Fog/light must remain inside the same FBO.
             if !pixel_finished && step.z >= mindustry::graphics::Layer::END {
+                self.flush_sprite_run(&mut sprite_run, &mut sprite_vertices);
                 self.pixelator.end(&self.gl, [width, height]);
                 extent = [width, height];
                 target = None;
@@ -817,10 +839,29 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             }
             let outer = if pixel_finished { None } else { pixel_transform.as_ref() };
             match step.operation {
-                RenderOperation::Command(command) => self.command_with_transform(command, outer)?,
-                RenderOperation::World(request) => world_request(self, request, outer, extent)?,
+                RenderOperation::Command(command) => {
+                    if let Primitive::Sprite { region, center, size, origin, rotation } = &command.primitive {
+                        let (points, uv, texture) = self.sprite_geometry(region, *center, *size, *origin, *rotation)?;
+                        let mut transform = command.transform;
+                        if let Some(outer) = outer { transform.mul_left(outer); }
+                        let run = SpriteRun { texture, mix: command.mix, blend: command.blend, transform };
+                        if sprite_run.as_ref().is_some_and(|active| !active.matches(&run)) {
+                            self.flush_sprite_run(&mut sprite_run, &mut sprite_vertices);
+                        }
+                        sprite_run = Some(run);
+                        append_quad(&mut sprite_vertices, points, uv, command.color);
+                    } else {
+                        self.flush_sprite_run(&mut sprite_run, &mut sprite_vertices);
+                        self.command_with_transform(command, outer)?;
+                    }
+                }
+                RenderOperation::World(request) => {
+                    self.flush_sprite_run(&mut sprite_run, &mut sprite_vertices);
+                    world_request(self, request, outer, extent)?;
+                }
             }
         }
+        self.flush_sprite_run(&mut sprite_run, &mut sprite_vertices);
         if !light_composited {
             if let Some(ambient) = self.light_ambient {
                 self.light.composite(&self.gl, ambient, extent[0], extent[1], target);
@@ -1660,6 +1701,13 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
     fn set_command_state(&self, command: &DrawCommand, transform: &Mat) {
         self.set_draw_state(command.mix, command.blend, transform);
     }
+    fn flush_sprite_run(&self, run: &mut Option<SpriteRun>, vertices: &mut Vec<f32>) {
+        if let Some(run) = run.take() {
+            self.set_draw_state(run.mix, run.blend, &run.transform);
+            self.submit(vertices, run.texture);
+            vertices.clear();
+        }
+    }
     fn set_draw_state(&self, mix: Color, blend: BlendMode, transform: &Mat) {
         self.set_transform(Some(transform));
         unsafe {
@@ -1908,18 +1956,8 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 origin,
                 rotation,
             } => {
-                let (metadata, texture) = self.region(region)?;
-                let sx = size[0] / metadata.original[0];
-                let sy = size[1] / metadata.original[1];
-                let x = center[0] - size[0] * 0.5 + metadata.offset[0] * sx;
-                let y = center[1] - size[1] * 0.5 + metadata.offset[1] * sy;
-                let mut points = rect(x, y, metadata.width * sx, metadata.height * sy);
-                let pivot = [
-                    center[0] - size[0] * 0.5 + origin[0],
-                    center[1] - size[1] * 0.5 + origin[1],
-                ];
-                rotate(&mut points, pivot, *rotation);
-                self.quad(points, metadata.uv, texture, command.color);
+                let (points, uv, texture) = self.sprite_geometry(region, *center, *size, *origin, *rotation)?;
+                self.quad(points, uv, texture, command.color);
             }
             Primitive::SpriteSlice {
                 region,
@@ -2076,6 +2114,28 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             self.textures.insert(region.image.clone(), texture);
         }
         Ok((region.clone(), self.textures[&region.image]))
+    }
+
+    fn sprite_geometry(
+        &mut self,
+        region: &str,
+        center: [f32; 2],
+        size: [f32; 2],
+        origin: [f32; 2],
+        rotation: f32,
+    ) -> Result<([[f32; 2]; 4], [f32; 4], Texture), Box<dyn Error>> {
+        let (metadata, texture) = self.region(region)?;
+        let sx = size[0] / metadata.original[0];
+        let sy = size[1] / metadata.original[1];
+        let x = center[0] - size[0] * 0.5 + metadata.offset[0] * sx;
+        let y = center[1] - size[1] * 0.5 + metadata.offset[1] * sy;
+        let mut points = rect(x, y, metadata.width * sx, metadata.height * sy);
+        let pivot = [
+            center[0] - size[0] * 0.5 + origin[0],
+            center[1] - size[1] * 0.5 + origin[1],
+        ];
+        rotate(&mut points, pivot, rotation);
+        Ok((points, metadata.uv, texture))
     }
 
     fn nine_patch(
@@ -2321,15 +2381,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
 
     fn quad(&self, points: [[f32; 2]; 4], uv: [f32; 4], texture: Texture, color: Color) {
         let mut vertices = Vec::with_capacity(48);
-        let uvs = [
-            [uv[0], uv[3]],
-            [uv[2], uv[3]],
-            [uv[2], uv[1]],
-            [uv[0], uv[1]],
-        ];
-        for index in [0, 1, 2, 2, 3, 0] {
-            vertex(&mut vertices, points[index], uvs[index], color);
-        }
+        append_quad(&mut vertices, points, uv, color);
         self.submit(&vertices, texture);
     }
     fn submit(&self, vertices: &[f32], texture: Texture) {
@@ -2479,6 +2531,17 @@ unsafe fn upload(
             glow::PixelUnpackData::Slice(Some(pixels)),
         );
         Ok(Texture { id, width, height, fixed_linear: None, disposed: false })
+    }
+}
+fn append_quad(vertices: &mut Vec<f32>, points: [[f32; 2]; 4], uv: [f32; 4], color: Color) {
+    let uvs = [
+        [uv[0], uv[3]],
+        [uv[2], uv[3]],
+        [uv[2], uv[1]],
+        [uv[0], uv[1]],
+    ];
+    for index in [0, 1, 2, 2, 3, 0] {
+        vertex(vertices, points[index], uvs[index], color);
     }
 }
 fn vertex(vertices: &mut Vec<f32>, point: [f32; 2], uv: [f32; 2], color: Color) {

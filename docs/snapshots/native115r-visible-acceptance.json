@@ -1,0 +1,429 @@
+{
+  "created_utc": "2026-12-05T08:22:46.586897+00:00",
+  "accepted": true,
+  "scope": "115r user frame pacing and ordered sprite batching: one truly foreground visible process; actual Settings UI cap/VSync changes; actual screen FPS; original Wasteland Core/terrain/HUD visual rendering; normal UI exit. Not full-game completion.",
+  "source_snapshot": "diagnostic115r-src",
+  "source_manifest_sha256": "bbcc1744e4c06256a8a9d50c3ae032a92ac0a801fe90cb57d38cc67f3f2b9ca0",
+  "source_files_checked": 1791,
+  "source_hash_mismatches": [],
+  "executable_sha256": "b9e75957156ab0bd7b8aa5329397905054465a2d1c90c371f3be18e2c6e821b4",
+  "check_exit_code": 0,
+  "check_evidence_sha256": "3dcd51548f66bc34630c2cfa48151d100773aed4947f0abcc0052bbff8fd7082",
+  "build_exit_code": 0,
+  "build_evidence_sha256": "97d6d4b87b87537862ffe71a596b9a6c1e6ce3e570156608e436fabaa5be15ce",
+  "run": {
+    "record": "native115r-visible-run.json",
+    "sha256": "f6d766ef11bda6dfa6b68ac3adf9774f35147c9dbbbcd46b5ce44a546944979b",
+    "pid": 24992,
+    "hwnd": 789768,
+    "exit_code": 0,
+    "termination": "natural_exit",
+    "start_utc": "2026-12-05T08:16:42.556562+00:00",
+    "end_utc": "2026-12-05T08:20:28.701453+00:00",
+    "command": [
+      "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115r-bin\\Mindustry.exe",
+      "--assets",
+      "D:\\MDT\\mindustryrust\\target\\assets",
+      "--locale",
+      "zh_CN",
+      "-width",
+      "900",
+      "-height",
+      "700",
+      "-maximized",
+      "false",
+      "--data-dir",
+      "D:\\MDT\\mindustryrust\\target\\verification\\native115r-visible-profile"
+    ],
+    "command_log_sha256": "3f6dc251ec0c80f5fc6cbb36814559ca3aae48679b15d5cb43781c337e046511",
+    "completed_commands": 74,
+    "fresh_profile": true,
+    "settings_preseeded": false,
+    "hidden": false,
+    "frame_limit": null,
+    "inspection_script": null,
+    "map_argument": null,
+    "input_method": "Real Win32 SendInput to verified own window; runtime UI only. Screenshots read actual desktop client pixels, not an offscreen framebuffer."
+  },
+  "activation": {
+    "utc": "2026-12-05T08:16:46.684604+00:00",
+    "method": "Temporary own-window TOPMOST, verified title hit-test, one real mouse click, then NOTOPMOST.",
+    "topmost_return": true,
+    "title_point": [
+      876,
+      212
+    ],
+    "hit_root": 789768,
+    "verified_title_target": true,
+    "notopmost_return": true
+  },
+  "physical_window_evidence": {
+    "observer_session": 1,
+    "game_session": 1,
+    "foreground_session": 1,
+    "observer_desktop": "Default",
+    "game_desktop": "Default",
+    "foreground_desktop": "Default",
+    "input_desktop": "Default",
+    "all_16_observations_foreground_and_gui_focused": true,
+    "all_16_observations_cloaked_zero": true,
+    "all_post_activation_stages_not_topmost": true,
+    "framebuffer_size": [
+      1350,
+      1050
+    ],
+    "fps_stage_observations": {
+      "unlimited": {
+        "utc": "2026-12-05T08:16:52.214223+00:00",
+        "hwnd": 789768,
+        "pid": 24992,
+        "foreground_hwnd": 789768,
+        "gui_focus_hwnd": 789768,
+        "dwm_cloaked": 0,
+        "topmost": false
+      },
+      "cap30": {
+        "utc": "2026-12-05T08:16:54.935334+00:00",
+        "hwnd": 789768,
+        "pid": 24992,
+        "foreground_hwnd": 789768,
+        "gui_focus_hwnd": 789768,
+        "dwm_cloaked": 0,
+        "topmost": false
+      },
+      "cap60": {
+        "utc": "2026-12-05T08:18:18.696501+00:00",
+        "hwnd": 789768,
+        "pid": 24992,
+        "foreground_hwnd": 789768,
+        "gui_focus_hwnd": 789768,
+        "dwm_cloaked": 0,
+        "topmost": false
+      },
+      "cap120": {
+        "utc": "2026-12-05T08:16:57.711554+00:00",
+        "hwnd": 789768,
+        "pid": 24992,
+        "foreground_hwnd": 789768,
+        "gui_focus_hwnd": 789768,
+        "dwm_cloaked": 0,
+        "topmost": false
+      },
+      "vsync-on": {
+        "utc": "2026-12-05T08:17:01.132999+00:00",
+        "hwnd": 789768,
+        "pid": 24992,
+        "foreground_hwnd": 789768,
+        "gui_focus_hwnd": 789768,
+        "dwm_cloaked": 0,
+        "topmost": false
+      },
+      "vsync-off": {
+        "utc": "2026-12-05T08:17:03.871967+00:00",
+        "hwnd": 789768,
+        "pid": 24992,
+        "foreground_hwnd": 789768,
+        "gui_focus_hwnd": 789768,
+        "dwm_cloaked": 0,
+        "topmost": false
+      }
+    }
+  },
+  "actual_fps_visually_read": {
+    "unlimited": 80.2,
+    "cap30": 29.8,
+    "cap60": 59.0,
+    "cap120": 78.5,
+    "vsync-on": 30.0,
+    "vsync-off": 78.6
+  },
+  "minimum_stable_wait_seconds": {
+    "unlimited": 2.2030000000086147,
+    "cap30": 2.2039999999979045,
+    "cap60": 2.2189999999973224,
+    "cap120": 2.2189999999973224,
+    "vsync-on": 2.2189999999973224,
+    "vsync-off": 2.2030000000086147
+  },
+  "fps_conclusions": {
+    "unlimited_exceeds_60": true,
+    "cap30_response": "29.8 observed with30 setting",
+    "cap60_response": "59.0 observed with60 setting",
+    "cap120_response": "78.5 observed with120 setting: renderer workload remains below120; not claimed120FPS achieved.",
+    "vsync_runtime_response": "Actual checkbox on:30.0FPS; off:78.6FPS. WMI CurrentRefreshRate29 is recorded environment data, not a physical-monitor measurement.",
+    "comparative_speedup_claim": null,
+    "prior115p115q_background_runs_not_comparable_as_foreground_baselines": true
+  },
+  "accepted_visual_capture_labels": [
+    "unlimited",
+    "cap30",
+    "cap60",
+    "cap120",
+    "vsync-on",
+    "vsync-off",
+    "menu-ready",
+    "world-observed-wasteland"
+  ],
+  "captures": [
+    {
+      "label": "unlimited",
+      "hwnd": 789768,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 201,
+        "top": 235,
+        "right": 1551,
+        "bottom": 1285
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115r-visible-unlimited.png",
+      "sha256": "4eda42b583e48e9051d1247833d416018c94d4e0fe66838d07cf0e0a53e27b95",
+      "bytes": 337304,
+      "utc_start": "2026-12-05T08:16:52.215728+00:00",
+      "utc_end": "2026-12-05T08:16:52.283446+00:00"
+    },
+    {
+      "label": "cap30",
+      "hwnd": 789768,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 201,
+        "top": 235,
+        "right": 1551,
+        "bottom": 1285
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115r-visible-cap30.png",
+      "sha256": "d89542d97651b0b66dfeaabb0921be6f1202cd6746dd112d88debdfde6b112f5",
+      "bytes": 339021,
+      "utc_start": "2026-12-05T08:16:54.937842+00:00",
+      "utc_end": "2026-12-05T08:16:55.032759+00:00"
+    },
+    {
+      "label": "cap120",
+      "hwnd": 789768,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 201,
+        "top": 235,
+        "right": 1551,
+        "bottom": 1285
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115r-visible-cap120.png",
+      "sha256": "ce859a08c398f35e9613f0cda56af2d255bfc3361090a69bd53ed9e33309d220",
+      "bytes": 339457,
+      "utc_start": "2026-12-05T08:16:57.714055+00:00",
+      "utc_end": "2026-12-05T08:16:57.792268+00:00"
+    },
+    {
+      "label": "vsync-on",
+      "hwnd": 789768,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 201,
+        "top": 235,
+        "right": 1551,
+        "bottom": 1285
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115r-visible-vsync-on.png",
+      "sha256": "67aed571f3ca88f49f6b651d02a7c444f037ee45f6186f883698b3411f463cbe",
+      "bytes": 328756,
+      "utc_start": "2026-12-05T08:17:01.136010+00:00",
+      "utc_end": "2026-12-05T08:17:01.220191+00:00"
+    },
+    {
+      "label": "vsync-off",
+      "hwnd": 789768,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 201,
+        "top": 235,
+        "right": 1551,
+        "bottom": 1285
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115r-visible-vsync-off.png",
+      "sha256": "0a1df433f86f81e8ad204bfb71b2a74e8092acf7576a99412faebe03eab3d143",
+      "bytes": 328584,
+      "utc_start": "2026-12-05T08:17:03.874467+00:00",
+      "utc_end": "2026-12-05T08:17:03.954544+00:00"
+    },
+    {
+      "label": "menu-ready",
+      "hwnd": 789768,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 201,
+        "top": 235,
+        "right": 1551,
+        "bottom": 1285
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115r-visible-menu-ready.png",
+      "sha256": "623d97ac8a250d4a34ec5bdd30f7645350f070f2dfd0a598faff5652606ba762",
+      "bytes": 437165,
+      "utc_start": "2026-12-05T08:17:04.385828+00:00",
+      "utc_end": "2026-12-05T08:17:04.462373+00:00"
+    },
+    {
+      "label": "maze-search",
+      "hwnd": 789768,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 201,
+        "top": 235,
+        "right": 1551,
+        "bottom": 1285
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115r-visible-maze-search.png",
+      "sha256": "59be36381f1f7c16e28215be4dd1f0eef1bd0e798bd742a70da81d2bbf9abd01",
+      "bytes": 448755,
+      "utc_start": "2026-12-05T08:17:13.076217+00:00",
+      "utc_end": "2026-12-05T08:17:13.165876+00:00"
+    },
+    {
+      "label": "maze-world",
+      "hwnd": 789768,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 201,
+        "top": 235,
+        "right": 1551,
+        "bottom": 1285
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115r-visible-maze-world.png",
+      "sha256": "32b0063333b6c532ef758a0f0f6f72f20ca82e6d7fb0dc6bcf1c663a56456d49",
+      "bytes": 448678,
+      "utc_start": "2026-12-05T08:17:17.832211+00:00",
+      "utc_end": "2026-12-05T08:17:17.891537+00:00"
+    },
+    {
+      "label": "cap60",
+      "hwnd": 789768,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 201,
+        "top": 235,
+        "right": 1551,
+        "bottom": 1285
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115r-visible-cap60.png",
+      "sha256": "022da6352132412dfca93440f9db22a9d64c05dd18f3404a8d326374d5446573",
+      "bytes": 339045,
+      "utc_start": "2026-12-05T08:18:18.702501+00:00",
+      "utc_end": "2026-12-05T08:18:18.779003+00:00"
+    },
+    {
+      "label": "maze-search-confirmed",
+      "hwnd": 789768,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 201,
+        "top": 235,
+        "right": 1551,
+        "bottom": 1285
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115r-visible-maze-search-confirmed.png",
+      "sha256": "3b58c53cf0ddb741a69af2c408dbe4e7dd24d9833566a551a23722ad2d401186",
+      "bytes": 249146,
+      "utc_start": "2026-12-05T08:18:21.198661+00:00",
+      "utc_end": "2026-12-05T08:18:21.252441+00:00"
+    },
+    {
+      "label": "maze-world-confirmed",
+      "hwnd": 789768,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 201,
+        "top": 235,
+        "right": 1551,
+        "bottom": 1285
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115r-visible-maze-world-confirmed.png",
+      "sha256": "52e5d02eb1f8d9c67f38081c2bd7d8f5250a80dec7c62dc67bbd7890479e84e6",
+      "bytes": 562426,
+      "utc_start": "2026-12-05T08:18:25.921324+00:00",
+      "utc_end": "2026-12-05T08:18:25.999205+00:00"
+    },
+    {
+      "label": "world-observed-wasteland",
+      "hwnd": 789768,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 201,
+        "top": 235,
+        "right": 1551,
+        "bottom": 1285
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115r-visible-world-observed-wasteland.png",
+      "sha256": "dcc790fba254c16278752f7c96d0fea55ee12b64226dad00464f684a9d3c8c77",
+      "bytes": 484880,
+      "utc_start": "2026-12-05T08:19:35.290858+00:00",
+      "utc_end": "2026-12-05T08:19:35.363259+00:00"
+    }
+  ],
+  "world_visual": {
+    "actual_map": "Wasteland",
+    "official_input_file": "target/assets/maps/default/wasteland.msav",
+    "official_input_sha256": "c6c3ec9aaacef19f4766b0c3eac1022b950472e86fe0739c7f05427672e34cd4",
+    "actual_screen_capture": {
+      "label": "world-observed-wasteland",
+      "hwnd": 789768,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 201,
+        "top": 235,
+        "right": 1551,
+        "bottom": 1285
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115r-visible-world-observed-wasteland.png",
+      "sha256": "dcc790fba254c16278752f7c96d0fea55ee12b64226dad00464f684a9d3c8c77",
+      "bytes": 484880,
+      "utc_start": "2026-12-05T08:19:35.290858+00:00",
+      "utc_end": "2026-12-05T08:19:35.363259+00:00"
+    },
+    "visible_scope": [
+      "Core",
+      "terrain/floor/ore/walls",
+      "HUD"
+    ],
+    "same_process_as_fps_scene": true,
+    "actual_runtime_save": {
+      "file": "native115r-visible-profile/saves/0.msav",
+      "sha256": "1d42d6b4a669d5661ee9efd015cf778f06f9e54a7b0af7669704e10c6c779a3b",
+      "version": 13,
+      "mapname": "Wasteland",
+      "width": "300",
+      "height": "300"
+    },
+    "no_new_build_save_campaign_baseline_replay": true,
+    "maze_pass_claimed": false
+  },
+  "misleading_filename_corrections": {
+    "maze-search": "Actually main menu: performance overlay correctly consumed the covered Play click.",
+    "maze-world": "Actually main menu, not a world.",
+    "maze-search-confirmed": "Actually map selection with empty search and Wasteland first card; Unicode SendInput packet did not populate search.",
+    "maze-world-confirmed": "Actually initial Wasteland world, not Maze."
+  },
+  "overlay_for_world": "Disabled through real Settings?Developer checkbox so it no longer covered Play. Prior performance input isolation correctly prevented click-through.",
+  "persisted_settings": {
+    "fpscap": 245,
+    "vsync": false,
+    "process-performance-stats": false
+  },
+  "settings_sha256": "7a3f3e2e405f1d75ea9c0835c2f8c154e39d3bf9601407b7bddde72a599f24fb",
+  "root_executable_unchanged_during_run": true,
+  "user_profile_unchanged": true,
+  "delivery_not_modified_by_native_owner": true,
+  "independent_readonly_review": "network_save_reader checked all74 commands, six>=2s waits, all16 foreground/GUI-focus/cloaked observations, NOTOPMOST, actual settings and naturalexit0. Root visually approved eight final capture labels.",
+  "historical_scope": "115p process stats drag/scale/persistence and115c cache/campaign evidence remain their original versions; not relabeled as115r reruns."
+}

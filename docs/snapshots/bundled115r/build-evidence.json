@@ -1,0 +1,38 @@
+{
+  "started_utc": "2026-12-05T08:22:02.052500+00:00",
+  "completed_utc": "2026-12-05T08:22:05.011727+00:00",
+  "elapsed_seconds": 2.952999999994063,
+  "build_exit": 0,
+  "command": [
+    "C:/Users/yuyu/.cargo/bin/cargo.exe",
+    "build",
+    "--release",
+    "--offline",
+    "--locked",
+    "--manifest-path",
+    "D:\\MDT\\mindustryrust\\target\\verification\\bundled115r\\package\\Cargo.toml"
+  ],
+  "CARGO_TARGET_DIR": "D:\\MDT\\mindustryrust\\target\\bundled112-launcher",
+  "bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "src/bundle_info.rs": "a476b4ba9421a9049e5da6e868afdb303217fbd82f1c8c1932760b8fb6f90420"
+  },
+  "archive_sha256": "f0a06c195fb53de94cc94ab06a73959475413e06dd576e4933e703615c95f771",
+  "bundle_meta_sha256": "5b21abced154ba359e5e1ed78f401f84fe06072a7cced36997faf136240a1ed1",
+  "asset_index": "D:\\MDT\\mindustryrust\\target\\verification\\bundled115r\\package\\bundle-index.json",
+  "asset_index_sha256": "28ebf2d1f3e82dada0086d2fa102ae83dcc227c417f14b2ac5247357ccd12e3b",
+  "build_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "build_stderr_sha256": "15d41b631ee1302d9739ec3284e3c138ad1b97513f1e29fc2f10bdaad04731bc",
+  "game_snapshot": "diagnostic115r",
+  "game_sha256": "b9e75957156ab0bd7b8aa5329397905054465a2d1c90c371f3be18e2c6e821b4",
+  "source_commit": null,
+  "source_manifest_sha256": "bbcc1744e4c06256a8a9d50c3ae032a92ac0a801fe90cb57d38cc67f3f2b9ca0",
+  "root_executable_changed": false,
+  "dist_executable_changed": false,
+  "native_validation": "No new wrapper run; root-authorized byte-identical-bootstrap composition with separately accepted115r performance game.",
+  "executable": "D:\\MDT\\mindustryrust\\target\\verification\\bundled115r\\candidate\\Mindustry-Bundled.exe",
+  "executable_bytes": 73591296,
+  "executable_sha256": "943070bab69fae2eed6640322b596ad114b5196e8124e7c7a430bf45c50d4a7f"
+}
