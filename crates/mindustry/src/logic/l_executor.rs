@@ -15,6 +15,10 @@ use std::{
 
 #[derive(Clone, Debug)]
 pub enum LInstruction {
+    Cutscene {
+        action: super::CutsceneAction,
+        params: [VarRef; 4],
+    },
     Spawn {
         unit_type: VarRef,
         x: VarRef,
@@ -23,6 +27,16 @@ pub enum LInstruction {
         team: VarRef,
         result: VarRef,
         effect: VarRef,
+    },
+    SpawnWave {
+        natural: VarRef,
+        x: VarRef,
+        y: VarRef,
+    },
+    SetRule {
+        rule: super::LogicRule,
+        value: VarRef,
+        params: [VarRef; 4],
     },
     Fetch {
         kind: super::FetchType,
@@ -171,6 +185,7 @@ pub struct LogicAccess {
 /// Implemented by the live world. Permission checks here correspond to
 /// LReadable/LWritable/LPrintable/Senseable, not a second simulation model.
 pub trait LogicHost {
+    fn cutscene(&mut self, action: super::CutsceneAction, params: &[VarRef; 4]);
     fn spawn_unit(
         &mut self,
         unit_type: &VarRef,
@@ -181,6 +196,18 @@ pub trait LogicHost {
         result: &VarRef,
         effect: &VarRef,
     ) -> Result<(), LogicExecutionError>;
+    fn spawn_wave(
+        &mut self,
+        natural: &VarRef,
+        x: &VarRef,
+        y: &VarRef,
+    ) -> Result<(), LogicExecutionError>;
+    fn set_rule(
+        &mut self,
+        rule: super::LogicRule,
+        value: &VarRef,
+        params: &[VarRef; 4],
+    ) -> std::io::Result<()>;
     fn fetch(
         &mut self,
         kind: super::FetchType,
@@ -404,8 +431,15 @@ impl LExecutor {
         delta: f32,
     ) -> Result<(), LogicExecutionError> {
         match instruction {
+            LInstruction::Cutscene { action, params } => host.cutscene(action, &params),
             LInstruction::Spawn { unit_type, x, y, rotation, team, result, effect } => {
                 host.spawn_unit(&unit_type, &x, &y, &rotation, &team, &result, &effect)?;
+            }
+            LInstruction::SpawnWave { natural, x, y } => {
+                host.spawn_wave(&natural, &x, &y)?;
+            }
+            LInstruction::SetRule { rule, value, params } => {
+                host.set_rule(rule, &value, &params)?;
             }
             LInstruction::Fetch { kind, result, team, index, extra } => {
                 let index = index.borrow().numi();

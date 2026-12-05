@@ -104,14 +104,15 @@ pub fn fire(
         effects, spawner, physics, ..
     } = logic;
     let RuntimeServices {
-        announcements, announcement_text, events, net, net_server, net_client,
+        announcements, placement, announcement_text, events, net, net_server, net_client,
         planets, presets, universe, registry, settings, service, achievement,
         regions, blocks, fog_renderer, minimap, player_units, local_player_id,
-        command_selection, headless, effect_viewport, sound,
+        command_selection, cutscene, headless, effect_viewport, sound,
     } = services;
     let mut listener = |scope: CaptureEventScope<'_>, event: &SectorCaptureEvent| {
         let mut services = RuntimeServices {
             announcements: announcements.clone(),
+            placement: placement.clone(),
             announcement_text: *announcement_text,
             events: scope.events.clone(),
             net: scope.net,
@@ -131,6 +132,7 @@ pub fn fire(
             player_units: &mut **player_units,
             local_player_id: scope.local_player_id,
             command_selection: command_selection.clone(),
+            cutscene: cutscene.clone(),
             headless: *headless,
             effect_viewport: *effect_viewport,
             sound: sound.as_mut().map(|host| &mut **host as &mut dyn crate::audio::playback::SoundPlayback),

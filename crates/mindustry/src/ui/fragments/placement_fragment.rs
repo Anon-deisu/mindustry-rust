@@ -45,11 +45,100 @@ impl<U: UnlockContext> PlacementContext<'_, U> {
         block.environment_buildable(Some(self.logic.state.get_planet()), self.sun_id)
     }
     pub fn unlocked(&self, block: &Block) -> bool {
-        block.unlocked_now_host(self.unlock)
-            && block.placeable_player
-            && self.environment_buildable(block)
-            && block.supports_env(self.logic.state.rules.env)
+        placement_unlocked(
+            block, &self.logic.state, self.sun_id, block.unlocked_now_host(self.unlock),
+        )
     }
+}
+
+/// The original category fields shared by the visible placement fragment and
+/// synchronous rule instructions. This handle never owns a second UI state.
+#[derive(Clone)]
+pub struct PlacementCategories(std::rc::Rc<PlacementCategoryState>);
+
+struct PlacementCategoryState {
+    current: std::cell::Cell<Category>,
+    empty: [std::cell::Cell<bool>; 10],
+}
+impl Default for PlacementCategories {
+    fn default() -> Self {
+        Self(std::rc::Rc::new(PlacementCategoryState {
+            current: std::cell::Cell::new(Category::Distribution),
+            empty: std::array::from_fn(|_| std::cell::Cell::new(false)),
+        }))
+    }
+}
+impl PlacementCategories {
+    fn current(&self) -> Category {
+        self.0.current.get()
+    }
+    fn set_current(&self, category: Category) {
+        self.0.current.set(category);
+    }
+    fn is_empty(&self, category: Category) -> bool {
+        self.0.empty[category as usize].get()
+    }
+    fn ordered(&self) -> Vec<Category> {
+        let mut result = Category::ALL.to_vec();
+        result.sort_by_key(|category| self.is_empty(*category));
+        result
+    }
+    fn rebuild(&self, mut blocks: impl FnMut(Category) -> Vec<ContentRef>) {
+        for category in Category::ALL {
+            self.0.empty[category as usize].set(blocks(category).is_empty());
+        }
+        if self.is_empty(self.current()) {
+            if let Some(category) = self.ordered().into_iter().find(|category| !self.is_empty(*category)) {
+                self.set_current(category);
+            }
+        }
+    }
+    /// Executes the same placement rebuild at the SetRuleI call site.
+    pub fn rebuild_frame(
+        &self,
+        world: &crate::core::World,
+        frame: &crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) {
+        let state = &*frame.state;
+        let client = frame.services.net.client();
+        let visibility = crate::core::logic::frame_build_visibility(world, frame);
+        let advanced = crate::core::logic::advanced_launch_pad_unlocked_for(world, state, client);
+        self.rebuild(|category| unlocked_category_blocks(
+            world, state, category, &visibility, advanced, crate::content::Planets::SUN,
+            |block| block.unlocked_now_host_rules(state.is_campaign(), client, &state.rules.researched),
+        ));
+    }
+}
+
+fn placement_unlocked(
+    block: &Block,
+    state: &crate::game::GameState,
+    sun_id: ContentId,
+    unlocked: bool,
+) -> bool {
+    unlocked && block.placeable_player
+        && block.environment_buildable(Some(state.get_planet()), sun_id)
+        && block.supports_env(state.rules.env)
+}
+
+fn unlocked_category_blocks(
+    world: &crate::core::World,
+    state: &crate::game::GameState,
+    category: Category,
+    visibility: &VisibilityContext,
+    advanced_launch_pad_unlocked: bool,
+    sun_id: ContentId,
+    unlocked: impl Fn(&Block) -> bool,
+) -> Vec<ContentRef> {
+    let mut result: Vec<_> = world.blocks.iter().filter(|block| {
+        block.category == category
+            && block.is_visible(&state.rules, Some(visibility), advanced_launch_pad_unlocked)
+            && placement_unlocked(block, state, sun_id, unlocked(block))
+    }).map(|block| block.reference()).collect();
+    result.sort_by_key(|reference| !world.resolve_block(reference).is_placeable(
+        &state.rules, Some(visibility), advanced_launch_pad_unlocked,
+    ));
+    result
 }
 
 const BLOCK_SELECT: [Binding; 14] = [
@@ -79,7 +168,7 @@ enum Hit {
 }
 
 pub struct PlacementFragment {
-    pub current_category: Category,
+    categories: PlacementCategories,
     pub menu_hover_block: Option<ContentRef>,
     pub flow: super::placement_flow::PlacementFlow,
     hovered_building: Option<crate::world::BuildingRef>,
@@ -88,7 +177,6 @@ pub struct PlacementFragment {
     building_consumption: super::building_consumption::BuildingConsumption,
     selected_blocks: [Option<ContentRef>; 10],
     scroll_positions: [f32; 10],
-    category_empty: [bool; 10],
     block_select_end: bool,
     block_select_seq: i32,
     block_select_seq_millis: i64,
@@ -101,7 +189,7 @@ pub struct PlacementFragment {
 impl Default for PlacementFragment {
     fn default() -> Self {
         Self {
-            current_category: Category::Distribution,
+            categories: PlacementCategories::default(),
             menu_hover_block: None,
             flow: super::placement_flow::PlacementFlow::default(),
             hovered_building: None,
@@ -110,7 +198,6 @@ impl Default for PlacementFragment {
             building_consumption: super::building_consumption::BuildingConsumption::default(),
             selected_blocks: std::array::from_fn(|_| None),
             scroll_positions: [0.0; 10],
-            category_empty: [false; 10],
             block_select_end: false,
             block_select_seq: 0,
             block_select_seq_millis: 0,
@@ -129,7 +216,7 @@ impl PlacementFragment {
         self.scale = scale;
     }
     pub fn world_loaded(&mut self, selected: &mut Option<ContentRef>) {
-        self.current_category = Category::Distribution;
+        self.categories.set_current(Category::Distribution);
         *selected = None;
         self.menu_hover_block = None;
         self.hovered_building = None;
@@ -163,18 +250,11 @@ impl PlacementFragment {
         category: Category,
         context: &PlacementContext<'_, U>,
     ) -> Vec<ContentRef> {
-        let mut result: Vec<_> = context
-            .logic
-            .world
-            .blocks
-            .iter()
-            .filter(|block| {
-                block.category == category && context.visible(block) && context.unlocked(block)
-            })
-            .map(|block| block.reference())
-            .collect();
-        result.sort_by_key(|reference| !context.placeable(context.logic.world.resolve_block(reference)));
-        result
+        unlocked_category_blocks(
+            &context.logic.world, &context.logic.state, category, context.visibility,
+            context.advanced_launch_pad_unlocked, context.sun_id,
+            |block| block.unlocked_now_host(context.unlock),
+        )
     }
     fn selected_block<U: UnlockContext>(
         &mut self,
@@ -191,27 +271,20 @@ impl PlacementFragment {
         self.selected_blocks[category as usize].clone()
     }
     fn remember(&mut self, selected: Option<&ContentRef>) {
-        self.selected_blocks[self.current_category as usize] = selected.cloned();
+        self.selected_blocks[self.categories.current() as usize] = selected.cloned();
+    }
+    pub fn categories_handle(&self) -> PlacementCategories {
+        self.categories.clone()
+    }
+    pub fn current_category(&self) -> Category {
+        self.categories.current()
     }
     pub fn rebuild<U: UnlockContext>(&mut self, context: &PlacementContext<'_, U>) {
-        for category in Category::ALL {
-            self.category_empty[category as usize] =
-                self.unlocked_by_category(category, context).is_empty();
-        }
-        if self.category_empty[self.current_category as usize] {
-            if let Some(category) = self
-                .categories()
-                .into_iter()
-                .find(|category| !self.category_empty[*category as usize])
-            {
-                self.current_category = category;
-            }
-        }
+        let categories = self.categories.clone();
+        categories.rebuild(|category| self.unlocked_by_category(category, context));
     }
     fn categories(&self) -> Vec<Category> {
-        let mut result = Category::ALL.to_vec();
-        result.sort_by_key(|category| self.category_empty[*category as usize]);
-        result
+        self.categories.ordered()
     }
     pub fn grid_update<U: UnlockContext>(
         &mut self,
@@ -230,8 +303,8 @@ impl PlacementFragment {
                 continue;
             }
             if index > 9 {
-                let blocks = self.unlocked_by_category(self.current_category, context);
-                let current = self.selected_block(self.current_category, context);
+                let blocks = self.unlocked_by_category(self.categories.current(), context);
+                let current = self.selected_block(self.categories.current(), context);
                 if let Some(mut position) = blocks.iter().position(|reference| Some(reference) == current.as_ref()) {
                     match index {
                         10 => position = (position + blocks.len() - 1) % blocks.len(),
@@ -263,7 +336,7 @@ impl PlacementFragment {
             {
                 let category = Category::ALL[index];
                 if !self.unlocked_by_category(category, context).is_empty() {
-                    self.current_category = category;
+                    self.categories.set_current(category);
                     if selected.is_some() {
                         *selected = self.selected_block(category, context);
                     }
@@ -280,7 +353,7 @@ impl PlacementFragment {
                         (self.block_select_seq - if block_index != 9 { 0 } else { 1 }) * 10;
                     self.block_select_end = true;
                 }
-                let blocks = self.by_category(self.current_category, context);
+                let blocks = self.by_category(self.categories.current(), context);
                 if block_index >= blocks.len() as i32
                     || !context.unlocked(
                         context.logic.world.resolve_block(&blocks[block_index as usize]),
@@ -301,17 +374,17 @@ impl PlacementFragment {
             if input.tap(bindings, binding) {
                 let mut count = 0;
                 loop {
-                    self.current_category = if next {
-                        self.current_category.next()
+                    self.categories.set_current(if next {
+                        self.categories.current().next()
                     } else {
-                        self.current_category.prev()
-                    };
+                        self.categories.current().prev()
+                    });
                     count += 1;
-                    if !self.category_empty[self.current_category as usize] || count >= 10 {
+                    if !self.categories.is_empty(self.categories.current()) || count >= 10 {
                         break;
                     }
                 }
-                *selected = self.selected_block(self.current_category, context);
+                *selected = self.selected_block(self.categories.current(), context);
                 return true;
             }
         }
@@ -324,7 +397,7 @@ impl PlacementFragment {
     ) {
         let block = context.logic.world.resolve_block(block);
         if context.visible(block) {
-            self.current_category = block.category;
+            self.categories.set_current(block.category);
         }
     }
     fn frame(&self) -> Bounds {
@@ -363,7 +436,7 @@ impl PlacementFragment {
         Bounds::new(
             grid.x + 5.0 * self.scale + (index % 4) as f32 * 46.0 * self.scale,
             grid.y + grid.height - 5.0 * self.scale - (index / 4 + 1) as f32 * 46.0 * self.scale
-                + self.scroll_positions[self.current_category as usize],
+                + self.scroll_positions[self.categories.current() as usize],
             46.0 * self.scale,
             46.0 * self.scale,
         )
@@ -511,7 +584,7 @@ impl PlacementFragment {
             }
         }
         for (index, category) in self.categories().into_iter().enumerate() {
-            if !self.category_empty[category as usize]
+            if !self.categories.is_empty(category)
                 && self
                     .category_bounds(index)
                     .contains(point[0], point[1])
@@ -521,7 +594,7 @@ impl PlacementFragment {
         }
         if self.grid().contains(point[0], point[1]) {
             for (index, id) in self
-                .unlocked_by_category(self.current_category, context)
+                .unlocked_by_category(self.categories.current(), context)
                 .into_iter()
                 .enumerate()
             {
@@ -582,7 +655,20 @@ impl PlacementFragment {
         selected: &mut Option<ContentRef>,
         context: &PlacementContext<'_, U>,
         content_emoji: impl Fn(&str) -> Option<char>,
+        hud_shown: bool,
     ) -> Vec<UiAction> {
+        if !hud_shown {
+            match &event {
+                UiInput::PointerMoved { x, y } => {
+                    self.pointer = [*x, *y];
+                    self.menu_hover_block = None;
+                    return Vec::new();
+                }
+                UiInput::PointerDown | UiInput::Scroll { .. } => return Vec::new(),
+                _ => {}
+            }
+        }
+        // Existing touch focus still receives its release after the parent is hidden.
         match event {
             UiInput::PointerMoved { x, y } => {
                 self.pointer = [x, y];
@@ -595,13 +681,13 @@ impl PlacementFragment {
                 if self.grid().contains(self.pointer[0], self.pointer[1]) =>
             {
                 let content_height = (self
-                    .unlocked_by_category(self.current_category, context)
+                    .unlocked_by_category(self.categories.current(), context)
                     .len()
                     .div_ceil(4) as f32
                     * 46.0
                     + 10.0)
                     * self.scale;
-                let scroll = &mut self.scroll_positions[self.current_category as usize];
+                let scroll = &mut self.scroll_positions[self.categories.current() as usize];
                 *scroll = (*scroll + amount * 40.0 * self.scale)
                     .clamp(0.0, (content_height - 194.0 * self.scale).max(0.0));
             }
@@ -626,7 +712,7 @@ impl PlacementFragment {
                             self.remember(selected.as_ref());
                         }
                         Some(Hit::Category(category)) => {
-                            self.current_category = category;
+                            self.categories.set_current(category);
                             if selected.is_some() {
                                 *selected = self.selected_block(category, context);
                             }
@@ -725,7 +811,7 @@ impl PlacementFragment {
         list.push_clip(grid.rect());
         let state = &context.logic.state;
         for (index, id) in self
-            .unlocked_by_category(self.current_category, context)
+            .unlocked_by_category(self.categories.current(), context)
             .into_iter()
             .enumerate()
         {
@@ -769,11 +855,11 @@ impl PlacementFragment {
         list.pop_clip();
         for (index, category) in self.categories().into_iter().enumerate() {
             let bounds = self.category_bounds(index);
-            if self.category_empty[category as usize] {
+            if self.categories.is_empty(category) {
                 styles.drawables["black6"].draw(list, bounds, self.scale, 1.0);
                 continue;
             }
-            let state = if self.current_category == category {
+            let state = if self.categories.current() == category {
                 "checked"
             } else if self.pressed == Some(Hit::Category(category)) {
                 "down"

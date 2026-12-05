@@ -32,6 +32,8 @@ mod effect_assets;
 mod effect_preview;
 #[path = "pixelator_gpu.rs"]
 mod pixelator_gpu;
+#[path = "block_shadow_gpu.rs"]
+mod block_shadow_gpu;
 #[path = "env_renderers_gpu.rs"]
 mod env_renderers_gpu;
 #[path = "nv_gpu_info.rs"]
@@ -171,6 +173,7 @@ pub struct Renderer {
     light: crate::light_gpu::LightGpu,
     light_ambient: Option<Color>,
     pixelator: pixelator_gpu::PixelatorGpu,
+    block_shadows: std::rc::Rc<block_shadow_gpu::BlockShadowGpu>,
     environment: env_renderers_gpu::EnvironmentGpu,
     construction: crate::construct_gpu::ConstructGpu,
     effect_bubbles: Vec<TextureRegion>,
@@ -346,6 +349,7 @@ impl Renderer {
         let fog = crate::fog_gpu::FogGpu::new(&gl)?;
         let light = crate::light_gpu::LightGpu::new(&gl)?;
         let pixelator = pixelator_gpu::PixelatorGpu::new(&gl)?;
+        let block_shadows = std::rc::Rc::new(block_shadow_gpu::BlockShadowGpu::new(gl.clone(), files)?);
         let environment = env_renderers_gpu::EnvironmentGpu::new(&gl, assets, files)?;
         let construction = crate::construct_gpu::ConstructGpu::new(&gl)?;
         let planets = crate::planet_gpu::PlanetGpu::new(&gl, assets)?;
@@ -453,6 +457,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             light,
             light_ambient: None,
             pixelator,
+            block_shadows,
             environment,
             construction,
             effect_bubbles: Vec::new(),
@@ -1531,6 +1536,13 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             }
         }
         match &command.primitive {
+            Primitive::BlockMask { kind, view } => {
+                let view = mindustry::graphics::Viewport {
+                    x: view[0], y: view[1], width: view[2], height: view[3],
+                };
+                let quad = self.block_shadows.quad(*kind, view);
+                self.draw_block_mask(*kind, quad, &transform);
+            }
             Primitive::TextureSprite { texture_path, center, size, uv, rotation } => {
                 let texture = self.environment.texture(texture_path);
                 let mut points = rect(center[0] - size[0] / 2.0, center[1] - size[1] / 2.0, size[0], size[1]);
@@ -2226,6 +2238,7 @@ impl Drop for Renderer {
         self.fog.dispose(&self.gl);
         self.light.dispose(&self.gl);
         self.pixelator.dispose(&self.gl);
+        self.block_shadows.dispose(&self.gl);
         self.environment.dispose(&self.gl);
         self.construction.dispose(&self.gl);
         self.planets.dispose(&self.gl);

@@ -438,7 +438,11 @@ impl Application {
         logic.players.player_mut(local_player_id).color = mindustry::arc::graphics::Color::rgba8888(
             ui.settings.settings.get_int("color-0") as u32,
         );
+        let blocks = BlockRenderer::new();
+        let desktop_input = mindustry::input::DesktopInput::default();
+        ui.hud.cutscene = desktop_input.handler.cutscene.clone();
         let simulation_events = mindustry::core::simulation_events::SimulationEventBus::new();
+        simulation_events.on(&desktop_input.handler.cutscene.shake_reset_listener());
         mindustry::core::simulation_events::register_tile_lifecycle(&simulation_events);
         mindustry::core::simulation_events::register_universe_sector_capture(&simulation_events);
         mindustry::world::blocks::campaign::landing_runtime::register_reset_listener(&simulation_events);
@@ -452,6 +456,7 @@ impl Application {
         mindustry::core::simulation_events::register_logic_unit_destroyed(&simulation_events);
         mindustry::core::simulation_events::register_logic_unit_created(&simulation_events);
         mindustry::core::simulation_events::register_native_control(&simulation_events);
+        blocks.register_darkness_listener(&simulation_events);
         simulation_events.on(&ui.menus.texture_listener());
         simulation_events.on(&ui.research_dialog.unlock_listener());
         ui.placement.flow.register(&simulation_events);
@@ -509,7 +514,7 @@ impl Application {
             erekir_items,
             erekir_only_items,
             waves: Waves::default(),
-            blocks: BlockRenderer::new(),
+            blocks,
             debug_collision_renderer: mindustry::graphics::debug_collision_renderer::DebugCollisionRenderer::default(),
             camera: Camera::default(),
             map_render_dirty: false,
@@ -525,7 +530,7 @@ impl Application {
             lights: mindustry::graphics::light_renderer::LightRenderer::new(),
             local_player_id,
             bindings: mindustry::input::KeyBindings::default(),
-            desktop_input: mindustry::input::DesktopInput::default(),
+            desktop_input,
             command_gesture: native_command_selection::CommandGesture::default(),
             unlock_events: Vec::new(),
             inspection,
@@ -541,6 +546,7 @@ impl Application {
         let window = &display.window;
         loading.stage_settings("renderer", &mut self.ui.settings.settings).await?;
         let mut renderer = Renderer::new(loading.gl.clone(), &self.config.assets, &self.file_tree)?;
+        self.blocks.attach_block_mask_backend(renderer.block_mask_backend());
         loading.stage_settings("mod-atlas", &mut self.ui.settings.settings).await?;
         renderer.repack_mod_atlas(
             &self.mods,
@@ -1058,6 +1064,7 @@ impl Application {
                 &mut self.desktop_input.handler.block,
                 &context,
                 |name| self.native.as_ref().unwrap().renderer.content_icons().unicode(name),
+                self.ui.hud.shown(),
             ));
         }
         let (game_actions, save_commands) =
@@ -1311,6 +1318,7 @@ impl Application {
         let mut services = mindustry::core::runtime_context::RuntimeServices {
             sound: Some(&mut sound),
             announcements: Some(self.ui.announcements.clone()),
+            placement: Some(self.ui.placement.categories_handle()),
             announcement_text: Some(mindustry::ui::announcements::AnnouncementText { bundle: &self.ui.bundle, icons: regions.content_icons }),
             events: self.simulation_events.clone(),
             net: &mut self.net,
@@ -1334,6 +1342,7 @@ impl Application {
             player_units: &mut self.player_units,
             local_player_id: Some(self.local_player_id),
             command_selection: Some(self.desktop_input.handler.command_units.clone()),
+            cutscene: Some(self.desktop_input.handler.cutscene.clone()),
             headless: false,
         };
         action(&mut self.ui.editor, &mut self.ui.modal_pause, &self.ui.custom.list.maps, &mut self.logic, &mut services)
@@ -1367,6 +1376,7 @@ impl Application {
         let mut services = mindustry::core::runtime_context::RuntimeServices {
             sound: Some(&mut sound),
             announcements: Some(self.ui.announcements.clone()),
+            placement: Some(self.ui.placement.categories_handle()),
             announcement_text: Some(mindustry::ui::announcements::AnnouncementText { bundle: &self.ui.bundle, icons: regions.content_icons }),
             events: self.simulation_events.clone(),
             net: &mut self.net,
@@ -1390,6 +1400,7 @@ impl Application {
             player_units: &mut self.player_units,
             local_player_id: Some(self.local_player_id),
             command_selection: Some(self.desktop_input.handler.command_units.clone()),
+            cutscene: Some(self.desktop_input.handler.cutscene.clone()),
             headless: false,
         };
         action(
@@ -1615,7 +1626,7 @@ impl Application {
                 &context,
             );
             keyboard_captured
-                || self.ui.placement.has_mouse(
+                || self.ui.hud.shown() && self.ui.placement.has_mouse(
                     self.input.pointer,
                     self.desktop_input.handler.block.as_ref(),
                     &context,
@@ -1654,7 +1665,7 @@ impl Application {
             } else if self.ui.config.has_config_mouse(self.input.pointer) {
                 self.ui.config.has_scroll_focus(self.input.pointer)
             } else {
-                self.ui.placement.has_scroll_focus(self.input.pointer)
+                self.ui.hud.shown() && self.ui.placement.has_scroll_focus(self.input.pointer)
             },
             self.ui.chat.shown,
             self.logic.players.player(self.local_player_id)
@@ -1961,7 +1972,8 @@ impl Application {
         self.draw_list.payload_holders.clear();
         let mut builder_plan_textures = Vec::new();
         if self.logic.state.is_game() {
-            self.camera.update(delta * 60.0);
+            let ui_scale = self.native.as_ref().unwrap().window.scale_factor() as f32 * self.ui_scale;
+            self.camera.update(self.logic.time.delta, &self.desktop_input.handler.cutscene, ui_scale);
         }
         self.update_native_launch(self.logic.time.delta)?;
         let native = self.native.as_mut().unwrap();
@@ -1972,12 +1984,23 @@ impl Application {
         if size.width == 0 || size.height == 0 {
             return Ok(());
         }
+        if !self.logic.state.is_menu() {
+            let cutscene = &self.desktop_input.handler.cutscene;
+            cutscene.prepare_shake(
+                self.logic.time.delta,
+                self.ui.settings.settings.get_int_or("screenshake", 4),
+                &mut self.logic.world.rng,
+            );
+            let offset = cutscene.shake_offset();
+            self.camera.x += offset.x;
+            self.camera.y += offset.y;
+        }
         let pixelator = if !self.logic.state.is_menu()
             && self.ui.settings.settings.get_bool("pixelate")
         {
             let ui_scale = native.window.scale_factor() as f32 * self.ui_scale;
             let settings = &self.ui.settings.settings;
-            let bounds = if self.desktop_input.handler.logic_cutscene {
+            let bounds = if self.desktop_input.handler.cutscene.active() {
                 [1.5 * ui_scale, (6.0 * ui_scale + 0.5).floor()]
             } else {
                 [
@@ -2088,7 +2111,7 @@ impl Application {
             self.blocks.bridge_opacity =
                 self.ui.settings.settings.get_int("bridgeopacity") as f32 / 100.0;
             let effects_enabled = self.ui.settings.settings.get_bool("effects");
-            let environment_min_scale = if self.desktop_input.handler.logic_cutscene {
+            let environment_min_scale = if self.desktop_input.handler.cutscene.active() {
                 1.5
             } else {
                 1.5 / self.ui.settings.settings.get_float_or("minzoomingamemultiplier", 1.0)
@@ -2350,6 +2373,11 @@ impl Application {
             self.camera.x = frame.previous_position[0];
             self.camera.y = frame.previous_position[1];
             self.camera.target_scale = frame.previous_scale;
+        }
+        if !self.logic.state.is_menu() {
+            let offset = self.desktop_input.handler.cutscene.shake_offset();
+            self.camera.x -= offset.x;
+            self.camera.y -= offset.y;
         }
         let planet_presented = self.draw_context_ui(delta * 60.0)?;
         let native = self.native.as_mut().unwrap();

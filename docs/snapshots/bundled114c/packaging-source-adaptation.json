@@ -1,0 +1,22 @@
+{
+  "src/main.rs": {
+    "old_sha256": "95999e54c9a5bd48ca6cf7ed1a5503671081706ed58c8cec82382c7609683b42",
+    "new_sha256": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6"
+  },
+  "prepare_bundle.py": {
+    "old_sha256": "f4a8ffe3246037b6603da71ce469e4d690c9e342df07f81f76e167a7cfb1d34c",
+    "new_sha256": "5779e11e1dfbd2920f1ed6c3cc428da15d632363db7a1b99b2c0143f95f939f1"
+  },
+  "finalize_package.py": {
+    "old_sha256": "6c607e55c7cce144bf95989f5b712b72cb706e644ffd77124283cb5227eabb60",
+    "new_sha256": "1eaf60d4cee22e5ce849dd0e59c5fd981bcf4bb3a2f1651167dd4755c2edec40"
+  },
+  "unchanged": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "recover_archive.py",
+    "bootstrap behavior and argument/cache policy"
+  ],
+  "bootstrap_behavior_byte_equivalent_after_version_labels": true,
+  "source_binding": "Complete 1780-file corresponding Source.zip and immutable114c source SHA; no remote publication prerequisite or false final-source commit."
+}

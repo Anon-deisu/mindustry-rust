@@ -1,0 +1,38 @@
+{
+  "started_utc": "2026-12-05T06:30:09.705448+00:00",
+  "completed_utc": "2026-12-05T06:30:12.327873+00:00",
+  "elapsed_seconds": 2.610000000000582,
+  "build_exit": 0,
+  "command": [
+    "C:/Users/yuyu/.cargo/bin/cargo.exe",
+    "build",
+    "--release",
+    "--offline",
+    "--locked",
+    "--manifest-path",
+    "D:\\MDT\\mindustryrust\\target\\verification\\bundled114c\\package\\Cargo.toml"
+  ],
+  "CARGO_TARGET_DIR": "D:\\MDT\\mindustryrust\\target\\bundled112-launcher",
+  "bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "src/bundle_info.rs": "6778a95389fc2dde9370aa4cfaf8065d71a77226271ef7bbb89fee6452be3e24"
+  },
+  "archive_sha256": "9277e4890957f1b6d8c4c4cdc503814bb417d406e2643bb1a719e4e848fa7c9e",
+  "bundle_meta_sha256": "8e00a742d6826ed7fbe6e740e11eb73e4ecfc8919d4529456e5be8ccb03d17ce",
+  "asset_index": "D:\\MDT\\mindustryrust\\target\\verification\\bundled114c\\package\\bundle-index.json",
+  "asset_index_sha256": "3f62ef8898827c27ae4bada42f5732efdf14047fb455237823573b025f98e494",
+  "build_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "build_stderr_sha256": "66fca192dee01a08acc1ba2ea9dc1900152de1cb5d65aefa750b263dc1d65f0f",
+  "game_snapshot": "diagnostic114c",
+  "game_sha256": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8",
+  "source_commit": null,
+  "source_manifest_sha256": "3150a7eb0f214615e4868ac848f9d42e9d6bdc8807c94910611b1e01027ecea5",
+  "root_executable_changed": false,
+  "dist_executable_changed": false,
+  "native_validation": "pending",
+  "executable": "D:\\MDT\\mindustryrust\\target\\verification\\bundled114c\\candidate\\Mindustry-Bundled.exe",
+  "executable_bytes": 73457152,
+  "executable_sha256": "78d107358a5ac17fec080d759b4673d59edbafd9d0ed07c2d659a1e53347949e"
+}

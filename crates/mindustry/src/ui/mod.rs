@@ -213,6 +213,7 @@ pub struct LaunchUiContext<'a> {
 }
 pub struct WorldUiReset<'a> {
     pub announcements: announcements::Announcements,
+    pub placement: fragments::placement_fragment::PlacementCategories,
     pub labels: &'a mut crate::entities::world_labels::WorldLabelUi,
     pub config: &'a mut fragments::block_config_fragment::BlockConfigFragment,
     pub research_dialog: &'a mut dialogs::research_dialog::ResearchDialog,
@@ -457,6 +458,7 @@ impl Ui {
     pub fn reset_world_ui(&mut self) {
         WorldUiReset {
             announcements: self.announcements.clone(),
+            placement: self.placement.categories_handle(),
             labels: &mut self.labels,
             config: &mut self.config,
             research_dialog: &mut self.research_dialog,
@@ -1624,7 +1626,9 @@ impl Ui {
     }
     pub fn draw_chat(&self, list: &mut DrawList, metrics: &impl element::TextMetrics) {
         list.z = crate::graphics::Layer::MAX + 1.0;
-        self.chat.draw(list, &self.bundle, &self.styles, metrics);
+        if self.hud.shown() {
+            self.chat.draw(list, &self.bundle, &self.styles, metrics);
+        }
     }
     pub fn update_menus(&mut self, network_active: bool, client: bool, in_game: bool) {
         self.pending_actions.extend(

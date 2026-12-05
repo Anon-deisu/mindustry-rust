@@ -7,8 +7,8 @@
 - 上游跟踪文件：4265
 - 本地源码状态：{'matching': 4265}
 - Java 源文件：871（包括平台入口、工具和上游测试源码）
-- Rust 源文件：1209
-- Rust 盘点范围：`explicit_snapshot`（`docs/snapshots/diagnostic114b-src.json`）
+- Rust 源文件：1214
+- Rust 盘点范围：`explicit_snapshot`（`docs/snapshots/diagnostic114c-src.json`）
 - 未移植：97；部分移植：774；逐文件验收通过：0
 
 `partial` 仅表示 Rust 文件通过 `// Source: ...` 声明了对应实现，不代表完整功能或编译通过。
@@ -51,4 +51,4 @@ Rust 文件来源关联不等于被 Cargo 编译：未接入 `mod` 树的文件�
 完整逐文件路径、内容哈希、建议目标与实际 Rust 关联见 `port-manifest.json`。
 建议目标只是分工导航，实际关联以源码注释为准。
 
-本次114b仅源码检查通过；未构建或运行114b。实际可运行产物仍为112，见 [SNAPSHOT114B](SNAPSHOT114B.md)。
+Latest milestone: 114c. Fixed workspace check/build and the separately recorded Campaign-entry and build/save/reset/load routes passed. Installed root and bundled artifacts are 114c. See [SNAPSHOT114C](SNAPSHOT114C.md). Inventory associations are not whole-file functional approvals.

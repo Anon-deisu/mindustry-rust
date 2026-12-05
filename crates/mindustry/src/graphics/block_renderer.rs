@@ -26,6 +26,7 @@ struct UpdateRenderState {
     data: f32,
 }
 pub struct BlockRenderer {
+    shadows: std::rc::Rc<std::cell::RefCell<super::block_shadow::BlockShadows>>,
     update_floors: Vec<UpdateRenderState>,
     floor_tree: QuadTree<TileRef>,
     overlay_tree: QuadTree<TileRef>,
@@ -42,6 +43,7 @@ pub struct BlockRenderer {
 impl Default for BlockRenderer {
     fn default() -> Self {
         Self {
+            shadows: std::rc::Rc::new(std::cell::RefCell::new(super::block_shadow::BlockShadows::default())),
             update_floors: Vec::new(),
             floor_tree: QuadTree::new(Rect::new(0.0, 0.0, 1.0, 1.0)),
             overlay_tree: QuadTree::new(Rect::new(0.0, 0.0, 1.0, 1.0)),
@@ -77,6 +79,51 @@ impl BlockRenderer {
     pub fn new() -> Self {
         Self::default()
     }
+    /// The native renderer installs the same GPU allocation used by sorted draws.
+    pub fn attach_block_mask_backend(&mut self, backend: std::rc::Rc<dyn super::block_shadow::BlockMaskBackend>) {
+        self.shadows.borrow_mut().attach_backend(backend);
+    }
+
+    pub fn update_darkness(
+        &mut self, world: &World, rules: &Rules,
+        darkness: impl Fn(&World, i32, i32) -> f32,
+    ) -> std::io::Result<()> {
+        self.shadows.borrow_mut().update_darkness(world, rules, darkness)
+    }
+
+    /// This is the original WorldLoad event slot, not the first rendered frame.
+    pub fn register_darkness_listener(&self, events: &crate::core::simulation_events::SimulationEventBus) {
+        use crate::{
+            arc::events::EventListener,
+            core::simulation_events::SimulationEvents,
+            game::event_type::WorldLoadEvent,
+        };
+        let shadows = self.shadows.clone();
+        events.on(&EventListener::<SimulationEvents, WorldLoadEvent>::new(move |_, context, _| {
+            let rules = &context.state.rules;
+            let planets = &*context.planets;
+            shadows.borrow_mut().reload_darkness(context.world, rules, |world, x, y| {
+                match rules.sector {
+                    Some(key) => {
+                        let planet = &planets[key.planet as usize];
+                        world.get_darkness_sector(x, y, rules, &planet.sectors[key.id as usize], planet)
+                    }
+                    None => world.get_darkness(x, y, rules),
+                }
+            })
+        }));
+    }
+
+    fn draw_darkness(&self, view: Viewport, draw: &mut DrawList) {
+        let z = draw.z;
+        draw.z = Layer::DARKNESS;
+        draw.push(super::draw::Primitive::BlockMask {
+            kind: super::block_shadow::BlockMaskKind::Darkness,
+            view: [view.x, view.y, view.width, view.height],
+        });
+        draw.z = z;
+    }
+
     pub fn reload(
         &mut self,
         world: &World,
@@ -274,6 +321,7 @@ impl BlockRenderer {
         self.floor
             .draw_floor(world, regions, view, draw, true, false);
         self.floor.draw_walls(view, draw);
+        self.draw_darkness(view, draw);
         self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, rules, editor, animate_shields, payload_draw, |_, _| true)
     }
     pub fn draw_world_fog<R: RegionSource>(
@@ -298,6 +346,7 @@ impl BlockRenderer {
         self.floor
             .draw_floor(world, regions, view, draw, true, false);
         self.floor.draw_walls(view, draw);
+        self.draw_darkness(view, draw);
         self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, rules, editor, animate_shields, payload_draw, |world, build| {
             !world
                 .defense

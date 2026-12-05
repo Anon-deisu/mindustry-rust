@@ -37,14 +37,11 @@ pub struct InputHandler {
     pub block: Option<ContentRef>,
     pub controlled_type: Option<ContentId>,
     pub control_groups: Vec<Option<Vec<i32>>>,
-    pub logic_cutscene: bool,
+    pub cutscene: super::LogicCutscene,
     input_locks: Vec<Box<dyn Fn() -> bool>>,
-    pub logic_hide_hud: bool,
     pub recent_respawn_timer: f32,
     pub last_unit: Option<crate::entities::unit_ref::UnitRef>,
     pub spectating: Option<crate::entities::unit_ref::UnitRef>,
-    pub logic_cam_pan: crate::arc::math::Vec2,
-    pub logic_cam_speed: f32,
     pub last_plans: Vec<BuildPlanRef>,
     pub rotation: i32,
     pub override_line_rotation: bool,
@@ -72,14 +69,11 @@ impl Default for InputHandler {
             block: None,
             controlled_type: None,
             control_groups: vec![None; 10],
-            logic_cutscene: false,
+            cutscene: super::LogicCutscene::default(),
             input_locks: Vec::new(),
-            logic_hide_hud: false,
             recent_respawn_timer: 0.0,
             last_unit: None,
             spectating: None,
-            logic_cam_pan: crate::arc::math::Vec2::ZERO,
-            logic_cam_speed: 0.1,
             last_plans: Vec::new(),
             rotation: 1,
             override_line_rotation: false,
@@ -112,7 +106,7 @@ impl InputHandler {
         self.input_locks.push(Box::new(lock));
     }
     pub fn locked(&self, renderer_is_cutscene: bool) -> bool {
-        renderer_is_cutscene || self.logic_cutscene || self.input_locks.iter().any(|lock| lock())
+        renderer_is_cutscene || self.cutscene.active() || self.input_locks.iter().any(|lock| lock())
     }
 
     pub fn clear_control_groups(&mut self) {
@@ -120,8 +114,7 @@ impl InputHandler {
     }
 
     pub fn reset(&mut self, player: &mut Player) {
-        self.logic_cutscene = false;
-        self.logic_hide_hud = false;
+        self.cutscene.reset_input();
         self.command_buildings.clear();
         self.command_units.borrow_mut().clear();
         self.item_deposit_cooldown = 0.0;
@@ -150,7 +143,7 @@ impl InputHandler {
     pub fn update_state(&mut self, state: &crate::game::GameState) {
         if state.is_menu() {
             self.controlled_type = None;
-            self.logic_cutscene = false;
+            self.cutscene.set_active(false);
             self.command_mode = false;
             self.command_rect = false;
         }

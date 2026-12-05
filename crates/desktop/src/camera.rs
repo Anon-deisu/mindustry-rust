@@ -28,10 +28,20 @@ impl Default for Camera {
     }
 }
 impl Camera {
-    pub fn update(&mut self, delta: f32) {
-        self.scale += (self.target_scale - self.scale) * (1.0 - 0.9_f32.powf(delta));
-        if (self.scale - self.target_scale).abs() < 0.001 {
-            self.scale = self.target_scale;
+    pub fn update(&mut self, delta: f32, cutscene: &mindustry::input::LogicCutscene, ui_scale: f32) {
+        use mindustry::arc::math::Mathf;
+        let target = if cutscene.active() {
+            Mathf::clamp_range(
+                1.5 + (6.0 - 1.5) * cutscene.zoom(),
+                1.5 * ui_scale,
+                Mathf::round(6.0 * ui_scale) as f32,
+            )
+        } else {
+            self.target_scale
+        };
+        self.scale = Mathf::lerp_delta(self.scale, target, 0.1, delta);
+        if Mathf::equal_tolerance(self.scale, target, 0.001) {
+            self.scale = target;
         }
     }
     pub fn zoom(&mut self, amount: f32) {
@@ -85,9 +95,9 @@ impl Camera {
             p[1] = (p[1] - self.y) * self.scale + height as f32 * 0.5;
         };
         for command in &mut list.commands {
-            if matches!(&command.primitive, Primitive::GlyphDrawable { .. }) {
-                // Fonts.getGlyph truncates the bitmap's centered local position
-                // before projection. Its native vertices therefore need C * M.
+            if matches!(&command.primitive, Primitive::GlyphDrawable { .. } | Primitive::BlockMask { .. }) {
+                // Native glyph vertices and framebuffer quads are generated at
+                // submission. Keep their actual C * M transform.
                 command.transform.mul_left(&camera);
             } else {
                 // Vertices are projected here, so the shader needs C * M * C^-1.
@@ -95,7 +105,7 @@ impl Camera {
             }
             match &mut command.primitive {
                 // Native glyph drawing owns the local integer placement.
-                Primitive::GlyphDrawable { .. } | Primitive::Caustics { .. } => {}
+                Primitive::GlyphDrawable { .. } | Primitive::Caustics { .. } | Primitive::BlockMask { .. } => {}
                 Primitive::Quad(points) | Primitive::TexturedQuad { points, .. } => {
                     for p in points {
                         point(p);

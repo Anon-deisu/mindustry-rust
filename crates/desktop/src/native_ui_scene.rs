@@ -1125,20 +1125,22 @@ impl Application {
             advanced_launch_pad_unlocked: advanced,
             sun_id: mindustry::content::Planets::SUN,
         };
-        self.ui.placement.draw(
-            &mut self.draw_list,
-            self.desktop_input.handler.block.as_ref(),
-            &context,
-            &self.ui.bundle,
-            &self.ui.styles,
-        );
-        self.ui.placement.draw_building_hover(
-            &mut self.draw_list,self.desktop_input.handler.block.as_ref(),&self.logic,
-            self.logic.players.player(self.local_player_id).team,self.net.active(),
-            &self.ui.bundle,&self.ui.styles,self.native.as_ref().unwrap().renderer.font_metrics(),
-            mindustry::graphics::draw::RegionSource::region(&self.native.as_ref().unwrap().renderer, "bar-top").width,
-            &self.planets, &self.sector_presets,
-        );
+        if self.ui.hud.shown() {
+            self.ui.placement.draw(
+                &mut self.draw_list,
+                self.desktop_input.handler.block.as_ref(),
+                &context,
+                &self.ui.bundle,
+                &self.ui.styles,
+            );
+            self.ui.placement.draw_building_hover(
+                &mut self.draw_list,self.desktop_input.handler.block.as_ref(),&self.logic,
+                self.logic.players.player(self.local_player_id).team,self.net.active(),
+                &self.ui.bundle,&self.ui.styles,self.native.as_ref().unwrap().renderer.font_metrics(),
+                mindustry::graphics::draw::RegionSource::region(&self.native.as_ref().unwrap().renderer, "bar-top").width,
+                &self.planets, &self.sector_presets,
+            );
+        }
         self.ui
             .config
             .layout_text(self.native.as_ref().unwrap().renderer.font_metrics());

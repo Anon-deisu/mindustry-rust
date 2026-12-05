@@ -560,6 +560,7 @@ impl ServerRuntime {
                         let mut services = mindustry::core::runtime_context::RuntimeServices {
                             sound: Some(&mut sound),
             announcements: None,
+            placement: None,
             announcement_text: None,
                             events: self.simulation_events.clone(),
                             net,
@@ -582,6 +583,7 @@ impl ServerRuntime {
                             player_units: &mut self.player_units,
                             local_player_id: None,
                             command_selection: None,
+                            cutscene: None,
                             headless: true,
                             effect_viewport: None,
                         };
@@ -684,6 +686,7 @@ impl ServerRuntime {
         let mut services = mindustry::core::runtime_context::RuntimeServices {
             sound: Some(&mut sound),
             announcements: None,
+            placement: None,
             announcement_text: None,
             events: self.simulation_events.clone(),
             net: &mut self.network,
@@ -706,6 +709,7 @@ impl ServerRuntime {
             player_units: &mut self.player_units,
             local_player_id: None,
             command_selection: None,
+            cutscene: None,
             headless: true,
             effect_viewport: None,
         };

@@ -48,6 +48,7 @@ macro_rules! borrow_services {
         RuntimeServices {
             sound: Some($sound),
             announcements: Some($hooks.world_ui.announcements.clone()),
+            placement: Some($hooks.world_ui.placement.clone()),
             announcement_text,
             events: $hooks.runtime_events.clone(),
             net: &mut *$hooks.net,
@@ -70,6 +71,7 @@ macro_rules! borrow_services {
             player_units: &mut *$hooks.player_units,
             local_player_id: Some($hooks.local_player_id),
             command_selection: Some($hooks.command_selection.clone()),
+            cutscene: Some($hooks.cutscene.clone()),
             headless: false,
             effect_viewport: $hooks.effect_viewport,
         }
@@ -201,6 +203,7 @@ pub struct DesktopCampaignHooks<'audio, 'a> {
     pub fog_renderer: &'a mut FogRenderer,
     pub local_player_id: EntityId,
     pub command_selection: mindustry::input::CommandSelection,
+    pub cutscene: mindustry::input::LogicCutscene,
     pub world_ui: WorldUiReset<'a>,
     pub effect_viewport: Option<mindustry::graphics::Viewport>,
 }

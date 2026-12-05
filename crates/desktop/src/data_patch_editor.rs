@@ -109,6 +109,7 @@ impl super::Application {
         let map_editor = &mut self.ui.editor.editor;
         let local_player_id = self.local_player_id;
         let command_selection = self.desktop_input.handler.command_units.clone();
+        let cutscene = self.desktop_input.handler.cutscene.clone();
 
         // The mutable registry is intentionally absent from these captures.
         // DataPatcher supplies its current restored/declared loader at each
@@ -139,6 +140,7 @@ impl super::Application {
         let fog_renderer = &mut self.fog_renderer;
         let player_units = &mut self.player_units;
         let announcements = &self.ui.announcements;
+        let placement = self.ui.placement.categories_handle();
         let bundle = &self.ui.bundle;
 
         let declared_sounds = self.logic.declared_sounds.clone();
@@ -156,6 +158,7 @@ impl super::Application {
                 let mut services = RuntimeServices {
                     sound: Some(&mut sound),
                     announcements: Some(announcements.clone()),
+                    placement: Some(placement.clone()),
                     announcement_text: Some(mindustry::ui::announcements::AnnouncementText {
                         bundle,
                         icons: regions.content_icons,
@@ -181,6 +184,7 @@ impl super::Application {
                     player_units: &mut *player_units,
                     local_player_id: Some(local_player_id),
                     command_selection: Some(command_selection.clone()),
+                    cutscene: Some(cutscene.clone()),
                     headless: false,
                     effect_viewport: Some(viewport),
                 };

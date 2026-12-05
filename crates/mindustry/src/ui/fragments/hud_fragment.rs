@@ -128,7 +128,7 @@ pub struct HudPlayerDisplay<'a> {
 
 pub struct HudFragment {
     pub shown: bool,
-    pub logic_hide_hud: bool,
+    pub cutscene: crate::input::LogicCutscene,
     pub mobile: bool,
     pub network_active: bool,
     pub network_server: bool,
@@ -152,7 +152,7 @@ impl Default for HudFragment {
     fn default() -> Self {
         Self {
             shown: true,
-            logic_hide_hud: false,
+            cutscene: crate::input::LogicCutscene::default(),
             mobile: false,
             network_active: false,
             network_server: false,
@@ -176,7 +176,7 @@ impl Default for HudFragment {
 }
 impl HudFragment {
     pub fn shown(&self) -> bool {
-        self.shown && !self.logic_hide_hud
+        self.shown && !self.cutscene.hide_hud()
     }
     pub fn toggle_menus(&mut self) {
         self.shown = !self.shown;

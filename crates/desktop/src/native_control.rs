@@ -32,7 +32,9 @@ pub(super) struct NativeControlHost<'a> {
     minimap: &'a mut mindustry::graphics::minimap_renderer::MinimapRenderer,
     player_units: &'a mut dyn mindustry::io::player_serialization::PlayerUnitResolver,
     command_selection: mindustry::input::CommandSelection,
+    cutscene: mindustry::input::LogicCutscene,
     announcements: mindustry::ui::announcements::Announcements,
+    placement: mindustry::ui::fragments::placement_fragment::PlacementCategories,
     announcement_text: mindustry::ui::announcements::AnnouncementText<'a>,
     viewport: mindustry::graphics::Viewport,
 }
@@ -44,6 +46,7 @@ impl ControlEventHandler for NativeControlHost<'_> {
         let mut services = RuntimeServices {
             sound: Some(&mut sound),
             announcements: Some(self.announcements.clone()),
+            placement: Some(self.placement.clone()),
             announcement_text: Some(self.announcement_text),
             events: scope.events.clone(),
             net: scope.net,
@@ -63,6 +66,7 @@ impl ControlEventHandler for NativeControlHost<'_> {
             player_units: self.player_units,
             local_player_id: Some(scope.local_player_id),
             command_selection: Some(self.command_selection.clone()),
+            cutscene: Some(self.cutscene.clone()),
             headless: false,
             effect_viewport: Some(self.viewport),
         };
@@ -176,7 +180,9 @@ impl crate::Application {
             minimap,
             player_units: &mut self.player_units,
             command_selection: self.desktop_input.handler.command_units.clone(),
+            cutscene: self.desktop_input.handler.cutscene.clone(),
             announcements: self.ui.announcements.clone(),
+            placement: self.ui.placement.categories_handle(),
             announcement_text: mindustry::ui::announcements::AnnouncementText {
                 bundle: &self.ui.bundle,
                 icons: regions.content_icons,

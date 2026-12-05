@@ -664,6 +664,35 @@ pub struct WorldLogicHost<'a, 'frame, 'services> {
     pub current: Option<ProcessorView>,
 }
 impl LogicHost for WorldLogicHost<'_, '_, '_> {
+    fn cutscene(&mut self, action: crate::logic::CutsceneAction, params: &[VarRef; 4]) {
+        use crate::logic::CutsceneAction;
+        if self.frame.services.headless {
+            return;
+        }
+        let cutscene = self.frame.services.cutscene.as_ref().unwrap();
+        match action {
+            CutsceneAction::Active => params[0].borrow_mut().setbool(cutscene.active()),
+            CutsceneAction::Pan => {
+                cutscene.set_active(true);
+                let x = params[0].borrow().numf_world();
+                let y = params[1].borrow().numf_world();
+                cutscene.set_pan(crate::arc::math::Vec2::new(x, y));
+                cutscene.set_speed(params[2].borrow().numf());
+            }
+            CutsceneAction::Zoom => {
+                cutscene.set_active(true);
+                cutscene.set_zoom(crate::arc::math::Mathf::clamp(params[0].borrow().numf()));
+            }
+            CutsceneAction::Stop => cutscene.set_active(false),
+            CutsceneAction::Shake => {
+                let intensity = params[0].borrow().numf();
+                let duration = params[1].borrow().numf() * 60.0;
+                cutscene.shake(intensity, duration);
+            }
+            CutsceneAction::GetHud => params[0].borrow_mut().setbool(!cutscene.hide_hud()),
+            CutsceneAction::SetHud => cutscene.set_hide_hud(!params[0].borrow().bool()),
+        }
+    }
     fn spawn_unit(
         &mut self,
         unit_type: &VarRef,
@@ -723,6 +752,94 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         })();
         std::mem::swap(&mut self.world.processors, self.runtime);
         result.borrow_mut().setobj(Some(LogicObject::Unit(spawned?)));
+        Ok(())
+    }
+    fn spawn_wave(&mut self, natural: &VarRef, x: &VarRef, y: &VarRef) -> Result<(), LogicExecutionError> {
+        if self.frame.services.net.client() {
+            return Ok(());
+        }
+        let natural = natural.borrow().bool();
+        let point = if natural {
+            None
+        } else {
+            let spawn_x = x.borrow().numf_world();
+            let spawn_y = y.borrow().numf_world();
+            let packed = crate::arc::math::geom::Point2::pack(x.borrow().numi(), y.borrow().numi());
+            Some((spawn_x, spawn_y, packed))
+        };
+        // Wave callbacks run against the application's actual processor runtime.
+        std::mem::swap(&mut self.world.processors, self.runtime);
+        let result = (|| -> std::io::Result<()> {
+            let mut host = crate::ai::UnitWaveSpawnHost::new(
+                self.units,
+                &self.frame.state.rules,
+                crate::ai::WaveFrame {
+                    combat: self.combat,
+                    paths: self.frame.paths,
+                    fog: self.frame.fog,
+                    players: self.frame.players,
+                    effects: self.frame.effects,
+                    unit_physics: self.frame.unit_physics,
+                    services: self.frame.services,
+                },
+            );
+            if let Some((spawn_x, spawn_y, packed)) = point {
+                let mut index = 0;
+                while index < self.frame.state.rules.spawns.len() {
+                    let group = &self.frame.state.rules.spawns[index];
+                    if !group.can_spawn(packed) {
+                        index += 1;
+                        continue;
+                    }
+                    let wave = self.frame.state.wave - 1;
+                    let spawned = self.frame.state.rules.spawns[index].get_spawned(wave);
+                    for _ in 0..spawned {
+                        let mut offset = crate::arc::math::Vec2::ZERO;
+                        offset.rnd(&mut self.world.rng, crate::world::TILE_SIZE * 2.0);
+                        self.frame.spawner.spawn_unit(
+                            self.world, self.frame.state, index,
+                            spawn_x + offset.x, spawn_y + offset.y, &mut host,
+                        )?;
+                    }
+                    index += 1;
+                }
+            } else {
+                self.frame.spawner.spawn_enemies(self.world, self.frame.state, &mut host)?;
+                drop(host);
+                crate::core::Logic::finish_wave_parts(
+                    self.world, self.units, self.combat, self.frame,
+                )?;
+            }
+            Ok(())
+        })();
+        std::mem::swap(&mut self.world.processors, self.runtime);
+        result.map_err(Into::into)
+    }
+    fn set_rule(
+        &mut self,
+        rule: crate::logic::LogicRule,
+        value: &crate::logic::VarRef,
+        params: &[crate::logic::VarRef; 4],
+    ) -> std::io::Result<()> {
+        use crate::logic::set_rule::{self, SetRuleAction};
+        match set_rule::run(self.frame.state, rule, value, params) {
+            SetRuleAction::Complete => {}
+            SetRuleAction::MapArea { x, y, width, height } => {
+                if !crate::net::map_area_calls::check_map_area(
+                    self.world, self.units, self.frame, x, y, width, height, false,
+                )? {
+                    crate::net::map_area_calls::call_set_map_area(
+                        self.world, self.units, self.frame, x, y, width, height,
+                    )?;
+                }
+            }
+            SetRuleAction::RebuildPlacement => {
+                if !self.frame.services.headless {
+                    self.frame.services.placement.as_ref().unwrap()
+                        .rebuild_frame(self.world, self.frame);
+                }
+            }
+        }
         Ok(())
     }
     fn fetch(

@@ -1,0 +1,253 @@
+{
+  "created_utc": "2026-12-05T06:19:09.050023+00:00",
+  "snapshot": "diagnostic114c-src",
+  "purpose": "Exact fixed source scope and separately versioned native acceptance, not full-game certification",
+  "source_manifest_sha256": "3150a7eb0f214615e4868ac848f9d42e9d6bdc8807c94910611b1e01027ecea5",
+  "source_paths": 1780,
+  "rust_source_paths": 1214,
+  "all_physical_source_paths_and_sha256_match": true,
+  "parent": {
+    "snapshot": "diagnostic114b-src",
+    "manifest_sha256": "a5e7332c6dd44699ba6f863925d881c253616d48e981393c75be1a524902910d",
+    "paths": 1775,
+    "published_commit": "fb26df11064fb54dd5f09937d897a77f15aa017e",
+    "published_tree": "b7e26e49136604394c78e91a0778dc0aef567abd",
+    "source_only_checkpoint": true
+  },
+  "source_delta": {
+    "added_count": 5,
+    "modified_count": 36,
+    "removed_count": 0,
+    "unchanged_count": 1739,
+    "added": [
+      "crates/desktop/src/block_shadow_gpu.rs",
+      "crates/mindustry/src/graphics/block_shadow.rs",
+      "crates/mindustry/src/input/logic_cutscene.rs",
+      "crates/mindustry/src/logic/set_rule.rs",
+      "crates/mindustry/src/net/map_area_calls.rs"
+    ],
+    "modified": [
+      "crates/desktop/src/camera.rs",
+      "crates/desktop/src/campaign_context.rs",
+      "crates/desktop/src/capture_save.rs",
+      "crates/desktop/src/data_patch_editor.rs",
+      "crates/desktop/src/effect_preview.rs",
+      "crates/desktop/src/main.rs",
+      "crates/desktop/src/native_building_selection.rs",
+      "crates/desktop/src/native_command_selection.rs",
+      "crates/desktop/src/native_control.rs",
+      "crates/desktop/src/native_network.rs",
+      "crates/desktop/src/native_tooltips.rs",
+      "crates/desktop/src/native_ui_scene.rs",
+      "crates/desktop/src/renderer.rs",
+      "crates/desktop/src/save_controller.rs",
+      "crates/mindustry/src/ai/unit_wave_spawn_host.rs",
+      "crates/mindustry/src/ai/wave_spawner.rs",
+      "crates/mindustry/src/core/campaign_capture.rs",
+      "crates/mindustry/src/core/logic.rs",
+      "crates/mindustry/src/core/runtime_context.rs",
+      "crates/mindustry/src/graphics/block_renderer.rs",
+      "crates/mindustry/src/graphics/draw.rs",
+      "crates/mindustry/src/graphics/mod.rs",
+      "crates/mindustry/src/input/desktop_input.rs",
+      "crates/mindustry/src/input/input_handler.rs",
+      "crates/mindustry/src/input/mod.rs",
+      "crates/mindustry/src/logic/l_assembler.rs",
+      "crates/mindustry/src/logic/l_executor.rs",
+      "crates/mindustry/src/logic/mod.rs",
+      "crates/mindustry/src/net/mod.rs",
+      "crates/mindustry/src/ui/fragments/hud_fragment.rs",
+      "crates/mindustry/src/ui/fragments/placement_fragment.rs",
+      "crates/mindustry/src/ui/mod.rs",
+      "crates/mindustry/src/world/blocks/logic/runtime.rs",
+      "crates/mindustry/src/world/retained_logic.rs",
+      "crates/server/src/runtime.rs",
+      "crates/server/src/save_hooks.rs"
+    ],
+    "removed": []
+  },
+  "accepted_runtime_layers": [
+    {
+      "name": "spawnwave114",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\check113d-merge-fixes\\spawnwave114\\manifest.json",
+      "manifest_sha256": "61da5cde6143fc73bcbb90395f0e3ca313ce3604746adb1798e663783bece42d",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\check113d-merge-fixes\\spawnwave114\\changes.patch",
+      "patch_sha256": "cff11e70646b7742ef88ff1999ad583d3447eb5a314e93f3b9d1e652a1aba208",
+      "omitted_replaced_paths": [],
+      "files": 7,
+      "manifest_and_patch_sha256_verified": true
+    },
+    {
+      "name": "darkness",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\check113c-fixes\\darkness\\manifest.json",
+      "manifest_sha256": "9a54b7cdf2f91583776808055ff296ff5d45995ec116fea5d1552de7f8ccd5b8",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\check113c-fixes\\darkness\\darkness.patch",
+      "patch_sha256": "b6cd7415aadbb7da3cb8afbb983c2b2a4da7c9528151ca1b8511128902655e87",
+      "omitted_replaced_paths": [],
+      "files": 9,
+      "manifest_and_patch_sha256_verified": true
+    },
+    {
+      "name": "cutscene",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\check113c-fixes\\cutscene\\manifest.json",
+      "manifest_sha256": "6a7dbb023c0855442aae1e01c7d8dd180cd44d17fac999d6382ce9f0388ef80c",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\check113c-fixes\\cutscene\\cutscene.patch",
+      "patch_sha256": "e91ff927c21f7be5c653243d5805c654dba4160bd0510d719365338a4d883e6f",
+      "omitted_replaced_paths": [
+        "crates/desktop/src/main.rs"
+      ],
+      "files": 27,
+      "manifest_and_patch_sha256_verified": true
+    },
+    {
+      "name": "cutscene-after-darkness-main",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\check113c-fixes\\cutscene\\after-darkness-main\\manifest.json",
+      "manifest_sha256": "5ba9349669bde41ad258effe56c88c2c4c4af903cf1aa32d1fc1d753c8c228e8",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\check113c-fixes\\cutscene\\after-darkness-main\\main-after-darkness.patch",
+      "patch_sha256": "65d2625b2c18895ab2b7664f4a522cc722652afe5fc7cf77440287d00bd05ab1",
+      "omitted_replaced_paths": [],
+      "files": 1,
+      "manifest_and_patch_sha256_verified": true
+    },
+    {
+      "name": "setrule",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\check113c-fixes\\setrule\\manifest.json",
+      "manifest_sha256": "ea0611a62f9f8d6bbb3a98b706e98724d0b76d626e62c5bea9b56ad7cf6f56cc",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\check113c-fixes\\setrule\\setrule.patch",
+      "patch_sha256": "0c94bc5c64a17695ee177d4024f47fb5b9389536f8b5bf495df16a13e706ac03",
+      "omitted_replaced_paths": [
+        "crates/desktop/src/native_network.rs",
+        "crates/mindustry/src/logic/l_assembler.rs",
+        "crates/mindustry/src/logic/l_executor.rs",
+        "crates/mindustry/src/world/blocks/logic/runtime.rs",
+        "crates/mindustry/src/world/retained_logic.rs"
+      ],
+      "files": 20,
+      "manifest_and_patch_sha256_verified": true
+    },
+    {
+      "name": "setrule-after-cutscene",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\check113c-fixes\\setrule\\after-cutscene\\manifest.json",
+      "manifest_sha256": "1880b3eddefb8a314cf38a567dbc36c68805c5f9f47aad2ab7a4cb350ead8b25",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\check113c-fixes\\setrule\\after-cutscene\\setrule-after-cutscene.patch",
+      "patch_sha256": "5f48b3eb2d0f5a8c4b1bb263d6d091e39d24979f85fe90dcf7030bd23edc8e8c",
+      "omitted_replaced_paths": [],
+      "files": 4,
+      "manifest_and_patch_sha256_verified": true
+    },
+    {
+      "name": "setrule-after-114-services",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\check113c-fixes\\setrule\\after-114-services\\manifest.json",
+      "manifest_sha256": "8bd228032f7df3eae1f6e44779070a4196688265d75d2c1c5e96553547152aec",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\check113c-fixes\\setrule\\after-114-services\\services-after-114.patch",
+      "patch_sha256": "29f03a8ae52cbf7f218bc73f9ccf0b15da3e6221f6f4650c21c70519d23f3080",
+      "omitted_replaced_paths": [],
+      "files": 2,
+      "manifest_and_patch_sha256_verified": true
+    }
+  ],
+  "integration": {
+    "changed_paths": 41,
+    "file_layer_applications": 64,
+    "unresolved_conflicts": 0,
+    "check_exit": 0,
+    "check_errors": 0,
+    "desktop_build_exit": 0,
+    "desktop_build_errors": 0,
+    "executable_sha256": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8"
+  },
+  "source_implementation_scope": [
+    "SpawnWave actual WaveSpawner instruction/provider and shared completion/event path",
+    "SetRule instruction/provider and original map-area/RPC/UI callback paths",
+    "Cutscene instruction/provider and shared input/camera/HUD/shake state",
+    "Required actual map-darkness GPU and callback/service-order integration layers"
+  ],
+  "native_scopes": {
+    "campaign": {
+      "accepted": true,
+      "pid": 51572,
+      "start_utc": "2026-12-05T06:02:40.568769+00:00",
+      "end_utc": "2026-12-05T06:03:04.405295+00:00",
+      "exit_code": 0,
+      "requested_frames": 580,
+      "scope": "Actual original580-frame UI route: fresh campaign choice, Serpulo/GroundZero selection, Research entry, launch, first-sector player/core, unpaused simulation, Universe time and real initial sector save. No claim of full campaign or every new instruction branch.",
+      "utimei": 11,
+      "turn": 0,
+      "actual_sector_save": {
+        "path": "target\\verification\\native114c-campaign-profile\\saves\\sector-serpulo-170.msav",
+        "sha256": "8045fb310ff116f40450ea8c5afb3d114ae4fd78b4decac695be0a5e0c6a36f3",
+        "bytes": 20039,
+        "version": 13,
+        "width": "256",
+        "height": "256",
+        "sectorPreset": "groundZero",
+        "rules_sector": "serpulo-170",
+        "saved_tick": "0",
+        "scope": "Initial sector save created at launch, not a save/reload roundtrip or proof of late-frame save."
+      },
+      "initial_sector_save_tick": 0,
+      "limits": "Initial GroundZero sector save is a launch-created tick0 save, not a campaign save/reload roundtrip; conditional instruction branches, tutorial completion, full combat/campaign and every UI path were not all exercised."
+    },
+    "baseline": {
+      "accepted": true,
+      "pid": 52100,
+      "start_utc": "2026-12-05T06:09:44.251249+00:00",
+      "end_utc": "2026-12-05T06:10:16.887618+00:00",
+      "exit_code": 0,
+      "requested_frames": 840,
+      "scope": "One original112840-frame build/save/demolish/reset/load/post-load-demolish baseline on the same fixed114c EXE, independently dated from the accepted580-frame campaign route.",
+      "states": "copper165+Duo250/core1100 -> demolish183 -> reset empty -> load165+Duo250 -> post-load demolition183",
+      "limits": "Existing basic build/save/demolish/reset/load route only; no all-family certification."
+    }
+  },
+  "artifact_observation": {
+    "root_installed_snapshot": "diagnostic114c",
+    "root_sha256": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8",
+    "installed_utc": "2026-12-05T06:16:35.184510+00:00",
+    "current_build_matches_root_artifact_record": true,
+    "bundle_remains": "Bundled112",
+    "bundle_sha256": "f9470e0983af978b4725521f8f14bb0e0b3b2668569e975ef67e48f1fd2ffd71",
+    "reviewer_did_not_install_or_modify_artifacts": true
+  },
+  "excluded": [
+    "Moving live source after114c freeze",
+    "Full wave115 batches including world SpriteCache/renderer work beyond the explicitly accepted darkness dependency",
+    "wave116 and wave117 overlays",
+    "Subsequent compilation/runtime repair layers not in this fixed manifest",
+    "Whole-game completion, all instruction-branch acceptance or exact complete original UI claims"
+  ],
+  "evidence_sha256": {
+    "diagnostic114b-src.json": "a5e7332c6dd44699ba6f863925d881c253616d48e981393c75be1a524902910d",
+    "diagnostic114c-src.json": "3150a7eb0f214615e4868ac848f9d42e9d6bdc8807c94910611b1e01027ecea5",
+    "snapshot114b-published.json": "6a0f1f7013536726db958bb6f9bbcd96e0f11ad15a4923f3549425beecd468ad",
+    "merge114c-runtime-audit.json": "b5fc1fdf4668f6475be4b57e0c6df035133ee5da39ce164a5b0af5e4f8b86572",
+    "integration114c-result.json": "6fad87c6e77cc8b06147ad0a4e828713241b85a8db622420925686a2a0668484",
+    "integration114c-result.md": "7df33d317aca4b69920c20f27f39c25fa973bfd0a475f14f1e9a096f3ec74c2f",
+    "check114c-command.json": "aa44232ecd357e7c51569a62340b4adec9f480c2993b5cf03d155f929d2f76b3",
+    "check114c-evidence.json": "0fa3e77d12b3be003336932d1a395e480aa979ea88fc9eb5e7c7fc7d75251ce6",
+    "check114c-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "check114c-errors.json": "a5338d955b09046ec0b16f3a9625b7955c763aae07dc722e474e6078745f932f",
+    "build114c-command.json": "acda632b31efdc9ea642c6e4fd71d7bb96d074b0fb93813d29adf81a81e2a19d",
+    "build114c-evidence.json": "9f8005e82822add1fc8b7c4c1f454304ce3c6883d9822f162976defd6a49fcda",
+    "build114c-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "build114c-errors.json": "a5338d955b09046ec0b16f3a9625b7955c763aae07dc722e474e6078745f932f",
+    "native114c-result.md": "69dfd4ceba4d48a690ddc8797850054067541c27717b5e2a16b6bf1ee1c84726",
+    "native114c-acceptance.json": "f4564f88515909c8c1afbb84b34fa37132a05bc0c951284fcb639a38d504d7bd",
+    "native114c-campaign-run.json": "f90c35ad701e72b4066ee8981f4e9367c9942868b758fd465eebc832435277e0",
+    "native114c-campaign-profile-state.json": "741b95d8b5608eb8b167e580a3a2ed44353ba4531706f1adaf1f6a86c24c57df",
+    "native114c-save-result.md": "2ad1a2d0b30a7fdae8388006b59589742c16deaa5d39f6bcdc0b64cc05d6fd9b",
+    "native114c-save-acceptance.json": "dd9b70ab24db6bececc8dc9df3490d292f671eb6882a0ac4605b3ed28f937c4e",
+    "native114c-save-run.json": "5f2f03e127073177a6f1a9616f83fce62e3fe5c10b0f0424f7222238a3c83b80",
+    "native114c-save-metadata.json": "b42c1d55c82a7998f52661b18100e1c1021b0d0bc2145a03e872e69e92198cad",
+    "native114c-combined-acceptance.json": "e67604c5077667779e10e4e9293c5269ad7cbbdc57736c3584629a2e0da1bf29",
+    "root-artifact-114c.json": "28a9c45759b42600724904060513e9386b74a95769cf3e598b03dd3c5d2b72c4"
+  },
+  "review_actions": {
+    "read_fixed_source_and_existing_reports": true,
+    "wrote_only_two_scope_reports": true,
+    "ran_git": false,
+    "ran_cargo": false,
+    "ran_native": false,
+    "modified_sources_candidates_or_old_reports": false
+  }
+}

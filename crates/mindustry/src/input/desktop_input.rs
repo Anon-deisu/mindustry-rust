@@ -128,8 +128,10 @@ impl DesktopInput {
             let unit = units.resolve_ref(world, reference, None);
             if !unit.is_valid() || unit.team != player.team { self.handler.spectating = None; }
         }
-        if self.handler.logic_cutscene && !renderer_is_cutscene {
-            camera.lerp_delta(self.handler.logic_cam_pan, self.handler.logic_cam_speed, delta);
+        if self.handler.cutscene.active() && !renderer_is_cutscene {
+            camera.lerp_delta(self.handler.cutscene.pan(), self.handler.cutscene.speed(), delta);
+        } else {
+            self.handler.cutscene.set_zoom(-1.0);
         }
         // InputHandler.update and DesktopInput.update each query the predicates.
         if self.handler.locked(renderer_is_cutscene) { self.handler.block = None; }

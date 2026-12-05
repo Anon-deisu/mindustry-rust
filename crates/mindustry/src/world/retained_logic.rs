@@ -125,6 +125,11 @@ fn scan_variables<const N: usize>(graph: &mut Graph, owner: Node, variables: &[V
 
 fn scan_instruction(graph: &mut Graph, owner: Node, instruction: &LInstruction) {
     match instruction {
+        LInstruction::Cutscene { action: _, params } => scan_variables(graph, owner, params),
+        LInstruction::SetRule { rule: _, value, params } => {
+            scan_variable(graph, owner, value);
+            scan_variables(graph, owner, params);
+        }
         LInstruction::Effect {
             effect: _,
             x,
@@ -140,6 +145,11 @@ fn scan_instruction(graph: &mut Graph, owner: Node, instruction: &LInstruction) 
         }
         LInstruction::Spawn { unit_type, x, y, rotation, team, result, effect } => {
             for variable in [unit_type, x, y, rotation, team, result, effect] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::SpawnWave { natural, x, y } => {
+            for variable in [natural, x, y] {
                 scan_variable(graph, owner, variable);
             }
         }

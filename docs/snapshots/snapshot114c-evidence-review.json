@@ -1,0 +1,613 @@
+{
+  "reviewed_utc": "2026-12-05T06:20:45.124629+00:00",
+  "status": "PASS_FOR_RECORDED_114C_CAMPAIGN_AND_BASELINE_SCOPES",
+  "scope": "Fixed114c build, actual first-sector entry/progression and separate840-frame basic save/load route; not full feature/UI acceptance.",
+  "checks": {
+    "source": {
+      "manifest_sha256": "3150a7eb0f214615e4868ac848f9d42e9d6bdc8807c94910611b1e01027ecea5",
+      "files": 1780,
+      "path_set_and_all_sha256_match": true
+    },
+    "check": {
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "check",
+        "--workspace",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic114c-src\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "errors": 0,
+      "compiler_finished_success": true
+    },
+    "build": {
+      "command": [
+        "C:/Users/yuyu/.cargo/bin/cargo.exe",
+        "build",
+        "-p",
+        "mindustry-desktop",
+        "--offline",
+        "--locked",
+        "--message-format=json",
+        "--manifest-path",
+        "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic114c-src\\Cargo.toml"
+      ],
+      "exit_code": 0,
+      "errors": 0,
+      "compiler_finished_success": true
+    },
+    "campaign_run": {
+      "pid": 51572,
+      "exit_code": 0,
+      "termination": "natural_exit",
+      "start_utc": "2026-12-05T06:02:40.568769+00:00",
+      "end_utc": "2026-12-05T06:03:04.405295+00:00",
+      "frames": 580,
+      "source_manifest_sha256": "3150a7eb0f214615e4868ac848f9d42e9d6bdc8807c94910611b1e01027ecea5",
+      "executable_sha256": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8",
+      "capture_count": 5,
+      "profile_file_count": 40
+    },
+    "save_run": {
+      "pid": 52100,
+      "exit_code": 0,
+      "termination": "natural_exit",
+      "start_utc": "2026-12-05T06:09:44.251249+00:00",
+      "end_utc": "2026-12-05T06:10:16.887618+00:00",
+      "frames": 840,
+      "source_manifest_sha256": "3150a7eb0f214615e4868ac848f9d42e9d6bdc8807c94910611b1e01027ecea5",
+      "executable_sha256": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8",
+      "capture_count": 4,
+      "profile_file_count": 41
+    },
+    "campaign_observations": {
+      "raw_trace_summary": [
+        {
+          "label": "campaign-choice",
+          "frame": 55,
+          "tick": 0.0,
+          "player": "None",
+          "core_shard_129_55_1100hp": false
+        },
+        {
+          "label": "campaign-research",
+          "frame": 130,
+          "tick": 0.0,
+          "player": "None",
+          "core_shard_129_55_1100hp": false
+        },
+        {
+          "label": "campaign-landing",
+          "frame": 230,
+          "tick": 130.35405659675598,
+          "player": "None",
+          "core_shard_129_55_1100hp": true
+        },
+        {
+          "label": "campaign-landed",
+          "frame": 280,
+          "tick": 230.40930604934692,
+          "player": "Some(334)",
+          "core_shard_129_55_1100hp": true
+        },
+        {
+          "label": "campaign-running",
+          "frame": 400,
+          "tick": 470.5642683506012,
+          "player": "Some(334)",
+          "core_shard_129_55_1100hp": true
+        },
+        {
+          "label": "campaign-running-late",
+          "frame": 550,
+          "tick": 770.7253441810608,
+          "player": "Some(334)",
+          "core_shard_129_55_1100hp": true
+        }
+      ],
+      "settings": {
+        "campaignselect": true,
+        "serpulo-last-sector": 170,
+        "utimei": 11,
+        "turn": 0
+      },
+      "initial_sector_save": {
+        "path": "target\\verification\\native114c-campaign-profile\\saves\\sector-serpulo-170.msav",
+        "sha256": "8045fb310ff116f40450ea8c5afb3d114ae4fd78b4decac695be0a5e0c6a36f3",
+        "bytes": 20039,
+        "version": 13,
+        "width": "256",
+        "height": "256",
+        "sectorPreset": "groundZero",
+        "rules_sector": "serpulo-170",
+        "saved_tick": "0",
+        "scope": "Initial sector save created at launch, not a save/reload roundtrip or proof of late-frame save."
+      },
+      "scope": "First-sector entry with advancing unpaused ticks. Saved tick0 is the initial launch save, not a campaign save/reload roundtrip."
+    },
+    "baseline_observations": {
+      "raw_trace_states": {
+        "build-finish": {
+          "copper": 165,
+          "buildings": [
+            [
+              111,
+              84,
+              "core-shard",
+              1,
+              1100.0
+            ],
+            [
+              114,
+              84,
+              "duo",
+              1,
+              250.0
+            ]
+          ]
+        },
+        "saved": {
+          "copper": 165,
+          "buildings": [
+            [
+              111,
+              84,
+              "core-shard",
+              1,
+              1100.0
+            ],
+            [
+              114,
+              84,
+              "duo",
+              1,
+              250.0
+            ]
+          ]
+        },
+        "demolished": {
+          "copper": 183,
+          "buildings": [
+            [
+              111,
+              84,
+              "core-shard",
+              1,
+              1100.0
+            ]
+          ]
+        },
+        "loaded": {
+          "copper": 165,
+          "buildings": [
+            [
+              111,
+              84,
+              "core-shard",
+              1,
+              1100.0
+            ],
+            [
+              114,
+              84,
+              "duo",
+              1,
+              250.0
+            ]
+          ]
+        },
+        "post-load-demolished": {
+          "copper": 183,
+          "buildings": [
+            [
+              111,
+              84,
+              "core-shard",
+              1,
+              1100.0
+            ]
+          ]
+        },
+        "reset": {
+          "empty_world": true
+        }
+      },
+      "save_metadata": [
+        {
+          "file": "target\\verification\\native114c-save-profile\\saves\\0.msav",
+          "sha256": "1571a50161d3d6fb523e41a49874fc4b5f4b8a934af8b3c94c0695e2b1cdd834",
+          "bytes": 15358,
+          "version": 13,
+          "tags_without_rules": {
+            "build": "-1",
+            "controlGroups": "[null,null,null,null,null,null,null,null,null,null]",
+            "controlledType": "alpha",
+            "hasExternalAssets": "false",
+            "height": "256",
+            "locales": "{}",
+            "mapname": "Maze",
+            "mods": "[]",
+            "nocores": "false",
+            "playerteam": "1",
+            "playtime": "7926",
+            "saved": "1796450997911",
+            "sectorPreset": "",
+            "stats": "{\"enemyUnitsDestroyed\":0,\"wavesLasted\":0,\"buildingsBuilt\":1,\"buildingsDeconstructed\":0,\"buildingsDestroyed\":0,\"unitsCreated\":0,\"coreItemCount\":{},\"placedBlockCount\":{\"duo\":1},\"destroyedBlockCount\":{}}",
+            "tick": "478.4777486436069",
+            "viewpos": "(888,672.29816)",
+            "wave": "1",
+            "wavetime": "13924.652",
+            "width": "256"
+          }
+        },
+        {
+          "file": "target\\verification\\native114c-save-profile\\saves\\0.msav-backup.msav",
+          "sha256": "46add25647b15057a4f4ffa5c95cf5cddb6192b4f35b03936576b08af07daf47",
+          "bytes": 14533,
+          "version": 13,
+          "tags_without_rules": {
+            "build": "-1",
+            "controlGroups": "[null,null,null,null,null,null,null,null,null,null]",
+            "controlledType": "null",
+            "hasExternalAssets": "false",
+            "height": "256",
+            "locales": "{}",
+            "mapname": "Maze",
+            "mods": "[]",
+            "nocores": "false",
+            "playerteam": "1",
+            "playtime": "0",
+            "saved": "1796450988603",
+            "sectorPreset": "",
+            "stats": "{\"enemyUnitsDestroyed\":0,\"wavesLasted\":0,\"buildingsBuilt\":0,\"buildingsDeconstructed\":0,\"buildingsDestroyed\":0,\"unitsCreated\":0,\"coreItemCount\":{},\"placedBlockCount\":{},\"destroyedBlockCount\":{}}",
+            "tick": "0",
+            "viewpos": "(888,672)",
+            "wave": "1",
+            "wavetime": "14400",
+            "width": "256"
+          }
+        }
+      ],
+      "metadata_review": "Existing independent metadata result bound to actual files by hashes; no new parser/game test."
+    },
+    "root_artifact": {
+      "installed": true,
+      "snapshot": "diagnostic114c",
+      "exe_sha256": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8",
+      "current_build_sha256": "28a9c45759b42600724904060513e9386b74a95769cf3e598b03dd3c5d2b72c4",
+      "artifact_record_sha256": "28a9c45759b42600724904060513e9386b74a95769cf3e598b03dd3c5d2b72c4",
+      "installed_utc": "2026-12-05T06:16:35.184510+00:00",
+      "visual_authority": "Root recorded prior personal observation of campaign landed/final and baseline loaded/final; this reviewer did not issue new visual approval."
+    },
+    "old_failed_native_records": {
+      "acceptance_sha256": {
+        "113b": "099984dba51901e81c2e3436a9a8c22f2a28a836e0e8e6ab5be0fa6a623928fc",
+        "113c": "069e102ebc3bca2d9b66e07d1f5b929ae96e1d21ac9e4f618eafa09621552396"
+      },
+      "all_prior_run_log_image_profile_hashes_match": true
+    }
+  },
+  "png_integrity": {
+    "native114c-campaign-choice.png": {
+      "dimensions": [
+        1350,
+        1050
+      ],
+      "bytes": 508303,
+      "crc_valid": true,
+      "chunk_count": 3
+    },
+    "native114c-campaign-final.png": {
+      "dimensions": [
+        1350,
+        1050
+      ],
+      "bytes": 1279337,
+      "crc_valid": true,
+      "chunk_count": 3
+    },
+    "native114c-campaign-landed.png": {
+      "dimensions": [
+        1350,
+        1050
+      ],
+      "bytes": 1294799,
+      "crc_valid": true,
+      "chunk_count": 3
+    },
+    "native114c-campaign-research.png": {
+      "dimensions": [
+        1350,
+        1050
+      ],
+      "bytes": 266233,
+      "crc_valid": true,
+      "chunk_count": 3
+    },
+    "native114c-campaign-sector-selected.png": {
+      "dimensions": [
+        1350,
+        1050
+      ],
+      "bytes": 719951,
+      "crc_valid": true,
+      "chunk_count": 3
+    },
+    "native114c-save-final.png": {
+      "dimensions": [
+        1350,
+        1050
+      ],
+      "bytes": 942802,
+      "crc_valid": true,
+      "chunk_count": 3
+    },
+    "native114c-save-loaded.png": {
+      "dimensions": [
+        1350,
+        1050
+      ],
+      "bytes": 945626,
+      "crc_valid": true,
+      "chunk_count": 3
+    },
+    "native114c-save-reset.png": {
+      "dimensions": [
+        1350,
+        1050
+      ],
+      "bytes": 1454967,
+      "crc_valid": true,
+      "chunk_count": 3
+    },
+    "native114c-save-saved.png": {
+      "dimensions": [
+        1350,
+        1050
+      ],
+      "bytes": 438356,
+      "crc_valid": true,
+      "chunk_count": 3
+    }
+  },
+  "verified_evidence_sha256": {
+    "target/verification/diagnostic114c-src.json": "3150a7eb0f214615e4868ac848f9d42e9d6bdc8807c94910611b1e01027ecea5",
+    "target/verification/check114c-evidence.json": "0fa3e77d12b3be003336932d1a395e480aa979ea88fc9eb5e7c7fc7d75251ce6",
+    "target/verification/check114c-command.json": "aa44232ecd357e7c51569a62340b4adec9f480c2993b5cf03d155f929d2f76b3",
+    "target/verification/check114c-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "target/verification/check114c-errors.json": "a5338d955b09046ec0b16f3a9625b7955c763aae07dc722e474e6078745f932f",
+    "target/verification/check114c-stdout.log": "68abafd09adbf28f90f8e629db7058d5ee1077c52b2507664a028051af398b4d",
+    "target/verification/check114c-stderr.log": "e698a258a56dbd47d49053a02778e2ffbef27fd47b455cbb5170fc0d630f7546",
+    "target/verification/build114c-evidence.json": "9f8005e82822add1fc8b7c4c1f454304ce3c6883d9822f162976defd6a49fcda",
+    "target/verification/build114c-command.json": "acda632b31efdc9ea642c6e4fd71d7bb96d074b0fb93813d29adf81a81e2a19d",
+    "target/verification/build114c-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "target/verification/build114c-errors.json": "a5338d955b09046ec0b16f3a9625b7955c763aae07dc722e474e6078745f932f",
+    "target/verification/build114c-stdout.log": "74102fa68866cbf8c1caf0fcc303bcffdc58eecb9e8de194cc75b81ad655f178",
+    "target/verification/build114c-stderr.log": "028cb82383aa131b94b17f36a2b965473b0cbbfe749167b35206598083f06105",
+    "target/verification/diagnostic114c-bin/Mindustry.exe": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8",
+    "target/verification/native114c-acceptance.json": "f4564f88515909c8c1afbb84b34fa37132a05bc0c951284fcb639a38d504d7bd",
+    "target/verification/native114c-campaign-run.json": "f90c35ad701e72b4066ee8981f4e9367c9942868b758fd465eebc832435277e0",
+    "target/verification/native114c-campaign.events": "d2d2725d470807dbceadf24d09d63e4f2654594084c2f7047485ec116c2e9b99",
+    "target/verification/native114c-campaign-preparation.json": "7b7f5f9d1657abe459623153ef2b09fc9aafe34db173ca1786912d27dfe240fb",
+    "target/verification/native114c-campaign.stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "target/verification/native114c-campaign.stderr.log": "e850a42f9e8d2bf41ac74670da5b34348e153ea0472d920b1e45624f778a6ffe",
+    "target/verification/native114c-campaign-choice.png": "0105b2561032711f2b38c26ab1db1628ab7b7dbe736dd5cecdc28923acf59609",
+    "target/verification/native114c-campaign-final.png": "8e6457c29a33cdcbd386ba1bbba59c018930b65a94510cdce9c4bb0918c76b84",
+    "target/verification/native114c-campaign-landed.png": "8cb4ce1adf81769723e232cb8f17e8c31a6206f5c2564565e10dd1ea3c084ff6",
+    "target/verification/native114c-campaign-research.png": "806f6e84aefb196c2ab2fabfb453de9126343824b53102ee67c27624ad9c75ed",
+    "target/verification/native114c-campaign-sector-selected.png": "b8a905b75af0da6e7f98ae6698457fa62031915ee1f63369a564cf43f502b29c",
+    "target/verification/native114c-campaign-profile/previews/archipelago-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native114c-campaign-profile/previews/archipelago_v2.png": "5864b2feb225fe14f9300e2dde1d701632bd2f17a32a7f37562d13b9936787d8",
+    "target/verification/native114c-campaign-profile/previews/caldera-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native114c-campaign-profile/previews/caldera_v2.png": "3b22ef583f5bc4f1b4bf3bc4734b35a79d01905c55f0b47828c2a19ee0514758",
+    "target/verification/native114c-campaign-profile/previews/debrisField-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native114c-campaign-profile/previews/debrisField_v2.png": "31cbe4874591c0a6a2338c78f930734295353ee8c717292aff009aeca4fc3c64",
+    "target/verification/native114c-campaign-profile/previews/domain-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native114c-campaign-profile/previews/domain_v2.png": "4daf5b832c9bbd5530be22901254f42e4c9679979e9d6e21223ac604a247a0a5",
+    "target/verification/native114c-campaign-profile/previews/fork-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native114c-campaign-profile/previews/fork_v2.png": "063b214d51f8de06c72002fa03c3fe4235895b4c15ce2e1c8d62c4bd7415e3bf",
+    "target/verification/native114c-campaign-profile/previews/fortress-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native114c-campaign-profile/previews/fortress_v2.png": "a72b4c6fce75d2fa99667b01893f718956ae31a3f36da261a3e50dd9be6148be",
+    "target/verification/native114c-campaign-profile/previews/glacier-cache_v2.dat": "b376b46d1e21e2dc138486eac2c97af7e7ce9cc17ebfcb7ebf7a44fb4ae35d14",
+    "target/verification/native114c-campaign-profile/previews/glacier_v2.png": "90b85d7da3684bce9b84c3ba89660bd5da7f78f2a808d48436df8b7ca8d91a46",
+    "target/verification/native114c-campaign-profile/previews/islands-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native114c-campaign-profile/previews/islands_v2.png": "29a8368e524e0ae94a8086d2da44e8b33d8458ced7116d1676757e1fe0c9b112",
+    "target/verification/native114c-campaign-profile/previews/labyrinth-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native114c-campaign-profile/previews/labyrinth_v2.png": "e91c5010569a56f6cccb701ac45c69dfc69965baea857106b6600947d4fd82bd",
+    "target/verification/native114c-campaign-profile/previews/maze-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native114c-campaign-profile/previews/maze_v2.png": "67866260bf0a707e62b3284bd09c172e4d6dcaf4a3b576c0cf3cde0941d5de26",
+    "target/verification/native114c-campaign-profile/previews/moltenLake-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native114c-campaign-profile/previews/moltenLake_v2.png": "a522e149bea865c65a887893223e9111455f28b995ce9c8d1307318008ecc5e9",
+    "target/verification/native114c-campaign-profile/previews/mudFlats-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native114c-campaign-profile/previews/mudFlats_v2.png": "fad875facde5ead9b3f06df5f8a2292ae7ca50bd96e2009f2d5c4ce0b31bbced",
+    "target/verification/native114c-campaign-profile/previews/passage-cache_v2.dat": "ce101bbb363cb26dfe32360ce5ec12bcfa8e420718df783e0e50dee5ee515553",
+    "target/verification/native114c-campaign-profile/previews/passage_v2.png": "aa6beec18fa004898cb72d0a8270db870099a3b73097e939a8e224463e304e48",
+    "target/verification/native114c-campaign-profile/previews/save_slot_sector-serpulo-170.png": "235b3219cf55745cbf89b4ccfa5111ed35a8c07bacbbacebf250ad85e5a7f0d8",
+    "target/verification/native114c-campaign-profile/previews/shattered-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native114c-campaign-profile/previews/shattered_v2.png": "d75c6158107d92b76928420ced45be746824361cb6197e4f7a46c1e79dd0e8b3",
+    "target/verification/native114c-campaign-profile/previews/tendrils-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native114c-campaign-profile/previews/tendrils_v2.png": "eeb926f36a40dff46d50ec13af63b85a15ea88b49e2629401503b497db699553",
+    "target/verification/native114c-campaign-profile/previews/triad-cache_v2.dat": "ef0ff7a743b11db57afd005c8d92d6bf22f393d263e0f9999a5deac9d6f6ba17",
+    "target/verification/native114c-campaign-profile/previews/triad_v2.png": "fa2565b8b4c5c09a8055cf514d4e66e65976833e107d5555292c94e5c4b3d9b5",
+    "target/verification/native114c-campaign-profile/previews/veins-cache_v2.dat": "b376b46d1e21e2dc138486eac2c97af7e7ce9cc17ebfcb7ebf7a44fb4ae35d14",
+    "target/verification/native114c-campaign-profile/previews/veins_v2.png": "89efdaeaec8c8e75afa9b425d9e91756df669d0d1f6c3314f1fe0392f29ef2f1",
+    "target/verification/native114c-campaign-profile/previews/wasteland-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native114c-campaign-profile/previews/wasteland_v2.png": "73c3af598db91daa584b762b4f39eaa69dc0ed37ffb6e0e93d3b733e4c409260",
+    "target/verification/native114c-campaign-profile/saves/sector-serpulo-170.msav": "8045fb310ff116f40450ea8c5afb3d114ae4fd78b4decac695be0a5e0c6a36f3",
+    "target/verification/native114c-campaign-profile/settings.bin": "cb52d26bf059997ad6d194b11570cbad7bf52e7a81e74228748685853e2d9d19",
+    "target/verification/native114c-campaign-profile/settings_backups/1796450564554.bin": "f83c0469c46eed94e77fa4ea718f5087ae6fd549d34179a8099515e4f801acd7",
+    "target/verification/native114c-save-acceptance.json": "dd9b70ab24db6bececc8dc9df3490d292f671eb6882a0ac4605b3ed28f937c4e",
+    "target/verification/native114c-save-run.json": "5f2f03e127073177a6f1a9616f83fce62e3fe5c10b0f0424f7222238a3c83b80",
+    "target/verification/native114c-save.events": "242bae3005cdd305e8f0fa06b11bc0c746bf58854120333db81d2ae4c2f10b75",
+    "target/verification/native114c-save-preparation.json": "b09b3935249c853b7dd17f06e077975636eef7c428df49048ebce812aded13ad",
+    "target/verification/native114c-save.stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "target/verification/native114c-save.stderr.log": "0146b6467184ef551ce0ffa2ca4da54cd9bc1534732e30e03ad015f5462c5680",
+    "target/verification/native114c-save-final.png": "0ba02cd4863262309009e35b0c970cb42ecffc28b16496f6c2becbaf60f1684a",
+    "target/verification/native114c-save-loaded.png": "6a3d8894b6fa80e65e1f92b9e949626639ae7058de96ac6049f264d73bffebc8",
+    "target/verification/native114c-save-reset.png": "bd64c85d353146a0cda1555cfd58bdfe797914814055983517b052af6c071377",
+    "target/verification/native114c-save-saved.png": "5ea574bbb600275e0b1b3276fcbae6c23038d18f353b461d1847185d033577d1",
+    "target/verification/native114c-save-profile/previews/archipelago-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native114c-save-profile/previews/archipelago_v2.png": "5864b2feb225fe14f9300e2dde1d701632bd2f17a32a7f37562d13b9936787d8",
+    "target/verification/native114c-save-profile/previews/caldera-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native114c-save-profile/previews/caldera_v2.png": "3b22ef583f5bc4f1b4bf3bc4734b35a79d01905c55f0b47828c2a19ee0514758",
+    "target/verification/native114c-save-profile/previews/debrisField-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native114c-save-profile/previews/debrisField_v2.png": "31cbe4874591c0a6a2338c78f930734295353ee8c717292aff009aeca4fc3c64",
+    "target/verification/native114c-save-profile/previews/domain-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native114c-save-profile/previews/domain_v2.png": "4daf5b832c9bbd5530be22901254f42e4c9679979e9d6e21223ac604a247a0a5",
+    "target/verification/native114c-save-profile/previews/fork-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native114c-save-profile/previews/fork_v2.png": "063b214d51f8de06c72002fa03c3fe4235895b4c15ce2e1c8d62c4bd7415e3bf",
+    "target/verification/native114c-save-profile/previews/fortress-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native114c-save-profile/previews/fortress_v2.png": "a72b4c6fce75d2fa99667b01893f718956ae31a3f36da261a3e50dd9be6148be",
+    "target/verification/native114c-save-profile/previews/glacier-cache_v2.dat": "b376b46d1e21e2dc138486eac2c97af7e7ce9cc17ebfcb7ebf7a44fb4ae35d14",
+    "target/verification/native114c-save-profile/previews/glacier_v2.png": "90b85d7da3684bce9b84c3ba89660bd5da7f78f2a808d48436df8b7ca8d91a46",
+    "target/verification/native114c-save-profile/previews/islands-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native114c-save-profile/previews/islands_v2.png": "29a8368e524e0ae94a8086d2da44e8b33d8458ced7116d1676757e1fe0c9b112",
+    "target/verification/native114c-save-profile/previews/labyrinth-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native114c-save-profile/previews/labyrinth_v2.png": "e91c5010569a56f6cccb701ac45c69dfc69965baea857106b6600947d4fd82bd",
+    "target/verification/native114c-save-profile/previews/maze-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native114c-save-profile/previews/maze_v2.png": "67866260bf0a707e62b3284bd09c172e4d6dcaf4a3b576c0cf3cde0941d5de26",
+    "target/verification/native114c-save-profile/previews/moltenLake-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native114c-save-profile/previews/moltenLake_v2.png": "a522e149bea865c65a887893223e9111455f28b995ce9c8d1307318008ecc5e9",
+    "target/verification/native114c-save-profile/previews/mudFlats-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native114c-save-profile/previews/mudFlats_v2.png": "fad875facde5ead9b3f06df5f8a2292ae7ca50bd96e2009f2d5c4ce0b31bbced",
+    "target/verification/native114c-save-profile/previews/passage-cache_v2.dat": "ce101bbb363cb26dfe32360ce5ec12bcfa8e420718df783e0e50dee5ee515553",
+    "target/verification/native114c-save-profile/previews/passage_v2.png": "aa6beec18fa004898cb72d0a8270db870099a3b73097e939a8e224463e304e48",
+    "target/verification/native114c-save-profile/previews/save_slot_0.png": "3f6d6cd806629bf8755a6ba9699bbb132756a3aa46a5b807482a76be62f9941f",
+    "target/verification/native114c-save-profile/previews/shattered-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native114c-save-profile/previews/shattered_v2.png": "d75c6158107d92b76928420ced45be746824361cb6197e4f7a46c1e79dd0e8b3",
+    "target/verification/native114c-save-profile/previews/tendrils-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native114c-save-profile/previews/tendrils_v2.png": "eeb926f36a40dff46d50ec13af63b85a15ea88b49e2629401503b497db699553",
+    "target/verification/native114c-save-profile/previews/triad-cache_v2.dat": "ef0ff7a743b11db57afd005c8d92d6bf22f393d263e0f9999a5deac9d6f6ba17",
+    "target/verification/native114c-save-profile/previews/triad_v2.png": "fa2565b8b4c5c09a8055cf514d4e66e65976833e107d5555292c94e5c4b3d9b5",
+    "target/verification/native114c-save-profile/previews/veins-cache_v2.dat": "b376b46d1e21e2dc138486eac2c97af7e7ce9cc17ebfcb7ebf7a44fb4ae35d14",
+    "target/verification/native114c-save-profile/previews/veins_v2.png": "89efdaeaec8c8e75afa9b425d9e91756df669d0d1f6c3314f1fe0392f29ef2f1",
+    "target/verification/native114c-save-profile/previews/wasteland-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native114c-save-profile/previews/wasteland_v2.png": "73c3af598db91daa584b762b4f39eaa69dc0ed37ffb6e0e93d3b733e4c409260",
+    "target/verification/native114c-save-profile/saves/0.msav": "1571a50161d3d6fb523e41a49874fc4b5f4b8a934af8b3c94c0695e2b1cdd834",
+    "target/verification/native114c-save-profile/saves/0.msav-backup.msav": "46add25647b15057a4f4ffa5c95cf5cddb6192b4f35b03936576b08af07daf47",
+    "target/verification/native114c-save-profile/settings.bin": "94c7127eebb12a89184be4696cb5c6a4bcd9386136326864404166368bf3ec45",
+    "target/verification/native114c-save-profile/settings_backups/1796450988070.bin": "f83c0469c46eed94e77fa4ea718f5087ae6fd549d34179a8099515e4f801acd7",
+    "target/verification/native114c-campaign-profile-state.json": "741b95d8b5608eb8b167e580a3a2ed44353ba4531706f1adaf1f6a86c24c57df",
+    "target/verification/native114c-save-metadata.json": "b42c1d55c82a7998f52661b18100e1c1021b0d0bc2145a03e872e69e92198cad",
+    "Mindustry.exe": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8",
+    "current-build.json": "28a9c45759b42600724904060513e9386b74a95769cf3e598b03dd3c5d2b72c4",
+    "target/verification/root-artifact-114c.json": "28a9c45759b42600724904060513e9386b74a95769cf3e598b03dd3c5d2b72c4",
+    "target/verification/native114c-combined-acceptance.json": "e67604c5077667779e10e4e9293c5269ad7cbbdc57736c3584629a2e0da1bf29",
+    "target/verification/native113b-acceptance.json": "099984dba51901e81c2e3436a9a8c22f2a28a836e0e8e6ab5be0fa6a623928fc",
+    "target/verification/native113b-campaign-run.json": "b27ad73beb5d50114b723a331dc49a2ffa2b3a040687fe8679bd3dbe833e6cd1",
+    "target/verification/native113b-campaign.events": "bbb2c3f099527c018dc4c2854a3188d1690538696fde13ece0d867e24cf6ba7c",
+    "target/verification/native113b-campaign.stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "target/verification/native113b-campaign.stderr.log": "373578868d5968f14fbdf021ccb2d4669c4f7ed42b7fb3cf7c594b475886a6a3",
+    "target/verification/native113b-campaign-choice.png": "52837a0313737d38bb8257d0a380f749cbd2483fad508d0715f7d0e2b7895e13",
+    "target/verification/native113b-campaign-final.png": "2d506eaed4c0036d0c3cbc12b41293043cda4a8f102b2463da8e2caf09d0fbc4",
+    "target/verification/native113b-campaign-landed.png": "2d506eaed4c0036d0c3cbc12b41293043cda4a8f102b2463da8e2caf09d0fbc4",
+    "target/verification/native113b-campaign-research.png": "aa2fadfc49826c59acc955b7e96602155f09aa676cc1f7643b36aa6b17cf2768",
+    "target/verification/native113b-campaign-sector-selected.png": "a4967939385add8a7179f06b3c0458be480072662ce95db8de795fb699345bfd",
+    "target/verification/native113b-campaign-profile-state.json": "e925c3ff64573477b514cfa5ac7e7242471e7eff8e97e923faeb895884ad5b24",
+    "target/verification/native113b-campaign-profile/previews/archipelago-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native113b-campaign-profile/previews/archipelago_v2.png": "5864b2feb225fe14f9300e2dde1d701632bd2f17a32a7f37562d13b9936787d8",
+    "target/verification/native113b-campaign-profile/previews/caldera-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native113b-campaign-profile/previews/caldera_v2.png": "3b22ef583f5bc4f1b4bf3bc4734b35a79d01905c55f0b47828c2a19ee0514758",
+    "target/verification/native113b-campaign-profile/previews/debrisField-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native113b-campaign-profile/previews/debrisField_v2.png": "31cbe4874591c0a6a2338c78f930734295353ee8c717292aff009aeca4fc3c64",
+    "target/verification/native113b-campaign-profile/previews/domain-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native113b-campaign-profile/previews/domain_v2.png": "4daf5b832c9bbd5530be22901254f42e4c9679979e9d6e21223ac604a247a0a5",
+    "target/verification/native113b-campaign-profile/previews/fork-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native113b-campaign-profile/previews/fork_v2.png": "063b214d51f8de06c72002fa03c3fe4235895b4c15ce2e1c8d62c4bd7415e3bf",
+    "target/verification/native113b-campaign-profile/previews/fortress-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native113b-campaign-profile/previews/fortress_v2.png": "a72b4c6fce75d2fa99667b01893f718956ae31a3f36da261a3e50dd9be6148be",
+    "target/verification/native113b-campaign-profile/previews/glacier-cache_v2.dat": "b376b46d1e21e2dc138486eac2c97af7e7ce9cc17ebfcb7ebf7a44fb4ae35d14",
+    "target/verification/native113b-campaign-profile/previews/glacier_v2.png": "90b85d7da3684bce9b84c3ba89660bd5da7f78f2a808d48436df8b7ca8d91a46",
+    "target/verification/native113b-campaign-profile/previews/islands-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native113b-campaign-profile/previews/islands_v2.png": "29a8368e524e0ae94a8086d2da44e8b33d8458ced7116d1676757e1fe0c9b112",
+    "target/verification/native113b-campaign-profile/previews/labyrinth-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native113b-campaign-profile/previews/labyrinth_v2.png": "e91c5010569a56f6cccb701ac45c69dfc69965baea857106b6600947d4fd82bd",
+    "target/verification/native113b-campaign-profile/previews/maze-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native113b-campaign-profile/previews/maze_v2.png": "67866260bf0a707e62b3284bd09c172e4d6dcaf4a3b576c0cf3cde0941d5de26",
+    "target/verification/native113b-campaign-profile/previews/moltenLake-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native113b-campaign-profile/previews/moltenLake_v2.png": "a522e149bea865c65a887893223e9111455f28b995ce9c8d1307318008ecc5e9",
+    "target/verification/native113b-campaign-profile/previews/mudFlats-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native113b-campaign-profile/previews/mudFlats_v2.png": "fad875facde5ead9b3f06df5f8a2292ae7ca50bd96e2009f2d5c4ce0b31bbced",
+    "target/verification/native113b-campaign-profile/previews/passage-cache_v2.dat": "ce101bbb363cb26dfe32360ce5ec12bcfa8e420718df783e0e50dee5ee515553",
+    "target/verification/native113b-campaign-profile/previews/passage_v2.png": "aa6beec18fa004898cb72d0a8270db870099a3b73097e939a8e224463e304e48",
+    "target/verification/native113b-campaign-profile/previews/shattered-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native113b-campaign-profile/previews/shattered_v2.png": "d75c6158107d92b76928420ced45be746824361cb6197e4f7a46c1e79dd0e8b3",
+    "target/verification/native113b-campaign-profile/previews/tendrils-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native113b-campaign-profile/previews/tendrils_v2.png": "eeb926f36a40dff46d50ec13af63b85a15ea88b49e2629401503b497db699553",
+    "target/verification/native113b-campaign-profile/previews/triad-cache_v2.dat": "ef0ff7a743b11db57afd005c8d92d6bf22f393d263e0f9999a5deac9d6f6ba17",
+    "target/verification/native113b-campaign-profile/previews/triad_v2.png": "fa2565b8b4c5c09a8055cf514d4e66e65976833e107d5555292c94e5c4b3d9b5",
+    "target/verification/native113b-campaign-profile/previews/veins-cache_v2.dat": "b376b46d1e21e2dc138486eac2c97af7e7ce9cc17ebfcb7ebf7a44fb4ae35d14",
+    "target/verification/native113b-campaign-profile/previews/veins_v2.png": "89efdaeaec8c8e75afa9b425d9e91756df669d0d1f6c3314f1fe0392f29ef2f1",
+    "target/verification/native113b-campaign-profile/previews/wasteland-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native113b-campaign-profile/previews/wasteland_v2.png": "73c3af598db91daa584b762b4f39eaa69dc0ed37ffb6e0e93d3b733e4c409260",
+    "target/verification/native113b-campaign-profile/settings.bin": "a605360f11f7b4ff1f6e47bf4625c9263c1845c7c74fff54874f80e5ae9acdc0",
+    "target/verification/native113b-campaign-profile/settings_backups/1796444783060.bin": "f83c0469c46eed94e77fa4ea718f5087ae6fd549d34179a8099515e4f801acd7",
+    "target/verification/native113c-acceptance.json": "069e102ebc3bca2d9b66e07d1f5b929ae96e1d21ac9e4f618eafa09621552396",
+    "target/verification/native113c-campaign-run.json": "333d50f0e7dbd375b6f5ac81e87fcac55368173e898a5a26faa3ba7045289cbe",
+    "target/verification/native113c-campaign.events": "a9941a372c9da2abf7843078b84fc648cd112316c3501508f88ab121590bd73e",
+    "target/verification/native113c-campaign.stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "target/verification/native113c-campaign.stderr.log": "231300c571ba9d7bb818b98cb374ba0386fa9452961622ff0805c6d5c1ca5763",
+    "target/verification/native113c-campaign-choice.png": "d1f9c9a1b2a70d766799a0c901cfbb6000a1043cc109f3c8941f6296588524cb",
+    "target/verification/native113c-campaign-research.png": "1f3b984b21ff8ad301606ed1a2e4eba981f32a5a3cdf60a4851295bd3ee3d479",
+    "target/verification/native113c-campaign-sector-selected.png": "695163ee5e8b599e8170b28d8b18d73b199d13bdddb6e55bdfca8caa1ce35e8b",
+    "target/verification/native113c-campaign-profile-state.json": "18d2b98837d812f03f1fc7e309a34658cf91acbafe84ade002b6f3bd5665adc2",
+    "target/verification/native113c-campaign-profile/previews/archipelago-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native113c-campaign-profile/previews/archipelago_v2.png": "5864b2feb225fe14f9300e2dde1d701632bd2f17a32a7f37562d13b9936787d8",
+    "target/verification/native113c-campaign-profile/previews/caldera-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native113c-campaign-profile/previews/caldera_v2.png": "3b22ef583f5bc4f1b4bf3bc4734b35a79d01905c55f0b47828c2a19ee0514758",
+    "target/verification/native113c-campaign-profile/previews/debrisField-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native113c-campaign-profile/previews/debrisField_v2.png": "31cbe4874591c0a6a2338c78f930734295353ee8c717292aff009aeca4fc3c64",
+    "target/verification/native113c-campaign-profile/previews/domain-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native113c-campaign-profile/previews/domain_v2.png": "4daf5b832c9bbd5530be22901254f42e4c9679979e9d6e21223ac604a247a0a5",
+    "target/verification/native113c-campaign-profile/previews/fork-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native113c-campaign-profile/previews/fork_v2.png": "063b214d51f8de06c72002fa03c3fe4235895b4c15ce2e1c8d62c4bd7415e3bf",
+    "target/verification/native113c-campaign-profile/previews/fortress-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native113c-campaign-profile/previews/fortress_v2.png": "a72b4c6fce75d2fa99667b01893f718956ae31a3f36da261a3e50dd9be6148be",
+    "target/verification/native113c-campaign-profile/previews/glacier-cache_v2.dat": "b376b46d1e21e2dc138486eac2c97af7e7ce9cc17ebfcb7ebf7a44fb4ae35d14",
+    "target/verification/native113c-campaign-profile/previews/glacier_v2.png": "90b85d7da3684bce9b84c3ba89660bd5da7f78f2a808d48436df8b7ca8d91a46",
+    "target/verification/native113c-campaign-profile/previews/islands-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native113c-campaign-profile/previews/islands_v2.png": "29a8368e524e0ae94a8086d2da44e8b33d8458ced7116d1676757e1fe0c9b112",
+    "target/verification/native113c-campaign-profile/previews/labyrinth-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native113c-campaign-profile/previews/labyrinth_v2.png": "e91c5010569a56f6cccb701ac45c69dfc69965baea857106b6600947d4fd82bd",
+    "target/verification/native113c-campaign-profile/previews/maze-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native113c-campaign-profile/previews/maze_v2.png": "67866260bf0a707e62b3284bd09c172e4d6dcaf4a3b576c0cf3cde0941d5de26",
+    "target/verification/native113c-campaign-profile/previews/moltenLake-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native113c-campaign-profile/previews/moltenLake_v2.png": "a522e149bea865c65a887893223e9111455f28b995ce9c8d1307318008ecc5e9",
+    "target/verification/native113c-campaign-profile/previews/mudFlats-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native113c-campaign-profile/previews/mudFlats_v2.png": "fad875facde5ead9b3f06df5f8a2292ae7ca50bd96e2009f2d5c4ce0b31bbced",
+    "target/verification/native113c-campaign-profile/previews/passage-cache_v2.dat": "ce101bbb363cb26dfe32360ce5ec12bcfa8e420718df783e0e50dee5ee515553",
+    "target/verification/native113c-campaign-profile/previews/passage_v2.png": "aa6beec18fa004898cb72d0a8270db870099a3b73097e939a8e224463e304e48",
+    "target/verification/native113c-campaign-profile/previews/shattered-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native113c-campaign-profile/previews/shattered_v2.png": "d75c6158107d92b76928420ced45be746824361cb6197e4f7a46c1e79dd0e8b3",
+    "target/verification/native113c-campaign-profile/previews/tendrils-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "target/verification/native113c-campaign-profile/previews/tendrils_v2.png": "eeb926f36a40dff46d50ec13af63b85a15ea88b49e2629401503b497db699553",
+    "target/verification/native113c-campaign-profile/previews/triad-cache_v2.dat": "ef0ff7a743b11db57afd005c8d92d6bf22f393d263e0f9999a5deac9d6f6ba17",
+    "target/verification/native113c-campaign-profile/previews/triad_v2.png": "fa2565b8b4c5c09a8055cf514d4e66e65976833e107d5555292c94e5c4b3d9b5",
+    "target/verification/native113c-campaign-profile/previews/veins-cache_v2.dat": "b376b46d1e21e2dc138486eac2c97af7e7ce9cc17ebfcb7ebf7a44fb4ae35d14",
+    "target/verification/native113c-campaign-profile/previews/veins_v2.png": "89efdaeaec8c8e75afa9b425d9e91756df669d0d1f6c3314f1fe0392f29ef2f1",
+    "target/verification/native113c-campaign-profile/previews/wasteland-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "target/verification/native113c-campaign-profile/previews/wasteland_v2.png": "73c3af598db91daa584b762b4f39eaa69dc0ed37ffb6e0e93d3b733e4c409260",
+    "target/verification/native113c-campaign-profile/settings.bin": "85b61197147b5f1d7c5d34c52c1a087b1471cf3e0b02e446114425d338c35656",
+    "target/verification/native113c-campaign-profile/settings_backups/1796445824566.bin": "f83c0469c46eed94e77fa4ea718f5087ae6fd549d34179a8099515e4f801acd7",
+    "target/verification/native113c-groundzero-mlog/world-processor-94-42.mlog": "78b70f40ef519aea86f572349e4e6d173a72da571d8ffccdf5cded5feca925d7",
+    "target/verification/native113c-groundzero-mlog/world-processor-95-42.mlog": "9aff560c89aacf427aa3da74397877c0001035fe3e0643a1660117e03010a913",
+    "target/verification/native113c-groundzero-mlog/world-processor-96-42.mlog": "70bf54b59c62610f5d171a7b2ac26325a11088e9c87a3b12178ae656a4d7ed97",
+    "target/verification/native113c-groundzero-mlog/world-processor-94-43.mlog": "2830ec49ca659d102144337f4e3067da9cf124b05d43809e6f51cb22a6fb02ab",
+    "target/verification/native113c-groundzero-mlog/world-processor-96-43.mlog": "64fd2ca072cb29ca460191d772a919fd0c19a37cb8647de3a70cc18956d5ce24"
+  },
+  "operations": {
+    "source_edits": false,
+    "candidate_edits": false,
+    "cargo": false,
+    "tests": false,
+    "native": false,
+    "git": false,
+    "writes": [
+      "snapshot114c-evidence-review.json",
+      "snapshot114c-evidence-review.md"
+    ]
+  }
+}

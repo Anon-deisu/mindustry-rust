@@ -22,6 +22,7 @@ pub mod logic_fx;
 pub use logic_fx::{EffectEntry, EffectEntryRef, LogicFx};
 pub mod logic_op;
 pub mod logic_rule;
+pub mod set_rule;
 pub mod logic_script;
 pub use logic_script::LogicScript;
 pub mod message_type;

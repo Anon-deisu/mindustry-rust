@@ -75,6 +75,8 @@ pub fn core_command_position(
 pub struct WaveSpawner {
     spawns: Vec<TileRef>,
     spawning: bool,
+    /// The original wave diagnostic queue, also reached by world-processor spawning.
+    pub events: Vec<super::WaveSpawnEvent>,
 }
 
 #[derive(Clone, Copy, Debug)]

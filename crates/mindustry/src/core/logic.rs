@@ -111,7 +111,6 @@ pub struct Logic {
     pub fog_discovered_buildings: Vec<EntityId>,
     pub physics: PhysicsProcess,
     pub events: Vec<LogicEvent>,
-    pub wave_events: Vec<WaveSpawnEvent>,
     pub logic_errors: Vec<(EntityId, crate::logic::LogicExecutionError)>,
     pub player_errors: Vec<crate::entities::player_world::PlayerUpdateError>,
     pub payload_errors: Vec<(
@@ -177,7 +176,6 @@ impl Logic {
             fog_discovered_buildings: Vec::new(),
             physics,
             events: Vec::new(),
-            wave_events: Vec::new(),
             logic_errors: Vec::new(),
             player_errors: Vec::new(),
             payload_errors: Vec::new(),
@@ -553,13 +551,43 @@ impl Logic {
             && self.state.enemies > 0
     }
 
-    fn wave_time_multiplier(&self, services: &RuntimeServices<'_>) -> f32 {
-        if self.state.is_campaign() {
-            services.planets[self.state.get_planet() as usize]
+    fn finish_wave(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
+        Self::finish_wave_parts(
+            &mut self.world,
+            &mut self.units,
+            &mut self.combat,
+            &mut UnitFrameContext {
+                state: &mut self.state,
+                paths: &mut self.pathfinder,
+                fog: &mut self.fog,
+                players: &mut self.players,
+                effects: &mut self.effects,
+                spawner: &mut self.spawner,
+                unit_physics: &mut self.physics,
+                services,
+            },
+        )
+    }
+
+    /// The same Logic.runWave completion is used by a natural SpawnWaveI.
+    pub(crate) fn finish_wave_parts(
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> io::Result<()> {
+        frame.state.wave = frame.state.wave.wrapping_add(1);
+        let multiplier = if frame.state.is_campaign() {
+            frame.services.planets[frame.state.get_planet() as usize]
                 .campaign_rules.difficulty.wave_time_multiplier()
         } else {
             1.0
-        }
+        };
+        frame.state.wavetime = frame.state.rules.wave_spacing * multiplier;
+        frame.fire_combat_event(
+            world, units, combat, &mut crate::game::event_type::WaveEvent,
+            None, None, None,
+        )
     }
 
     pub fn run_wave_with(
@@ -569,9 +597,7 @@ impl Logic {
     ) -> io::Result<()> {
         self.spawner
             .spawn_enemies(&mut self.world, &mut self.state, host)?;
-        self.state.wave = self.state.wave.wrapping_add(1);
-        self.state.wavetime = self.state.rules.wave_spacing * self.wave_time_multiplier(services);
-        self.fire_wave_event(services)
+        self.finish_wave(services)
     }
 
     pub fn run_wave(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
@@ -579,7 +605,6 @@ impl Logic {
         let mut host = UnitWaveSpawnHost::new(
             &mut self.units,
             &self.state.rules,
-            &mut self.wave_events,
             WaveFrame {
                 combat: &mut self.combat,
                 paths: &mut self.pathfinder,
@@ -593,9 +618,7 @@ impl Logic {
         self.spawner
             .spawn_enemies(&mut self.world, &mut self.state, &mut host)?;
         self.dispatch_wave_events();
-        self.state.wave = self.state.wave.wrapping_add(1);
-        self.state.wavetime = self.state.rules.wave_spacing * self.wave_time_multiplier(services);
-        self.fire_wave_event(services)
+        self.finish_wave(services)
     }
 
     pub fn fire_wave_event(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
@@ -625,7 +648,7 @@ impl Logic {
 
     fn dispatch_wave_events(&mut self) {
         let events = &mut self.events;
-        self.wave_events.retain(|event| match event {
+        self.spawner.events.retain(|event| match event {
             WaveSpawnEvent::UnitSpawn { unit } => {
                 events.push(LogicEvent::UnitSpawn { unit: *unit });
                 false
@@ -1614,6 +1637,7 @@ impl Logic {
                             delta,
                         );
                         self.world.processors = processors;
+                        self.dispatch_wave_events();
                         result.map_err(io::Error::other)?;
                     } else {
                         let mut frame = UnitFrameContext {

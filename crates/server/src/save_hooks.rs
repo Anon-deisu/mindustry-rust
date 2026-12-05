@@ -165,6 +165,7 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
         let mut services = mindustry::core::runtime_context::RuntimeServices {
             sound: Some(&mut sound),
             announcements: None,
+            placement: None,
             announcement_text: None,
             events: self.simulation_events.clone(),
             net: self.net,
@@ -187,6 +188,7 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
             player_units: self.player_units,
             local_player_id: None,
             command_selection: None,
+            cutscene: None,
             headless: true,
             effect_viewport: None,
         };

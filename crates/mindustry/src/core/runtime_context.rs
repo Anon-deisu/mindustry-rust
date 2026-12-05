@@ -29,6 +29,7 @@ pub struct RuntimeServices<'a> {
     pub sound: Option<&'a mut dyn crate::audio::playback::SoundPlayback>,
     /// Same UI announcement state, absent only in the headless application.
     pub announcements: Option<crate::ui::announcements::Announcements>,
+    pub placement: Option<crate::ui::fragments::placement_fragment::PlacementCategories>,
     pub announcement_text: Option<crate::ui::announcements::AnnouncementText<'a>>,
     pub events: SimulationEventBus,
     pub net: &'a mut Net,
@@ -51,6 +52,8 @@ pub struct RuntimeServices<'a> {
     pub local_player_id: Option<EntityId>,
     /// Control.input.selectedUnits: the same live sequence, absent headless.
     pub command_selection: Option<crate::input::CommandSelection>,
+    /// Control.input and Renderer retain this same client cutscene state.
+    pub cutscene: Option<crate::input::LogicCutscene>,
     pub headless: bool,
     pub effect_viewport: Option<crate::graphics::Viewport>,
 }

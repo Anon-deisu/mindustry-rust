@@ -155,9 +155,11 @@ impl super::Application {
                 fog_renderer: &mut self.fog_renderer,
                 local_player_id: self.local_player_id,
                 command_selection: self.desktop_input.handler.command_units.clone(),
+                cutscene: self.desktop_input.handler.cutscene.clone(),
                 effect_viewport,
                 world_ui: mindustry::ui::WorldUiReset {
                     announcements: self.ui.announcements.clone(),
+                    placement: self.ui.placement.categories_handle(),
                     labels: &mut self.ui.labels,
                     config: &mut self.ui.config,
                     research_dialog: &mut self.ui.research_dialog,

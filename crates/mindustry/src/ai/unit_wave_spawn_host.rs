@@ -148,7 +148,6 @@ pub struct WaveFrame<'a, 'services> {
 
 pub struct UnitWaveSpawnHost<'a, 'services> {
     pub units: &'a mut UnitWorld,
-    pub events: &'a mut Vec<WaveSpawnEvent>,
     pub frame: WaveFrame<'a, 'services>,
 }
 
@@ -156,13 +155,11 @@ impl<'a, 'services> UnitWaveSpawnHost<'a, 'services> {
     pub fn new(
         units: &'a mut UnitWorld,
         rules: &Rules,
-        events: &'a mut Vec<WaveSpawnEvent>,
         frame: WaveFrame<'a, 'services>,
     ) -> Self {
         units.rules = rules.clone();
         Self {
             units,
-            events,
             frame,
         }
     }
@@ -235,7 +232,6 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
         rotation: f32,
         wave: i32,
     ) -> std::io::Result<EntityId> {
-        let events = &mut *self.events;
         let mut frame = UnitFrameContext {
             state,
             paths: self.frame.paths,
@@ -260,7 +256,7 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
             },
             &mut |units, reference, context| {
                 WaveSpawner::prepare_spawn_effect_ref(context.world, units, reference, context.frame)?;
-                events.push(WaveSpawnEvent::UnitSpawn { unit: reference.id() });
+                context.frame.spawner.events.push(WaveSpawnEvent::UnitSpawn { unit: reference.id() });
                 WaveSpawner::send_spawn_effect_ref(context.world, units, reference, context.frame)
             },
         )

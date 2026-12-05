@@ -4,6 +4,8 @@ pub mod placement;
 pub(crate) mod placement_chain;
 pub(crate) mod placement_hooks;
 pub mod input_handler;
+pub mod logic_cutscene;
+pub use logic_cutscene::LogicCutscene;
 pub mod schematic_input;
 pub mod remote_control;
 pub mod desktop_input;

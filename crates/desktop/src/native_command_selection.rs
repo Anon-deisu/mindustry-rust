@@ -107,7 +107,8 @@ impl super::Application {
             advanced_launch_pad_unlocked: advanced,
             sun_id: mindustry::content::Planets::SUN,
         };
-        self.ui.placement.consumes_pointer_down(left, self.input.pointer, self.desktop_input.handler.block.as_ref(), &context)
+        self.ui.hud.shown()
+            && self.ui.placement.consumes_pointer_down(left, self.input.pointer, self.desktop_input.handler.block.as_ref(), &context)
             || left && self.ui.hud.consumes_pointer_down(self.input.pointer, &self.logic)
     }
 

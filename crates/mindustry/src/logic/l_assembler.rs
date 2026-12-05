@@ -188,6 +188,10 @@ impl LAssembler {
     fn build(&mut self, s: &LStatement) -> Result<LInstruction, AssembleError> {
         let f = &s.fields;
         Ok(match s.opcode.as_str() {
+            "cutscene" => LInstruction::Cutscene {
+                action: super::CutsceneAction::from_name(&f[0]).unwrap(),
+                params: std::array::from_fn(|index| self.var(&f[index + 1])),
+            },
             "spawn" => LInstruction::Spawn {
                 unit_type: self.var(&f[0]),
                 x: self.var(&f[1]),
@@ -196,6 +200,16 @@ impl LAssembler {
                 team: self.var(&f[4]),
                 result: self.var(&f[5]),
                 effect: self.var(&f[6]),
+            },
+            "spawnwave" => LInstruction::SpawnWave {
+                natural: self.var(&f[2]),
+                x: self.var(&f[0]),
+                y: self.var(&f[1]),
+            },
+            "setrule" => LInstruction::SetRule {
+                rule: super::LogicRule::from_name(&f[0]).unwrap(),
+                value: self.var(&f[1]),
+                params: std::array::from_fn(|index| self.var(&f[index + 2])),
             },
             "fetch" => LInstruction::Fetch {
                 kind: super::FetchType::from_name(&f[0]).unwrap(),

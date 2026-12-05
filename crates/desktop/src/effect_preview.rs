@@ -111,7 +111,7 @@ impl EffectPreviewGeometry for Renderer {
                 out.extend(points);
             }
             // Draw.blit goes directly to the full-screen mesh, not BoundsBatch.
-            Primitive::Caustics { .. } => {}
+            Primitive::Caustics { .. } | Primitive::BlockMask { .. } => {}
             Primitive::Sprite {
                 region,
                 center,

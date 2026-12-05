@@ -132,6 +132,7 @@ impl crate::Application {
         let mut services = RuntimeServices {
             sound: Some(&mut sound),
             announcements: Some(self.ui.announcements.clone()),
+            placement: Some(self.ui.placement.categories_handle()),
             announcement_text: Some(mindustry::ui::announcements::AnnouncementText {
                 bundle: &self.ui.bundle, icons: regions.content_icons,
             }),
@@ -155,6 +156,7 @@ impl crate::Application {
             player_units: &mut self.player_units,
             local_player_id: Some(self.local_player_id),
             command_selection: Some(self.desktop_input.handler.command_units.clone()),
+            cutscene: Some(self.desktop_input.handler.cutscene.clone()),
             headless: false,
             effect_viewport: Some(effect_viewport),
         };

@@ -20,7 +20,7 @@ impl Application {
             let touched = self.native_tooltip_touched();
             self.ui.tooltips.set_touched(touched);
         }
-        let in_game = self.logic.state.is_game() && !self.ui.planet_dialog.shown;
+        let in_game = self.logic.state.is_game() && !self.ui.planet_dialog.shown && self.ui.hud.shown();
         let hover_enabled = in_game && !self.ui.has_dialog()
             && !self.ui.config.has_config_mouse(self.input.pointer)
             && !self.ui.inventory.has_mouse(self.input.pointer);

@@ -1,0 +1,22 @@
+{
+  "prepared_utc": "2026-12-05T06:02:40.384675+00:00",
+  "source_snapshot": "diagnostic114c-src",
+  "source_manifest_sha256": "3150a7eb0f214615e4868ac848f9d42e9d6bdc8807c94910611b1e01027ecea5",
+  "source_files_checked": 1780,
+  "source_hash_mismatches": [],
+  "route_geometry_files_identical_to113c": {
+    "crates/mindustry/src/ui/fragments/menu_fragment.rs": "67b4fd0e4eae6b193fb7a4c56ec5db9cbf6c8875f509e647828e279b0db9f68f",
+    "crates/mindustry/src/ui/dialogs/planet_dialog.rs": "1c85f9df5b93276b634717a55892548189607c23399c190686f55b7dbf49c824",
+    "crates/mindustry/src/ui/dialogs/research_dialog.rs": "d76d27d688def4e6fb6c05c05d870346bf962bc7a83135e5a79478548f1cdb0b"
+  },
+  "profile": "native114c-campaign-profile",
+  "profile_initial_files": [],
+  "input_source": "native113c-campaign.events",
+  "input_source_sha256": "a9941a372c9da2abf7843078b84fc648cd112316c3501508f88ab121590bd73e",
+  "input_sha256": "d2d2725d470807dbceadf24d09d63e4f2654594084c2f7047485ec116c2e9b99",
+  "input_changes": "output prefix only; exact original Campaign route/actions/timings",
+  "prior_failure": "native113c-acceptance.json",
+  "prior_failure_sha256": "069e102ebc3bca2d9b66e07d1f5b929ae96e1d21ac9e4f618eafa09621552396",
+  "execution_authorization": "root conditional approval; resume_build delivered final114c successful check/build with SpawnWave/SetRule/Cutscene and synchronous darkness",
+  "root_exe_sha256_before": "2fd61ce60784c0d183456e0d21ae2f0909319b0fe040f0eb95c339033623f72f"
+}

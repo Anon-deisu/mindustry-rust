@@ -1,0 +1,8 @@
+{
+  "snapshot": "diagnostic114c-src",
+  "source_manifest": "target/verification/diagnostic114c-src.json",
+  "source_manifest_sha256": "3150a7eb0f214615e4868ac848f9d42e9d6bdc8807c94910611b1e01027ecea5",
+  "base_source_commit": "fb26df11064fb54dd5f09937d897a77f15aa017e",
+  "exact_source": "Mindustry-Bundled-Source.zip/game + game-source-manifest.json",
+  "publication_status": "Exact 114c corresponding source is included independently of the concurrent remote publication."
+}

@@ -112,6 +112,7 @@ struct DesktopReadHooks<'audio, 'a> {
     sound: &'a mut mindustry::audio::SoundControl,
     declared_sounds: mindustry::modding::declared_sounds::DeclaredSounds,
     announcements: mindustry::ui::announcements::Announcements,
+    placement: mindustry::ui::fragments::placement_fragment::PlacementCategories,
     events: &'a mut CampaignEvents,
     simulation_events: &'a SimulationEventBus,
     net: &'a mut Net,
@@ -167,6 +168,7 @@ impl NetworkReadHooks for DesktopReadHooks<'_, '_> {
         let mut services = RuntimeServices {
             sound: Some(&mut sound),
             announcements: Some(self.announcements.clone()),
+            placement: Some(self.placement.clone()),
             announcement_text,
             events: self.simulation_events.clone(),
             net: self.net,
@@ -189,6 +191,7 @@ impl NetworkReadHooks for DesktopReadHooks<'_, '_> {
             player_units,
             local_player_id: Some(local_player),
             command_selection: Some(self.input.command_units.clone()),
+            cutscene: Some(self.input.cutscene.clone()),
             headless: false,
             effect_viewport: Some(self.camera.view(self.frame_size[0], self.frame_size[1])),
         };
@@ -340,6 +343,7 @@ impl DesktopClientContext<'_> {
         let mut services = RuntimeServices {
             sound: Some(&mut sound),
             announcements: Some(self.ui.announcements.clone()),
+            placement: Some(self.ui.placement.categories_handle()),
             announcement_text: Some(mindustry::ui::announcements::AnnouncementText {
                 bundle: &self.ui.bundle, icons: regions.content_icons,
             }),
@@ -363,6 +367,7 @@ impl DesktopClientContext<'_> {
             player_units: self.player_units,
             local_player_id: Some(*self.local_player),
             command_selection: Some(self.input.command_units.clone()),
+            cutscene: Some(self.input.cutscene.clone()),
             headless: false,
             effect_viewport: Some(viewport),
         };
@@ -501,6 +506,7 @@ impl DesktopClientContext<'_> {
                     sound: &mut *self.sound,
                     declared_sounds: declared_sounds.clone(),
                     announcements: self.ui.announcements.clone(),
+                    placement: self.ui.placement.categories_handle(),
                     events: self.events,
                     simulation_events: &self.simulation_events,
                     net,
@@ -570,8 +576,10 @@ impl DesktopClientContext<'_> {
             fog_renderer: self.fog_renderer,
             local_player_id: *self.local_player,
             command_selection: self.input.command_units.clone(),
+            cutscene: self.input.cutscene.clone(),
             world_ui: mindustry::ui::WorldUiReset {
                     announcements: self.ui.announcements.clone(),
+                    placement: self.ui.placement.categories_handle(),
                 labels: &mut self.ui.labels,
                 config: &mut self.ui.config,
                 research_dialog: &mut self.ui.research_dialog,
@@ -747,6 +755,7 @@ impl DesktopClientContext<'_> {
         let mut services = RuntimeServices {
             sound: Some(&mut sound),
             announcements: Some(self.ui.announcements.clone()),
+            placement: Some(self.ui.placement.categories_handle()),
             announcement_text: Some(mindustry::ui::announcements::AnnouncementText { bundle: &self.ui.bundle, icons: regions.content_icons }),
             events: self.simulation_events.clone(),
             net,
@@ -769,6 +778,7 @@ impl DesktopClientContext<'_> {
             player_units: self.player_units,
             local_player_id: Some(*self.local_player),
             command_selection: Some(self.input.command_units.clone()),
+            cutscene: Some(self.input.cutscene.clone()),
             headless: false,
             effect_viewport: Some(viewport),
         };
@@ -1047,6 +1057,7 @@ impl super::Application {
                             let mut services = RuntimeServices {
                                 sound: Some(&mut sound),
             announcements: Some(self.ui.announcements.clone()),
+            placement: Some(self.ui.placement.categories_handle()),
             announcement_text: Some(mindustry::ui::announcements::AnnouncementText { bundle: &self.ui.bundle, icons: regions.content_icons }),
                                 events: self.simulation_events.clone(),
                                 net,
@@ -1069,6 +1080,7 @@ impl super::Application {
                                 player_units: &mut self.player_units,
                                 local_player_id: Some(self.local_player_id),
                                 command_selection: Some(self.desktop_input.handler.command_units.clone()),
+                                cutscene: Some(self.desktop_input.handler.cutscene.clone()),
                                 headless: false,
                                 effect_viewport: Some(viewport),
                             };
@@ -1876,6 +1888,7 @@ fn admin_request(
     let RuntimeServices {
         sound,
         announcements,
+        placement,
         announcement_text,
         events,
         net,
@@ -1895,6 +1908,7 @@ fn admin_request(
         player_units,
         local_player_id,
         command_selection,
+        cutscene,
         headless,
         effect_viewport,
     } = services;
@@ -1909,6 +1923,7 @@ fn admin_request(
             let mut services = RuntimeServices {
                 sound: sound.as_mut().map(|sound| &mut **sound as &mut dyn mindustry::audio::playback::SoundPlayback),
             announcements: announcements.clone(),
+                placement: placement.clone(),
                 announcement_text: *announcement_text,
                 events: events.clone(),
                 net,
@@ -1931,6 +1946,7 @@ fn admin_request(
                 player_units: &mut **player_units,
                 local_player_id: *local_player_id,
                 command_selection: command_selection.clone(),
+                cutscene: cutscene.clone(),
                 headless: *headless,
                 effect_viewport: *effect_viewport,
             };
@@ -2103,6 +2119,11 @@ fn receive_client_rpc(
         RpcId::ClearObjectives => {
             packet.read(|_| Ok(()))?;
             logic.state.rules.objectives.clear();
+        }
+        RpcId::SetMapArea => {
+            context.with_frame(client, logic, net, |world, units, _, frame| {
+                mindustry::net::map_area_calls::read_set_map_area(world, units, frame, &packet)
+            })?;
         }
         RpcId::SetTeams => {
             let (positions, team) = packet.read(|input| {

@@ -32,6 +32,9 @@ pub mod align {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Primitive {
+    /// Original Layer.darkness framebuffer draw. The camera remains in world
+    /// units; native submission samples the one current mask allocation.
+    BlockMask { kind: super::block_shadow::BlockMaskKind, view: [f32; 4] },
     /// A standalone Texture drawn by Draw.wrap, including repeating UVs.
     /// Unlike Sprite, this is not resolved through the sprite atlas.
     TextureSprite {
