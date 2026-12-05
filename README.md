@@ -1,3 +1,7 @@
+# Latest checkpoint:115p (performance FPS, drag and resize)
+
+Fixed115p check/build and actual performance UI acceptance passed: true Developer enable, presentation FPS while simulation stays paused, +/- buttons, title dragging, wheel scaling and same-profile geometry restoration. Installed root and delivered bundle are115p. No new wrapper native or campaign run. See [115p scope and evidence](docs/SNAPSHOT115P.md). Earlier records retain original dates/scopes.
+
 # Latest checkpoint: 115c (fixed source and accepted native scopes)
 
 Fixed115c check/build passed. The actual1100-frame original build/save/reset/load plus cached CopperWall route and separate160-frame Planet/Research-return route passed. Root EXE is115c; the delivered bundle remains114c. No115c Campaign Launch was run. See [115c scope and evidence](docs/SNAPSHOT115C.md). Earlier records below retain their original dates/scopes.

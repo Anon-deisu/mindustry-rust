@@ -1,0 +1,62 @@
+{
+  "parent": "a9a30348e2ec6225ed8a61978eec14b7ed8920bf",
+  "parent_tree": "bf7e6da00d1f51d59fa66854fef8e49e3d4fa45b",
+  "source_manifest_sha256": "9a715c9d4f6dfe5588563574e8ff44acb6c95f77b29754d5f7e377d3f9293add",
+  "source_files": 1791,
+  "rust_files": 1225,
+  "added": [
+    "crates/desktop/src/frame_rate.rs"
+  ],
+  "modified": [
+    "crates/desktop/src/main.rs",
+    "crates/desktop/src/native_ui_scene.rs",
+    "crates/desktop/src/performance_overlay.rs",
+    "crates/mindustry/src/ui/dialogs/settings_menu_dialog.rs"
+  ],
+  "removed": [],
+  "unchanged_count": 1786,
+  "source_layers": [
+    {
+      "name": "capture_lifetime",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\check115-fixes\\capture_lifetime\\manifest.json",
+      "manifest_sha256": "a2745a901ad479259c438bdee8bffb672ea61aa1b446cb5e7883dd284aaf29e6",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\check115-fixes\\capture_lifetime\\changes.patch",
+      "patch_sha256": "1f1fb565987f9fc07b45d7402e8a1832f223f07f3d82716167cfc7ed42bcda17",
+      "files": 1
+    },
+    {
+      "name": "desktop_render_types",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\check115a-fixes\\desktop_render_types\\manifest.json",
+      "manifest_sha256": "6dc1fe0d05ee3d87c8c7da9bbe01bb4080c1a0ba1b7770f707f4ed6d6a1669b8",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\check115a-fixes\\desktop_render_types\\changes.patch",
+      "patch_sha256": "b7baf7b1151554b68b0c20fffa660c77ed5d0d1a55a4bc8c09cd5b657653fb2b",
+      "files": 2
+    },
+    {
+      "name": "native_network_lifetime",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\check115a-fixes\\native_network_lifetime\\manifest.json",
+      "manifest_sha256": "8bd6ccb6c62242c7b49a01e9ac5192c66b50ee9964fa6d13b4ccdd8389df1a2a",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\check115a-fixes\\native_network_lifetime\\changes.patch",
+      "patch_sha256": "0b3c24f8b24d69a4cb5f6d14c7b094d59c5b93c0271844fdd86bae3c9df09ced",
+      "files": 1
+    },
+    {
+      "name": "render_scope",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\check115b-fixes\\render_scope\\manifest.json",
+      "manifest_sha256": "4add60d713c874c7299ec95751ed94874973d0eab52b84bc4b4ada0f07c6d9ec",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\check115b-fixes\\render_scope\\changes.patch",
+      "patch_sha256": "c6a62aebe8f3fdea5d475b0c344f5e1ecda8f771c225e449114d85e49aff5fb2",
+      "files": 1
+    },
+    {
+      "name": "user-performance-fps",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\user-performance-fps\\manifest\\performance-fps-115p.json",
+      "manifest_sha256": "cc1e35ee75b0d87d978cfaa96af5a63f2ba045dc03df0912a0c7b7aa9421941a",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\user-performance-fps\\patch\\performance-fps-115p.patch",
+      "patch_sha256": "a59103b487b745f09a51e9b900c57527bec8b706c44f31a7a4ff8cd168bbb1f7",
+      "files": 5
+    }
+  ],
+  "source_set_and_hashes_match": true,
+  "created_utc": "2026-12-05T07:54:12.150205+00:00"
+}

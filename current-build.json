@@ -1,123 +1,111 @@
 {
   "executable": "Mindustry.exe",
   "launcher": "Play-Mindustry.cmd",
-  "snapshot": "diagnostic115c",
-  "source_snapshot": "diagnostic115c-src",
+  "snapshot": "diagnostic115p",
+  "source_snapshot": "diagnostic115p-src",
   "base_source_commit": "f385ab7de5b2ea658ead3514c445ca0927fb423b",
-  "source_manifest": "target/verification/diagnostic115c-src.json",
-  "source_manifest_sha256": "44d2badee7c4713972e0e227db4dfb547891a2c25f358e0485b914a7b1d373b9",
-  "sha256": "e9bc5f00acb81b476475da9bc76613f779319fc5353b1422ce5bc767e2c5ef7b",
+  "source_binding": "Exact immutable 115p source manifest: verified 115c plus the five-file user performance UI layer. Base commit is historical, not the final artifact source.",
+  "source_manifest": "target/verification/diagnostic115p-src.json",
+  "source_manifest_sha256": "9a715c9d4f6dfe5588563574e8ff44acb6c95f77b29754d5f7e377d3f9293add",
+  "source_files": 1791,
+  "sha256": "d00f58593a9ab2406b045132e8ef97ae009c23126cff2223ca105e99ca767f98",
   "assets": "target/assets",
   "verification": [
-    "target/verification/diagnostic115c-src.json",
-    "target/verification/check115c-exit.txt",
-    "target/verification/check115c-evidence.json",
-    "target/verification/build115c-exit.txt",
-    "target/verification/build115c-evidence.json",
-    "target/verification/native115c-await-build.json",
-    "target/verification/native115c-cache-acceptance.json",
-    "target/verification/native115c-cache-run.json",
-    "target/verification/native115c-cache-metadata.json",
-    "target/verification/native115c-planet-acceptance.json",
-    "target/verification/native115c-planet-run.json",
-    "target/verification/native115c-planet-profile-state.json",
-    "target/verification/native115c-combined-acceptance.json"
+    "target/verification/diagnostic115p-src.json",
+    "target/verification/check115p-exit.txt",
+    "target/verification/check115p-evidence.json",
+    "target/verification/build115p-exit.txt",
+    "target/verification/build115p-evidence.json",
+    "target/verification/diagnostic115p-handoff.json",
+    "target/verification/native115p-performance-acceptance.json",
+    "target/verification/native115p-performance-run.json",
+    "target/verification/native115p-performance-settings.json",
+    "target/verification/native115p-performance-reopen-run.json",
+    "target/verification/native115p-performance-reopen-settings.json",
+    "target/verification/native115p-performance-geometry.json"
   ],
   "verification_sha256": {
-    "diagnostic115c-src.json": "44d2badee7c4713972e0e227db4dfb547891a2c25f358e0485b914a7b1d373b9",
-    "check115c-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
-    "check115c-evidence.json": "65ab308c9cf4e85d954166523bd2689c5c502bbd85e6a2e0884c00401e49401e",
-    "build115c-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
-    "build115c-evidence.json": "a6ca914681ee5f78be6eb17dcea9bea128946b7be00371c0aaeff2eb5e49b0bb",
-    "native115c-await-build.json": "63a70b85328638ee34d56c42a13f4002c5720117725881cc860a583da0e98564",
-    "native115c-cache-acceptance.json": "8d4f6b03ffa2c284538a302afb55ba2055db6c207f834de6155e3f407684e7c1",
-    "native115c-cache-run.json": "4c19a67733721c43a7927a82bb6f34efcaa91c62553a81b41b8880467a982838",
-    "native115c-cache-metadata.json": "361c35ed9cccb3b03586febc5bc7cf9481a96ba8b2bb06f1d72ee9f88203a9fc",
-    "native115c-planet-acceptance.json": "1d75b9a65997057aa166da571b335b29c9fcf8fbd5401d8ed12973fbeceb241d",
-    "native115c-planet-run.json": "37eb85cd1c599e9661c9a2259a4f5a5e92b6fc15c18717f528e4d4252ac28de1",
-    "native115c-planet-profile-state.json": "dee70d881502ddf56fe0418d53179c47f66c6481abdfdac33d6439b717340fff",
-    "native115c-combined-acceptance.json": "e020ecf6527e14fef8a1e0002d7ae772771e80cfcdb774f1403ec48190f92117"
+    "diagnostic115p-src.json": "9a715c9d4f6dfe5588563574e8ff44acb6c95f77b29754d5f7e377d3f9293add",
+    "check115p-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "check115p-evidence.json": "6a61ae666dfc0c4223fd057ad415c217041d01fd4407352859cd113115959ae0",
+    "build115p-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "build115p-evidence.json": "90b9b6eb802f4fe7b2a8aeeb81fc384f6797f1884c2a054100edf081d6fe06ce",
+    "diagnostic115p-handoff.json": "08c1b13df9727370af5e6b73eabbab6d62fe8fc4f45556768aa4bccdb5c85f4a",
+    "native115p-performance-acceptance.json": "077acfc9700a4981f58879110091b37523d6975023ebcb4c6755c92a1a5c25cf",
+    "native115p-performance-run.json": "2b2157dd1bb2410016d0869eb3d8cbec009351616a64cbc32ef8418bddc060b8",
+    "native115p-performance-settings.json": "f8e125cccc420ba557661d3d40cb2d161d6056e47cb975a0b754c95815036bef",
+    "native115p-performance-reopen-run.json": "b608b5123ff3cedb17409ca0faf17727ac2c4ba06d42b29d384be60814923638",
+    "native115p-performance-reopen-settings.json": "84a7466e08641324959a5855a14c477d4252fe45bed772aeaa4d98abdf3abfcb",
+    "native115p-performance-geometry.json": "711440e068aaa31ff694374cce055b5d4edb8234c98ad9df61667dbc841ad973"
   },
-  "verified_scope": "115c actual original840-frame maze baseline plus cached CopperWall tail passed in one1100-frame process: build/save165+Duo250/core1100 -> demolish183 -> reset empty -> load165+Duo250 -> post-load demolish183; actual cached CopperWall(114,84)320HP appears then disappears, copper183->177->180 with actual cost1/refund.5. Separately dated160-frame original UI route shows campaign choice, GroundZero selection, Research and Escape return; no Launch. Root personally viewed cache wall/final and Planet selected/research/final, and accepted these two narrow scenarios.",
-  "performance_feature": "OS sampler and settings were historically verified at base44a; no new standalone performance acceptance was run in114c.",
-  "visual_fidelity": "Root accepted observed115c dynamic/cached building appearance/removal and Planet/Research return. No exact full original visual fidelity, custom GPU callback mutation, async mesh ordering or perfectly overlapped draw-call count is inferred.",
-  "previous_sha256": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8",
-  "previous_snapshot": "diagnostic114c",
-  "previous_current_build_sha256": "28a9c45759b42600724904060513e9386b74a95769cf3e598b03dd3c5d2b72c4",
-  "previous_artifact_record": "target/verification/root-artifact-114c.json",
-  "updated_utc": "2026-12-05T07:20:24.696539+00:00",
-  "replacement_policy": "Replace only after successful build, native startup and previously working basic build interaction; otherwise retain verified artifact.",
-  "installed_from": "target/verification/diagnostic115c-bin/Mindustry.exe",
-  "installed_root_sha256": "e9bc5f00acb81b476475da9bc76613f779319fc5353b1422ce5bc767e2c5ef7b",
-  "copied_bytes": 47475200,
-  "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
-  "bundled_artifact_version_unchanged": "diagnostic114c",
-  "bundled114c_sha256_unchanged": "78d107358a5ac17fec080d759b4673d59edbafd9d0ed07c2d659a1e53347949e",
+  "verified_scope": "115p user performance UI only: actual Developer checkbox enabled statistics; presentation FPS changed while the simulation remained Paused at the same tick; plus/minus buttons, title drag and wheel changed the full panel; actual Settings persisted normalized x/y and scale. One 260-frame primary run and one 40-frame no-input reopen exited naturally with code 0; the reopened panel restored the exact reduced header position and size.",
+  "performance_feature": {
+    "render_fps": "Successful native buffer-swap frequency measured with Instant over 500 ms, separate from simulation ticks and the existing 1 Hz OS sampler.",
+    "controls": "Drag title; use plus/minus buttons or mouse wheel for whole-panel scale.",
+    "persisted_settings": {
+      "process-performance-stats": true,
+      "process-performance-stats-x": 0.37735849618911743,
+      "process-performance-stats-y": 0.319642037153244,
+      "process-performance-stats-scale": 1.0999999046325684
+    },
+    "paused_tick": 36.46864222432487,
+    "restored_header": {
+      "header_left": 296,
+      "header_top": 203,
+      "header_width": 576,
+      "header_height": 67
+    },
+    "settings_after_primary_and_reopen_sha256": "b773d35788bb18982c7956fcb5e3d9f36b41062aaee2a8049f15fd96ec58a7c5"
+  },
   "native_evidence_dates": {
-    "native109a-startup": {
-      "start_utc": "2026-12-05T03:34:01.713563+00:00",
-      "end_utc": "2026-12-05T03:34:06.757074+00:00",
-      "pid": 48948,
-      "exit_code": 0
+    "native115p-performance": {
+      "start_utc": "2026-12-05T07:48:15.576232+00:00",
+      "end_utc": "2026-12-05T07:48:29.031715+00:00",
+      "pid": 34016,
+      "frames": 260,
+      "exit_code": 0,
+      "termination": "natural_exit"
     },
-    "native109a-save": {
-      "start_utc": "2026-12-05T03:34:11.981816+00:00",
-      "end_utc": "2026-12-05T03:34:44.344489+00:00",
-      "pid": 5948,
-      "exit_code": 0
-    },
-    "native109b-editor": {
-      "start_utc": "2026-12-05T03:41:15.603213+00:00",
-      "end_utc": "2026-12-05T03:41:56.543698+00:00",
-      "pid": 51312,
-      "exit_code": 0
-    },
-    "native112-save": {
-      "start_utc": "2026-12-05T03:49:13.109958+00:00",
-      "end_utc": "2026-12-05T03:49:45.504972+00:00",
-      "pid": 6116,
-      "exit_code": 0
-    },
-    "native114c-campaign": {
-      "start_utc": "2026-12-05T06:02:40.568769+00:00",
-      "end_utc": "2026-12-05T06:03:04.405295+00:00",
-      "pid": 51572,
-      "exit_code": 0
-    },
-    "native114c-save": {
-      "start_utc": "2026-12-05T06:09:44.251249+00:00",
-      "end_utc": "2026-12-05T06:10:16.887618+00:00",
-      "pid": 52100,
-      "exit_code": 0
-    },
-    "native115c-cache": {
-      "start_utc": "2026-12-05T07:15:33.107620+00:00",
-      "end_utc": "2026-12-05T07:16:14.774746+00:00",
-      "pid": 51552,
-      "exit_code": 0
-    },
-    "native115c-planet": {
-      "start_utc": "2026-12-05T07:17:08.568882+00:00",
-      "end_utc": "2026-12-05T07:17:17.911050+00:00",
-      "pid": 35068,
-      "exit_code": 0
+    "native115p-performance-reopen": {
+      "start_utc": "2026-12-05T07:49:54.961515+00:00",
+      "end_utc": "2026-12-05T07:50:00.135314+00:00",
+      "pid": 45748,
+      "frames": 40,
+      "exit_code": 0,
+      "termination": "natural_exit"
     }
   },
   "root_visual_approval": {
-    "authority": "root explicit115c install authorization after viewing cached wall/final and Planet selected/research/final plus actual state evidence",
+    "approved": true,
+    "authority": "Root explicitly viewed fps-a/fps-b/button-plus/dragged/enlarged/reduced and reopen-final, checked actual paused traces/settings, and approved complete requested feature before install.",
     "captures": {
-      "native115c-cache-wall.png": "650fb88de8d8a2c8f57af26975699175f07459139d53b266fd7b325c549800f0",
-      "native115c-cache-final.png": "9040b882e28de467d4fe0df0f669579018e9522454a7dfed1395e5ddc3207622",
-      "native115c-planet-sector-selected.png": "34864bfe708d663aa60eeaf36bc48d4012034b60b0896e6b9a589c709a3f75ed",
-      "native115c-planet-research.png": "710b3be53926f0cfdba5a2beaa21f619ff5df39bcd1bc3fabfaf110ab5ccbdb9",
-      "native115c-planet-final.png": "1196cd708b11d55cd9747ab74c00208cac3ad9a88967a70db0ea9a6c2731a1cb"
+      "native115p-performance-fps-a.png": "2e365cd1afc160f54a397c76a321437f5d071c381bf8b52b2face4edca69ea49",
+      "native115p-performance-fps-b.png": "7435c6e44b03c8b08f996b7bd3e1f7a6b44291d00ac76c214d4a85d8bef17d4d",
+      "native115p-performance-button-plus.png": "5d0c356124d1aec40f5e481bfdc8014d431ff3398aa15cd2c580be2ad6c2f615",
+      "native115p-performance-dragged.png": "46b74d8804979d193a6ba4db9803fad7ebb1c2dabe4fe92ede6b39aa2e0457f7",
+      "native115p-performance-enlarged.png": "84739f1916f40743ab650ab8b6063f4fec67bd5980ced05f140a2d6bb2beb375",
+      "native115p-performance-reduced.png": "4092c0337f6d569bf1b74a157d594da5afa2557f2ec1998768844f307c8a193e",
+      "native115p-performance-reopen-final.png": "b52360aa9a138ad5c7c47f1f3d411af40da0fd2d9cecb7c3b7c36a74ce9521a4"
     }
   },
+  "previous_sha256": "e9bc5f00acb81b476475da9bc76613f779319fc5353b1422ce5bc767e2c5ef7b",
+  "previous_snapshot": "diagnostic115c",
+  "previous_current_build_sha256": "b441fb5545a74910bda7c7bef16cdf3ba5a962b2e27bac719e377af04eb1972f",
+  "previous_artifact_record": "target/verification/root-artifact-115c.json",
+  "previous_artifact_record_sha256": "b441fb5545a74910bda7c7bef16cdf3ba5a962b2e27bac719e377af04eb1972f",
+  "historical_evidence_note": "115c maze building/save/reset/load/cached CopperWall and Planet/Research runs remain historical at their original timestamps in root-artifact-115c.json. They were not rerun or relabelled as 115p. Older campaign/editor/startup evidence and retained failures remain in their original records.",
   "retained_failure_evidence": {
     "native113b-acceptance.json": "099984dba51901e81c2e3436a9a8c22f2a28a836e0e8e6ab5be0fa6a623928fc",
     "native113c-acceptance.json": "069e102ebc3bca2d9b66e07d1f5b929ae96e1d21ac9e4f618eafa09621552396",
     "native115b-acceptance.json": "8a58efa45f2ef4630e6b4f441c8a58cdbd914cac57d7f48dfbadeab6d4e83eab"
   },
-  "historical_evidence_note": "114c actual580-frame GroundZero Launch/simulation evidence retains its original timestamps/PID and is not relabelled115c. 115c only reran the stated1100+160 routes. Old112/109a/109b evidence remains historical.",
-  "installation_scope": "Only root Mindustry.exe/current-build.json, verification/root-artifact-115c.json and combined115c install status updated. Launcher/user data/assets/dist114c/old failures unchanged; no new native/Cargo/Git."
+  "updated_utc": "2026-12-05T07:52:52.400760+00:00",
+  "replacement_policy": "Root explicitly approved installation after the 115p performance primary and persistence reopen scenes and seven captured images.",
+  "installed_from": "target/verification/diagnostic115p-bin/Mindustry.exe",
+  "installed_root_sha256": "d00f58593a9ab2406b045132e8ef97ae009c23126cff2223ca105e99ca767f98",
+  "copied_bytes": 47506432,
+  "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
+  "bundled_artifact_record": "dist/Mindustry-Bundled-manifest.json",
+  "bundled_update_owner": "Separate root-authorized bundle owner; this root installation does not modify dist.",
+  "installation_scope": "Only root Mindustry.exe/current-build.json and target/verification/root-artifact-115p.json written. Launcher, user data, assets, fixed source, older evidence and dist not written; no Cargo/native/tests/Git run by installer."
 }

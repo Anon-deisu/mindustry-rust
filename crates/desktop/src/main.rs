@@ -25,6 +25,7 @@ mod editor_in_game;
 mod editor_maps;
 mod fog_gpu;
 mod font;
+mod frame_rate;
 mod inspection;
 mod light_gpu;
 mod map_preview_gpu;
@@ -177,6 +178,9 @@ struct Application {
     visual_effects: effects::VisualEffects,
     native_launch: launch_render::NativeLaunchState,
     performance_overlay: performance_overlay::PerformanceOverlay,
+    performance_overlay_input_captured: bool,
+    performance_overlay_buttons: std::collections::HashSet<MouseButton>,
+    performance_overlay_touch: Option<u64>,
 }
 
 impl Application {
@@ -475,6 +479,9 @@ impl Application {
             frames: 0,
             draw_list: DrawList::new(),
             performance_overlay: performance_overlay::PerformanceOverlay::default(),
+            performance_overlay_input_captured: false,
+            performance_overlay_buttons: std::collections::HashSet::new(),
+            performance_overlay_touch: None,
             error: None,
             pending_actions: Vec::new(),
             logic,
@@ -766,13 +773,14 @@ impl Application {
     ) {
         let height = self.native.as_ref().unwrap().window.inner_size().height;
         self.input.pointer = [position.x as f32, height as f32 - position.y as f32];
-        self.ui_input(
-            UiInput::PointerMoved {
-                x: self.input.pointer[0],
-                y: self.input.pointer[1],
-            },
-            event_loop,
-        );
+        let event = UiInput::PointerMoved {
+            x: self.input.pointer[0],
+            y: self.input.pointer[1],
+        };
+        if self.input_performance_overlay(&event) {
+            return;
+        }
+        self.ui_input_unhandled(event, event_loop);
         self.native_command_pointer_motion();
     }
     fn pointer_button(
@@ -781,6 +789,40 @@ impl Application {
         button: MouseButton,
         event_loop: &ActiveEventLoop,
     ) {
+        let event = match (button, state) {
+            (MouseButton::Left, ElementState::Pressed) => Some(UiInput::PointerDown),
+            (MouseButton::Left, ElementState::Released) => Some(UiInput::PointerUp),
+            (MouseButton::Right, ElementState::Pressed) => Some(UiInput::PointerRightDown),
+            (MouseButton::Right, ElementState::Released) => Some(UiInput::PointerRightUp),
+            (MouseButton::Middle, ElementState::Pressed) => Some(UiInput::PointerMiddleDown),
+            (MouseButton::Middle, ElementState::Released) => Some(UiInput::PointerMiddleUp),
+            _ => None,
+        };
+        // A cancelled drag still owns its physical release; a fresh press
+        // starts a new gesture if focus loss prevented that release arriving.
+        let owned_button = self.performance_overlay_buttons.remove(&button);
+        let owned_release = state == ElementState::Released && owned_button;
+        let overlay_handled = match event.as_ref() {
+            Some(event) => self.input_performance_overlay(event),
+            None => self.performance_overlay.captures_pointer(self.input.pointer),
+        };
+        if overlay_handled || owned_release {
+            if state == ElementState::Pressed {
+                self.performance_overlay_buttons.insert(button);
+            }
+            self.performance_overlay_input_captured = true;
+            self.leave_native_tooltips();
+            // A world press released over the panel must not remain held. Panel
+            // presses never enter InputState, so their releases stay out too.
+            if state == ElementState::Released {
+                if let Some(key) = mouse_key(button).filter(|key| self.input.pressed(*key)) {
+                    self.input.key_up(key);
+                    self.command_gesture = native_command_selection::CommandGesture::default();
+                    self.desktop_input.handler.command_rect = false;
+                }
+            }
+            return;
+        }
         let scene_handled = state == ElementState::Pressed
             && mouse_key(button).is_some_and(|key| self.command_scene_pointer_down_handled(key));
         if let Some(key) = mouse_key(button) {
@@ -791,23 +833,8 @@ impl Application {
             }
         }
         self.button_native_tooltips(state, button);
-        if button == MouseButton::Left {
-            self.ui_input(
-                if state == ElementState::Pressed {
-                    UiInput::PointerDown
-                } else {
-                    UiInput::PointerUp
-                },
-                event_loop,
-            );
-        } else if button == MouseButton::Right && state == ElementState::Pressed {
-            self.ui_input(UiInput::PointerRightDown, event_loop);
-        } else if button == MouseButton::Right && state == ElementState::Released {
-            self.ui_input(UiInput::PointerRightUp, event_loop);
-        } else if button == MouseButton::Middle && state == ElementState::Pressed {
-            self.ui_input(UiInput::PointerMiddleDown, event_loop);
-        } else if button == MouseButton::Middle && state == ElementState::Released {
-            self.ui_input(UiInput::PointerMiddleUp, event_loop);
+        if let Some(event) = event {
+            self.ui_input_unhandled(event, event_loop);
         }
         if let Some(key) = mouse_key(button) {
             if let Err(error) = self.native_command_pointer_button(state, key, scene_handled) {
@@ -820,9 +847,74 @@ impl Application {
             MouseScrollDelta::LineDelta(x, y) => (x, y),
             MouseScrollDelta::PixelDelta(p) => (p.x as f32 / 40.0, p.y as f32 / 40.0),
         };
+        let event = UiInput::Scroll { amount };
+        if self.input_performance_overlay(&event) {
+            return;
+        }
         self.input.scroll_event_x = horizontal;
         self.input.scroll += amount;
-        self.ui_input(UiInput::Scroll { amount }, event_loop);
+        self.ui_input_unhandled(event, event_loop);
+    }
+    fn input_performance_overlay(&mut self, event: &UiInput) -> bool {
+        let native = self.native.as_ref().unwrap();
+        let size = native.window.inner_size();
+        self.performance_overlay.sync_settings(&self.ui.settings.settings);
+        let consumed = self.performance_overlay.input(
+            event,
+            self.input.pointer,
+            native.renderer.font_metrics(),
+            [size.width as f32, size.height as f32],
+            native.window.scale_factor() as f32 * self.ui_scale,
+            self.ui.bundle.locale(),
+            &mut self.ui.settings.settings,
+        );
+        if consumed {
+            // Preserve ownership through this frame even if a later event
+            // moves the pointer outside the panel before input polling.
+            self.performance_overlay_input_captured = true;
+            self.leave_native_tooltips();
+        }
+        consumed
+    }
+    fn cancel_performance_overlay_pointer(&mut self) {
+        self.performance_overlay.cancel_pointer(&mut self.ui.settings.settings);
+        self.performance_overlay_touch = None;
+    }
+    fn touch_performance_overlay(&mut self, touch: &winit::event::Touch) -> bool {
+        use winit::event::TouchPhase;
+        let captured = self.performance_overlay_touch == Some(touch.id);
+        if !captured && (self.performance_overlay_touch.is_some() || touch.phase != TouchPhase::Started) {
+            return false;
+        }
+        let height = self.native.as_ref().unwrap().window.inner_size().height as f32;
+        self.input.pointer = [touch.location.x as f32, height - touch.location.y as f32];
+        if captured {
+            self.performance_overlay_input_captured = true;
+        }
+        match touch.phase {
+            TouchPhase::Started => {
+                if self.input_performance_overlay(&UiInput::PointerDown) {
+                    self.performance_overlay_touch = Some(touch.id);
+                    return true;
+                }
+                false
+            }
+            TouchPhase::Moved => {
+                self.input_performance_overlay(&UiInput::PointerMoved {
+                    x: self.input.pointer[0], y: self.input.pointer[1],
+                });
+                true
+            }
+            TouchPhase::Ended => {
+                self.input_performance_overlay(&UiInput::PointerUp);
+                self.performance_overlay_touch = None;
+                true
+            }
+            TouchPhase::Cancelled => {
+                self.cancel_performance_overlay_pointer();
+                true
+            }
+        }
     }
     fn physical_key(
         &mut self,
@@ -945,6 +1037,12 @@ impl Application {
         event_loop.exit();
     }
     fn ui_input(&mut self, event: UiInput, event_loop: &ActiveEventLoop) {
+        if self.input_performance_overlay(&event) {
+            return;
+        }
+        self.ui_input_unhandled(event, event_loop);
+    }
+    fn ui_input_unhandled(&mut self, event: UiInput, event_loop: &ActiveEventLoop) {
         self.input_native_tooltips(&event);
         self.ui_input_inner(event, event_loop);
         self.sync_native_tooltips();
@@ -1580,6 +1678,9 @@ impl Application {
             .world_point(self.input.pointer, size.width, size.height);
         let visibility = visibility(&self.logic);
         let advanced = advanced_launch_unlocked(&self.logic);
+        let overlay_captured = self.performance_overlay_input_captured
+            || self.performance_overlay_touch.is_some()
+            || self.performance_overlay.captures_pointer(self.input.pointer);
         let keyboard_captured = self.ui.has_dialog() || self.ui.config.has_keyboard_focus();
         let mouse_captured = {
             let unlock = mindustry::ctype::RuntimeUnlockContext {
@@ -1642,7 +1743,7 @@ impl Application {
                 &mut self.desktop_input.handler.block,
                 &context,
             );
-            keyboard_captured
+            overlay_captured || keyboard_captured
                 || self.ui.hud.shown() && self.ui.placement.has_mouse(
                     self.input.pointer,
                     self.desktop_input.handler.block.as_ref(),
@@ -1652,7 +1753,7 @@ impl Application {
                 || self.ui.inventory.has_mouse(self.input.pointer)
         };
         let scene_has_field = self.native_text_focus() || self.ui.config.has_keyboard_focus() || self.ui.chat.shown;
-        let scene_has_dialog = self.ui.has_dialog();
+        let scene_has_dialog = self.ui.has_dialog() || overlay_captured;
         let mut position = mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y);
         let locked = self.desktop_input.update_camera(
             &self.input, &self.bindings, scene_has_field, scene_has_dialog, mouse_captured,
@@ -1676,7 +1777,7 @@ impl Application {
         let zoom = self.desktop_input.camera_zoom_amount(
             &self.input,
             &self.bindings,
-            self.ui.has_dialog(),
+            scene_has_dialog,
             if self.ui.inventory.has_mouse(self.input.pointer) {
                 false
             } else if self.ui.config.has_config_mouse(self.input.pointer) {
@@ -1920,9 +2021,7 @@ impl Application {
             ), event_loop);
         }
         self.native_launch.act_overlay(delta, self.logic.state.is_menu());
-        self.performance_overlay.sync_enabled(
-            self.ui.settings.settings.get_bool_or(performance_overlay::SETTING, false),
-        );
+        self.performance_overlay.sync_settings(&self.ui.settings.settings);
         self.logic.players.player_mut(self.local_player_id).typing = self.ui.chat.shown;
         if self.ui_actions.exit_requested {
             event_loop.exit();
@@ -2329,7 +2428,9 @@ impl Application {
                 mindustry::arc::math::Vec2::new(command_cursor[0], command_cursor[1]),
                 self.logic.world.time,
             );
-            self.append_native_item_selection();
+            if !self.performance_overlay.captures_pointer(self.input.pointer) {
+                self.append_native_item_selection();
+            }
             self.append_native_launch();
             if pixelator.is_some() {
                 self.camera.project_view(&mut self.draw_list, size.width, size.height, world_view);
@@ -2434,7 +2535,9 @@ impl Application {
         self.run_native_app_tasks()?;
         let native = self.native.as_ref().unwrap();
         native.surface.swap_buffers(&native.context)?;
+        self.performance_overlay.presented();
         self.input.end_frame();
+        self.performance_overlay_input_captured = false;
         self.ui.settings.settings.autosave()?;
         Ok(())
     }
@@ -2634,6 +2737,7 @@ impl ApplicationHandler for Application {
     // this completed application to the ordinary event handler.
     fn resumed(&mut self, _event_loop: &ActiveEventLoop) {}
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.cancel_performance_overlay_pointer();
         self.native.take();
     }
     fn window_event(
@@ -2671,8 +2775,15 @@ impl ApplicationHandler for Application {
                 );
             }
             WindowEvent::CursorMoved { position, .. } => self.pointer_motion(position, event_loop),
-            WindowEvent::CursorLeft { .. } => self.leave_native_tooltips(),
-            WindowEvent::Touch(touch) => self.touch_native_tooltips(touch),
+            WindowEvent::CursorLeft { .. } => {
+                self.cancel_performance_overlay_pointer();
+                self.leave_native_tooltips();
+            }
+            WindowEvent::Touch(touch) => {
+                if !self.touch_performance_overlay(&touch) {
+                    self.touch_native_tooltips(touch);
+                }
+            }
             WindowEvent::MouseInput { state, button, .. } => {
                 self.pointer_button(state, button, event_loop)
             }
@@ -2697,6 +2808,7 @@ impl ApplicationHandler for Application {
                 }
             }
             WindowEvent::Focused(false) => {
+                self.cancel_performance_overlay_pointer();
                 self.leave_native_tooltips();
                 if self.native_text_focus() {
                     use mindustry::arc::scene::ui::text_field::TextFieldInput;
@@ -2757,6 +2869,7 @@ impl ApplicationHandler for Application {
         }
     }
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.cancel_performance_overlay_pointer();
         if self.error.is_none() {
             if let Err(error) = mindustry::entities::application_tasks::finish_launch(
                 &mut self.ui.settings.settings, &self.launch_id_file, &Version::custom(),

@@ -974,7 +974,7 @@ impl Application {
             &mut self.draw_list,
             native.renderer.font_metrics(),
             [performance_size.width as f32, performance_size.height as f32],
-            self.ui_scale,
+            native.window.scale_factor() as f32 * self.ui_scale,
             self.ui.bundle.locale(),
         );
         if let Some(mut scene) = scene {
@@ -1219,7 +1219,8 @@ impl Application {
         }
         let native_size = self.native.as_ref().unwrap().window.inner_size();
         let cursor = self.camera.world_point(self.input.pointer,native_size.width,native_size.height);
-        let scene_has_mouse = self.native_world_mouse_captured();
+        let scene_has_mouse = self.performance_overlay.captures_pointer(self.input.pointer)
+            || self.native_world_mouse_captured();
         self.ui.placement.update_building_hover(
             &self.logic,self.local_player_id,cursor,scene_has_mouse,self.desktop_input.handler.block.as_ref(),
         );
