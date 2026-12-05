@@ -11,7 +11,7 @@ use std::cell::Ref;
 pub enum UnitProductionRecipe {
     Reconstructor {
         previous: ContentId,
-        requirements: Vec<ItemStack>,
+        requirements: RequirementArray<ItemStack>,
         time: f32,
     },
     Factory {
@@ -48,7 +48,9 @@ impl UnitType {
                 requirements,
                 time,
             } => Some(UnitRequirements {
-                items: requirements,
+                // Recipe transport retains the original consumer array. This
+                // existing material-calculation result owns the computed values.
+                items: requirements.borrow().iter().map(|stack| *stack.borrow()).collect(),
                 previous: Some(previous),
                 time,
             }),

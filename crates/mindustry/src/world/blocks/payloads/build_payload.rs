@@ -236,7 +236,7 @@ impl BuildPayload {
     }
     /// Completes block.newBuilding().create constructor state against the one
     /// shared random stream, before readAll or a constructor exports the payload.
-    pub fn initialize_state(&mut self, world: &mut World) {
+    pub fn initialize_state(&mut self, world: &mut World, units: &mut UnitWorld) {
         self.initialize_transfer_state(world);
         if self.cargo.is_none() {
             self.cargo = world.cargo.create_state(&self.build.block);
@@ -258,7 +258,7 @@ impl BuildPayload {
             let base = world.blocks.resolve(&self.build.block);
             self.defense = world
                 .defense
-                .create_payload_state(&mut self.build, base, world.time, &mut world.rng)
+                .create_payload_state(&mut self.build, base, world.time, &mut world.rng, units)
                 .map(Box::new);
         }
         if self.logic.is_none() {
@@ -328,7 +328,7 @@ impl BuildPayload {
             return self
                 .defense
                 .as_ref()
-                .map(|state| state.should_consume(world, &self.build))
+                .map(|state| state.should_consume(world, units, &self.build))
                 .ok_or(super::runtime::PayloadRuntimeError::RuntimeUnavailable(
                     self.build.block.id(),
                 ));
@@ -377,7 +377,7 @@ impl BuildPayload {
         &mut self,
         world: &mut World,
         item: ContentId,
-        item_context: ItemContext<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> Result<(), super::runtime::PayloadRuntimeError> {
         self.initialize_transfer_state(world);
         if self.production.is_some() {
@@ -385,11 +385,12 @@ impl BuildPayload {
                 world,
                 &mut self.build,
                 item,
+                frame,
             );
             Ok(())
         } else if let Some(state) = &mut self.logistics {
             state
-                .payload_handle_item(world, &mut self.build, item, item_context)
+                .payload_handle_item(world, &mut self.build, item, frame)
                 .map_err(|_| {
                     super::runtime::PayloadRuntimeError::RuntimeUnavailable(self.build.block.id())
                 })
@@ -447,11 +448,12 @@ impl BuildPayload {
         world: &mut World,
         item: ContentId,
         amount: i32,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> Result<i32, super::runtime::PayloadRuntimeError> {
         self.initialize_transfer_state(world);
         if let Some(state) = &mut self.logistics {
             return state
-                .payload_remove_stack(world, &mut self.build, item, amount)
+                .payload_remove_stack(world, &mut self.build, item, amount, frame)
                 .map_err(|_| {
                     super::runtime::PayloadRuntimeError::RuntimeUnavailable(self.build.block.id())
                 });
@@ -478,6 +480,7 @@ impl BuildPayload {
         world: &mut World,
         liquid: ContentId,
         amount: f32,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> Result<(), super::runtime::PayloadRuntimeError> {
         self.initialize_transfer_state(world);
         if self.production.is_some() {
@@ -486,6 +489,7 @@ impl BuildPayload {
                 &mut self.build,
                 liquid,
                 amount,
+                frame,
             );
             Ok(())
         } else if let Some(state) = &mut self.logistics {
@@ -551,9 +555,13 @@ impl BuildPayload {
         Some((payload, location))
     }
     pub fn remove(&mut self, world: &mut World) {
+        if !self.build.added {
+            return;
+        }
         if let Some(group) = self.build.update_group.take() {
             group.remove(self.build.id);
         }
+        self.build.added = false;
         world
             .events
             .push(crate::core::world::WorldEvent::BuildingRemoved(

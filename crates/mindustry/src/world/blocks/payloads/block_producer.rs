@@ -52,7 +52,7 @@ impl BlockProducer {
         for (target, source) in array.borrow().iter().zip(&block.requirements) {
             let mut target = target.borrow_mut();
             target.item = source.item;
-            target.amount = (source.amount as f32 * rules.build_cost_multiplier).ceil() as i32;
+            target.amount = crate::arc::math::Mathf::ceil(source.amount as f32 * rules.build_cost_multiplier);
         }
         array
     }

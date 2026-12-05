@@ -90,6 +90,7 @@ impl ForceFieldAbility {
         if unit.shield() <= 0.0 && !self.was_broken {
             unit.set_shield(unit.shield() - self.cooldown * self.regen);
             world.colored_effect(
+                unit,
                 "shieldBreak",
                 x,
                 y,
@@ -127,7 +128,7 @@ impl ForceFieldAbility {
                     && unit.shield() > 0.0
                 {
                     world.absorb_bullet(unit, bullet.id)?;
-                    world.effect("absorb", bullet.x, bullet.y, 0.0, None);
+                    world.effect(unit, "absorb", bullet.x, bullet.y, 0.0, None);
                     let pitch = 1.0 + world.random_signed(0.1);
                     world.sound(
                         &self.hit_sound,
@@ -145,10 +146,11 @@ impl ForceFieldAbility {
         }
         Ok(())
     }
-    pub fn death(&self, unit: &impl AbilityUnit, world: &mut impl AbilityWorld) {
+    pub fn death<W: AbilityWorld>(&self, unit: &W::Unit, world: &mut W) {
         if unit.shield() > 0.0 && !self.was_broken {
             let (x, y) = unit.position();
             world.colored_effect(
+                unit,
                 "shieldBreak",
                 x,
                 y,

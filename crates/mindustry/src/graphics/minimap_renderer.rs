@@ -189,10 +189,7 @@ impl MinimapRenderer {
     }
     pub fn update_unit_array(&mut self, logic: &Logic, camera: [f32; 2]) {
         let rectangle = self.camera_rect(&logic.world, camera);
-        self.units = logic.units.unit_index.intersect_with(None, rectangle, |reference| {
-            let unit = logic.units.resolve_ref(&logic.world, reference, None);
-            unit.hitbox.hitbox(unit.x, unit.y)
-        });
+        self.units = logic.units.units_in_rect(&logic.world, None, rectangle);
     }
 }
 
@@ -331,7 +328,7 @@ impl MinimapRenderer {
         let world = &logic.world;
         let rules = &logic.state.rules;
         if context.full_view {
-            self.units = logic.units.unit_group.copy().into_iter().map(|id| logic.units.units[&id].reference.clone()).collect();
+            self.units = logic.units.unit_group.copy();
         } else { self.update_unit_array(logic, context.camera); }
         let rect = self.camera_rect(world, context.camera);
         let mut transform = Mat::new();

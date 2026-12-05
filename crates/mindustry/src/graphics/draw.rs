@@ -207,10 +207,29 @@ impl ZTransform {
     }
 }
 
+/// BuilderComp.drawBuilding's UI-dependent plan passes retain the original unit
+/// and submission transform until the client supplies its live input plans.
+#[derive(Clone, Debug)]
+pub struct BuilderPlanDraw {
+    pub unit: crate::entities::unit_ref::UnitRef,
+    pub command_index: usize,
+    transform: Mat,
+    z_transform: Option<ZTransform>,
+}
+impl BuilderPlanDraw {
+    pub fn draw_list(&self) -> DrawList {
+        let mut draw = DrawList::new();
+        draw.transform = self.transform;
+        draw.z_transform = self.z_transform;
+        draw
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct DrawList {
     pub commands: Vec<DrawCommand>,
     pub lights: Vec<super::light_renderer::LightRequest>,
+    pub builder_plans: Vec<BuilderPlanDraw>,
     pub z: f32,
     pub color: Color,
     pub mix: Color,
@@ -230,6 +249,7 @@ impl Default for DrawList {
         Self {
             commands: Vec::new(),
             lights: Vec::new(),
+            builder_plans: Vec::new(),
             z: 0.0,
             color: Color {
                 r: 1.0,
@@ -268,6 +288,14 @@ impl DrawList {
     }
     pub fn set_z_transform(&mut self, transform: Option<ZTransform>) {
         self.z_transform = transform;
+    }
+    pub fn defer_builder_plan(&mut self, unit: &crate::entities::unit_ref::UnitRef) {
+        self.builder_plans.push(BuilderPlanDraw {
+            unit: unit.clone(),
+            command_index: self.commands.len(),
+            transform: self.transform,
+            z_transform: self.z_transform,
+        });
     }
     /// Group.applyTransform composes the parent's transform with its local
     /// affine transform. Commands keep that matrix when later sorted by Z.

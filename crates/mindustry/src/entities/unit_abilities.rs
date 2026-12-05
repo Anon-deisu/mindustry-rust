@@ -11,24 +11,17 @@ use crate::{
     entities::{
         CombatWorld,
         abilities::{
-            Ability, AbilityTarget, AbilityUnit, AbilityWorld, ShieldBullet, ShieldEffectData,
+            Ability, AbilityHealthRef, AbilityTarget, AbilityUnit, AbilityWorld, ShieldBullet,
+            ShieldEffectData,
         },
         comp::unit_comp::Unit,
+        effect::{BlockEffectData, EffectData},
         puddles::{PuddleContext, Puddles},
     },
 };
 
 #[derive(Clone, Debug)]
 pub enum AbilityEvent {
-    Effect {
-        name: String,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        color: Color,
-        parent: Option<EntityId>,
-        data: Option<ShieldEffectData>,
-    },
     Sound {
         name: String,
         x: f32,
@@ -162,8 +155,16 @@ impl AbilityWorld for UnitAbilityContext<'_, '_, '_> {
             Some(owner),
         )
     }
-    fn effect(&mut self, name: &str, x: f32, y: f32, rotation: f32, parent: Option<EntityId>) {
-        self.colored_effect(name, x, y, rotation, Color::WHITE, parent, None);
+    fn effect(
+        &mut self,
+        owner: &Unit,
+        name: &str,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        parent: Option<super::UnitRef>,
+    ) {
+        self.colored_effect(owner, name, x, y, rotation, Color::WHITE, parent, None);
     }
     fn nearby_allied(
         &self,
@@ -270,23 +271,52 @@ impl AbilityWorld for UnitAbilityContext<'_, '_, '_> {
     }
     fn colored_effect(
         &mut self,
+        owner: &Unit,
         name: &str,
         x: f32,
         y: f32,
         rotation: f32,
         color: Color,
-        parent: Option<EntityId>,
+        parent: Option<super::UnitRef>,
         data: Option<ShieldEffectData>,
     ) {
-        self.units.ability_events.push(AbilityEvent::Effect {
-            name: name.into(),
+        // Effect.add derives its ChildComp parent from the same Posc object
+        // supplied as data. Resolve its transform only when add runs, including
+        // the owner currently borrowed out during its ability callback.
+        let parent_object = match &data {
+            Some(ShieldEffectData::Unit(reference)) => {
+                Some(AbilityHealthRef::Unit(reference.clone()))
+            }
+            Some(ShieldEffectData::Target(reference)) => Some(reference.clone()),
+            None => parent.as_ref().map(|reference| AbilityHealthRef::Unit(reference.clone())),
+            Some(_) => None,
+        };
+        let parent_id = match parent_object {
+            Some(AbilityHealthRef::Unit(reference)) => Some(reference.id()),
+            Some(AbilityHealthRef::Building(reference)) => Some(reference.current_id()),
+            None => None,
+        };
+        let data: Option<EffectData> = match data {
+            Some(ShieldEffectData::Block(block)) => Some(std::rc::Rc::new(BlockEffectData { block })),
+            Some(data) => Some(std::rc::Rc::new(data)),
+            None => parent.map(|reference| std::rc::Rc::new(reference) as EffectData),
+        };
+        let parent_data = data.clone();
+        self.frame.emit_effect_data_with_parent(
+            &self.world.timers,
+            name,
             x,
             y,
             rotation,
             color,
-            parent,
             data,
-        });
+            parent_id,
+            |_| parent_data.as_ref().and_then(|data| {
+                crate::entities::effect::strong_position_parent(
+                    data, self.world, self.units, Some(owner),
+                )
+            }),
+        );
     }
     fn random_range(&mut self, min: f32, max: f32) -> f32 {
         self.world.rng.random(min, max)
@@ -461,6 +491,8 @@ impl crate::entities::abilities::status_field_ability::StatusFieldWorld
                 &self.units.status_effects,
                 self.frame.state.rules.wave_team,
                 &mut self.world.rng,
+                &self.world.timers,
+                self.frame,
             );
         } else {
             self.units.apply_status_ref(
@@ -470,6 +502,7 @@ impl crate::entities::abilities::status_field_ability::StatusFieldWorld
                 duration,
                 self.frame.state.rules.wave_team,
                 None,
+                self.frame,
             );
         }
     }

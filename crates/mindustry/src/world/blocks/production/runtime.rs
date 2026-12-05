@@ -258,25 +258,14 @@ pub enum ProductionState {
 
 #[derive(Clone, Debug)]
 pub enum ProductionEvent {
-    WallDrill {
-        building: EntityId,
-        effect_name: String,
-        tile: crate::world::TileRef,
-        x: f32,
-        y: f32,
-    },
     BurstDrill {
         building: EntityId,
-        effect_name: String,
         sound_name: String,
         x: f32,
         y: f32,
         shake: f32,
         pitch: f32,
         volume: f32,
-        effect_x: f32,
-        effect_y: f32,
-        item: ContentId,
     },
     Produced {
         team: u8,
@@ -286,14 +275,6 @@ pub enum ProductionEvent {
     LiquidProduced {
         team: u8,
         liquid: ContentId,
-    },
-    Effect {
-        building: EntityId,
-        effect_name: String,
-        effect: ProductionEffect,
-        x: f32,
-        y: f32,
-        item: Option<ContentId>,
     },
 }
 
@@ -435,7 +416,7 @@ impl ProductionRuntime {
             None => building.accept_liquid(base, liquid.id),
         }
     }
-    pub fn handle_payload_item(world: &mut World, building: &mut Building, item: ContentId) {
+    pub fn handle_payload_item(world: &mut World, building: &mut Building, item: ContentId, frame: &mut UnitFrameContext<'_, '_>) {
         if !world.production.handle_incineration_at(
             &mut world.rng,
             &building.block,
@@ -443,6 +424,8 @@ impl ProductionRuntime {
             building.x,
             building.y,
             false,
+            &world.timers,
+            frame,
         ) {
             building.handle_item(item);
         }
@@ -452,6 +435,7 @@ impl ProductionRuntime {
         building: &mut Building,
         liquid: ContentId,
         amount: f32,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) {
         if !world.production.handle_incineration_at(
             &mut world.rng,
@@ -460,6 +444,8 @@ impl ProductionRuntime {
             building.x,
             building.y,
             true,
+            &world.timers,
+            frame,
         ) {
             building.handle_liquid(liquid, amount);
         }
@@ -544,7 +530,8 @@ impl ProductionRuntime {
                     - separator
                         .consumed_items
                         .iter()
-                        .map(|stack| items.get(stack.item))
+                        .map(|requirements| requirements.borrow().iter()
+                            .map(|stack| items.get(stack.borrow().item)).sum::<i32>())
                         .sum::<i32>();
                 building.enabled && total < base.item_capacity
             }
@@ -894,7 +881,8 @@ impl ProductionRuntime {
                     - separator
                         .consumed_items
                         .iter()
-                        .map(|stack| items.get(stack.item))
+                        .map(|requirements| requirements.borrow().iter()
+                            .map(|stack| items.get(stack.borrow().item)).sum::<i32>())
                         .sum::<i32>();
                 total < canonical.item_capacity && building.enabled
             }
@@ -970,21 +958,23 @@ impl ProductionRuntime {
             &world.liquids[liquid as usize],
         )
     }
-    pub fn handle_incineration(world: &mut World, destination: TilePosition, liquid: bool) -> bool {
+    pub fn handle_incineration(world: &mut World, destination: TilePosition, liquid: bool, frame: &mut UnitFrameContext<'_, '_>) -> bool {
         let building = world.build_at(destination).unwrap();
         let (block, id, x, y) = (building.block.clone(), building.id, building.x, building.y);
         world
             .production
-            .handle_incineration_at(&mut world.rng, &block, id, x, y, liquid)
+            .handle_incineration_at(&mut world.rng, &block, id, x, y, liquid, &world.timers, frame)
     }
     pub fn handle_incineration_at(
         &mut self,
         rng: &mut crate::arc::math::Rand,
         block: &ContentRef,
-        id: EntityId,
+        _id: EntityId,
         x: f32,
         y: f32,
         liquid: bool,
+        timers: &crate::arc::util::time::DelayQueue<crate::entities::simulation_timers::SimulationTask>,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) -> bool {
         let Some(handle) = self.blocks.get(&block.object_id()) else { return false; };
         let chance = match &*handle.borrow() {
@@ -996,14 +986,7 @@ impl ProductionRuntime {
             .effect_name(block, ProductionEffect::Incinerate)
             .to_owned();
         if chance >= 1.0 || (rng.next_float() as f64) < chance {
-            self.events.push(ProductionEvent::Effect {
-                building: id,
-                effect_name,
-                effect: ProductionEffect::Incinerate,
-                x,
-                y,
-                item: None,
-            });
+            frame.emit_plain_effect(timers, &effect_name, x, y, 0.0, crate::arc::graphics::Color::WHITE);
         }
         true
     }
@@ -2032,16 +2015,8 @@ impl ProductionContext for WorldProductionContext<'_, '_, '_, '_> {
             .production
             .effect_name(&building.block, ProductionEffect::Update)
             .to_owned();
-        self.world
-            .production
-            .events
-            .push(ProductionEvent::WallDrill {
-                building: building.id,
-                effect_name,
-                tile: tile.clone(),
-                x,
-                y,
-            });
+        let color = self.world.resolve_block(&self.world.resolve_tile(tile).block).map_color;
+        self.frame.emit_plain_effect(&self.world.timers, &effect_name, x, y, 0.0, color);
     }
     fn timer(&mut self, building: &mut Building, index: usize, interval: f32) -> bool {
         building.timer(index, interval, self.world.time)
@@ -2075,17 +2050,17 @@ impl ProductionContext for WorldProductionContext<'_, '_, '_, '_> {
             .events
             .push(ProductionEvent::BurstDrill {
                 building: building.id,
-                effect_name,
                 sound_name,
                 x: building.x,
                 y: building.y,
                 shake,
                 pitch,
                 volume,
-                effect_x,
-                effect_y,
-                item,
             });
+        self.frame.emit_plain_effect(
+            &self.world.timers, &effect_name, effect_x, effect_y, 0.0,
+            self.world.items[item as usize].color,
+        );
     }
     fn produced(&mut self, building: &mut Building, item: ContentId, amount: i32) -> io::Result<()> {
         self.transfer().produced(building, item, amount)
@@ -2138,7 +2113,7 @@ impl ProductionContext for WorldProductionContext<'_, '_, '_, '_> {
         spread: f32,
         item: Option<ContentId>,
     ) {
-        let (x, y) = if spread == 0.0 {
+        let (x, y) = if matches!(effect, ProductionEffect::Craft | ProductionEffect::Incinerate) {
             (building.x, building.y)
         } else {
             (
@@ -2151,14 +2126,8 @@ impl ProductionContext for WorldProductionContext<'_, '_, '_, '_> {
             .production
             .effect_name(&building.block, effect)
             .to_owned();
-        self.world.production.events.push(ProductionEvent::Effect {
-            building: building.id,
-            effect_name,
-            effect,
-            x,
-            y,
-            item,
-        });
+        let color = item.map_or(crate::arc::graphics::Color::WHITE, |id| self.world.items[id as usize].color);
+        self.frame.emit_plain_effect(&self.world.timers, &effect_name, x, y, 0.0, color);
     }
 }
 

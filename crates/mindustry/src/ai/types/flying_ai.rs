@@ -8,7 +8,7 @@ use crate::{
         units::{
             ai_controller::{AIController, AITargeting},
             unit_controller::UnitController,
-            weapon_mount::WeaponTargetId,
+            weapon_mount::WeaponTargetRef,
         },
     },
     type_::UnitType,
@@ -40,7 +40,8 @@ impl FlyingAI {
         definition: &UnitType,
         context: &AiContext<'_>,
     ) {
-        if let Some(target) = self.base.target.and_then(|id| context.target(id)) {
+        if let Some(reference) = self.base.target.as_ref() {
+            let target = context.target_with_detached(reference, Some(unit));
             if !definition.weapons.is_empty() {
                 if definition.circle_target {
                     self.base.circle_attack(
@@ -103,10 +104,11 @@ impl AITargeting for FlyingTargeting {
         range: f32,
         air: bool,
         ground: bool,
-    ) -> Option<WeaponTargetId> {
+    ) -> Option<WeaponTargetRef> {
         let core = context.target_flag(unit.team, x, y, BlockFlag::Core, true, false);
         if core
-            .and_then(|id| context.target(id))
+            .as_ref()
+            .map(|reference| context.target_with_detached(reference, Some(unit)))
             .is_some_and(|target| Mathf::within(x, y, target.position.x, target.position.y, range))
         {
             return core;
@@ -186,9 +188,9 @@ impl AITargeting for FlyingTargeting {
         range: f32,
         air: bool,
         ground: bool,
-    ) -> Option<WeaponTargetId> {
+    ) -> Option<WeaponTargetRef> {
         let target = self.find_main_target(unit, definition, context, x, y, range, air, ground);
-        if self.check_target(context, target, unit, x, y, range) {
+        if self.check_target(context, target.as_ref(), unit, x, y, range) {
             context.find_target(
                 unit.team,
                 x,

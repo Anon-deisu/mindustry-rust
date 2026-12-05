@@ -1122,7 +1122,19 @@ impl Mods {
         world: &mut crate::core::World,
         mut units: Option<&mut crate::entities::UnitWorld>,
     ) -> io::Result<ModLoadReport> {
-        let mut pending = std::mem::take(&mut self.pending_initialization);
+        let mut pending: Vec<_> = std::mem::take(&mut self.pending_initialization)
+            .into_iter()
+            .map(|(run, target)| (Some(run), target))
+            .collect();
+        // These built-in transport objects have not run Block.init yet. Merge
+        // them with their possible no-type Mod overrides, keeping one init of
+        // each original object after all declarations and field assignments.
+        for reference in std::mem::take(&mut world.logistics.pending_content_initialization) {
+            let target = super::data_patcher::PatchTarget::Block(reference);
+            if !pending.iter().any(|(_, queued)| queued == &target) {
+                pending.push((None, target));
+            }
+        }
         pending.sort_by_key(|(_, target)| {
             let key = target.key();
             (key.content_type as u8, key.id)
@@ -1135,8 +1147,12 @@ impl Mods {
             }).collect();
         for (run, target) in pending {
             if let Err(message) = super::content_parser::initialize_init(world, units.as_deref_mut(), &target) {
-                self.content_error(&run, Some(target.key()), message.clone());
-                report.failures.push(ModLoadFailure { file: run.file, message });
+                if let Some(run) = run {
+                    self.content_error(&run, Some(target.key()), message.clone());
+                    report.failures.push(ModLoadFailure { file: run.file, message });
+                } else {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, message));
+                }
             }
         }
         // Built-in content currently constructs its consumer views earlier.

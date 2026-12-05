@@ -9,7 +9,6 @@ use super::{
 use crate::{
     arc::math::{Mathf, Vec2},
     core::World,
-    ctype::ContentRef,
     entities::unit_world::UnitWorld,
     game::GameState,
     world::{
@@ -24,27 +23,13 @@ pub enum PayloadEvent {
     Extra(super::extra_runtime::PayloadExtraEvent),
     UnitCreated(crate::world::blocks::units::UnitProductionEvent),
     UnitAux(crate::world::blocks::units::UnitAuxEvent),
-    ProducedBlock {
-        building: EntityId,
-        block: ContentRef,
-        x: f32,
-        y: f32,
-        size: f32,
-    },
     Incinerate {
         building: EntityId,
-        effect: String,
         sound: String,
         x: f32,
         y: f32,
     },
     SyncBuilding(EntityId),
-    Deconstruct {
-        block: ContentRef,
-        x: f32,
-        y: f32,
-        size: f32,
-    },
 }
 
 impl PayloadRuntime {

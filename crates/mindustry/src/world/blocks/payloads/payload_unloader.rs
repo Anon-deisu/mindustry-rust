@@ -103,12 +103,12 @@ impl PayloadUnloader {
             building.liquids.as_mut().unwrap().add(liquid, flow);
             payload.build.liquids.as_mut().unwrap().remove(liquid, flow);
         }
-        if let Some(power) = block.cons_power.as_ref().filter(|power| power.buffered) {
+        if let Some(power) = block.cons_power.as_ref().filter(|power| power.power().buffered) {
             let status = &mut payload.build.power.as_mut().unwrap().status;
-            let total = *status * power.capacity;
+            let total = *status * power.power().capacity;
             let unloaded = (self.max_power_unload * building.edelta(delta)).min(total);
             state.last_output_power = unloaded;
-            *status -= unloaded / power.capacity;
+            *status -= unloaded / power.power().capacity;
         }
     }
     /// Executes the original dump tail on the retained allocation, including

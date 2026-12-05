@@ -110,6 +110,7 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
             LogisticsBlock::LiquidJunction => BlockClass::LiquidJunction,
             LogisticsBlock::Conveyor(_) => BlockClass::Conveyor,
             LogisticsBlock::ArmoredConveyor(_) => BlockClass::ArmoredConveyor,
+            LogisticsBlock::Duct(_) => BlockClass::Duct,
             LogisticsBlock::Router(_) => BlockClass::Router,
             LogisticsBlock::Junction(_) => BlockClass::Junction,
             LogisticsBlock::Sorter(_) => BlockClass::Sorter,
@@ -149,6 +150,10 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
     }
     if matches!(class, BlockClass::Conveyor | BlockClass::ArmoredConveyor) {
         super::conveyor_content::initialize(world, reference);
+        return Ok(());
+    }
+    if class == BlockClass::Duct {
+        crate::world::blocks::distribution::transport_init::initialize(world, reference);
         return Ok(());
     }
     let configuration = class == BlockClass::Sorter;

@@ -3,7 +3,7 @@
 // Source: core/src/mindustry/io/SaveVersion.java
 use super::{
     data::{Reads, Writes},
-    entity_save::{EntityReader, EntityWriter},
+    entity_save::{EntityReader, EntityWriteScope, EntityWriter},
     save_version::{StoredBuilding, StoredMap, StoredTiles},
 };
 use crate::{
@@ -34,6 +34,37 @@ fn no_subclass_state(block: &Block) -> io::Result<()> {
         )),
     }
 }
+
+fn write_build_turret(
+    writer: &EntityWriter<'_>,
+    state: &crate::world::blocks::defense::build_turret::BuildTurretBuild,
+    output: &mut impl Write,
+    position: &impl Fn(&crate::world::BuildingRef) -> crate::TilePosition,
+) -> io::Result<()> {
+    state.write_state(output, writer.units.unit(writer.world, &state.unit), |output, plans| {
+        let plans: Vec<_> = plans.iter().cloned().collect();
+        super::type_io::write_plans(&mut Writes::new(output), Some(&plans), position)
+    })
+}
+
+fn read_build_turret(
+    state: &mut crate::world::blocks::defense::build_turret::BuildTurretBuild,
+    input: &mut impl Read,
+    world: &crate::core::World,
+    units: &mut crate::entities::UnitWorld,
+    header: &super::save_version::ContentHeader,
+    registry: &crate::content::ContentRegistry,
+) -> io::Result<()> {
+    let id = units.block_units.iter()
+        .find_map(|(&id, proxy)| (proxy.unit.reference == state.unit).then_some(id)).unwrap();
+    let mut proxy = units.block_units.remove(&id).unwrap();
+    let result = state.read_state(input, &mut proxy.unit, |input| {
+        super::type_io::read_plans(&mut Reads::new(input), world, units, header, registry)
+    });
+    units.block_units.insert(id, proxy);
+    result
+}
+
 /// Produces fresh region bytes from live tiles/buildings; never copies a previous SaveDocument.
 pub fn capture_map(writer: &EntityWriter<'_>) -> io::Result<StoredMap> {
     let world = writer.world;
@@ -92,6 +123,13 @@ pub fn capture_building(
         .write_state(building.id, &building.block, &mut data)?
     {
         world.production.state_revision(&building.block).unwrap()
+    } else if let Some(crate::world::blocks::defense::runtime::DefenseState::BuildTurret(state)) =
+        world.defense.states.get(&building.id)
+    {
+        write_build_turret(writer, state, &mut data, &|reference| {
+            writer.units.building(world, reference).pos()
+        })?;
+        0
     } else if world.defense.write_state(building, &mut data)? {
         world.defense.state_revision(&building.block).unwrap()
     } else if world.cargo.write_state(building, &mut data)? {
@@ -99,7 +137,12 @@ pub fn capture_building(
     } else if let Some(revision) =
         world
             .processors
-            .write_state(building, block, world, &mut Writes::new(&mut data))?
+            .write_state(
+                building,
+                block,
+                &mut Writes::new(&mut data),
+                &|reference| writer.units.building(world, reference).pos(),
+            )?
     {
         revision as i8
     } else if world.payloads.write_state(
@@ -126,6 +169,14 @@ pub fn write_payload(
     output: &mut dyn Write,
     payload: &BuildPayload,
 ) -> io::Result<()> {
+    write_payload_scoped(writer, output, payload, EntityWriteScope::BuildPayload(payload))
+}
+pub(crate) fn write_payload_scoped(
+    writer: &EntityWriter<'_>,
+    output: &mut dyn Write,
+    payload: &BuildPayload,
+    scope: EntityWriteScope<'_>,
+) -> io::Result<()> {
     let world = writer.world;
     let block = world.resolve_block(&payload.build.block);
     let mut data = Vec::new();
@@ -137,6 +188,13 @@ pub fn write_payload(
             .production
             .write_payload_state(&payload.build.block, state, &mut data)?;
         world.production.state_revision(&block.reference()).unwrap()
+    } else if let Some(crate::world::blocks::defense::runtime::DefenseState::BuildTurret(state)) =
+        payload.defense.as_ref().and_then(|state| state.defense.as_ref())
+    {
+        write_build_turret(writer, state, &mut data, &|reference| {
+            writer.building_position(reference, scope)
+        })?;
+        0
     } else if payload.defense.as_deref().is_some_and(|state| {
         state.defense.is_some()
             || state.turret.is_some()
@@ -157,7 +215,7 @@ pub fn write_payload(
             &world.processors.definitions[&payload.build.block.object_id()].borrow(),
             block.privileged,
             &mut Writes::new(&mut data),
-            &|id| world.buildings.get(&id).map(|b| b.tile),
+            &|reference| writer.building_position(reference, scope),
         )?;
         state.version() as i8
     } else if let Some(state) = &payload.payloads {
@@ -165,7 +223,7 @@ pub fn write_payload(
             &payload.build.block,
             state,
             &mut data,
-            &mut |out, payload| writer.write_payload(out, payload),
+            &mut |out, payload| writer.write_payload_scoped(out, payload, scope),
         )?;
         world.payloads.state_revision(&block.reference()).unwrap()
     } else if block.subclass.as_deref() == Some("SwitchBlock") {
@@ -207,7 +265,7 @@ pub fn read_payload(
     );
     payload.defense = world
         .defense
-        .create_payload_state(&mut payload.build, block, reader.time, reader.random)
+        .create_payload_state(&mut payload.build, block, reader.time, reader.random, reader.units)
         .map(Box::new);
     payload.logistics = world
         .logistics
@@ -237,14 +295,18 @@ pub fn read_payload(
         let header = reader.header;
         let registry = reader.registry;
         if let Some(state) = payload.defense.as_mut() {
-            world.defense.read_payload_state_into(
-                &block_reference,
-                state,
-                &mut input,
-                revision,
-                |id| header.map_id(registry, ContentType::Item, id),
-                |kind, id| decode_payload_content(&world.blocks, header, registry, kind, id),
-            )?;
+            if let Some(crate::world::blocks::defense::runtime::DefenseState::BuildTurret(state)) = &mut state.defense {
+                read_build_turret(state, &mut input, world, reader.units, header, registry)?;
+            } else {
+                world.defense.read_payload_state_into(
+                    &block_reference,
+                    state,
+                    &mut input,
+                    revision,
+                    |id| header.map_id(registry, ContentType::Item, id),
+                    |kind, id| decode_payload_content(&world.blocks, header, registry, kind, id),
+                )?;
+            }
         } else if let Some(state) = world.cargo.create_state(&block_reference) {
             state
                 .borrow_mut()
@@ -314,7 +376,14 @@ pub fn read_building_all(
             |id| header.map_id(registry, ContentType::Liquid, id),
         )?;
     }
-    if let Some(legacy) = world.blocks.resolve(&block).legacy.as_ref() {
+    if matches!(world.defense.states.get(&id), Some(crate::world::blocks::defense::runtime::DefenseState::BuildTurret(_))) {
+        let mut state = world.defense.states.remove(&id).unwrap();
+        let crate::world::blocks::defense::runtime::DefenseState::BuildTurret(turret) = &mut state else { unreachable!() };
+        let units = &mut *entities.as_mut().unwrap().units;
+        let result = read_build_turret(turret, &mut input, world, units, header, registry);
+        world.defense.states.insert(id, state);
+        result?;
+    } else if let Some(legacy) = world.blocks.resolve(&block).legacy.as_ref() {
         legacy.read_saved(&mut input, revision as u8)?;
     } else if !world
         .logistics

@@ -7,7 +7,7 @@ use crate::{
         comp::unit_comp::Unit,
         units::{
             ai_controller::AIController, unit_controller::UnitController,
-            weapon_mount::WeaponTargetId,
+            weapon_mount::WeaponTargetRef,
         },
     },
     type_::UnitType,
@@ -47,13 +47,13 @@ impl GroundAI {
                 core.y,
                 definition.max_range / 1.3 + block.size as f32 * 4.0,
             ) {
-                self.base.target = Some(WeaponTargetId::Building(core.id));
+                self.base.target = Some(WeaponTargetRef::Building(core.object_ref()));
                 for mount in &mut unit.mounts {
                     let weapon = &definition.weapons[mount.weapon_index];
                     if weapon.controllable
                         && context.combat.bullet_types[weapon.bullet as usize].collides_ground
                     {
-                        mount.target = self.base.target;
+                        mount.target = self.base.target.clone();
                     }
                 }
             }

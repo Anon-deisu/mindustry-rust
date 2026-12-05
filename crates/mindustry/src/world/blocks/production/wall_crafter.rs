@@ -5,7 +5,7 @@ use crate::{
     core::World,
     world::{
         Block, Building, Definition, TileRef, TILE_SIZE,
-        consumers::Consumer,
+        consumers::{Consumer, ConsumerRef},
         meta::{Attribute, BlockFlag, env},
     },
 };
@@ -20,7 +20,7 @@ pub struct WallCrafter {
     pub output: ContentId,
     pub boost_item_use_time: f32,
     pub item_boost_intensity: f32,
-    pub item_consumer: Option<Consumer>,
+    pub item_consumer: Option<ConsumerRef>,
     pub has_liquid_booster: bool,
     pub timer_use: usize,
 }
@@ -52,10 +52,15 @@ impl WallCrafter {
         }
     }
     pub fn init(&mut self, block: &Block) {
-        self.has_liquid_booster = block.consumers.iter().any(|consumer| {
-            matches!(consumer, Consumer::Liquid(_) | Consumer::Liquids(_))
+        self.has_liquid_booster = block.find_consumer(|consumer| {
+            matches!(consumer,
+                Consumer::Liquid(_)
+                    | Consumer::LandingPadLiquid(_)
+                    | Consumer::LiquidFilter(_)
+                    | Consumer::LiquidFlammable(_)
+                    | Consumer::Coolant(_))
                 && consumer.base().booster
-        });
+        }).is_some();
     }
     pub fn scan(&self, block: &Block, world: &World, x: i32, y: i32, rotation: i32) -> WallFacing {
         let corner_x = x - (block.size - 1) / 2;

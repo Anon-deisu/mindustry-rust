@@ -808,7 +808,33 @@ pub fn reset_game_with_hooks<H: SaveRuntimeHooks>(
                     .with_runtime_services(logic, registry, None, &mut clear),
             }
         },
-        |logic, registry| hooks.borrow_mut().reset_event(logic, registry, client),
+        |logic, registry| {
+            hooks.borrow_mut().with_runtime_services(
+                logic,
+                registry,
+                None,
+                &mut |logic, services| {
+                    let mut frame = UnitFrameContext {
+                        state: &mut logic.state,
+                        paths: &mut logic.pathfinder,
+                        fog: &mut logic.fog,
+                        players: &mut logic.players,
+                        effects: &mut logic.effects,
+                        spawner: &mut logic.spawner,
+                        unit_physics: &mut logic.physics,
+                        services,
+                    };
+                    frame.fire_event(
+                        &mut logic.world,
+                        &mut logic.units,
+                        &mut crate::game::event_type::ResetEvent,
+                        None,
+                        None,
+                    )
+                },
+            )?;
+            hooks.borrow_mut().reset_event(logic, registry, client)
+        },
         |logic, registry, event| hooks.borrow_mut().reset_completed(logic, registry, event),
     )
 }

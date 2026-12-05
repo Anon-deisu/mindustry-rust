@@ -1,6 +1,7 @@
 pub mod binding;
 pub mod place_mode;
 pub mod placement;
+pub(crate) mod placement_chain;
 pub(crate) mod placement_hooks;
 pub mod input_handler;
 pub mod schematic_input;

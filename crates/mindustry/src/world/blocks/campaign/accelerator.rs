@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/world/blocks/campaign/Accelerator.java
 use crate::{
-    ContentId, TeamId, TilePosition,
+    ContentId, TeamId,
     arc::{
         graphics::Color,
         math::{
@@ -135,7 +135,7 @@ impl Accelerator {
             self.capacities[stack.item as usize] = stack.amount;
             block.item_capacity += stack.amount;
         }
-        block.consumers.push(Consumer::Items(ConsumeItems::new(
+        block.add_consumer(Consumer::Items(ConsumeItems::new(
             launch_requirements.to_vec(),
         )));
     }
@@ -446,13 +446,10 @@ impl AcceleratorBuild {
         &self,
         config: &Accelerator,
         world: &World,
-        position: TilePosition,
+        building: &Building,
         state: &GameState,
         network_client: bool,
     ) -> bool {
-        let Some(building) = world.build_at(position) else {
-            return false;
-        };
         !building.dead
             && world
                 .tile_at(building.tile)
@@ -507,15 +504,14 @@ impl AcceleratorBuild {
         else {
             return false;
         };
-        let position = building.tile;
+        let id = building.id;
         let can_launch = {
             let config = super::accelerator_runtime::borrow_definition(definition);
-            self.can_launch(&config, world, position, state, network_client)
+            self.can_launch(&config, world, building, state, network_client)
         };
         if !can_launch {
             return false;
         }
-        let id = world.build_at(position).unwrap().id;
         let block_id = world.buildings[&id].block.clone();
         let building = world.buildings.get_mut(&id).unwrap();
         building.consume(

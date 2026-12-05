@@ -13,7 +13,7 @@ use crate::{
         units::{
             ai_controller::{AIController, AITargeting},
             unit_controller::UnitController,
-            weapon_mount::WeaponTargetId,
+            weapon_mount::WeaponTargetRef,
         },
     },
     game::{Rules, Team, Teams},
@@ -99,6 +99,8 @@ pub trait CommandBehavior {
     fn stance_changed(&mut self, _stances: &StanceBits) {}
     fn command_position(&mut self, _position: Vec2) {}
     fn command_target(&mut self, _target: CommandTarget) {}
+    fn visit_target_refs(&self, visitor: &mut dyn FnMut(&WeaponTargetRef));
+    fn visit_building_refs(&self, visitor: &mut dyn FnMut(&crate::world::BuildingRef));
 }
 
 /// Concrete world operations are provided by the canonical runtime. This trait
@@ -126,8 +128,18 @@ pub trait CommandContext {
     fn formation_offset(&self, group: usize, index: usize) -> Option<Vec2>;
     fn update_group_raycast(&mut self, unit: &Unit, group: usize, index: usize, destination: Vec2);
     fn attack_target_position(&self, target: &CommandTarget, unit: &Unit) -> Vec2;
-    fn can_pickup_unit(&self, carrier: &Unit, definition: &UnitType, target: &Unit) -> bool;
-    fn pickup_unit(&mut self, carrier: &mut Unit, definition: &UnitType, target: EntityId);
+    fn can_pickup_unit(
+        &self,
+        carrier: &Unit,
+        definition: &UnitType,
+        target: &crate::entities::UnitRef,
+    ) -> bool;
+    fn pickup_unit(
+        &mut self,
+        carrier: &mut Unit,
+        definition: &UnitType,
+        target: &crate::entities::UnitRef,
+    );
     fn can_pickup_build_payload(
         &self,
         carrier: &Unit,
@@ -155,7 +167,7 @@ pub trait CommandContext {
     fn can_enter_payload(
         &mut self,
         unit: &mut Unit,
-        building: EntityId,
+        building: &crate::world::BuildingRef,
     ) -> Result<Option<crate::world::BuildingRef>, CommandError>;
     fn ground_stuck(&mut self, unit: &Unit, radius: f32);
     fn transfer_mined_items(
@@ -169,7 +181,7 @@ pub struct CommandAI {
     pub base: AIController,
     pub command_queue: Vec<CommandPosition>,
     pub target_pos: Option<Vec2>,
-    pub target_build: Option<EntityId>,
+    pub target_build: Option<crate::world::BuildingRef>,
     pub attack_target: Option<CommandTarget>,
     pub group: Option<usize>,
     pub group_index: usize,
@@ -288,7 +300,7 @@ impl CommandAI {
     ) -> bool {
         self.base
             .target
-            .and_then(|id| context.target(id))
+            .as_ref().map(|reference| context.target_with_detached(reference, Some(unit)))
             .is_some_and(|target| {
                 unit.within(
                     target.position.x,
@@ -486,9 +498,8 @@ impl CommandAI {
             && self.attack_target.is_none()
             && self.target_pos.is_none()
         {
-            if let Some(target) = self.base.target {
-                let ai = context.ai();
-                let target = CommandTarget::from_live_id(target, ai.world, ai.units).unwrap();
+            if let Some(target) = &self.base.target {
+                let target = CommandTarget::from_target(target);
                 self.command_target(target, false);
             }
         }
@@ -496,9 +507,8 @@ impl CommandAI {
             && self.stances.get(UnitStance::PURSUE_TARGET)
             && self.attack_target.is_none()
         {
-            if let Some(target) = self.base.target {
-                let ai = context.ai();
-                let target = CommandTarget::from_live_id(target, ai.world, ai.units).unwrap();
+            if let Some(target) = &self.base.target {
+                let target = CommandTarget::from_target(target);
                 if let Some(position) = self.target_pos {
                     self.command_queue.push(CommandPosition::Position(position));
                 }
@@ -548,7 +558,7 @@ impl CommandAI {
                     && self
                         .base
                         .target
-                        .and_then(|id| ai.target(id))
+                        .as_ref().map(|reference| ai.target_with_detached(reference, Some(unit)))
                         .is_some_and(|target| {
                             unit.within(target.position.x, target.position.y, definition.max_range)
                         });
@@ -575,27 +585,21 @@ impl CommandAI {
     ) {
         let target = {
             let ai = context.ai();
-            ai.units
-                .units
-                .values()
-                .filter(|other| {
-                    other.team == unit.team
-                        && other.is_valid()
-                        && other.is_ai()
-                        && other.id != unit.id
+            ai.closest_ally(
+                unit,
+                definition.hit_size * 2.0,
+                |other| {
+                    other.is_ai()
+                        && other.reference != unit.reference
                         && other.is_grounded()
-                        && other.within(unit.x, unit.y, definition.hit_size * 2.0)
+                        && context.can_pickup_unit(unit, definition, &other.reference)
                         && other.within(unit.x, unit.y, other.hit_size + unit.hit_size)
-                        && context.can_pickup_unit(unit, definition, other)
-                })
-                .min_by(|a, b| {
-                    Mathf::dst2(a.x, a.y, unit.x, unit.y)
-                        .total_cmp(&Mathf::dst2(b.x, b.y, unit.x, unit.y))
-                })
-                .map(|other| other.id)
+                },
+                |other| Mathf::dst2(other.x, other.y, unit.x, unit.y),
+            )
         };
         if let Some(target) = target {
-            context.pickup_unit(unit, definition, target);
+            context.pickup_unit(unit, definition, &target);
         }
     }
     fn payload_capable(definition: &UnitType) -> bool {
@@ -657,12 +661,12 @@ impl CommandAI {
                     .ai()
                     .world
                     .build_world(unit.x, unit.y)
-                    .map(|building| building.id)
+                    .map(|building| building.object_ref())
             } else {
-                self.target_build
+                self.target_build.clone()
             };
             if let Some(building) = building {
-                if let Some(building) = context.can_enter_payload(unit, building)? {
+                if let Some(building) = context.can_enter_payload(unit, &building)? {
                     return Ok(CommandUpdate::EnteredPayload(building));
                 }
             }
@@ -724,11 +728,11 @@ impl CommandAI {
                 .ai()
                 .world
                 .build_world(target_position.x, target_position.y)
-                .map(|building| building.id);
+                .map(|building| building.object_ref());
             if unit.is_grounded() && definition.path_cost_id != 2 && !ramming {
-                if let Some(id) = self.target_build {
+                if let Some(reference) = &self.target_build {
                     let ai = context.ai();
-                    let building = &ai.world.buildings[&id];
+                    let building = ai.world.resolve_building_ref_with_detached(ai.units, reference, &[], &[unit], &[]);
                     let block = ai.world.resolve_block(&building.block);
                     if ai.world.solid(building.tile_x(), building.tile_y())
                         && block.accepts_unit_payloads
@@ -748,9 +752,9 @@ impl CommandAI {
                     }
                 }
             }
-            let close_building = self.target_build.is_some_and(|id| {
+            let close_building = self.target_build.as_ref().is_some_and(|reference| {
                 let ai = context.ai();
-                let building = &ai.world.buildings[&id];
+                let building = ai.world.resolve_building_ref_with_detached(ai.units, reference, &[], &[unit], &[]);
                 !definition.circle_target
                     && unit.within(
                         building.x,
@@ -764,7 +768,7 @@ impl CommandAI {
                 && self
                     .base
                     .target
-                    .and_then(|id| context.ai().target(id))
+                    .as_ref().map(|reference| context.ai().target_with_detached(reference, Some(unit)))
                     .is_some_and(|target| {
                         unit.within(target.position.x, target.position.y, definition.range - 2.0)
                     });
@@ -854,7 +858,7 @@ impl CommandAI {
             if do_move {
                 let ai = context.ai();
                 if definition.circle_target && self.attack_target.is_some() {
-                    self.base.target = self.attack_target.as_ref().map(CommandTarget::id);
+                    self.base.target = self.attack_target.as_ref().map(CommandTarget::target_ref);
                     self.base
                         .circle_attack(unit, definition, &ai, definition.circle_target_radius);
                 } else {
@@ -1149,7 +1153,7 @@ impl AITargeting for CommandTargeting<'_> {
         range: f32,
         air: bool,
         ground: bool,
-    ) -> Option<WeaponTargetId> {
+    ) -> Option<WeaponTargetRef> {
         if !definition.auto_find_target
             && !self.stances.get(UnitStance::PATROL)
             && self.target_pos.is_some()
@@ -1169,7 +1173,7 @@ impl AITargeting for CommandTargeting<'_> {
         range: f32,
         air: bool,
         ground: bool,
-    ) -> Option<WeaponTargetId> {
+    ) -> Option<WeaponTargetRef> {
         if !self.near_attack_target(x, y, range, context, unit) {
             return context.find_target(
                 unit.team,
@@ -1182,9 +1186,9 @@ impl AITargeting for CommandTargeting<'_> {
             );
         }
         let target = self.attack_target?;
-        target.check_target(air, ground, context, Some(unit)).then(|| target.id())
+        target.check_target(air, ground, context, Some(unit)).then(|| target.target_ref())
     }
-    fn retarget_interval(&self, _target: Option<WeaponTargetId>) -> f32 {
+    fn retarget_interval(&self, _target: Option<&WeaponTargetRef>) -> f32 {
         if self.attack_target.is_some() {
             10.0
         } else {

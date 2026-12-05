@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/entities/comp/MinerComp.java
 // Source: core/src/mindustry/input/InputHandler.java (item transfer timing)
-use super::unit_comp::{Unit, UnitEvent};
+use super::unit_comp::Unit;
 use crate::{
     ContentId, EntityId, TeamId,
     core::{World, runtime_context::UnitFrameContext},
@@ -290,15 +290,14 @@ impl MiningRuntime {
                 let tile = world.tile_at(position).unwrap();
                 let (x, y) = (tile.worldx(), tile.worldy());
                 if world.rng.chance((0.035 * rate) as f64) {
-                    unit.events.push(UnitEvent::Effect {
-                        unit: unit.id,
-                        name: "unitMine".into(),
-                        x: x + world.rng.range(2.0),
-                        y: y + world.rng.range(2.0),
-                        rotation: 0.0,
-                        color: world.items[item as usize].color,
-                        parentize: false,
-                    });
+                    frame.emit_plain_effect(
+                        &world.timers,
+                        "unitMine",
+                        x + world.rng.range(2.0),
+                        y + world.rng.range(2.0),
+                        0.0,
+                        world.items[item as usize].color,
+                    );
                 }
                 if unit.mine_timer
                     >= 50.0

@@ -141,6 +141,8 @@ impl super::Application {
         let context = SchematicLibraryContext {
             registry: &self.content,
             blocks,
+            world: &self.logic.world,
+            units: &self.logic.units,
             network_client: self.logic.network_client,
             researched: &self.logic.state.rules.researched,
         };
@@ -505,9 +507,11 @@ impl super::Application {
                 .unit_group
                 .copy()
                 .into_iter()
-                .find_map(|id| {
-                    let unit = &self.logic.units.units[&id];
-                    unit.spawned_by_core.then(|| unit.unit_ref())
+                .find(|reference| {
+                    self.logic
+                        .units
+                        .resolve_ref(&self.logic.world, reference, None)
+                        .spawned_by_core
                 });
             if let Some(unit) = player_unit {
                 self.logic.units.remove_ref(
@@ -679,9 +683,11 @@ impl super::Application {
             SchematicCommand::ImportClipboard => {
                 let text = self.clipboard_text()?.ok_or("@schematic.invalid")?;
                 let blocks = &self.logic.world.blocks;
-                let schematic = Schematics::read_base64(&text, &self.content, blocks, |reference| {
-                    SchematicBlockKind::for_block(blocks.resolve(reference))
-                })?;
+                let schematic = Schematics::read_base64(
+                    &text, &self.content, blocks,
+                    |reference| SchematicBlockKind::for_block(blocks.resolve(reference)),
+                    &|position| self.logic.world.build_at(position).map(mindustry::world::Building::object_ref),
+                )?;
                 let schematic = self.add_imported_schematic(schematic);
                 self.schematic_imported(&schematic);
                 return Ok(());
@@ -698,6 +704,7 @@ impl super::Application {
                         &self.schematics.all()[*index],
                         &self.content,
                         &self.logic.world.blocks,
+                        &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile,
                     )?;
                 self.copy_text(&text)?;
                 self.ui.show_info_fade("@copied");
@@ -794,6 +801,7 @@ impl super::Application {
             schematic,
             &self.content,
             &self.logic.world.blocks,
+            &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile,
         ) {
             self.ui.show_error_message(error.to_string());
         }
@@ -808,6 +816,8 @@ impl super::Application {
         let context = SchematicLibraryContext {
             registry: &self.content,
             blocks: &self.logic.world.blocks,
+            world: &self.logic.world,
+            units: &self.logic.units,
             network_client: self.logic.network_client,
             researched: &self.logic.state.rules.researched,
         };
@@ -919,9 +929,11 @@ impl super::Application {
                 NativeUiFileRequest::SchematicImport => {
                     for file in files {
                         let blocks = &self.logic.world.blocks;
-                        let schematic = Schematics::read_file(&file, &self.content, blocks, |reference| {
-                            SchematicBlockKind::for_block(blocks.resolve(reference))
-                        });
+                        let schematic = Schematics::read_file(
+                            &file, &self.content, blocks,
+                            |reference| SchematicBlockKind::for_block(blocks.resolve(reference)),
+                            &|position| self.logic.world.build_at(position).map(mindustry::world::Building::object_ref),
+                        );
                         match schematic {
                             Ok(schematic) => {
                                 let schematic = self.add_imported_schematic(schematic);
@@ -933,7 +945,10 @@ impl super::Application {
                 }
                 NativeUiFileRequest::SchematicExport { schematic, index } => {
                     self.schematics
-                        .export_file(&schematic, &files[0], &self.content, &self.logic.world.blocks)?;
+                        .export_file(
+                            &schematic, &files[0], &self.content, &self.logic.world.blocks,
+                            &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile,
+                        )?;
                     self.ui
                         .schematics
                         .command_succeeded(&SchematicCommand::ExportFile(index));

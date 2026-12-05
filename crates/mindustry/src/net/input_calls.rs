@@ -590,7 +590,11 @@ fn encode_call_detached(
                     world.resolve_building_ref_with_detached(units, reference, &[],
                         detached_unit.as_slice(), &[]).tile
                 }))?;
-                type_io::write_object(output, value)
+                type_io::write_object(output, value, &|reference| {
+                    world.resolve_building_ref_with_detached(
+                        units, reference, &[], detached_unit.as_slice(), &[],
+                    ).tile
+                })
             }
             InputCall::TileTap { tile } => output.write_i32(tile.unwrap_or(-1)),
             InputCall::RotateBlock { build, direction } => {

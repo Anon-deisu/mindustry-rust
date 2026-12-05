@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/entities/units/AIController.java
-use super::{unit_controller::UnitController, weapon_mount::WeaponTargetId};
+use super::{unit_controller::UnitController, weapon_mount::WeaponTargetRef};
 use crate::{
     EntityId,
     ai::types::AiContext,
@@ -22,7 +22,7 @@ pub trait AITargeting {
         range: f32,
         air: bool,
         ground: bool,
-    ) -> Option<WeaponTargetId> {
+    ) -> Option<WeaponTargetRef> {
         context.find_target(
             unit.team,
             x,
@@ -43,10 +43,10 @@ pub trait AITargeting {
         range: f32,
         air: bool,
         ground: bool,
-    ) -> Option<WeaponTargetId> {
+    ) -> Option<WeaponTargetRef> {
         self.find_target(unit, definition, context, x, y, range, air, ground)
     }
-    fn retarget_interval(&self, target: Option<WeaponTargetId>) -> f32 {
+    fn retarget_interval(&self, target: Option<&WeaponTargetRef>) -> f32 {
         if target.is_none() { 40.0 } else { 90.0 }
     }
     fn retarget_override(&self) -> Option<bool> {
@@ -55,10 +55,10 @@ pub trait AITargeting {
     fn invalid(
         &self,
         context: &AiContext<'_>,
-        target: Option<WeaponTargetId>,
+        target: Option<&WeaponTargetRef>,
         unit: &Unit,
     ) -> bool {
-        context.invalid(target, unit.team, unit.x, unit.y, f32::MAX)
+        context.invalid_with_detached(target, unit.team, unit.x, unit.y, f32::MAX, Some(unit))
     }
     fn should_shoot(&self) -> bool {
         true
@@ -69,13 +69,13 @@ pub trait AITargeting {
     fn check_target(
         &self,
         context: &AiContext<'_>,
-        target: Option<WeaponTargetId>,
+        target: Option<&WeaponTargetRef>,
         unit: &Unit,
         x: f32,
         y: f32,
         range: f32,
     ) -> bool {
-        context.invalid(target, unit.team, x, y, range)
+        context.invalid_with_detached(target, unit.team, x, y, range, Some(unit))
     }
 }
 pub struct DefaultTargeting;
@@ -87,8 +87,8 @@ pub struct AIController {
     pub bound_object: Option<u64>,
     pub timers: [f32; 4],
     pub no_target_time: f32,
-    pub target: Option<WeaponTargetId>,
-    pub bomber_target: Option<WeaponTargetId>,
+    pub target: Option<WeaponTargetRef>,
+    pub bomber_target: Option<WeaponTargetRef>,
     pub turning_away: bool,
 }
 impl AIController {
@@ -134,10 +134,11 @@ impl AIController {
         matches!(
             unit.payloads.last(),
             Some(crate::world::blocks::payloads::Payload::Unit(_))
-        ) && matches!(self.target, Some(WeaponTargetId::Building(_)))
+        ) && matches!(&self.target, Some(WeaponTargetRef::Building(_)))
             && self
                 .target
-                .and_then(|id| context.target(id))
+                .as_ref()
+                .map(|reference| context.target_with_detached(reference, Some(unit)))
                 .is_some_and(|target| {
                     unit.within(
                         target.position.x,
@@ -206,7 +207,7 @@ impl AIController {
         let rotation = unit.rotation - 90.0;
         let retarget = match targeting.retarget_override() {
             Some(value) => value,
-            None => self.timer_get(0, context.time, targeting.retarget_interval(self.target)),
+            None => self.timer_get(0, context.time, targeting.retarget_interval(self.target.as_ref())),
         };
         if retarget {
             self.target = targeting.find_main_target(
@@ -221,10 +222,14 @@ impl AIController {
             );
         }
         self.no_target_time += context.delta;
-        if targeting.invalid(context, self.target, unit) {
+        if targeting.invalid(context, self.target.as_ref(), unit) {
             if self
                 .target
-                .is_some_and(|id| context.target(id).is_none_or(|target| !target.valid))
+                .as_ref()
+                .is_some_and(|reference| {
+                    matches!(reference, WeaponTargetRef::Unit(_) | WeaponTargetRef::Building(_))
+                        && !context.target_with_detached(reference, Some(unit)).valid
+                })
             {
                 self.target_invalidated(context.time);
             }
@@ -246,12 +251,11 @@ impl AIController {
             }
             let mount_x = unit.x + Angles::trnsx_xy(rotation, weapon.x, weapon.y);
             let mount_y = unit.y + Angles::trnsy_xy(rotation, weapon.x, weapon.y);
-            let target = if definition.single_target {
-                self.target
+            if definition.single_target {
+                unit.mounts[index].target = self.target.clone();
             } else {
-                let mut selected = unit.mounts[index].target;
                 if retarget {
-                    selected = targeting.find_target(
+                    unit.mounts[index].target = targeting.find_target(
                         unit,
                         definition,
                         context,
@@ -262,15 +266,20 @@ impl AIController {
                         bullet.collides_ground,
                     );
                 }
-                if targeting.check_target(context, selected, unit, mount_x, mount_y, range) {
-                    selected = None;
+                if targeting.check_target(
+                    context,
+                    unit.mounts[index].target.as_ref(),
+                    unit,
+                    mount_x,
+                    mount_y,
+                    range,
+                ) {
+                    unit.mounts[index].target = None;
                 }
-                selected
-            };
-            let mount = &mut unit.mounts[index];
-            mount.target = target;
+            }
             let mut shoot = false;
-            if let Some(target) = mount.target.and_then(|id| context.target(id)) {
+            if let Some(reference) = unit.mounts[index].target.as_ref() {
+                let target = context.target_with_detached(reference, Some(unit));
                 shoot = Mathf::within(
                     target.position.x,
                     target.position.y,
@@ -279,19 +288,18 @@ impl AIController {
                     range + target.hit_size / 2.0,
                 ) && targeting.should_shoot();
                 if definition.auto_drop_bombs && !shoot {
-                    if self
-                        .bomber_target
-                        .and_then(|id| context.target(id))
-                        .is_none_or(|target| {
-                            !target.valid
-                                || !Mathf::within(
-                                    target.position.x,
-                                    target.position.y,
-                                    unit.x,
-                                    unit.y,
-                                    unit.hit_size / 2.0 + target.hit_size / 2.0,
-                                )
-                        })
+                    if self.bomber_target.as_ref().is_none_or(|reference| {
+                        !context.target_is_added(reference, Some(unit)) || {
+                            let target = context.target_with_detached(reference, Some(unit));
+                            !Mathf::within(
+                                target.position.x,
+                                target.position.y,
+                                unit.x,
+                                unit.y,
+                                unit.hit_size / 2.0 + target.hit_size / 2.0,
+                            )
+                        }
+                    })
                     {
                         self.bomber_target = context.find_target_filtered(
                             unit.team,
@@ -314,11 +322,15 @@ impl AIController {
                     bullet.speed,
                     context.delta,
                 );
-                mount.aim_x = aim.x;
-                mount.aim_y = aim.y;
+                unit.mounts[index].aim_x = aim.x;
+                unit.mounts[index].aim_y = aim.y;
             }
-            mount.shoot = shoot && targeting.should_fire();
+            let mount = &mut unit.mounts[index];
+            mount.shoot = shoot;
             mount.rotate = shoot;
+            if !targeting.should_fire() {
+                mount.shoot = false;
+            }
             unit.is_shooting |= mount.shoot;
             if mount.target.is_none()
                 && !shoot
@@ -337,11 +349,18 @@ impl AIController {
     }
     pub fn face_target(&self, unit: &mut Unit, definition: &UnitType, context: &AiContext<'_>) {
         if definition.omni_movement || definition.constructor == UnitEntityKind::Mech {
-            if !context.invalid(self.target, unit.team, unit.x, unit.y, definition.max_range)
+            if !context.invalid_with_detached(
+                self.target.as_ref(),
+                unit.team,
+                unit.x,
+                unit.y,
+                definition.max_range,
+                Some(unit),
+            )
                 && definition.face_target
                 && !definition.weapons.is_empty()
             {
-                let target = context.target(self.target.unwrap()).unwrap();
+                let target = context.target_with_detached(self.target.as_ref().unwrap(), Some(unit));
                 let bullet = &context.combat.bullet_types[definition.weapons[0].bullet as usize];
                 let aim = Predict::intercept_moving(
                     Vec2::new(unit.x, unit.y),
@@ -450,14 +469,15 @@ impl AIController {
         context: &AiContext<'_>,
         circle_length: f32,
     ) {
-        let Some(target) = self.target.and_then(|id| context.target(id)) else {
+        let Some(reference) = self.target.as_ref() else {
             return;
         };
+        let target = context.target_with_detached(reference, Some(unit));
         let mut vector = Vec2::new(target.position.x - unit.x, target.position.y - unit.y);
         let angle = Angles::angle_between(unit.x, unit.y, target.position.x, target.position.y);
         let difference = Angles::angle_dist(angle, unit.rotation);
-        if let WeaponTargetId::Unit(id) = target.id {
-            let other = &context.units.units[&id];
+        if let WeaponTargetRef::Unit(reference) = &target.reference {
+            let other = context.units.resolve_ref(context.world, reference, Some(unit));
             if other.collision_layer(context.units.unit_type(other.type_id))
                 == unit.collision_layer(definition)
             {
@@ -466,6 +486,7 @@ impl AIController {
                         .set_length(self.pref_speed(unit, definition, context))
                         .scl(-1.0);
                     unit.move_pref(vector, definition, context.delta);
+                    let other = context.units.resolve_ref(context.world, reference, Some(unit));
                     if !unit.within(
                         other.x,
                         other.y,

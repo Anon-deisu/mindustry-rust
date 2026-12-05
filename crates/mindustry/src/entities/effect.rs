@@ -55,13 +55,35 @@ pub(crate) fn strong_position_parent(
     units: &crate::entities::UnitWorld,
     detached: Option<&crate::entities::Unit>,
 ) -> Option<ParentTransform> {
-    if let Some(reference) = data.downcast_ref::<crate::entities::UnitRef>() {
+    use crate::entities::abilities::{AbilityHealthRef, ShieldEffectData};
+    use crate::logic::LogicObject;
+
+    let unit_reference = data.downcast_ref::<crate::entities::UnitRef>()
+        .or_else(|| match data.downcast_ref::<ShieldEffectData>() {
+            Some(ShieldEffectData::Unit(reference))
+            | Some(ShieldEffectData::Target(AbilityHealthRef::Unit(reference))) => Some(reference),
+            _ => None,
+        })
+        .or_else(|| match data.downcast_ref::<LogicObject>() {
+            Some(LogicObject::Unit(reference)) => Some(reference),
+            _ => None,
+        });
+    if let Some(reference) = unit_reference {
         let unit = units.resolve_ref(world, reference, detached);
         return Some(ParentTransform {
             position: Vec2::new(unit.x, unit.y), rotation: Some(unit.rotation),
         });
     }
-    if let Some(reference) = data.downcast_ref::<crate::world::BuildingRef>() {
+    let building_reference = data.downcast_ref::<crate::world::BuildingRef>()
+        .or_else(|| match data.downcast_ref::<ShieldEffectData>() {
+            Some(ShieldEffectData::Target(AbilityHealthRef::Building(reference))) => Some(reference),
+            _ => None,
+        })
+        .or_else(|| match data.downcast_ref::<LogicObject>() {
+            Some(LogicObject::Building(reference)) => Some(reference),
+            _ => None,
+        });
+    if let Some(reference) = building_reference {
         let building = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_slice(), &[]);
         return Some(ParentTransform {
             position: Vec2::new(building.x, building.y),

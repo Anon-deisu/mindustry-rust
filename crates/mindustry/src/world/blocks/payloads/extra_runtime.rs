@@ -18,6 +18,7 @@ use super::{
 use crate::{
     ContentId, TilePosition,
     ai::types::ControllerState,
+    arc::graphics::Color,
     arc::math::{Angles, Mathf, Vec2},
     content::runtime_context::RuntimeUnitRequirements,
     core::{World, runtime_context::UnitFrameContext},
@@ -46,7 +47,6 @@ pub enum PayloadExtraState {
 }
 #[derive(Clone, Debug)]
 pub enum PayloadExtraEvent {
-    Deconstruct { x: f32, y: f32, size: f32 },
     Driver(PayloadDriverEvent),
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -402,12 +402,10 @@ fn update_driver(
             Angles::trnsy(rotation, driver_config(definition).length),
         );
         let rotation = driver(world, units, receiver, detached.as_deref()).turret_rotation;
-        events.push(PayloadExtraEvent::Driver(PayloadDriverEvent::Effect {
-            effect: driver_config(definition).receive_effect.clone(),
-            x: x - cx / 2.0,
-            y: y - cy / 2.0,
-            rotation,
-        }));
+        let effect = driver_config(definition).receive_effect.clone();
+        frame.emit_plain_effect(
+            &world.timers, &effect, x - cx / 2.0, y - cy / 2.0, rotation, Color::WHITE,
+        );
         with_driver(
             world,
             units,
@@ -684,6 +682,7 @@ fn update_driver(
                                 definition,
                                 world,
                                 units,
+                                frame,
                                 receiver,
                                 &link,
                                 &mut events,
@@ -727,6 +726,7 @@ fn fire_driver(
     definition: &Definition<PayloadDefinition>,
     world: &mut World,
     units: &mut UnitWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
     receiver: &BuildingRef,
     target: &BuildingRef,
     events: &mut Vec<PayloadExtraEvent>,
@@ -739,18 +739,12 @@ fn fire_driver(
         Angles::trnsx(rotation, driver_config(definition).length),
         Angles::trnsy(rotation, driver_config(definition).length),
     );
-    events.push(PayloadExtraEvent::Driver(PayloadDriverEvent::Effect {
-        effect: driver_config(definition).shoot_effect.clone(),
-        x: x + cx,
-        y: y + cy,
-        rotation,
-    }));
-    events.push(PayloadExtraEvent::Driver(PayloadDriverEvent::Effect {
-        effect: driver_config(definition).smoke_effect.clone(),
-        x,
-        y,
-        rotation,
-    }));
+    let effect = driver_config(definition).shoot_effect.clone();
+    frame.emit_plain_effect(
+        &world.timers, &effect, x + cx, y + cy, rotation, Color::WHITE,
+    );
+    let effect = driver_config(definition).smoke_effect.clone();
+    frame.emit_plain_effect(&world.timers, &effect, x, y, rotation, Color::WHITE);
     events.push(PayloadExtraEvent::Driver(PayloadDriverEvent::Shake {
         x,
         y,
@@ -1281,11 +1275,14 @@ fn update_deconstructor(
         else {
             unreachable!()
         };
-        let event = PayloadExtraEvent::Deconstruct {
-            x: building.x,
-            y: building.y,
-            size: state.deconstructing.as_ref().unwrap().size(&world.blocks) / TILE_SIZE,
-        };
+        frame.emit_plain_effect(
+            &world.timers,
+            "breakBlock",
+            building.x,
+            building.y,
+            state.deconstructing.as_ref().unwrap().size(&world.blocks) / TILE_SIZE,
+            Color::WHITE,
+        );
         let payload = with_extra_base(world, units, receiver, detached, |_, _, state| {
             let PayloadExtraState::Deconstructor(state) = state else {
                 unreachable!()
@@ -1294,7 +1291,7 @@ fn update_deconstructor(
             state.deconstructing.take().unwrap()
         });
         units.retire_payload(world, payload);
-        Ok(vec![event])
+        Ok(Vec::new())
     } else {
         Ok(Vec::new())
     }
@@ -1385,7 +1382,7 @@ fn update_source(
                 graph_id,
                 world.empty_tile_ref(),
             );
-            payload.initialize_state(world);
+            payload.initialize_state(world, units);
             with_extra(
                 world,
                 units,

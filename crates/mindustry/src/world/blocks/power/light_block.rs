@@ -54,11 +54,9 @@ impl LightBlock {
         points: &mut Vec<Point2>,
         valid: impl FnMut(Point2) -> bool,
     ) {
-        let radius_squared = (self.radius * 0.7 / TILE_SIZE).powi(2) * 3.0;
+        let radius_squared = Mathf::pow(self.radius * 0.7 / TILE_SIZE, 2.0) * 3.0;
         Placement::calculate_nodes(points, valid, |point, other| {
-            let dx = (point.x - other.x) as f32;
-            let dy = (point.y - other.y) as f32;
-            dx * dx + dy * dy <= radius_squared
+            point.dst2(other) <= radius_squared
         });
     }
     pub fn minimap_color(building: Option<&LightBuild>) -> u32 {

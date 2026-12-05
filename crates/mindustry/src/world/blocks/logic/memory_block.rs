@@ -112,7 +112,7 @@ impl MemoryBuild {
         &mut self,
         content: &impl Fn(crate::ctype::ContentType, i16) -> Option<i16>,
         block: &impl Fn(crate::ContentId) -> Option<crate::ctype::ContentRef>,
-        building: &impl Fn(crate::TilePosition) -> Option<crate::EntityId>,
+        building: &impl Fn(crate::TilePosition) -> Option<crate::world::building_ref::BuildingRef>,
         unit: &impl Fn(crate::EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) {
         for (index, value) in self.pending_load.drain(..) {
@@ -125,7 +125,7 @@ impl MemoryBuild {
     pub fn write_saved<W: std::io::Write>(
         &self,
         output: &mut crate::io::data::Writes<W>,
-        position: &impl Fn(crate::EntityId) -> Option<crate::TilePosition>,
+        position: &impl Fn(&crate::world::building_ref::BuildingRef) -> crate::TilePosition,
     ) -> std::io::Result<()> {
         output.write_i32(self.memory.len() as i32)?;
         for value in &self.memory {

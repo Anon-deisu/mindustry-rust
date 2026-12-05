@@ -2,7 +2,7 @@
 use super::runtime::{LogisticsBlock, LogisticsState};
 use crate::{
     TilePosition,
-    arc::math::Rand,
+    arc::{graphics::Color, math::Rand, util::time::DelayQueue},
     core::{World, runtime_context::UnitFrameContext},
     ctype::ContentType,
     entities::{
@@ -10,6 +10,7 @@ use crate::{
         all_group::{AllEntity, AllGroup},
         draw_group::{DrawEntity, DrawGroup},
         entity_pool::EntityHandle,
+        simulation_timers::SimulationTask,
     },
     game::event_type::LaunchItemEvent,
     graphics::{DrawList, draw::RegionSource},
@@ -31,15 +32,6 @@ pub enum LaunchEvent {
         y: f32,
         pitch: f32,
     },
-    LaunchEffect {
-        x: f32,
-        y: f32,
-    },
-    Smoke {
-        x: f32,
-        y: f32,
-        progress: f32,
-    },
     Shake {
         x: f32,
         y: f32,
@@ -47,14 +39,16 @@ pub enum LaunchEvent {
         duration: f32,
     },
 }
-struct LiveLaunchContext<'a> {
+struct LiveLaunchContext<'a, 'frame, 'services> {
     payloads: &'a mut Vec<LaunchPayload>,
     group: &'a AllGroup,
     draw_group: &'a DrawGroup,
     events: &'a mut Vec<LaunchEvent>,
     random: &'a mut Rand,
+    timers: &'a DelayQueue<SimulationTask>,
+    frame: &'a mut UnitFrameContext<'frame, 'services>,
 }
-impl LaunchPadContext for LiveLaunchContext<'_> {
+impl LaunchPadContext for LiveLaunchContext<'_, '_, '_> {
     fn launch_sound(&mut self, config: &LaunchPad, x: f32, y: f32) {
         self.events.push(LaunchEvent::Sound {
             name: config.launch_sound.clone(),
@@ -71,7 +65,8 @@ impl LaunchPadContext for LiveLaunchContext<'_> {
         add_payload(self.payloads, self.group, self.draw_group, payload);
     }
     fn launch_effect(&mut self, x: f32, y: f32) {
-        self.events.push(LaunchEvent::LaunchEffect { x, y });
+        self.frame
+            .emit_plain_effect(self.timers, "launchPod", x, y, 0.0, Color::WHITE);
     }
     fn shake(&mut self, x: f32, y: f32, amount: f32, duration: f32) {
         self.events.push(LaunchEvent::Shake {
@@ -121,6 +116,7 @@ impl World {
         &mut self,
         position: TilePosition,
         delta: f32,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) {
         let id = self.build_at(position).unwrap().id;
         let reference = self.buildings[&id].object_ref();
@@ -134,6 +130,8 @@ impl World {
             draw_group: &self.draw_entities,
             events: &mut self.logistics.launch_events,
             random: &mut self.rng,
+            timers: &self.timers,
+            frame,
         };
         state.update(
             config,
@@ -163,9 +161,9 @@ impl World {
             .iter_mut()
             .find(|payload| payload.identity.ptr_eq(reference))
             .unwrap();
-        let events = &mut self.logistics.launch_events;
+        let timers = &self.timers;
         let removed = payload.update(delta, self.time, &mut self.rng, |x, y, progress| {
-            events.push(LaunchEvent::Smoke { x, y, progress });
+            frame.emit_plain_effect(timers, "rocketSmoke", x, y, progress, Color::WHITE);
         });
         if removed {
             self.remove_launch_payload(reference, combat, access, frame)?;

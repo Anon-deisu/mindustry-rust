@@ -46,12 +46,14 @@ impl Reconstructor {
     pub fn init_capacities(&mut self, block: &mut Block, item_count: usize) {
         self.capacities = vec![0; item_count];
         block.item_capacity = 10;
-        if let Some(Consumer::Items(consumer)) = block
-            .consumers
-            .iter()
-            .find(|consumer| matches!(consumer, Consumer::Items(_)))
-        {
-            for stack in &consumer.items {
+        if let Some(consumer) = block.find_consumer(|consumer| matches!(consumer, Consumer::Items(_))) {
+            let items = {
+                let consumer = consumer.borrow();
+                let Consumer::Items(consumer) = &*consumer else { unreachable!() };
+                consumer.items.clone()
+            };
+            for stack in items.borrow().iter() {
+                let stack = stack.borrow();
                 self.capacities[stack.item as usize] =
                     self.capacities[stack.item as usize].max(stack.amount * 2);
                 block.item_capacity = block.item_capacity.max(stack.amount * 2);

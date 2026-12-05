@@ -12,7 +12,7 @@ use crate::{
         bullet::{BulletDefinition, BulletType},
         pattern::Pattern,
         unit_sorts::UnitSort,
-        units::weapon_mount::WeaponTargetId,
+        units::weapon_mount::WeaponTargetRef,
     },
     world::Building,
 };
@@ -282,28 +282,13 @@ pub enum TurretSpecialState {
     Laser(LaserState),
     PayloadAmmo(PayloadAmmoState),
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TurretTargetId {
-    Entity(WeaponTargetId),
+    Entity(WeaponTargetRef),
     Fire(EntityId),
 }
 #[derive(Clone, Debug)]
 pub enum TurretEvent {
-    Beam {
-        name: String,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        color: Color,
-        target: Vec2,
-    },
-    Effect {
-        name: String,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        color: Color,
-    },
     Sound {
         name: String,
         x: f32,

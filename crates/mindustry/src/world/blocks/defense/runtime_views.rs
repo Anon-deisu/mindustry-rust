@@ -15,6 +15,24 @@ use crate::{
 };
 
 impl DefenseRuntime {
+    pub fn build_turret_status(
+        world: &World,
+        units: &UnitWorld,
+        building: &Building,
+        tick: f64,
+    ) -> Option<crate::world::meta::BlockStatus> {
+        let DefenseState::BuildTurret(state) = world.defense.states.get(&building.id)? else {
+            return None;
+        };
+        Some(if state.base.activation_timer > 0.0 {
+            crate::world::meta::BlockStatus::Inactive
+        } else {
+            let block = world.resolve_block(&building.block);
+            let should_consume = !units.resolve_ref(world, &state.unit, None).plans.is_empty()
+                && !building.is_heal_suppressed(block.suppressable, world.time);
+            building.status(tick, should_consume, true)
+        })
+    }
     pub fn generated_icons(
         &self,
         block: &Block,
@@ -29,6 +47,10 @@ impl DefenseRuntime {
             ]),
             DefenseBlock::Regen(config) => Some(config.icons(block, regions)),
             DefenseBlock::RepairTurret(config) => Some(config.icons(block, regions)),
+            DefenseBlock::BuildTurret(_) => Some(vec![
+                Self::build_turret_base_region(block, regions),
+                regions.region(&block.name),
+            ]),
             DefenseBlock::Radar(config) => Some(vec![
                 regions.region(&format!("{}-base", block.name)),
                 regions.region(&block.name),
@@ -90,14 +112,96 @@ impl DefenseRuntime {
         );
         true
     }
+    fn build_turret_base_region(
+        block: &Block,
+        regions: &dyn crate::graphics::draw::RegionSource,
+    ) -> TextureRegion {
+        let base = format!("{}-base", block.name);
+        regions.region(&if regions.has_region(&base) {
+            base
+        } else {
+            format!("block-{}", block.size)
+        })
+    }
+    fn draw_build_turret_fields(
+        world: &World,
+        units: &UnitWorld,
+        building: &Building,
+        config: &super::build_turret::BuildTurret,
+        state: &super::build_turret::BuildTurretBuild,
+        regions: &dyn crate::graphics::draw::RegionSource,
+        rules: &crate::game::Rules,
+        editor: bool,
+        animate_shields: bool,
+        draw: &mut DrawList,
+    ) {
+        let block = world.resolve_block(&building.block);
+        let glow = regions.region(&format!("{}-glow", block.name));
+        state.draw(
+            building,
+            config,
+            &Self::build_turret_base_region(block, regions),
+            &regions.region(&block.name),
+            regions.is_found(&glow).then_some(&glow),
+            draw,
+        );
+        if building.efficiency > 0.0 {
+            use crate::arc::math::{Angles, Mathf};
+            let unit = units.resolve_ref(world, &state.unit, None);
+            let definition = units.unit_type(unit.type_id);
+            if !unit.actively_building(definition, world, rules, editor)
+                && unit.last_active_plan.is_none()
+            {
+                return;
+            }
+            draw.z = crate::graphics::Layer::FLYING_UNIT;
+            draw.defer_builder_plan(&state.unit);
+            if definition.draw_build_beam {
+                let focus = definition.build_beam_offset + Mathf::absin(world.time, 3.0, 0.6);
+                unit.draw_building_beam(
+                    unit.x + Angles::trnsx(unit.rotation, focus),
+                    unit.y + Angles::trnsy(unit.rotation, focus),
+                    definition,
+                    world,
+                    rules,
+                    editor,
+                    world.time,
+                    animate_shields,
+                    draw,
+                );
+            }
+        }
+    }
+    pub fn draw_build_turret_place(
+        config: &super::build_turret::BuildTurret,
+        block: &Block,
+        x: i32,
+        y: i32,
+        fog: bool,
+        draw: &mut DrawList,
+    ) {
+        use crate::graphics::{Drawf, Pal};
+        let (x, y) = (x as f32 * 8.0 + block.offset, y as f32 * 8.0 + block.offset);
+        Drawf::dash_circle(draw, x, y, config.base.range, Pal::PLACING);
+        if config.base.fog_radius_multiplier < 0.99 && fog {
+            Drawf::dash_circle(
+                draw, x, y, config.base.range * config.base.fog_radius_multiplier,
+                Pal::LIGHTISH_GRAY,
+            );
+        }
+    }
     /// Full draw overrides which replace Building.draw; additive overlays retain their separate pass.
     pub fn draw_building(
         world: &World,
+        units: &UnitWorld,
         building: &Building,
         regions: &dyn crate::graphics::draw::RegionSource,
         draw: &mut DrawList,
         random: &mut crate::arc::math::Rand,
         lod: crate::graphics::Lod,
+        rules: &crate::game::Rules,
+        editor: bool,
+        animate_shields: bool,
     ) -> bool {
         let Some(definition) = world.defense.blocks.get(&building.block.object_id()) else {
             return false;
@@ -105,6 +209,12 @@ impl DefenseRuntime {
         let config = definition.borrow();
         let block = world.resolve_block(&building.block);
         match (&*config, &world.defense.states[&building.id]) {
+            (DefenseBlock::BuildTurret(config), DefenseState::BuildTurret(state)) => {
+                Self::draw_build_turret_fields(
+                    world, units, building, config, state, regions, rules, editor,
+                    animate_shields, draw,
+                );
+            }
             (DefenseBlock::Door(config), DefenseState::Door(state)) => state.draw(
                 building,
                 &regions.region(&block.name),
@@ -167,6 +277,8 @@ impl DefenseRuntime {
         delta: f32,
         animate_shields: bool,
         units: &UnitWorld,
+        rules: &crate::game::Rules,
+        editor: bool,
         paused: bool,
         ui_scale: f32,
         display: &impl super::target_dummy::TargetDummyDisplay,
@@ -248,6 +360,8 @@ impl DefenseRuntime {
                     delta,
                     animate_shields,
                     units,
+                    rules,
+                    editor,
                     paused,
                     ui_scale,
                     display,
@@ -267,6 +381,8 @@ impl DefenseRuntime {
                 delta,
                 animate_shields,
                 units,
+                rules,
+                editor,
                 paused,
                 ui_scale,
                 display,
@@ -394,6 +510,7 @@ impl DefenseRuntime {
             DefenseBlock::Thruster(_) | DefenseBlock::Door(_) | DefenseBlock::AutoDoor(_) => None,
             DefenseBlock::ShockMine(_)
             | DefenseBlock::RepairTower(_)
+            | DefenseBlock::BuildTurret(_)
             | DefenseBlock::RepairTurret(_) => None,
         }
     }
@@ -413,7 +530,7 @@ impl DefenseRuntime {
         &self,
         world: &World,
         plan: &crate::entities::units::BuildPlan,
-        _plans: &[crate::entities::units::BuildPlan],
+        _plans: &[&crate::entities::units::BuildPlan],
         plan_team: Option<TeamId>,
         regions: &dyn crate::graphics::draw::RegionSource,
         draw: &mut DrawList,
@@ -486,6 +603,7 @@ impl DefenseRuntime {
         let definition = self.blocks.get(&building.block.object_id())?;
         let config = definition.borrow();
         match &*config {
+            DefenseBlock::BuildTurret(config) => Some(config.base.range),
             DefenseBlock::RepairTurret(config) => Some(config.repair_radius),
             DefenseBlock::RepairTower(config) => Some(config.range),
             DefenseBlock::Mend(config) => Some(config.range),
@@ -511,6 +629,14 @@ impl DefenseRuntime {
         }
     }
     pub fn sense(&self, building: &Building, access: crate::logic::LAccess) -> Option<f64> {
+        self.sense_state(building, self.states.get(&building.id), access)
+    }
+    pub fn sense_state(
+        &self,
+        building: &Building,
+        state: Option<&DefenseState>,
+        access: crate::logic::LAccess,
+    ) -> Option<f64> {
         use crate::logic::LAccess;
         if let Some(definition) = self.turrets.point_blocks.get(&building.block.object_id()) {
             let config = definition.borrow();
@@ -526,7 +652,10 @@ impl DefenseRuntime {
         }
         let definition = self.blocks.get(&building.block.object_id())?;
         let config = definition.borrow();
-        match (&*config, self.states.get(&building.id), access) {
+        match (&*config, state, access) {
+            (DefenseBlock::BuildTurret(config), _, LAccess::Range) => {
+                Some((config.base.range / 8.0) as f64)
+            }
             (DefenseBlock::Door(_), Some(DefenseState::Door(state)), LAccess::Enabled) => {
                 Some(state.sense_enabled())
             }
@@ -586,7 +715,7 @@ impl DefenseRuntime {
         liquids: &[crate::type_::Liquid],
         strength_label: &str,
     ) -> bool {
-        use crate::world::meta::{Stat, StatUnit, StatValue};
+        use crate::world::meta::{SpeedBoosterLiquids, Stat, StatUnit, StatValue};
         let wall_stats = |stats: &mut crate::world::meta::Stats, wall: &Wall| {
             if wall.chance_deflect > 0.0 {
                 stats.add_value(Stat::BASE_DEFLECT_CHANCE, wall.chance_deflect);
@@ -676,6 +805,17 @@ impl DefenseRuntime {
                 DefenseBlock::RepairTurret(config) => {
                     config.append_stats(block, stats, liquids, strength_label)
                 }
+                DefenseBlock::BuildTurret(config) => {
+                    stats.add_number(Stat::SHOOT_RANGE, config.base.range / 8.0, StatUnit::BLOCKS);
+                    if config.base.activation_time > 0.0 {
+                        stats.add_number(
+                            Stat::ACTIVATION_TIME,
+                            config.base.activation_time / 60.0,
+                            StatUnit::SECONDS,
+                        );
+                    }
+                    stats.add_percent(Stat::BUILD_SPEED, config.build_speed);
+                }
             }
             return true;
         }
@@ -690,11 +830,7 @@ impl DefenseRuntime {
                         max_used: coolant.amount(),
                         multiplier: config.coolant_multiplier,
                         base_reload: true,
-                        liquids: liquids
-                            .iter()
-                            .filter(|liquid| coolant.consumes(liquid))
-                            .map(|liquid| liquid.id)
-                            .collect(),
+                        liquids: SpeedBoosterLiquids::Consumer(coolant.consumer().clone()),
                     },
                 );
             }
@@ -750,11 +886,7 @@ impl DefenseRuntime {
                     max_used: coolant.amount(),
                     multiplier: config.coolant_multiplier,
                     base_reload: true,
-                    liquids: liquids
-                        .iter()
-                        .filter(|liquid| coolant.consumes(liquid))
-                        .map(|liquid| liquid.id)
-                        .collect(),
+                    liquids: SpeedBoosterLiquids::Consumer(coolant.consumer().clone()),
                 },
             );
         }
@@ -860,11 +992,7 @@ impl DefenseRuntime {
                             max_used: coolant.amount(),
                             multiplier: config.coolant_multiplier,
                             base_reload: false,
-                            liquids: liquids
-                                .iter()
-                                .filter(|liquid| block.consumes_liquid(liquid.id))
-                                .map(|liquid| liquid.id)
-                                .collect(),
+                            liquids: SpeedBoosterLiquids::Block(block.reference()),
                         },
                     );
                 }
@@ -1105,6 +1233,7 @@ impl DefenseRuntime {
                 (DefenseBlock::Door(_), DefenseState::Door(_))
                 | (DefenseBlock::AutoDoor(_), DefenseState::AutoDoor(_))
                 | (DefenseBlock::RepairTurret(_), DefenseState::RepairTurret(_))
+                | (DefenseBlock::BuildTurret(_), DefenseState::BuildTurret(_))
                 | (DefenseBlock::TargetDummy(_), DefenseState::TargetDummy(_))
                 | (DefenseBlock::Radar(_), DefenseState::Radar(_))
                 | (DefenseBlock::Regen(_), DefenseState::Regen(_)) => base,
@@ -1148,6 +1277,8 @@ impl DefenseRuntime {
         delta: f32,
         animate_shields: bool,
         units: &UnitWorld,
+        rules: &crate::game::Rules,
+        editor: bool,
         paused: bool,
         ui_scale: f32,
         display: &impl super::target_dummy::TargetDummyDisplay,
@@ -1342,6 +1473,12 @@ impl DefenseRuntime {
                 });
                 state.draw(
                     building, block, config, target, regions, world.time, draw, &lod,
+                );
+            }
+            (DefenseBlock::BuildTurret(config), DefenseState::BuildTurret(state)) => {
+                Self::draw_build_turret_fields(
+                    world, units, building, config, state, regions, rules, editor,
+                    animate_shields, draw,
                 );
             }
             (DefenseBlock::TargetDummy(config), DefenseState::TargetDummy(state)) => {

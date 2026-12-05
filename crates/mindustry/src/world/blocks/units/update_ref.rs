@@ -11,7 +11,10 @@ use super::{
 };
 use crate::{
     ai::types::ControllerState,
-    arc::math::{Angles, Mathf, Vec2},
+    arc::{
+        graphics::Color,
+        math::{Angles, Mathf, Vec2},
+    },
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, Unit, UnitWorld},
     game::event_type::{Trigger, UnitCreateEvent},
@@ -521,6 +524,8 @@ fn update_reconstructor_ref(
                 },
             );
             units.retain_removed_with_controller(*previous, controller);
+            // Reconstructor creates smoke after progress %= 1, before consume.
+            frame.emit_plain_effect(&world.timers, "producesmoke", x, y, 0.0, Color::WHITE);
             consume_ref(
                 world,
                 units,
@@ -820,19 +825,26 @@ fn update_assembler_ref(
                     building.tile
                 },
             );
-            crate::net::call::assembler_drone_spawned(
-                frame.services.net,
-                Some(tile),
-                drone,
-                || {
-                    UnitDefinition::assembler_drone_spawned(world, Some(tile), drone, false);
-                    Ok(())
-                },
-            )
-            .map_err(|error| PayloadRuntimeError::Event {
-                block: definition.content_ref().id(),
-                error: error.to_string(),
-            })?;
+            let rpc = crate::net::rpc_schema::RpcId::AssemblerDroneSpawned;
+            if frame.services.net.invokes_locally(rpc) {
+                UnitDefinition::assembler_drone_spawned(world, frame, Some(tile), drone);
+            }
+            if frame.services.net.transmits(rpc) {
+                let packet = crate::net::rpc::RpcPacket::new(rpc, |output| {
+                    output.write_i32(tile)?;
+                    output.write_i32(drone)
+                })
+                .map_err(|error| PayloadRuntimeError::Event {
+                    block: definition.content_ref().id(),
+                    error: error.to_string(),
+                })?;
+                frame.services.net.send_rpc(&packet).map_err(|error| {
+                    PayloadRuntimeError::Event {
+                        block: definition.content_ref().id(),
+                        error: error.to_string(),
+                    }
+                })?;
+            }
         } else {
             with_assembler(
                 world,
@@ -871,17 +883,26 @@ fn update_assembler_ref(
                     .move_in_payload(building, base, &config.payload, delta, true)
                     && !state.was_occupied
                 {
-                    let payload = state.payload.payload.take().unwrap();
-                    state.blocks.add_one(payload_key(&payload));
-                    Some((payload, building.id, Vec2::new(building.x, building.y)))
+                    let payload = state.payload.payload.as_ref().unwrap();
+                    state.blocks.add_one(payload_key(payload));
+                    Some((building.id, Vec2::new(building.x, building.y)))
                 } else {
                     None
                 }
             },
         )
     };
-    if let Some((payload, id, sound_position)) = deposited {
-        record_deposit(world, id, &payload, spawn, sound_position);
+    if let Some((id, sound_position)) = deposited {
+        record_deposit(
+            world, units, frame, id, receiver, spawn, sound_position, detached.as_deref(),
+        );
+        let payload = with_assembler(
+            world,
+            units,
+            receiver,
+            detached.as_deref_mut(),
+            |_, state, _| state.payload.payload.take().unwrap(),
+        );
         units.retire_payload(world, payload);
     }
     let mut index = 0;
@@ -1122,9 +1143,27 @@ pub(super) fn spawn_assembler_ref(
         detached.as_deref_mut(),
         |building, state, _| {
             state.progress = 0.0;
-            state.blocks.clear();
             building.rotation as f32 * 90.0
         },
+    );
+    // UnitAssembler.spawned creates the effect between progress reset and blocks.clear.
+    frame.emit_effect_data(
+        &world.timers,
+        "unitAssemble",
+        spawn.x,
+        spawn.y,
+        rotation - 90.0,
+        Color::WHITE,
+        Some(std::rc::Rc::new(units.unit_types[&output].clone())),
+        None,
+        None,
+    );
+    with_assembler(
+        world,
+        units,
+        receiver,
+        detached.as_deref_mut(),
+        |_, state, _| state.blocks.clear(),
     );
     let event = {
         let config = assembler(&definition);
@@ -1346,6 +1385,23 @@ fn update_module_ref(
         }
     };
     if let Some((spawn, id, sound_position)) = deposit {
+        let content = payload_key(
+            state_ref(world, units, receiver, detached.as_deref())
+                .base()
+                .payload
+                .as_ref()
+                .unwrap(),
+        );
+        with_assembler(
+            world,
+            units,
+            &link,
+            detached.as_deref_mut(),
+            |_, state, _| state.blocks.add_one(content),
+        );
+        record_deposit(
+            world, units, frame, id, receiver, spawn, sound_position, detached.as_deref(),
+        );
         let payload = with_state(
             world,
             units,
@@ -1358,14 +1414,6 @@ fn update_module_ref(
                 state.payload.payload.take().unwrap()
             },
         );
-        with_assembler(
-            world,
-            units,
-            &link,
-            detached.as_deref_mut(),
-            |_, state, _| state.blocks.add_one(payload_key(&payload)),
-        );
-        record_deposit(world, id, &payload, spawn, sound_position);
         units.retire_payload(world, payload);
     }
     Ok(())

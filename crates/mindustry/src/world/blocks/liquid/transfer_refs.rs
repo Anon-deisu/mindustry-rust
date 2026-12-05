@@ -7,7 +7,7 @@ use crate::{
     arc::{graphics::Color, math::Mathf},
     core::{World, runtime_context::UnitFrameContext},
     ctype::RuntimeUnlockContext,
-    entities::{CombatWorld, PuddleEvent, Unit, UnitCombatAccess},
+    entities::{CombatWorld, Unit, UnitCombatAccess},
     game::event_type::UnlockEvent,
     world::{
         Building, BuildingRef, Tile,
@@ -191,7 +191,7 @@ pub fn handle_liquid_ref(
         });
     if world
         .production
-        .handle_incineration_at(&mut world.rng, &block, id, x, y, true)
+        .handle_incineration_at(&mut world.rng, &block, id, x, y, true, &world.timers, frame)
     {
         return Ok(());
     }
@@ -547,13 +547,7 @@ pub fn move_liquid_ref(
             None
         };
         if let Some(name) = effect {
-            world.puddles.events.push(PuddleEvent::Effect {
-                name: name.into(),
-                x,
-                y,
-                rotation: 0.0,
-                color: Color::WHITE,
-            });
+            frame.emit_plain_effect(&world.timers, name, x, y, 0.0, Color::WHITE);
         }
     }
     Ok(0.0)

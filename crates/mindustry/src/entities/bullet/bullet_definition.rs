@@ -233,10 +233,10 @@ impl BulletDefinition {
         &self,
         bullet: &mut Bullet,
         time: f32,
-        events: &mut Vec<crate::entities::CombatEvent>,
+        effect: impl FnMut(&str, f32, f32, f32, crate::arc::graphics::Color),
     ) {
         if let Self::Artillery(b) = self {
-            b.update_subclass(bullet, time, events);
+            b.update_subclass(bullet, time, effect);
         }
     }
 }

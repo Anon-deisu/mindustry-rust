@@ -200,8 +200,8 @@ impl NetClient {
         for entity in logic.world.all_entities.copy() {
             self.add_removed_entity(entity.id());
         }
-        for id in logic.units.unit_group.copy() {
-            self.add_removed_entity(id);
+        for reference in logic.units.unit_group.copy() {
+            self.add_removed_entity(reference.id());
         }
         set_playing(self, logic, net, context)?;
         self.connecting = false;
@@ -499,7 +499,9 @@ impl NetClient {
             let mut send = |plans: &[crate::entities::units::BuildPlan]| -> io::Result<()> {
                 net.send_rpc(&RpcPacket::new(RpcId::ClientPlanSnapshot, |output| {
                     output.write_i32(group)?;
-                    type_io::write_client_plans(output, plans, &logic.world)
+                    type_io::write_client_plans(output, plans, &logic.world, &|reference| {
+                        logic.world.resolve_building_ref(&logic.units, reference, None).tile
+                    })
                 })?)
             };
             if plans.is_empty() {
@@ -678,8 +680,8 @@ pub fn unit_lifecycle_rpc(
     if let Some(reference) = reference {
         let was_added = units.resolve_ref(world, &reference, None).added;
         match packet.id {
-            RpcId::UnitDespawn => units.unit_despawn_ref(world, combat, &reference, None),
-            RpcId::UnitSafeDeath => units.unit_safe_death_ref(world, combat, &reference, None),
+            RpcId::UnitDespawn => units.unit_despawn_ref(world, combat, frame, &reference, None),
+            RpcId::UnitSafeDeath => units.unit_safe_death_ref(world, combat, frame, &reference, None),
             RpcId::UnitCapDeath => units.unit_cap_death_ref(world, frame, &reference, None),
             RpcId::UnitEnvDeath => units.unit_env_death_ref(world, frame, &reference, None),
             _ => unreachable!(),

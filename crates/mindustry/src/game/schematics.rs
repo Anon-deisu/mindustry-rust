@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/game/Schematics.java
 use super::{Schematic, Stile};
 use crate::{
-    ContentId,
+    ContentId, TilePosition,
     arc::math::geom::Point2,
     content::ContentRegistry,
     ctype::{ContentRef, ContentType},
@@ -11,7 +11,7 @@ use crate::{
         save_file_reader::map_fallback,
         type_io::{self, Object, WireObject},
     },
-    world::BlockStore,
+    world::{BlockStore, BuildingRef},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
@@ -64,17 +64,19 @@ impl Schematics {
         registry: &ContentRegistry,
         block_store: &BlockStore,
         kind: impl Fn(&ContentRef) -> SchematicBlockKind,
+        building: &impl Fn(TilePosition) -> Option<BuildingRef>,
     ) -> io::Result<Schematic> {
         let bytes = STANDARD.decode(text.trim()).map_err(invalid)?;
-        Self::read(bytes.as_slice(), registry, block_store, kind)
+        Self::read(bytes.as_slice(), registry, block_store, kind, building)
     }
     pub fn write_base64(
         schematic: &mut Schematic,
         registry: &ContentRegistry,
         block_store: &BlockStore,
+        position: &impl Fn(&BuildingRef) -> TilePosition,
     ) -> io::Result<String> {
         let mut bytes = Vec::new();
-        Self::write(schematic, &mut bytes, registry, block_store)?;
+        Self::write(schematic, &mut bytes, registry, block_store, position)?;
         Ok(STANDARD.encode(bytes))
     }
     pub fn read_file(
@@ -82,8 +84,9 @@ impl Schematics {
         registry: &ContentRegistry,
         block_store: &BlockStore,
         kind: impl Fn(&ContentRef) -> SchematicBlockKind,
+        building: &impl Fn(TilePosition) -> Option<BuildingRef>,
     ) -> io::Result<Schematic> {
-        let mut schematic = Self::read(std::fs::File::open(path)?, registry, block_store, kind)?;
+        let mut schematic = Self::read(std::fs::File::open(path)?, registry, block_store, kind, building)?;
         schematic
             .tags
             .entry("name".into())
@@ -96,6 +99,7 @@ impl Schematics {
         registry: &ContentRegistry,
         block_store: &BlockStore,
         kind: impl Fn(&ContentRef) -> SchematicBlockKind,
+        building: &impl Fn(TilePosition) -> Option<BuildingRef>,
     ) -> io::Result<Schematic> {
         let mut header = [0; 4];
         input.read_exact(&mut header)?;
@@ -182,7 +186,8 @@ impl Schematics {
                     block,
                     (position >> 16) as i16 as i32,
                     position as i16 as i32,
-                    config.resolve_blocks(block_store, Some),
+                    config.resolve_blocks(block_store, Some)
+                        .map_buildings(&mut |position| building(position)),
                     rotation,
                 ));
             }
@@ -196,12 +201,14 @@ impl Schematics {
         path: &Path,
         registry: &ContentRegistry,
         block_store: &BlockStore,
+        position: &impl Fn(&BuildingRef) -> TilePosition,
     ) -> io::Result<()> {
         Self::write(
             schematic,
             std::fs::File::create(path)?,
             registry,
             block_store,
+            position,
         )
     }
     pub fn write(
@@ -209,6 +216,7 @@ impl Schematics {
         mut output: impl Write,
         registry: &ContentRegistry,
         block_store: &BlockStore,
+        position: &impl Fn(&BuildingRef) -> TilePosition,
     ) -> io::Result<()> {
         output.write_all(&Self::HEADER)?;
         output.write_all(&[Self::VERSION])?;
@@ -271,7 +279,7 @@ impl Schematics {
                     .unwrap() as u8,
             )?;
             output.write_i32((i32::from(tile.x) << 16) | (i32::from(tile.y) & 0xffff))?;
-            type_io::write_object(&mut output, &tile.config)?;
+            type_io::write_object(&mut output, &tile.config, position)?;
             output.write_i8(tile.rotation)?;
         }
         output.into_inner().finish()?;

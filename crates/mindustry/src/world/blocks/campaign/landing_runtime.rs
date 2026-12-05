@@ -249,7 +249,7 @@ pub fn update(
                                     + world.rng.random(-30.0, 30.0);
                                 let mut color = color;
                                 color.mul(1.5 + world.rng.random(-0.15, 0.15));
-                                effect(combat, "podLandDust", wx, wy, angle, color);
+                                frame.emit_plain_effect(&world.timers, "podLandDust", wx, wy, angle, color);
                             }
                         }
                     }
@@ -280,8 +280,8 @@ pub fn update(
             delta,
         ) {
             let building = world.resolve_building_ref(access.world, &source, None);
-            effect(
-                combat,
+            frame.emit_plain_effect(
+                &world.timers,
                 &definition(world, access.world, &source).cooling_effect,
                 building.x,
                 building.y,
@@ -297,8 +297,8 @@ pub fn update(
                 );
                 (building.x, building.y)
             });
-            effect(
-                combat,
+            frame.emit_plain_effect(
+                &world.timers,
                 &definition(world, access.world, &source).land_effect,
                 x,
                 y,
@@ -480,13 +480,4 @@ fn with_pad<R>(
         };
         action(building, pad, config)
     })
-}
-fn effect(combat: &mut CombatWorld, name: &str, x: f32, y: f32, rotation: f32, color: Color) {
-    combat.events.push(CombatEvent::Effect {
-        name: name.into(),
-        x,
-        y,
-        rotation,
-        color,
-    });
 }

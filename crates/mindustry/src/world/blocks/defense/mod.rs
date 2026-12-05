@@ -1,6 +1,9 @@
 pub mod auto_door;
 pub mod base_shield;
 pub mod block_unit_world;
+pub mod build_turret;
+pub mod build_turret_context;
+mod build_turret_runtime;
 pub mod door;
 pub mod door_context;
 pub mod force_projector;

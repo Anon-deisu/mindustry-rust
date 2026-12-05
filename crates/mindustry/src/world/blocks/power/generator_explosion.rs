@@ -337,17 +337,14 @@ fn on_explosion(
             detached_building.as_deref(),
         );
         let (x, y) = (build.x, build.y);
-        if read_generator(definition, |config| config.explode_effect.clone()) == "variableReactorExplosion" {
-            frame.emit_position_effect(world, &read_generator(definition, |config| config.explode_effect.clone()), x, y, 0.0, Color::WHITE);
-        } else {
-        combat.events.push(CombatEvent::Effect {
-            name: read_generator(definition, |config| config.explode_effect.clone()),
+        frame.emit_plain_effect(
+            &world.timers,
+            &read_generator(definition, |config| config.explode_effect.clone()),
             x,
             y,
-            rotation: 0.0,
-            color: Color::WHITE,
-        });
-        }
+            0.0,
+            Color::WHITE,
+        );
         combat.events.push(CombatEvent::Sound {
             name: read_generator(definition, |config| config.explode_sound.clone()),
             x,

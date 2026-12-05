@@ -74,6 +74,35 @@ pub(crate) fn sliced(
     );
 }
 impl LogisticsRuntime {
+    /// Campaign subclasses override Building.drawLight independently of draw.
+    pub fn draw_campaign_light(world: &World, building: &Building, draw: &mut DrawList) -> bool {
+        let Some(definition) = world.logistics.definition(&building.block) else {
+            return false;
+        };
+        let block = world.resolve_block(&building.block);
+        match &*definition {
+            LogisticsBlock::LandingPad(_) => {
+                let LogisticsState::LandingPad(state) =
+                    world.logistics.states.get_ref(&building.reference).unwrap()
+                else {
+                    unreachable!();
+                };
+                state.draw_light(block, building, draw);
+                true
+            }
+            LogisticsBlock::Accelerator(_) => {
+                let LogisticsState::Accelerator(state) =
+                    world.logistics.states.get_ref(&building.reference).unwrap()
+                else {
+                    unreachable!();
+                };
+                state.draw_light(block, building, draw);
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn draw_distribution(
         world: &World,
         building: &Building,

@@ -13,6 +13,7 @@ use std::io;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CampaignBuildConfigCommand {
+    ConfigureAccelerator,
     ChooseLaunchDestination {
         source: SectorId,
     },
@@ -33,14 +34,14 @@ pub struct CampaignBuildAction {
 pub fn accelerator_configuration(
     config: &crate::world::blocks::campaign::accelerator::Accelerator,
     build: &crate::world::blocks::campaign::accelerator::AcceleratorBuild,
-    position: crate::TilePosition,
+    building: &crate::world::Building,
     view: &CampaignView<'_>,
 ) -> Option<CampaignBuildConfigCommand> {
     accelerator_command(
         build.can_launch(
             config,
             &view.logic.world,
-            position,
+            building,
             &view.logic.state,
             view.logic.network_client,
         ),

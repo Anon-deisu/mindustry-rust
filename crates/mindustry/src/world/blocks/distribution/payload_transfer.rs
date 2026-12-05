@@ -132,26 +132,15 @@ impl LogisticsState {
         world: &mut World,
         build: &mut Building,
         item: ContentId,
-        _item_context: ItemContext<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> Result<(), &'static str> {
         match self {
             Self::ItemVoid(state) => state.handle_item(item),
             Self::StackConveyor(state) => {
-                if state.handle_item(build, item) {
-                    let definition = world.logistics.definitions[&build.block.object_id()].clone();
-        let definition_body = definition.borrow();
-        let LogisticsBlock::StackConveyor(config) = &*definition_body else {
-                        unreachable!("StackConveyor owns StackConveyorBuild");
-                    };
-                    world.logistics.power_events.push(
-                        crate::world::blocks::power::PowerEvent::Effect {
-                            position: build.tile,
-                            name: config.load_effect.clone(),
-                            x: build.x,
-                            y: build.y,
-                        },
-                    );
-                }
+                let definition = world.logistics.definitions[&build.block.object_id()].clone();
+                state.handle_item(build, item, |build| {
+                    super::state_refs::stack_effect(&world.timers, frame, &definition, build, true);
+                });
             }
             Self::Conveyor(state) => {
                 if state.len >= CAPACITY {
@@ -329,26 +318,14 @@ impl LogisticsState {
         build: &mut Building,
         item: ContentId,
         amount: i32,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> Result<i32, &'static str> {
         Ok(match self {
             Self::StackConveyor(state) => {
-                let (removed, poof) = state.remove_stack(build, item, amount);
-                if poof {
-                    let definition = world.logistics.definitions[&build.block.object_id()].clone();
-        let definition_body = definition.borrow();
-        let LogisticsBlock::StackConveyor(config) = &*definition_body else {
-                        unreachable!("StackConveyor owns StackConveyorBuild");
-                    };
-                    world.logistics.power_events.push(
-                        crate::world::blocks::power::PowerEvent::Effect {
-                            position: build.tile,
-                            name: config.unload_effect.clone(),
-                            x: build.x,
-                            y: build.y,
-                        },
-                    );
-                }
-                removed
+                let definition = world.logistics.definitions[&build.block.object_id()].clone();
+                state.remove_stack(build, item, amount, |build| {
+                    super::state_refs::stack_effect(&world.timers, frame, &definition, build, false);
+                })
             }
             Self::Conveyor(state) => state.remove_stack_from_building(build, item, amount),
             Self::Router(state) => state.remove_stack_from_building(build, item, amount),

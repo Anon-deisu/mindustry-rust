@@ -60,27 +60,28 @@ impl UnitLocateInstruction {
         let unit = units.resolve_ref(world, reference, None);
         if !unit.is_valid()
             || !(unit.team == access.team || access.privileged)
-            || !units.ai.is_logic_controllable(unit.id, unit.controller)
+            || !units.is_logic_controllable_ref(world, reference, None)
         {
             self.outputs[2].borrow_mut().setbool(false);
             return;
         }
-        let (id, x, y, team, range) = (
-            unit.id,
+        let (x, y, team, range) = (
             unit.x,
             unit.y,
             unit.team,
             units.unit_type(unit.type_id).max_range,
         );
-        let old_logic = matches!(unit.controller, UnitControllerKind::Logic(_));
-        let unit = units.units.get_mut(&id).unwrap();
+        let old_logic = matches!(&unit.controller, UnitControllerKind::Logic(_));
+        units.logic_mut_ref(world, reference, access.processor);
         if !old_logic {
+            let unit = units.resolve_ref_mut(world, reference, None);
             unit.mine_tile = None;
             unit.clear_building();
         }
-        let ai = units
-            .ai
-            .logic_mut_optional(unit, access.processor, world.time, &mut world.rng);
+        let ControllerState::Logic(ai) = units.controller_ref_mut(world, reference, None).unwrap() else {
+            unreachable!()
+        };
+        ai.control_timer = crate::ai::types::logic_ai::LOGIC_CONTROL_TIMEOUT;
         let ExecutionCache::Locate(cache) = ai
             .execution_cache
             .entry(self.identity)
@@ -164,15 +165,15 @@ impl UnitLocateInstruction {
                     range.max(220.0),
                 ) || building.team == access.team
             }) {
-                cache.building = Some(building.id);
+                cache.building = Some(building.object_ref());
                 self.outputs[3]
                     .borrow_mut()
-                    .setobj(Some(LogicObject::Building(building.id)));
+                    .setobj(Some(LogicObject::Building(building.object_ref())));
             } else {
                 // The source clears this output but intentionally leaves cache.build unchanged.
                 self.outputs[3].borrow_mut().setobj(None);
             }
-            let ControllerState::Logic(ai) = units.ai.controllers.get_mut(&id).unwrap() else {
+            let ControllerState::Logic(ai) = units.controller_ref_mut(world, reference, None).unwrap() else {
                 unreachable!()
             };
             ai.execution_cache

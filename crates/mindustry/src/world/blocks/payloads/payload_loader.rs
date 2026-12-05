@@ -55,7 +55,7 @@ impl PayloadLoader {
             self.base_power_use = block
                 .cons_power
                 .as_ref()
-                .map_or(0.0, |consumer| consumer.usage);
+                .map_or(0.0, |consumer| consumer.power().usage);
             let power = ConsumePower::new(0.0, 0.0, false);
             block.add_consumer(Consumer::Power(power));
         }
@@ -95,7 +95,7 @@ impl PayloadLoader {
             || block
                 .cons_power
                 .as_ref()
-                .is_some_and(|power| power.buffered)
+                .is_some_and(|power| power.power().buffered)
     }
     pub fn accept_item(&self, base: &Block, building: &Building, source_is_unloader: bool) -> bool {
         building.items.as_ref().unwrap().total() < base.item_capacity && !source_is_unloader
@@ -118,7 +118,7 @@ impl PayloadLoader {
         building: &mut Building,
         state: &mut PayloadLoaderState,
         delta: f32,
-        item_context: ItemContext<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> Result<(), PayloadRuntimeError> {
         let Payload::Build(payload) = state.base.payload.as_mut().unwrap() else {
             unreachable!("loader accepts building payloads only")
@@ -143,8 +143,8 @@ impl PayloadLoader {
                     for index in 0..building.items.as_ref().unwrap().length() {
                         let item = index as ContentId;
                         if building.items.as_ref().unwrap().get(item) > 0 {
-                            if payload.accept_item(world, item, item_context)? {
-                                payload.handle_item(world, item, item_context)?;
+                            if payload.accept_item(world, item, ItemContext { rules: &frame.state.rules })? {
+                                payload.handle_item(world, item, frame)?;
                                 building.items.as_mut().unwrap().remove(item, 1);
                                 accepted_any = true;
                                 break;
@@ -187,14 +187,14 @@ impl PayloadLoader {
             .resolve_block(&block_ref)
             .cons_power
             .as_ref()
-            .filter(|power| power.buffered)
+            .filter(|power| power.power().buffered)
         {
             let power_input = building.power.as_ref().unwrap().status
                 * (loader_config(definition).base_power_use
                     + loader_config(definition).max_power_consumption);
             let available_input = (power_input - loader_config(definition).base_power_use).max(0.0);
             let status = &mut payload.build.power.as_mut().unwrap().status;
-            *status += available_input / consumer.capacity * building.edelta(delta);
+            *status += available_input / consumer.power().capacity * building.edelta(delta);
             if *status >= 1.0 {
                 state.exporting = true;
                 *status = status.clamp(0.0, 1.0);
@@ -236,7 +236,7 @@ impl PayloadLoaderState {
                 .resolve(&payload.build.block)
                 .cons_power
                 .as_ref()
-                .is_some_and(|power| power.buffered),
+                .is_some_and(|power| power.power().buffered),
             _ => false,
         }
     }

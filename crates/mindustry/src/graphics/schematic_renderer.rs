@@ -119,11 +119,12 @@ impl SchematicRenderer {
             .translate(TILE_SIZE * 1.5, TILE_SIZE * 1.5);
         draw.push_transform(transform);
         let mut renderer = PlanRenderer::new(world, regions, options, texture_namespace);
+        let plan_refs: Vec<_> = plans.iter().collect();
         for plan in &plans {
-            renderer.draw_plan_region(plan, &plans, &mut draw);
+            renderer.draw_plan_region(plan, &plan_refs, &mut draw);
         }
         for plan in &plans {
-            renderer.draw_plan_config_top(plan, &plans, &mut draw);
+            renderer.draw_plan_config_top(plan, &plan_refs, &mut draw);
         }
         draw.pop_transform();
         SchematicFrame {
@@ -199,7 +200,7 @@ impl<'a> PlanRenderer<'a> {
     pub fn draw_default_plan_region(
         world: &World,
         plan: &BuildPlan,
-        plans: &[BuildPlan],
+        plans: &[&BuildPlan],
         plan_team: Option<TeamId>,
         regions: &impl RegionSource,
         draw: &mut DrawList,
@@ -229,7 +230,7 @@ impl<'a> PlanRenderer<'a> {
             .draw_plan_config(world, plan, plans, regions, draw);
     }
 
-    pub fn draw_plan_region(&mut self, plan: &BuildPlan, plans: &[BuildPlan], draw: &mut DrawList) {
+    pub fn draw_plan_region(&mut self, plan: &BuildPlan, plans: &[&BuildPlan], draw: &mut DrawList) {
         use crate::world::blocks::{
             distribution::runtime::LogisticsRuntime, logic::runtime::LogicDefinition,
         };
@@ -296,7 +297,7 @@ impl<'a> PlanRenderer<'a> {
     pub fn draw_plan_config_top(
         &mut self,
         plan: &BuildPlan,
-        plans: &[BuildPlan],
+        plans: &[&BuildPlan],
         draw: &mut DrawList,
     ) {
         crate::world::blocks::distribution::runtime::LogisticsRuntime::draw_plan_config_top(
@@ -315,7 +316,7 @@ impl<'a> PlanRenderer<'a> {
     pub fn draw_plan(
         &mut self,
         plan: &BuildPlan,
-        plans: &[BuildPlan],
+        plans: &[&BuildPlan],
         valid: bool,
         alpha: f32,
         global_time: f32,
@@ -343,7 +344,7 @@ impl<'a> PlanRenderer<'a> {
     pub fn draw_other_player_plan(
         &mut self,
         plan: &BuildPlan,
-        plans: &[BuildPlan],
+        plans: &[&BuildPlan],
         alpha: f32,
         global_time: f32,
         draw: &mut DrawList,

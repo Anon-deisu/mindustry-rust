@@ -18,9 +18,11 @@ use crate::{
 };
 
 mod power;
+mod diode;
 mod crafters;
 mod mining;
 mod heat;
+mod campaign;
 
 #[derive(Clone, Copy)]
 enum BarKind {
@@ -33,6 +35,8 @@ enum BarKind {
     Crafter(crafters::CrafterBarKind),
     Mining(mining::MiningBarKind),
     Heat(heat::HeatBarKind),
+    Campaign(campaign::CampaignBarKind),
+    BuildTurretActivation,
 }
 
 impl BarKind {
@@ -41,6 +45,7 @@ impl BarKind {
             Self::Liquid(id) | Self::Special(power::PowerBarKind::OutputLiquid(id)) => Some(id),
             Self::Crafter(kind) => kind.liquid(),
             Self::Mining(kind) => kind.liquid(),
+            Self::Campaign(kind) => kind.liquid(),
             _ => None,
         }
     }
@@ -52,6 +57,7 @@ impl BarKind {
             Self::Crafter(kind) => kind.clamp_initial(),
             Self::Mining(kind) => kind.clamp_initial(),
             Self::Heat(kind) => kind.clamp_initial(),
+            Self::Campaign(kind) => kind.clamp_initial(),
             _ => true,
         }
     }
@@ -86,7 +92,14 @@ impl BarKind {
                     bundle.get("bar.power").unwrap().to_owned()
                 };
                 let graph = world.power_graph(module.graph);
-                let fraction = if Mathf::zero(requested_power_of(world, building))
+                let requested = if let Some(crate::world::blocks::defense::runtime::DefenseState::BuildTurret(state)) = world.defense.states.get(&building.id) {
+                    let should_consume = !units.resolve_ref(world, &state.unit, None).plans.is_empty()
+                        && !building.is_heal_suppressed(block.suppressable, world.time);
+                    block.cons_power.as_ref().unwrap().power().requested_power(building, should_consume)
+                } else {
+                    requested_power_of(world, building)
+                };
+                let fraction = if Mathf::zero(requested)
                     && graph.power_produced(world, delta) + graph.battery_stored(world) > 0.0
                 {
                     1.0
@@ -120,6 +133,29 @@ impl BarKind {
             Self::Crafter(kind) => crafters::sample(kind, world, units, building, block, bundle, environment_attributes),
             Self::Mining(kind) => mining::sample(kind, world, units, building, block, bundle),
             Self::Heat(kind) => heat::sample(kind, world, units, building, block, bundle),
+            Self::Campaign(kind) => campaign::sample(kind, world, units, building, block, bundle),
+            Self::BuildTurretActivation => {
+                use crate::world::blocks::defense::runtime::{DefenseBlock, DefenseState};
+                let definition = world.defense.blocks[&building.block.object_id()].borrow();
+                let DefenseBlock::BuildTurret(config) = &*definition else { unreachable!() };
+                let state = world.defense.states.get(&building.id).or_else(|| {
+                    world.building_ref_parts(units).find_payload(&building.reference)
+                        .and_then(|payload| payload.defense.as_deref())
+                        .and_then(|state| state.defense.as_ref())
+                }).unwrap();
+                let DefenseState::BuildTurret(state) = state else { unreachable!() };
+                let remaining = state.base.activation_timer;
+                let name = if remaining > 0.0 {
+                    bundle.format("bar.activationtimer", &[&((remaining / 60.0).ceil() as i32).to_string()])
+                } else {
+                    bundle.get("bar.activated").unwrap().to_owned()
+                };
+                Bar::new(
+                    name,
+                    if remaining > 0.0 { Pal::LIGHT_ORANGE } else { Pal::TECH_BLUE },
+                    1.0 - remaining / config.base.activation_time,
+                )
+            }
         }
     }
 }
@@ -152,7 +188,8 @@ fn apply_overrides<T>(
 
 fn kinds(world: &World, building: &Building, block: &Block) -> Vec<(String, BarKind)> {
     let mut kinds = vec![("health".to_owned(), BarKind::Health)];
-    if let Some(consumer) = &block.cons_power {
+    if let Some(reference) = &block.cons_power {
+        let consumer = reference.power();
         put(&mut kinds, "power".to_owned(), BarKind::Power {
             buffered: consumer.buffered, capacity: consumer.capacity,
         });
@@ -162,8 +199,9 @@ fn kinds(world: &World, building: &Building, block: &Block) -> Vec<(String, BarK
     }
     if block.has_liquids {
         let mut added = false;
-        for consumer in &block.consumers {
-            match consumer {
+        for reference in &block.consumers {
+            let consumer = reference.borrow();
+            match &*consumer {
                 Consumer::Liquid(consumer) => {
                     added = true;
                     put_liquid(&mut kinds, world, consumer.liquid);
@@ -174,7 +212,8 @@ fn kinds(world: &World, building: &Building, block: &Block) -> Vec<(String, BarK
                 }
                 Consumer::Liquids(consumer) => {
                     added = true;
-                    for stack in &consumer.liquids {
+                    for stack in consumer.liquids.borrow().iter() {
+                        let stack = stack.borrow();
                         put_liquid(&mut kinds, world, stack.liquid);
                     }
                 }
@@ -203,6 +242,11 @@ fn kinds(world: &World, building: &Building, block: &Block) -> Vec<(String, BarK
         if matches!(&*handle.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::TargetDummy(_)) {
             kinds.retain(|(key, _)| key != "health");
         }
+        if let crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(config) = &*handle.borrow() {
+            if config.base.activation_time > 0.0 {
+                put(&mut kinds, "activationtimer".to_owned(), BarKind::BuildTurretActivation);
+            }
+        }
     }
 
     apply_overrides(&mut kinds, power::overrides(world, building), BarKind::Special);
@@ -211,6 +255,7 @@ fn kinds(world: &World, building: &Building, block: &Block) -> Vec<(String, BarK
     apply_overrides(&mut kinds, crafters::overrides(world, building), BarKind::Crafter);
     apply_overrides(&mut kinds, mining::overrides(world, building), BarKind::Mining);
     apply_overrides(&mut kinds, heat::overrides(world, building), BarKind::Heat);
+    apply_overrides(&mut kinds, campaign::overrides(world, building), BarKind::Campaign);
     kinds
 }
 
@@ -272,13 +317,26 @@ impl BuildingBars {
         let block = world.resolve_block(&building.block);
         let mut y = bounds.y + bounds.height;
         for (kind, bar) in &mut self.bars {
-            let sampled = kind.sample(world, units, building, block, bundle, delta, environment_attributes);
-            bar.name = sampled.name;
-            bar.color = sampled.color;
-            bar.blink_color = sampled.blink_color;
+            // PowerDiode's String/Color constructor resolves its label only
+            // once. Drawing calls only the original neighbor-fraction supplier.
+            let fraction = match *kind {
+                BarKind::Special(power::PowerBarKind::DiodeBack) => {
+                    diode::fraction(diode::Side::Back, world, units, building, block)
+                }
+                BarKind::Special(power::PowerBarKind::DiodeFront) => {
+                    diode::fraction(diode::Side::Front, world, units, building, block)
+                }
+                _ => {
+                    let sampled = kind.sample(world, units, building, block, bundle, delta, environment_attributes);
+                    bar.name = sampled.name;
+                    bar.color = sampled.color;
+                    bar.blink_color = sampled.blink_color;
+                    sampled.value
+                }
+            };
             y -= 22.0 * scale;
             bar.draw(list, Bounds::new(bounds.x + 4.0 * scale, y, bounds.width - 8.0 * scale, 18.0 * scale),
-                sampled.value, delta, 1.0, scale, top_width);
+                fraction, delta, 1.0, scale, top_width);
             y -= 4.0 * scale;
         }
     }

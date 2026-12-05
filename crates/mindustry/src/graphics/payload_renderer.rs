@@ -252,6 +252,8 @@ impl<'w, 'r, B: PayloadGraphics> PayloadRenderer<'w, 'r, B> {
                 self.unit_context.delta,
                 self.unit_context.animate_shields,
                 self.units,
+                self.unit_context.rules,
+                self.unit_context.editor,
                 self.game.is_paused(),
                 self.unit_context.ui_scale,
                 &regions,

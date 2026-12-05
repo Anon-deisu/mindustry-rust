@@ -1,4 +1,6 @@
 pub mod consume;
+pub mod consumer_ref;
+pub use consumer_ref::ConsumerRef;
 pub mod consumption_inputs;
 pub use consumption_inputs::ConsumptionInputs;
 pub mod requirement_array;

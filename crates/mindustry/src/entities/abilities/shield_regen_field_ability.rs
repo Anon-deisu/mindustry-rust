@@ -44,10 +44,10 @@ impl ShieldRegenFieldAbility {
             ..Self::default()
         }
     }
-    pub fn update(
+    pub fn update<W: AbilityWorld>(
         &mut self,
-        unit: &mut impl AbilityUnit,
-        world: &mut impl AbilityWorld,
+        unit: &mut W::Unit,
+        world: &mut W,
         delta: f32,
     ) {
         self.timer += delta;
@@ -64,13 +64,14 @@ impl ShieldRegenFieldAbility {
                         world.set_unit_shield(&other.reference, shield, 1.0);
                     }
                     world.colored_effect(
+                        unit,
                         &self.apply_effect,
                         other.x,
                         other.y,
                         0.0,
                         other.shield_color,
                         if self.parentize_effects {
-                            Some(other.id)
+                            Some(other.reference.clone())
                         } else {
                             None
                         },
@@ -81,6 +82,7 @@ impl ShieldRegenFieldAbility {
             }
             if self.applied {
                 world.colored_effect(
+                    unit,
                     &self.active_effect,
                     x,
                     y,

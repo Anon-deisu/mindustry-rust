@@ -1,9 +1,7 @@
 // Source: core/src/mindustry/entities/comp/TargetDummyComp.java
 use crate::{
-    core::World,
+    core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, Unit, UnitWorld},
-    io::player_serialization::PlayerUnitResolver,
-    net::Net,
     world::BuildingRef,
 };
 
@@ -21,8 +19,7 @@ impl Unit {
         world: &mut World,
         units: &mut UnitWorld,
         combat: &mut CombatWorld,
-        net: &mut Net,
-        resolver: &dyn PlayerUnitResolver,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
         let invalid = self.target_dummy_building.as_ref().is_none_or(|reference| {
             let building =
@@ -32,13 +29,12 @@ impl Unit {
         if invalid {
             let reference = self.unit_ref();
             crate::net::call::unit_despawn_parts(
-                net,
                 world,
                 units,
                 combat,
+                frame,
                 Some(&reference),
                 Some(self),
-                resolver,
             )?;
         }
         Ok(())

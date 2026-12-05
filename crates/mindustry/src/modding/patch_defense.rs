@@ -23,6 +23,7 @@ use crate::world::{
 impl BlockPatch for DefenseBlock {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         match self {
+            Self::BuildTurret(value) => value.block_field(base, name),
             Self::Door(value) => value.block_field(base, name),
             Self::AutoDoor(value) => value.block_field(base, name),
             Self::Thruster(value) => value.block_field(base, name),
@@ -40,6 +41,21 @@ impl BlockPatch for DefenseBlock {
             Self::RepairTower(value) => value.block_field(base, name),
             Self::RepairTurret(value) => value.block_field(base, name),
         }
+    }
+}
+impl BlockPatch for crate::world::blocks::defense::build_turret::BuildTurret {
+    fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
+        Ok(match name {
+            "timerTarget" => Field::I32(&mut self.timer_target),
+            "timerTarget2" => Field::I32(&mut self.timer_target2),
+            "targetInterval" => Field::I32(&mut self.target_interval),
+            "buildSpeed" => Field::F32(&mut self.build_speed),
+            "buildBeamOffset" => Field::F32(&mut self.build_beam_offset),
+            "elevation" => Field::F32(&mut self.elevation),
+            "heatColor" => Field::Color(&mut self.heat_color),
+            "unitType" => return Err("BuildTurret.unitType is @NoPatch".into()),
+            _ => return self.base.block_field(base, name),
+        })
     }
 }
 impl BlockPatch for RepairTurret {

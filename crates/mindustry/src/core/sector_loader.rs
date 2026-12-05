@@ -311,6 +311,7 @@ impl SectorLoader {
             .configure_any(
                 id,
                 value,
+                access.world,
                 &BuildingConfigurationContext {
                     rules: &frame.state.rules,
                     unit_types: &access.unit_types,
@@ -447,19 +448,13 @@ impl SectorLoader {
             reset_team = Some(team)
         });
         if let Some(team) = reset_team {
-            for id in units.unit_group.copy() {
-                let unit = units.units.get_mut(&id).unwrap();
+            let group = units.unit_group.clone();
+            group.begin_update();
+            while let Some(reference) = group.next_update() {
+                let unit = units.resolve_ref(world, &reference, None);
                 if unit.team == team && !unit.is_player() {
-                    let definition = &units.unit_types[&unit.type_id];
                     units
-                        .ai
-                        .reset_unit_controller(
-                            unit,
-                            definition,
-                            &state.rules,
-                            world.time,
-                            &mut world.rng,
-                        )
+                        .reset_controller_ref(world, &reference, &state.rules)
                         .map_err(io::Error::other)?;
                 }
             }

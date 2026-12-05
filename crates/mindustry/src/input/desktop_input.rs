@@ -415,20 +415,6 @@ impl DesktopInput {
         }
         let mut deselected = false;
 
-            let rotation = Self::axis_tap(input, bindings, Binding::Rotate) as i32;
-            if rotation != 0 && !input.down(bindings, Binding::DiagonalPlacement) {
-                self.handler.rotation = (self.handler.rotation + rotation).rem_euclid(4);
-                if let Some(plan) = &self.selected_plan {
-                    let mut plan = plan.borrow_mut();
-                    plan.rotation = (plan.rotation + rotation).rem_euclid(4);
-                }
-                if !self.handler.select_plans.is_empty() {
-                    self.rotate_schematic(world, rotation.signum())?;
-                }
-                if self.mode == PlaceMode::Placing && self.handler.is_placing() {
-                    self.update_line(world, units, environment, player.team, input, bindings, block_replace);
-                }
-            }
             if input.tap(bindings, Binding::Deselect) && self.handler.is_placing() {
                 self.handler.select_block(None);
                 self.mode = PlaceMode::None;
@@ -581,6 +567,23 @@ impl DesktopInput {
         {
             self.update_line(world, units, environment, player.team, input, bindings, block_replace);
         }
+        // DesktopInput captures the drag direction before adding this tick's
+        // manual rotation. The override remains active until leaving placement.
+        if self.mode == PlaceMode::Placing && self.handler.block.is_some() {
+            if !self.handler.override_line_rotation
+                && !input.down(bindings, Binding::DiagonalPlacement)
+                && (self.select_x != self.cursor_x || self.select_y != self.cursor_y)
+                && Self::axis_tap(input, bindings, Binding::Rotate) as i32 != 0
+            {
+                self.handler.rotation = ((Angles::angle(
+                    (self.cursor_x - self.select_x) as f32,
+                    (self.cursor_y - self.select_y) as f32,
+                ) + 45.0) / 90.0) as i32 % 4;
+                self.handler.override_line_rotation = true;
+            }
+        } else {
+            self.handler.override_line_rotation = false;
+        }
         if Self::release(input, bindings, Binding::Select)
             || Self::release(input, bindings, Binding::BreakBlock)
         {
@@ -707,6 +710,34 @@ impl DesktopInput {
             }
         }
         }
+        }
+        // The source applies wheel rotation after its release/flush phase.
+        // Reborrow the actual frame here: dropping items can synchronously
+        // change state before a new placement query is made.
+        if !locked && !scene_has_dialog && !scene_has_field
+            && !frame.players.resolve_handle(player_handle).dead(world, units)
+        {
+            let rotation = Self::axis_tap(input, bindings, Binding::Rotate) as i32;
+            if rotation != 0 && !input.down(bindings, Binding::DiagonalPlacement) {
+                self.handler.rotation = (self.handler.rotation + rotation).rem_euclid(4);
+                if let Some(plan) = &self.selected_plan {
+                    let mut plan = plan.borrow_mut();
+                    plan.rotation = (plan.rotation + rotation).rem_euclid(4);
+                }
+                if self.mode == PlaceMode::Placing && self.handler.is_placing() {
+                    let environment = BuildEnvironment {
+                        state: frame.state,
+                        fog: frame.fog,
+                        visibility,
+                        advanced_launch_pad_unlocked,
+                        sun_id,
+                    };
+                    let team = frame.players.resolve_handle(player_handle).team;
+                    self.update_line(world, units, &environment, team, input, bindings, block_replace);
+                } else if !self.handler.select_plans.is_empty() {
+                    self.rotate_schematic(world, rotation.signum())?;
+                }
+            }
         }
         if !locked && !scene_has_dialog && !scene_has_field && !mouse_captured
             && !frame.players.resolve_handle(player_handle).dead(world, units) && self.handler.command_mode
@@ -908,7 +939,8 @@ impl DesktopInput {
             self.cursor_x,
             self.cursor_y,
             input.down(bindings, Binding::DiagonalPlacement),
-            input.down(bindings, Binding::SchematicSelect),
+            false, // DesktopInput is not the mobile input handler.
+            false, // The swapdiagonal preference is consulted only on mobile.
             self.conveyor_pathfinding,
             block_replace,
         );

@@ -38,7 +38,7 @@
 
 use super::{
     data::{Reads, Writes},
-    entity_save::{self, EntityReader, EntityWriteUnits, EntityWriter},
+    entity_save::{self, EntityReader, EntityWriteScope, EntityWriteUnits, EntityWriter},
     save_version::ContentHeader,
     type_io,
 };
@@ -220,6 +220,7 @@ fn write_unit_sync_view(
     };
     let class = writer.class_id(unit)?;
     let layout = layout(class)?;
+    let scope = EntityWriteScope::Unit(unit);
     let mut output = Writes::new(output);
     for field in fields(layout) {
         match field {
@@ -240,7 +241,7 @@ fn write_unit_sync_view(
                 };
                 let position = match building {
                     None => -1,
-                    Some(building) => units.building_position(world, building, unit),
+                    Some(building) => writer.building_position(building, scope),
                 };
                 output.write_i32(position)?;
             }
@@ -262,10 +263,14 @@ fn write_unit_sync_view(
             Field::Payloads => {
                 output.write_i32(unit.payloads.len() as i32)?;
                 for payload in &unit.payloads {
-                    writer.write_payload(&mut output, Some(payload))?;
+                    writer.write_payload_scoped(&mut output, Some(payload), scope)?;
                 }
             }
-            Field::Plans => type_io::write_plans_queue_net(&mut output, Some(&unit.plans))?,
+            Field::Plans => type_io::write_plans_queue_net(
+                &mut output,
+                Some(&unit.plans),
+                &|reference| writer.building_position(reference, scope),
+            )?,
             Field::Rotation => output.write_f32(unit.rotation)?,
             Field::Shield => output.write_f32(unit.shield_comp.shield)?,
             Field::SpawnedByCore => output.write_bool(unit.spawned_by_core)?,
@@ -478,12 +483,12 @@ pub fn after_unit_sync(
         .units
         .resolve_ref_mut(&mut logic.world, reference, None)
         .set_type(&definition);
-    let kind = logic
+    let kind = &logic
         .units
         .resolve_ref(&logic.world, reference, None)
         .controller;
     if let UnitControllerKind::Player(player) = kind {
-        let mut player = logic.players.player_mut(player);
+        let mut player = logic.players.player_mut(*player);
         player
             .set_unit(
                 Some(reference.clone()),
@@ -493,7 +498,7 @@ pub fn after_unit_sync(
             )
             .map_err(io::Error::other)?;
     } else {
-        if kind == UnitControllerKind::Uninitialized {
+        if kind == &UnitControllerKind::Uninitialized {
             // The source's setType creates the actual type factory only when its
             // controller is null. It does not replace an existing synced AI.
             logic
@@ -858,7 +863,7 @@ fn with_entity_reader<T>(
     let result = read(&mut EntityReader {
         world: &logic.world,
         power_graphs: &mut power_graphs,
-        units: &logic.units,
+        units: &mut logic.units,
         registry,
         header,
         random: &mut random,
@@ -887,7 +892,7 @@ fn read_controller_sync(
 ) -> io::Result<()> {
     let unit = logic.units.resolve_ref(&logic.world, reference, None);
     let id = unit.id;
-    let previous_kind = unit.controller;
+    let previous_kind = unit.controller.clone();
     let mut controller = logic.units.take_controller_ref(&mut logic.world, reference);
     let mut replacement = None;
     let mut replace = false;
@@ -908,7 +913,7 @@ fn read_controller_sync(
             }
             3 => {
                 let position = input.read_i32()?;
-                let building = logic.world.build_at(position).map(|building| building.id);
+                let building = logic.world.build_at(position).map(|building| building.object_ref());
                 if !matches!(controller.as_deref(), Some(ControllerState::Logic(_))) {
                     replace = true;
                     replacement = Some(Box::new(ControllerState::Logic(LogicAI::new(
@@ -923,7 +928,7 @@ fn read_controller_sync(
                 let ControllerState::Logic(ai) = active.as_deref_mut().unwrap() else {
                     unreachable!()
                 };
-                ai.controller = building;
+                ai.controller = building.clone();
                 UnitControllerKind::Logic(building)
             }
             tag @ (4 | 6 | 7 | 8 | 9) => {

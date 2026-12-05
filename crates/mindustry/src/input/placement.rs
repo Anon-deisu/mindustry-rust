@@ -10,6 +10,7 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 use super::placement_hooks::BridgeSpec;
+use super::placement_chain;
 
 #[derive(Clone, Copy, Debug)]
 pub struct NormalizeResult {
@@ -28,6 +29,45 @@ pub struct NormalizeDrawResult {
 }
 pub struct Placement;
 impl Placement {
+    /// Follows the actual ChainedBuilding receiver, including its retained
+    /// conveyor nextc reference, before falling back to the original pathfinder.
+    pub fn upgrade_line(
+        world: &World,
+        units: &crate::entities::UnitWorld,
+        selected: Option<&ContentRef>,
+        pathfinding: bool,
+        start_x: i32,
+        start_y: i32,
+        end_x: i32,
+        end_y: i32,
+    ) -> Vec<Point2> {
+        let mut closed = HashSet::new();
+        let mut points = vec![Point2::new(start_x, start_y)];
+        let mut build = world.tile(start_x, start_y).and_then(|tile| tile.build.clone());
+        while let Some(reference) = build.as_ref() {
+            if !placement_chain::is_chained(world, units, reference) {
+                break;
+            }
+            let building = world.resolve_building_ref(units, reference, None);
+            if (building.tile_ref().x() == end_x && building.tile_ref().y() == end_y)
+                || !closed.insert(building.id)
+            {
+                break;
+            }
+            // Placement.upgradeLine calls next once for the null check and
+            // once again for the assignment; it tracks the original entity ID.
+            if placement_chain::next(world, units, reference).is_none() {
+                return Self::pathfind_line(
+                    world, selected, true, pathfinding, start_x, start_y, end_x, end_y,
+                );
+            }
+            build = placement_chain::next(world, units, reference);
+            let building = world.resolve_building_ref(units, build.as_ref().unwrap(), None);
+            points.push(Point2::new(building.tile_ref().x(), building.tile_ref().y()));
+        }
+        points
+    }
+
     pub fn normalize_line(start_x: i32, start_y: i32, end_x: i32, end_y: i32) -> Vec<Point2> {
         if (start_x - end_x).abs() > (start_y - end_y).abs() {
             (0..=(start_x - end_x).abs())

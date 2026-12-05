@@ -51,11 +51,12 @@ impl Definition<DefenseBlock> {
 
 #[derive(Clone, Copy)]
 enum ExecutionKind {
-    RepairTurret, RepairTower, Door, AutoDoor, ShockMine, Thruster, Radar,
+    BuildTurret, RepairTurret, RepairTower, Door, AutoDoor, ShockMine, Thruster, Radar,
     BaseShield, Regen, Shockwave, TargetDummy, Wall, ShieldWall, Mend, Overdrive, Force,
 }
 fn config_kind(definition: &Definition<DefenseBlock>) -> ExecutionKind {
     match &*definition.borrow() {
+        DefenseBlock::BuildTurret(_) => ExecutionKind::BuildTurret,
         DefenseBlock::RepairTurret(_) => ExecutionKind::RepairTurret,
         DefenseBlock::RepairTower(_) => ExecutionKind::RepairTower,
         DefenseBlock::Door(_) => ExecutionKind::Door,
@@ -342,6 +343,9 @@ impl DefenseRuntime {
     ) -> std::io::Result<()> {
         if world.buildings[&id].sleeping {
             return Ok(());
+        }
+        if matches!(world.defense.states.get(&id), Some(DefenseState::BuildTurret(_))) {
+            return Self::update_build_turret(world, combat, units, frame, id, delta);
         }
         if world.defense.blocks.get(&world.buildings[&id].block.object_id())
             .is_some_and(|definition| matches!(&*definition.borrow(), DefenseBlock::RepairTower(_))) {

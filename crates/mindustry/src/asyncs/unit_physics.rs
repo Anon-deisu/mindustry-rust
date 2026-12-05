@@ -23,32 +23,31 @@ pub struct UnitPhysicsContext<'a> {
 }
 
 impl UnitPhysicsContext<'_> {
-    /// Registers untracked live units in the real group's order at frame begin.
-    /// The immediate Unit.add hook remains to be wired through the unit lifecycle.
+    /// Registers untracked units from the original group's retained references.
+    /// The real Unit.add path registers physics immediately; this helper does not
+    /// replace that lifecycle call or infer identity from a mutable network ID.
     pub fn register_added_units(&mut self, physics: &mut PhysicsProcess) {
         let added: Vec<_> = self
             .units
             .unit_group
             .copy()
             .into_iter()
-            .map(|id| {
-                self.detached
-                    .as_deref()
-                    .filter(|unit| unit.id == id)
-                    .or_else(|| self.units.unit(id))
-                    .unwrap()
-            })
-            .filter(|unit| {
+            .filter(|reference| {
+                let unit = self.units.resolve_ref(
+                    self.world,
+                    reference,
+                    self.detached.as_deref(),
+                );
                 unit.added
                     && !unit.physics.has_physics_ref
                     && self.units.unit_type(unit.type_id).physics
             })
-            .map(Unit::unit_ref)
             .collect();
         for reference in added {
             physics.add(reference, self);
         }
     }
+
 }
 
 impl PhysicsContext for UnitPhysicsContext<'_> {

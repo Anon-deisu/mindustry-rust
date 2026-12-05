@@ -23,7 +23,7 @@ use crate::{
 /// The plan must be the actual member of `plans`, preserving Java's reference
 /// comparison when excluding itself. Later overlapping plans replace earlier
 /// directionals, exactly as QueryEachable(null, plans)'s fallback scan does.
-pub fn get_tiling(world: &World, plan: &BuildPlan, plans: &[BuildPlan]) -> Option<[i32; 5]> {
+pub fn get_tiling(world: &World, plan: &BuildPlan, plans: &[&BuildPlan]) -> Option<[i32; 5]> {
     let preview_tile;
     let tile = if plan.world_context {
         plan.tile(world)?
@@ -34,7 +34,7 @@ pub fn get_tiling(world: &World, plan: &BuildPlan, plans: &[BuildPlan]) -> Optio
         &preview_tile
     };
     let mut directionals = [None; 4];
-    for other in plans {
+    for &other in plans {
         if other.breaking || std::ptr::eq(plan, other) {
             continue;
         }

@@ -25,6 +25,8 @@ pub struct Building {
     pub health: f32,
     pub max_health: f32,
     pub dead: bool,
+    /// EntityComp.added; independent of tile validity and updated by add/remove.
+    pub added: bool,
     pub proximity: Vec<super::BuildingRef>,
     pub cdump: i32,
     pub rotation: i32,
@@ -74,6 +76,7 @@ impl Building {
             health: block.health as f32,
             max_health: block.health as f32,
             dead: false,
+            added: false,
             proximity: Vec::new(),
             cdump: 0,
             rotation: 0,
@@ -204,19 +207,27 @@ impl Building {
     pub fn no_sleep(&mut self) {
         self.sleep_time = 0.0;
         if self.sleeping {
-            self.sleeping = false;
-            if let Some(group) = &self.update_group {
-                group.add(self.id);
+            // BuildingComp.noSleep calls generated add before clearing sleeping.
+            if !self.added {
+                if let Some(group) = &self.update_group {
+                    group.add(self.id);
+                }
+                self.added = true;
             }
+            self.sleeping = false;
         }
     }
     pub fn sleep(&mut self, delta: f32) {
         self.sleep_time += delta;
         if self.sleep_time >= 60.0 && !self.sleeping {
-            self.sleeping = true;
-            if let Some(group) = &self.update_group {
-                group.remove(self.id);
+            // BuildingComp.sleep calls generated remove before setting sleeping.
+            if self.added {
+                if let Some(group) = &self.update_group {
+                    group.remove(self.id);
+                }
+                self.added = false;
             }
+            self.sleeping = true;
         }
     }
     pub fn timer(&mut self, index: usize, interval: f32, time: f32) -> bool {
@@ -386,22 +397,14 @@ impl Building {
             }
             min_efficiency = min_efficiency.min(result);
         }
-        for consumer in block
-            .consumers
-            .iter()
-            .filter(|c| !c.ignore() && !c.base().optional)
-        {
+        for consumer in &block.non_optional_consumers {
             let result = consumer.efficiency_with_multiplier(self, delta, state, content, inputs.multiplier);
             if !consumer.is_power() && result <= 0.0000001 {
                 self.should_consume_power = false;
             }
             min_efficiency = min_efficiency.min(result);
         }
-        for consumer in block
-            .consumers
-            .iter()
-            .filter(|c| !c.ignore() && c.base().optional)
-        {
+        for consumer in &block.optional_consumers {
             self.optional_efficiency = self
                 .optional_efficiency
                 .min(consumer.efficiency_with_multiplier(self, delta, state, content, inputs.multiplier));
@@ -420,11 +423,7 @@ impl Building {
         }
         multiplier(self);
         if update && self.efficiency > 0.0 {
-            for consumer in block
-                .consumers
-                .iter()
-                .filter(|c| !c.ignore() && c.base().update)
-            {
+            for consumer in &block.update_consumers {
                 consumer.update_with_multiplier(self, delta, content, inputs.multiplier);
             }
             inputs.update(self, delta);

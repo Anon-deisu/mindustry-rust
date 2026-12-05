@@ -550,8 +550,11 @@ pub fn killed(
         detached_unit.as_deref_mut(),
         detached_building.as_deref_mut(),
     );
-    if let Some(group) = building.update_group.take() {
-        group.remove(building.id);
+    if building.added {
+        if let Some(group) = building.update_group.take() {
+            group.remove(building.id);
+        }
+        building.added = false;
     }
     after_destroyed(
         world,
@@ -602,19 +605,25 @@ pub fn on_destroyed(
     );
     if world.resolve_block(&building.block).subclass.as_deref() == Some("ConstructBlock") {
         let (sound_x, sound_y) = sound_position(world, building);
-        let (x, y, size) = (building.x, building.y, world.resolve_block(&building.block).size);
+        frame.emit_plain_effect(
+            &world.timers,
+            "blockExplosionSmoke",
+            sound_x,
+            sound_y,
+            0.0,
+            crate::arc::graphics::Color::WHITE,
+        );
+        let building = resolve_building(
+            world,
+            units,
+            reference,
+            detached_unit.as_deref(),
+            detached_building.as_deref(),
+        );
         let floor = &world.resolve_tile(building.tile_ref()).floor;
         let floor_block = world.resolve_block(floor);
         let rubble = !floor_block.solid && world.floor(floor).unwrap().has_surface(floor_block);
-        combat
-            .events
-            .push(crate::entities::combat_world::CombatEvent::Effect {
-                name: "blockExplosionSmoke".into(),
-                x: sound_x,
-                y: sound_y,
-                rotation: 0.0,
-                color: crate::arc::graphics::Color::WHITE,
-            });
+        let (x, y, size) = (building.x, building.y, world.resolve_block(&building.block).size);
         if rubble && !frame.services.headless {
             crate::entities::decals::Decals::rubble(
                 world,
@@ -770,8 +779,8 @@ pub fn on_destroyed_base(
         module.each(|liquid, amount| liquids.push((liquid, amount)));
     }
     if let Some(consumer) = &block.cons_power {
-        if consumer.buffered {
-            power += building.power.as_ref().unwrap().status * consumer.capacity;
+        if consumer.power().buffered {
+            power += building.power.as_ref().unwrap().status * consumer.power().capacity;
         }
     }
     if frame.state.rules.damage_explosions {
@@ -809,6 +818,7 @@ pub fn on_destroyed_base(
         None,
         &destroy_effect,
         base_shake,
+        frame,
     );
     let rubble = {
         let building = resolve_building(world, units, reference,

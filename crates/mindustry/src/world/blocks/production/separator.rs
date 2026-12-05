@@ -4,14 +4,14 @@ use crate::{
     ContentId, TilePosition,
     arc::math::Mathf,
     type_::ItemStack,
-    world::{Block, Building, Definition},
+    world::{Block, Building, Definition, consumers::RequirementArray},
 };
 use std::io::{Read, Write};
 
 pub struct Separator {
     pub drawer: crate::world::draw::Drawer,
     pub results: Vec<ItemStack>,
-    pub consumed_items: Vec<ItemStack>,
+    pub consumed_items: Option<RequirementArray<ItemStack>>,
     pub craft_time: f32,
 }
 impl Separator {
@@ -24,12 +24,14 @@ impl Separator {
         Self {
             drawer: crate::world::draw::Drawer::default(),
             results: Vec::new(),
-            consumed_items: Vec::new(),
+            consumed_items: None,
             craft_time: 0.0,
         }
     }
     pub fn consumes_item(&self, item: ContentId) -> bool {
-        self.consumed_items.iter().any(|stack| stack.item == item)
+        self.consumed_items.as_ref().is_some_and(|items| {
+            items.borrow().iter().any(|stack| stack.borrow().item == item)
+        })
     }
     pub fn output_percentages(&self) -> Vec<(ContentId, i32)> {
         let sum: i32 = self.results.iter().map(|stack| stack.amount).sum();
@@ -65,8 +67,10 @@ impl SeparatorBuild {
     pub fn should_consume(&self, block: &Separator, definition: &Block) -> bool {
         let items = self.base.items.as_ref().unwrap();
         let mut total = items.total();
-        for stack in &block.consumed_items {
-            total -= items.get(stack.item);
+        if let Some(consumed) = &block.consumed_items {
+            for stack in consumed.borrow().iter() {
+                total -= items.get(stack.borrow().item);
+            }
         }
         total < definition.item_capacity && self.base.enabled
     }

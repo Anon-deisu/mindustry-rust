@@ -25,6 +25,7 @@ pub use player_world::PlayerWorld;
 pub mod predict;
 pub mod target_priority;
 pub mod unit_sorts;
+pub mod unit_group;
 pub mod unit_ref;
 pub use unit_ref::UnitRef;
 pub mod part;

@@ -44,12 +44,6 @@ impl FireContext {
 pub enum FireEvent {
     Created,
     Extinguished,
-    Effect {
-        name: &'static str,
-        x: f32,
-        y: f32,
-        rotation: f32,
-    },
     SoundLoop {
         x: f32,
         y: f32,
@@ -204,6 +198,7 @@ impl Fires {
         position: Option<TilePosition>,
         intensity: f32,
         delta: f32,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) {
         let Some(reference) = position
             .and_then(|position| Self::get(world, position))
@@ -213,14 +208,10 @@ impl Fires {
         };
         let fire = world.fires.resolve_mut(&reference);
         fire.time += intensity * delta;
-        let (x, y, extinguished) = (fire.x, fire.y, fire.time >= fire.lifetime);
-        world.fires.events.push(FireEvent::Effect {
-            name: "steam",
-            x,
-            y,
-            rotation: 0.0,
-        });
-        if extinguished {
+        let (x, y) = (fire.x, fire.y);
+        frame.emit_plain_effect(&world.timers, "steam", x, y, 0.0, crate::arc::graphics::Color::WHITE);
+        let fire = world.fires.resolve(&reference);
+        if fire.time >= fire.lifetime {
             world.fires.events.push(FireEvent::Extinguished);
         }
     }
@@ -268,11 +259,19 @@ impl Fires {
             world.tiles.set_fire(index, None);
         }
     }
-    pub fn remove(world: &mut World, id: EntityId) {
+    pub fn remove(
+        world: &mut World,
+        id: EntityId,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) {
         let identity = world.fires.by_id[&id].identity.clone();
-        Self::remove_ref(world, &identity);
+        Self::remove_ref(world, &identity, frame);
     }
-    pub fn remove_ref(world: &mut World, identity: &EntityHandle) {
+    pub fn remove_ref(
+        world: &mut World,
+        identity: &EntityHandle,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) {
         // EntityProcess injects this guard before group removal and FireComp.
         let fire = world.fires.resolve(identity);
         if !fire.added {
@@ -297,14 +296,26 @@ impl Fires {
         world
             .draw_entities
             .remove(&DrawEntity::Fire(fire.identity.clone()));
-        world.fires.events.push(FireEvent::Effect {
-            name: "fireRemove",
-            x: fire.x,
-            y: fire.y,
-            rotation: fire.animation,
-        });
-        Self::remove_tile(world, fire.tile);
+        // EntityProcess orders equal-priority bodies by component name:
+        // EntityComp.remove -> FireComp.remove -> SyncComp.remove.
         fire.added = false;
+        frame.emit_plain_effect(
+            &world.timers,
+            "fireRemove",
+            fire.x,
+            fire.y,
+            fire.animation,
+            crate::arc::graphics::Color::WHITE,
+        );
+        Self::remove_tile(world, fire.tile);
+        if frame.services.net.client() {
+            frame
+                .services
+                .net_client
+                .as_deref_mut()
+                .unwrap()
+                .add_removed_entity(fire.id);
+        }
         world
             .entity_free_queue
             .queue_free(EntityPoolTask::Fire(fire.identity.clone()));

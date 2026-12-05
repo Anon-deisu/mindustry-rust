@@ -9,8 +9,8 @@ use crate::{
             interp::{Interp, Interpolation},
         },
     },
-    core::World,
-    entities::{CombatWorld, UnitWorld, combat_world::CombatEvent},
+    core::{World, runtime_context::UnitFrameContext},
+    entities::UnitWorld,
     game::Team,
     graphics::{
         DrawList, Drawf, Pal,
@@ -155,7 +155,7 @@ pub fn core_definition<'a>(
 pub fn core_begin_launch(
     world: &mut World,
     units: &mut UnitWorld,
-    combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
     launching: bool,
 ) {
@@ -163,19 +163,20 @@ pub fn core_begin_launch(
     with_core(world, units, source, |_, build| build.cloud_seed = seed);
     if launching {
         let building = world.resolve_building_ref(units, source, None);
-        combat.events.push(CombatEvent::Effect {
-            name: "coreLaunchConstruct".into(),
-            x: building.x,
-            y: building.y,
-            rotation: world.resolve_block(&building.block).size as f32,
-            color: Color::WHITE,
-        });
+        frame.emit_plain_effect(
+            &world.timers,
+            "coreLaunchConstruct",
+            building.x,
+            building.y,
+            world.resolve_block(&building.block).size as f32,
+            Color::WHITE,
+        );
     }
 }
 pub fn core_update_launch(
     world: &mut World,
     units: &mut UnitWorld,
-    combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
     fin: f32,
     delta: f32,
@@ -191,7 +192,7 @@ pub fn core_update_launch(
     });
     if emit {
         let building = world.resolve_building_ref(units, source, None);
-        let (cx, cy, tile) = (building.x, building.y, building.tile);
+        let tile = building.tile;
         // Tile.getLinkedTiles obtains the tile's current block and x-major footprint.
         let tile = world.tile_at(tile).unwrap();
         let block = world.resolve_block(&tile.block);
@@ -199,21 +200,19 @@ pub fn core_update_launch(
         for dx in 0..size {
             for dy in 0..size {
                 if let Some(tile) = world.tile(tx + dx + offset, ty + dy + offset) {
-                    let (x, y, mut color) = (
-                        tile.x as f32 * TILE_SIZE,
-                        tile.y as f32 * TILE_SIZE,
-                        world.resolve_block(&tile.floor).map_color,
-                    );
+                    let tile_position = tile.pos();
                     if world.rng.chance(0.4f32 as f64) {
-                        let rotation = Mathf::angle(x - cx, y - cy) + world.rng.range(30.0);
+                        let tile = world.tile_at(tile_position).unwrap();
+                        let (x, y) = (tile.x as f32 * TILE_SIZE, tile.y as f32 * TILE_SIZE);
+                        let building = world.resolve_building_ref(units, source, None);
+                        let angle = Mathf::angle(x - building.x, y - building.y);
+                        let rotation = angle + world.rng.range(30.0);
+                        let tile = world.tile_at(tile_position).unwrap();
+                        let mut color = world.resolve_block(&tile.floor).map_color;
                         color.mul(1.5 + world.rng.range(0.15));
-                        combat.events.push(CombatEvent::Effect {
-                            name: "coreLandDust".into(),
-                            x,
-                            y,
-                            rotation,
-                            color,
-                        });
+                        frame.emit_plain_effect(
+                            &world.timers, "coreLandDust", x, y, rotation, color,
+                        );
                     }
                 }
             }

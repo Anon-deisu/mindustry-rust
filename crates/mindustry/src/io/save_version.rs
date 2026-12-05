@@ -454,6 +454,7 @@ pub fn read_team_blocks<R: Read>(
 pub fn write_team_blocks<W: Write>(
     output: &mut Writes<W>,
     teams: &[(i32, Vec<BlockPlan>)],
+    position: &impl Fn(&crate::world::BuildingRef) -> crate::TilePosition,
 ) -> io::Result<()> {
     output.write_i32(teams.len() as i32)?;
     for (team, plans) in teams {
@@ -467,6 +468,7 @@ pub fn write_team_blocks<W: Write>(
             type_io::write_object(
                 output,
                 plan.config.as_deref().unwrap_or(&type_io::Object::Null),
+                position,
             )?;
         }
     }

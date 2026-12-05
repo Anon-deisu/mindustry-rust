@@ -51,11 +51,11 @@ impl RepairTurret {
                     amount: self.coolant_use,
                     speed: self.coolant_multiplier,
                     strength: true,
-                    liquids: liquids
+                    liquids: crate::world::meta::SpeedBoosterLiquids::Static(liquids
                         .iter()
                         .filter(|liquid| block.consumes_liquid(liquid.id))
                         .map(|liquid| liquid.id)
-                        .collect(),
+                        .collect()),
                 },
             );
         }

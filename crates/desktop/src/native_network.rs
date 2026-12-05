@@ -1017,13 +1017,9 @@ impl super::Application {
                     server,
                 } => {
                     if server {
-                        self.net_server.disconnected(
-                            &mut self.net,
-                            &mut self.logic,
-                            connection,
-                            &self.ui.settings.settings,
-                            &self.player_units,
-                        )?;
+                        self.with_simulation(|logic, services| {
+                            NetServer::disconnected(logic, services, connection)
+                        })?;
                     } else {
                         self.network_disconnected(reason)?;
                     }
@@ -1432,7 +1428,11 @@ impl super::Application {
                     })?;
                     Ok((target, action, type_io::read_object(input)?))
                 })?;
-                let params = params.resolve_blocks(&self.logic.world.blocks, Some);
+                let params = mindustry::io::type_io::resolve_object_entities(
+                    params.resolve_blocks(&self.logic.world.blocks, Some),
+                    &|position| self.logic.world.build_at(position).map(mindustry::world::Building::object_ref),
+                    &|id| self.logic.units.units.contains_key(&id),
+                );
                 let actor = self.net.connections[&connection].player.unwrap();
                 let target = self
                     .logic
@@ -1492,7 +1492,9 @@ impl super::Application {
                 .send_rpc(&RpcPacket::new(RpcId::AdminRequest, |out| {
                     out.write_i32(target)?;
                     out.write_u8(action as u8)?;
-                    type_io::write_object(out, &params)
+                    type_io::write_object(out, &params, &|reference| {
+                        self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile
+                    })
                 })?);
         }
         let actor = self.local_player_id;
@@ -1918,6 +1920,21 @@ fn receive_client_rpc(
                 )
             })?;
         }
+        RpcId::SpawnEffect => {
+            let (x, y, rotation, unit_type) = packet.read(|input| {
+                let x = input.read_f32()?;
+                let y = input.read_f32()?;
+                let rotation = input.read_f32()?;
+                // TypeIO.readUnitType binds the current content at delivery;
+                // ContentLoader.getByID returns null for an absent ordinal.
+                let unit_type = logic.units.unit_types.get(&input.read_i16()?).cloned();
+                Ok((x, y, rotation, unit_type))
+            })?;
+            context.with_frame(client, logic, net, |world, _, _, frame| {
+                mindustry::ai::WaveSpawner::emit_spawn_effect(world, frame, x, y, rotation, unit_type);
+                Ok(())
+            })?;
+        }
         RpcId::Menu | RpcId::FollowUpMenu => {
             let (id, title, message, options) = packet.read(|input| {
                 Ok((
@@ -2093,7 +2110,7 @@ fn receive_client_rpc(
         RpcId::BlockSnapshot => {
             let header = mindustry::io::save_runtime::content_header(context.registry);
             let mut entities = mindustry::io::map_io::MapEntityContext {
-                units: &logic.units,
+                units: &mut logic.units,
                 rules: &logic.state.rules,
                 header: &header,
                 time: logic.time.time,

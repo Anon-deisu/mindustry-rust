@@ -16,7 +16,7 @@ use crate::{
     game::Rules,
     io::data::{Reads, Writes},
     logic::{AssembleError, GlobalVars},
-    world::{Block, Building},
+    world::{Block, Building, building_ref::BuildingRef},
 };
 use std::io::{self, Read, Write};
 
@@ -151,7 +151,7 @@ impl LogicState {
         definition: &LogicDefinition,
         privileged: bool,
         output: &mut Writes<W>,
-        building_position: &impl Fn(EntityId) -> Option<TilePosition>,
+        building_position: &impl Fn(&BuildingRef) -> TilePosition,
     ) -> io::Result<()> {
         match (self, definition) {
             (Self::Canvas(state), LogicDefinition::Canvas(_)) => state.write_saved(output),
@@ -195,7 +195,7 @@ impl LogicState {
                 state.finish_read(
                     content,
                     &|id| content(ContentType::Block, id).map(|id| world.block_ref(id)),
-                    &|position| world.build_at(position).map(|building| building.id),
+                    &|position| world.build_at(position).map(Building::object_ref),
                     unit_exists,
                 );
                 Ok(())

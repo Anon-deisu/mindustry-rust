@@ -75,7 +75,7 @@ impl World {
                 .resolve_block(&building.block)
                 .cons_power
                 .as_ref()
-                .is_some_and(|consume| !consume.buffered)
+                .is_some_and(|consume| !consume.power().buffered)
             {
                 power.status = 0.0;
             }

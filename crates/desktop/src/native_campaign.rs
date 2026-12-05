@@ -36,7 +36,7 @@ use mindustry::{
     world::{
         BuildingRef, WorldParams,
         blocks::{
-            campaign::{accelerator::AcceleratorTransition, accelerator_runtime},
+            campaign::{accelerator::AcceleratorTransition, accelerator_runtime, landing_pad},
             distribution::runtime::{LogisticsBlock, LogisticsState},
         },
     },
@@ -435,10 +435,33 @@ impl super::Application {
 
     fn handle_campaign_building_command(
         &mut self,
-        building: mindustry::EntityId,
+        building: BuildingRef,
         command: CampaignBuildConfigCommand,
     ) -> io::Result<()> {
         match command {
+            CampaignBuildConfigCommand::ConfigureAccelerator => {
+                let command = {
+                    let world = &self.logic.world;
+                    let source = world.resolve_building_ref(&self.logic.units, &building, None);
+                    let config = accelerator_runtime::definition(world, &self.logic.units, &building);
+                    let state = accelerator_runtime::state(world, &self.logic.units, &building);
+                    campaign_build_config::accelerator_configuration(
+                        &config,
+                        state,
+                        source,
+                        &CampaignView {
+                            logic: &self.logic,
+                            planets: &self.planets,
+                            presets: &self.sector_presets,
+                            tree: &self.tech_tree,
+                            bundle: &self.ui.bundle,
+                        },
+                    )
+                };
+                if let Some(command) = command {
+                    self.handle_campaign_building_command(building, command)?;
+                }
+            }
             CampaignBuildConfigCommand::ChooseLaunchDestination { source } => {
                 self.ui.planet_dialog.show_select(
                     source,
@@ -453,7 +476,6 @@ impl super::Application {
                 self.native_campaign.listener = Some(SectorListener::LaunchDestination);
             }
             CampaignBuildConfigCommand::AcceleratorLaunch { source, candidates } => {
-                let reference = self.logic.world.buildings[&building].object_ref();
                 let events = self.ui.planet_dialog.show_planet_launch(
                     source,
                     candidates,
@@ -466,19 +488,17 @@ impl super::Application {
                     },
                     &mut self.ui.settings.settings,
                 );
-                self.native_campaign.listener = Some(SectorListener::Accelerator(reference));
+                self.native_campaign.listener = Some(SectorListener::Accelerator(building));
                 for mut event in events {
                     self.fire_campaign_event(&mut event)?;
                 }
                 self.fire_campaign_trigger(Trigger::AcceleratorUse)?;
             }
             CampaignBuildConfigCommand::RedirectExports => {
-                let position = self.logic.world.buildings[&building].tile;
-                let LogisticsState::LandingPad(pad) = &self.logic.world.logistics.states[&position]
-                else {
-                    unreachable!("LandingPad redirect button retains its canonical state")
+                let pad = landing_pad::state_for_ref(&self.logic.world, &self.logic.units, &building);
+                let Some(item) = pad.config else {
+                    return Ok(());
                 };
-                let item = pad.config.unwrap();
                 campaign_build_config::redirect_exports(
                     item,
                     &self.logic,
@@ -660,8 +680,36 @@ impl super::Application {
         Ok(())
     }
 
+    fn update_campaign_building_actions(&mut self) {
+        let Some(reference) = self.ui.config.campaign_building().cloned() else {
+            return;
+        };
+        let world = &self.logic.world;
+        let building = world.resolve_building_ref(&self.logic.units, &reference, None);
+        let landing = world.logistics.definitions.get(&building.block.object_id()).is_some_and(|definition| {
+            matches!(&*definition.borrow(), LogisticsBlock::LandingPad(_))
+        });
+        if !landing {
+            return;
+        }
+        let pad = landing_pad::state_for_ref(world, &self.logic.units, &reference);
+        let actions = campaign_build_config::landing_pad_configuration(
+            pad,
+            building,
+            &CampaignView {
+                logic: &self.logic,
+                planets: &self.planets,
+                presets: &self.sector_presets,
+                tree: &self.tech_tree,
+                bundle: &self.ui.bundle,
+            },
+        );
+        self.ui.config.set_campaign_actions(&reference, actions);
+    }
+
     /// Run on the application clock, including while a modal dialog pauses simulation.
     pub(super) fn update_native_campaign(&mut self, _delta: f32) -> io::Result<()> {
+        self.update_campaign_building_actions();
         let now = Instant::now();
         let mut ready = Vec::new();
         let mut index = 0;

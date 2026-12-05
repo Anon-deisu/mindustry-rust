@@ -14,6 +14,7 @@ use super::{
     },
 };
 use crate::{
+    arc::graphics::Color,
     arc::math::{Mathf, Vec2},
     core::{World, runtime_context::UnitFrameContext},
     entities::{Unit, combat_world::CombatWorld, unit_world::UnitWorld},
@@ -249,9 +250,7 @@ impl PayloadRuntime {
                         receiver,
                         &definition,
                         delta,
-                        ItemContext {
-                            rules: &frame.state.rules,
-                        },
+                        frame,
                         detached.as_deref_mut(),
                     )?;
                 }
@@ -283,13 +282,14 @@ impl PayloadRuntime {
                     if payload_block.instant_deconstruct {
                         let base =
                             resolve_payload_build(world, units, receiver, detached.as_deref());
-                        let event = PayloadEvent::Deconstruct {
-                            block: payload_block.reference(),
-                            x: base.x,
-                            y: base.y,
-                            size: payload_block.size as f32,
-                        };
-                        world.payloads.events.push(event);
+                        frame.emit_plain_effect(
+                            &world.timers,
+                            &payload_block.break_effect,
+                            base.x,
+                            base.y,
+                            payload_block.size as f32,
+                            Color::WHITE,
+                        );
                         let payload = with_payload_state(
                             world,
                             units,
@@ -361,9 +361,10 @@ impl PayloadRuntime {
                 );
                 if let Some((payload, building, x, y)) = removed {
                     units.retire_payload(world, payload);
+                    let effect = void_config(&definition).incinerate_effect.clone();
+                    frame.emit_plain_effect(&world.timers, &effect, x, y, 0.0, Color::WHITE);
                     world.payloads.events.push(PayloadEvent::Incinerate {
                         building,
-                        effect: void_config(&definition).incinerate_effect.clone(),
                         sound: void_config(&definition).incinerate_sound.clone(),
                         x,
                         y,
@@ -445,7 +446,7 @@ impl PayloadRuntime {
                     },
                 );
                 let building = resolve_payload_build(world, units, receiver, detached.as_deref());
-                let (team, x, y, id) = (building.team, building.x, building.y, building.id);
+                let (team, x, y) = (building.team, building.x, building.y);
                 let graph_id = if world.resolve_block(&recipe).has_power {
                     let graph = crate::world::blocks::power::PowerGraph::new();
                     let id = graph.id();
@@ -462,7 +463,7 @@ impl PayloadRuntime {
                     graph_id,
                     world.empty_tile_ref(),
                 );
-                payload.initialize_state(world);
+                payload.initialize_state(world, units);
                 let payload = Payload::Build(payload);
                 let size = payload.size(&world.blocks) / TILE_SIZE;
                 with_payload_state(
@@ -475,17 +476,29 @@ impl PayloadRuntime {
                             unreachable!()
                         };
                         state.payload.payload = Some(payload);
+                    },
+                );
+                frame.emit_plain_effect(
+                    &world.timers,
+                    &world.resolve_block(&recipe).place_effect,
+                    x,
+                    y,
+                    size,
+                    Color::WHITE,
+                );
+                with_payload_state(
+                    world,
+                    units,
+                    receiver,
+                    detached.as_deref_mut(),
+                    |_, state| {
+                        let PayloadState::Producer(state) = state else {
+                            unreachable!()
+                        };
                         state.payload.pay_vector = Vec2::new(0.0, 0.0);
                         state.progress %= 1.0;
                     },
                 );
-                world.payloads.events.push(PayloadEvent::ProducedBlock {
-                    building: id,
-                    block: recipe,
-                    x,
-                    y,
-                    size,
-                });
             }
         }
         with_payload_state(
@@ -514,7 +527,7 @@ fn load_contents_ref(
     receiver: &BuildingRef,
     definition: &Definition<PayloadDefinition>,
     delta: f32,
-    context: ItemContext<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
     detached: Option<&mut Unit>,
 ) -> Result<(), PayloadRuntimeError> {
     // loadContents only performs synchronous module and subtype item/liquid
@@ -548,7 +561,7 @@ fn load_contents_ref(
                         &mut building,
                         loader,
                         delta,
-                        context,
+                        frame,
                     )
                 } else {
                     Ok(())
@@ -579,7 +592,7 @@ fn load_contents_ref(
                         &mut receiver.build,
                         loader,
                         delta,
-                        context,
+                        frame,
                     )
                 } else {
                     Ok(())

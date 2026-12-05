@@ -3,12 +3,11 @@
 // Source: core/src/mindustry/world/blocks/ControlBlock.java
 use super::{block_unit_world::BlockUnitWorldContext, build_turret::BuildTurretContext};
 use crate::{
-    EntityId, TeamId,
+    TeamId,
     ctype::ContentRef,
     arc::math::{Mathf, Rect},
     entities::{
         Unit,
-        combat_world::CombatEvent,
         unit_ref::UnitRef,
         units::{BuildPlan, BuildPlanRef},
     },
@@ -21,6 +20,8 @@ use crate::{
 pub struct BuildTurretRuntimeContext<'a, 'b, 'frame, 'services> {
     pub core: &'a mut BlockUnitWorldContext<'b, 'frame, 'services>,
     pub delta: f32,
+    pub detached_building: Option<&'a mut Building>,
+    pub detached_unit: Option<&'a mut Unit>,
 }
 impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
     fn time(&self) -> f32 {
@@ -29,29 +30,33 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
     fn building(&self, reference: &BuildingRef) -> &Building {
         self.core
             .world
-            .resolve_building_ref(self.core.units, reference, None)
+            .resolve_building_ref_with_detached(
+                self.core.units, reference,
+                self.detached_building.as_deref().as_slice(),
+                self.detached_unit.as_deref().as_slice(), &[],
+            )
     }
     fn building_mut(&mut self, reference: &BuildingRef) -> &mut Building {
         self.core
             .world
-            .resolve_building_ref_mut(self.core.units, reference, None)
+            .resolve_building_ref_mut_with_detached(
+                self.core.units, reference, self.detached_building.as_deref_mut(),
+                self.detached_unit.as_deref_mut(), None,
+            )
     }
     fn unit(&self, reference: &UnitRef) -> &Unit {
         self.core
             .units
-            .resolve_ref(self.core.world, reference, None)
+            .resolve_ref(self.core.world, reference, self.detached_unit.as_deref())
     }
     fn unit_mut(&mut self, reference: &UnitRef) -> &mut Unit {
         self.core
             .units
-            .resolve_ref_mut(self.core.world, reference, None)
+            .resolve_ref_mut(self.core.world, reference, self.detached_unit.as_deref_mut())
     }
     fn bind_unit(&mut self, reference: &UnitRef, building: &BuildingRef) {
         let mut proxy = self.core.units.block_units.remove(&reference.id()).unwrap();
-        let building = self
-            .core
-            .world
-            .resolve_building_ref(self.core.units, building, None);
+        let building = self.building(building);
         proxy.tile(building, self.core.world.resolve_block(&building.block));
         // The building already owns this team, so BlockUnit.team's forwarding condition is false.
         proxy.unit.team = building.team;
@@ -99,13 +104,14 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
         if Mathf::chance_delta(&mut self.core.world.rng, 0.03, self.delta) {
             let x = x + self.core.world.rng.range(margin);
             let y = y + self.core.world.rng.range(margin);
-            self.core.combat.events.push(CombatEvent::Effect {
-                name: "regenSuppressParticle".into(),
+            self.core.frame.emit_plain_effect(
+                &self.core.world.timers,
+                "regenSuppressParticle",
                 x,
                 y,
-                rotation: 0.0,
+                0.0,
                 color,
-            });
+            );
         }
         true
     }
@@ -138,7 +144,7 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
             self.core.frame,
             &visibility,
         );
-        Build::valid_place(
+        Build::valid_place_with_detached(
             &environment.context(self.core.world, self.core.units),
             block,
             team,
@@ -147,6 +153,7 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
             rotation,
             true,
             true,
+            self.detached_unit.as_deref(),
         )
     }
     fn valid_break(&self, team: TeamId, x: i32, y: i32) -> bool {
@@ -190,10 +197,11 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
     fn nearby_units(&self, team: TeamId, x: f32, y: f32, range: f32) -> Vec<UnitRef> {
         self.core
             .units
-            .units_in_rect(
+            .units_in_rect_with(
                 self.core.world,
                 Some(team),
                 Rect::new(x - range, y - range, range * 2.0, range * 2.0),
+                self.detached_unit.as_deref(),
             )
             .into_iter()
             .filter(|reference| {
@@ -227,10 +235,9 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
             .iter()
             .any(|&id| {
                 let player = self.core.frame.players.player(id);
-                if !player.is_builder(self.core.world, self.core.units) {
-                    return false;
-                }
-                let unit = player.unit(self.core.world, self.core.units).unwrap();
+                let Some(reference) = player.unit.as_ref() else { return false; };
+                let unit = self.unit(reference);
+                if !unit.can_build(self.core.units.unit_type(unit.type_id)) { return false; }
                 if !unit.actively_building(
                     self.core.units.unit_type(unit.type_id),
                     self.core.world,
@@ -253,11 +260,11 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
             plans.remove(index);
         }
     }
-    fn plan_building(&self, plan: &BuildPlan) -> Option<EntityId> {
+    fn plan_building(&self, plan: &BuildPlan) -> Option<BuildingRef> {
         self.core
             .world
             .build(plan.x, plan.y)
-            .map(|building| building.id)
+            .map(Building::object_ref)
     }
     fn update_build_logic(&mut self, reference: &UnitRef) -> std::io::Result<()> {
         let mut proxy = self.core.units.block_units.remove(&reference.id()).unwrap();

@@ -14,7 +14,7 @@ use crate::{
     world::{
         Building, BuildingRef, ItemContext,
         blocks::{
-            defense::block_unit_world,
+            defense::{block_unit_world, turrets::TurretDefinition},
             payloads::{
                 BlockProducer,
                 runtime::{PayloadDefinition, PayloadState},
@@ -131,7 +131,9 @@ pub fn accept_stack_ref(
         detached_unit,
         detached_building,
     );
-    if let Some(accepted) = world.defense.accept_stack(building, item, amount) {
+    if let Some(accepted) = turret_accept_stack_ref(
+        world, access, reference, item, amount, detached_unit, detached_building,
+    ) {
         return accepted;
     }
     if let Some(accepted) = world.cargo.accept_stack(world.resolve_block(&building.block), building, amount) {
@@ -190,14 +192,17 @@ pub fn handle_stack_ref(
     mut detached_unit: Option<&mut Unit>,
     mut detached_building: Option<&mut Building>,
 ) -> io::Result<()> {
-    let building = block_unit_world::resolve_building(
+    if turret_accept_stack_ref(
         world,
         access,
         reference,
+        item,
+        amount,
         detached_unit.as_deref(),
         detached_building.as_deref(),
-    );
-    if world.defense.accept_stack(building, item, amount).is_some() {
+    )
+    .is_some()
+    {
         for _ in 0..amount {
             transfer_refs::handle_item_ref(
                 world,
@@ -235,14 +240,27 @@ pub fn handle_stack_ref(
         );
         return Ok(());
     }
-    let effect = state_refs::with_build_state(
+    let building = block_unit_world::resolve_building(
+        world,
+        access,
+        reference,
+        detached_unit.as_deref(),
+        detached_building.as_deref(),
+    );
+    let timers = world.timers.clone();
+    let definition = world.logistics.definitions.get(&building.block.object_id()).cloned();
+    state_refs::with_build_state(
         world,
         access,
         reference,
         detached_unit.as_deref_mut(),
         detached_building.as_deref_mut(),
         |build, state| match state {
-            Some(LogisticsState::StackConveyor(state)) => state.handle_stack(build, item, amount),
+            Some(LogisticsState::StackConveyor(state)) => {
+                state.handle_stack(build, item, amount, |build| {
+                    state_refs::stack_effect(&timers, frame, definition.as_ref().unwrap(), build, true);
+                });
+            }
             Some(LogisticsState::Conveyor(state)) => {
                 let amount = amount.min((super::conveyor::CAPACITY - state.len) as i32);
                 for index in (0..amount).rev() {
@@ -253,43 +271,28 @@ pub fn handle_stack_ref(
                     build.items.as_mut().unwrap().add(item, 1);
                 }
                 build.no_sleep();
-                false
             }
             Some(LogisticsState::Duct(state)) => {
                 build.handle_stack(item, amount);
                 state.current = Some(item);
-                false
             }
             Some(LogisticsState::DuctRouter(state)) => {
                 build.handle_stack(item, amount);
                 state.current = Some(item);
-                false
             }
             Some(LogisticsState::StackRouter(state)) => {
                 build.handle_stack(item, amount);
                 state.router.current = Some(item);
-                false
             }
             Some(LogisticsState::OverflowDuct(state)) => {
                 build.handle_stack(item, amount);
                 state.current = Some(item);
-                false
             }
             _ => {
                 build.handle_stack(item, amount);
-                false
             }
         },
     );
-    if effect {
-        state_refs::stack_load_effect(
-            world,
-            access,
-            reference,
-            detached_unit.as_deref(),
-            detached_building.as_deref(),
-        );
-    }
     Ok(())
 }
 
@@ -310,7 +313,17 @@ pub fn remove_stack_ref(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    if world.defense.accept_stack(building, item, amount).is_some() {
+    if turret_accept_stack_ref(
+        world,
+        access,
+        reference,
+        item,
+        amount,
+        detached_unit.as_deref(),
+        detached_building.as_deref(),
+    )
+    .is_some()
+    {
         return 0;
     }
     let team = building.team;
@@ -339,7 +352,16 @@ pub fn remove_stack_ref(
             linked_core: Some(_)
         })
     );
-    let (removed, effect) = state_refs::with_build_state(
+    let building = block_unit_world::resolve_building(
+        world,
+        access,
+        reference,
+        detached_unit.as_deref(),
+        detached_building.as_deref(),
+    );
+    let timers = world.timers.clone();
+    let definition = world.logistics.definitions.get(&building.block.object_id()).cloned();
+    let removed = state_refs::with_build_state(
         world,
         access,
         reference,
@@ -348,7 +370,9 @@ pub fn remove_stack_ref(
         |build, state| {
             let removed = match state {
                 Some(LogisticsState::StackConveyor(state)) => {
-                    return state.remove_stack(build, item, amount);
+                    return state.remove_stack(build, item, amount, |build| {
+                        state_refs::stack_effect(&timers, frame, definition.as_ref().unwrap(), build, false);
+                    });
                 }
                 Some(LogisticsState::Conveyor(state)) => {
                     let value = state.remove_stack_from_building(build, item, amount);
@@ -377,7 +401,7 @@ pub fn remove_stack_ref(
                 }
                 _ => build.remove_stack(item, amount),
             };
-            (removed, false)
+            removed
         },
     );
     if linked && team == frame.state.rules.default_team && frame.state.is_campaign() {
@@ -386,46 +410,7 @@ pub fn remove_stack_ref(
             .info
             .handle_core_item(item, -removed, world.item_count);
     }
-    if effect {
-        stack_unload_effect(
-            world,
-            access,
-            reference,
-            detached_unit.as_deref(),
-            detached_building.as_deref(),
-        );
-    }
     removed
-}
-fn stack_unload_effect(
-    world: &mut World,
-    access: &UnitCombatAccess<'_>,
-    reference: &BuildingRef,
-    detached_unit: Option<&Unit>,
-    detached_building: Option<&Building>,
-) {
-    let build = block_unit_world::resolve_building(
-        world,
-        access,
-        reference,
-        detached_unit,
-        detached_building,
-    );
-    let definition = world.logistics.definitions[&build.block.object_id()].clone();
-        let definition_body = definition.borrow();
-        let LogisticsBlock::StackConveyor(config) = &*definition_body else {
-        unreachable!()
-    };
-    let (position, x, y, name) = (build.tile, build.x, build.y, config.unload_effect.clone());
-    world
-        .logistics
-        .power_events
-        .push(crate::world::blocks::power::PowerEvent::Effect {
-            position,
-            x,
-            y,
-            name,
-        });
 }
 pub fn item_taken_ref(
     world: &mut World,
@@ -467,7 +452,12 @@ pub fn item_taken_ref(
             detached_building.as_deref(),
         ),
         Some(LogisticsState::StackConveyor(_)) => {
-            let effect = state_refs::with_build_state(
+            let timers = world.timers.clone();
+            let building = block_unit_world::resolve_building(
+                world, access, reference, detached_unit.as_deref(), detached_building.as_deref(),
+            );
+            let definition = world.logistics.definitions[&building.block.object_id()].clone();
+            state_refs::with_build_state(
                 world,
                 access,
                 reference,
@@ -477,19 +467,38 @@ pub fn item_taken_ref(
                     let LogisticsState::StackConveyor(state) = state.unwrap() else {
                         unreachable!()
                     };
-                    state.item_taken(build)
+                    state.item_taken(build, |build| {
+                        state_refs::stack_effect(&timers, frame, &definition, build, false);
+                    });
                 },
             );
-            if effect {
-                stack_unload_effect(
-                    world,
-                    access,
-                    reference,
-                    detached_unit.as_deref(),
-                    detached_building.as_deref(),
-                );
-            }
         }
         _ => {}
     }
+}
+
+// ItemTurretBuild.acceptStack reads the receiver's original ammo state.
+fn turret_accept_stack_ref(
+    world: &World,
+    access: &UnitCombatAccess<'_>,
+    reference: &BuildingRef,
+    item: ContentId,
+    amount: i32,
+    detached_unit: Option<&Unit>,
+    detached_building: Option<&Building>,
+) -> Option<i32> {
+    let view = TransferView::new(world, access, detached_unit, detached_building);
+    let key = view.capture(reference);
+    let building = view.building(key);
+    let definition = world.defense.turrets.blocks.get(&building.block.object_id())?;
+    let config = definition.borrow();
+    let TurretDefinition::Item(config) = &*config else {
+        return None;
+    };
+    let state = if let Some(payload) = view.payload(key) {
+        payload.defense.as_ref().unwrap().turret.as_ref().unwrap()
+    } else {
+        &world.defense.turrets.states[&building.id]
+    };
+    Some(config.accept_stack(state, item, amount))
 }

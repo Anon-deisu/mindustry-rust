@@ -47,16 +47,14 @@ impl World {
         &mut self,
         id: EntityId,
         value: &Object,
+        units: &UnitWorld,
         context: &BuildingConfigurationContext<'_>,
     ) -> Result<(), String> {
-        if let Object::Building(position) = value {
-            let source = self
-                .build_at(*position)
-                .ok_or_else(|| format!("Configuration source building is missing at {position}"))?
-                .id;
-            let config = self.building_configuration(source)?;
+        if let Object::Building(source) = value {
+            let config = configuration_for_reference(self, units, source)
+                .map_err(|error| error.to_string())?;
             if !matches!(config, Object::Null | Object::Building(_)) {
-                return self.configure_any(id, &config, context);
+                return self.configure_any(id, &config, units, context);
             }
             return Ok(());
         }
@@ -597,14 +595,12 @@ pub fn configured_parts_detached(
             return Ok(());
         }
     }
-    if let Object::Building(position) = value {
-        if let Some(source) = world.build_at(*position).map(Building::object_ref) {
-            let config = configuration_for_reference_detached(
-                world, units, &source, &[], detached.as_deref().as_slice(),
-            )?;
-            if !matches!(config, Object::Null | Object::Building(_)) {
-                return configured_parts_detached(world, units, combat, frame, reference, builder, &config, detached);
-            }
+    if let Object::Building(source) = value {
+        let config = configuration_for_reference_detached(
+            world, units, source, &[], detached.as_deref().as_slice(),
+        )?;
+        if !matches!(config, Object::Null | Object::Building(_)) {
+            return configured_parts_detached(world, units, combat, frame, reference, builder, &config, detached);
         }
         return Ok(());
     }

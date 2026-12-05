@@ -46,7 +46,7 @@ pub trait LiquidWorldView<K: Copy + Eq = TilePosition> {
 
 pub trait LiquidWorld<K: Copy + Eq = TilePosition>: LiquidWorldView<K> {
     fn building_mut(&mut self, position: K) -> &mut Building;
-    fn move_liquid_forward(&mut self, position: K, leaks: bool, liquid: ContentId);
+    fn move_liquid_forward(&mut self, position: K, leaks: bool, liquid: ContentId, frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>);
     fn flow_timer(&mut self, position: K, interval: f32) -> bool;
 }
 

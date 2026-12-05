@@ -89,7 +89,7 @@ impl ImpactReactor {
         if let Some(power) = &block.cons_power {
             let maximum = self.stat_warmup(0.001);
             let equal = self.stat_warmup(
-                1.0 - Mathf::pow(power.usage / self.generator.power_production, 1.0 / 5.0),
+                1.0 - Mathf::pow(power.power().usage / self.generator.power_production, 1.0 / 5.0),
             );
             let seconds = StatUnit::SECONDS.localized(|key| bundle.get(key).unwrap().into());
             block.stats.add(
@@ -150,7 +150,7 @@ impl ImpactReactorBuild {
             let previous_output = block.cons_power.as_ref().is_some_and(|power| {
                 self.generator
                     .power_production(&config.generator, building.enabled)
-                    <= power.requested_power(building, building.enabled)
+                    <= power.power().requested_power(building, building.enabled)
             });
             self.warmup = Mathf::lerp_delta(
                 self.warmup,
@@ -166,7 +166,7 @@ impl ImpactReactorBuild {
                     if self
                         .generator
                         .power_production(&config.generator, building.enabled)
-                        > power.requested_power(building, building.enabled)
+                        > power.power().requested_power(building, building.enabled)
                     {
                         impact_power = true;
                     }
@@ -233,7 +233,7 @@ impl ImpactReactorBuild {
         block: &Block,
     ) -> f32 {
         let usage = match &block.cons_power {
-            Some(power) => power.usage,
+            Some(power) => power.power().usage,
             None => 0.0,
         };
         Mathf::max(

@@ -8,6 +8,10 @@ pub struct ReqImage {
     pub source_size: [f32; 2],
     pub valid: bool,
     pub visible: bool,
+    /// The inner Element's last `visible(Boolp)` result. Invisible requirement
+    /// actors do not act, so selecting a different MultiReq child does not
+    /// retroactively run that child's visibility callback.
+    invalid_visible: bool,
 }
 
 impl ReqImage {
@@ -17,10 +21,15 @@ impl ReqImage {
             source_size,
             valid,
             visible: true,
+            invalid_visible: true,
         }
     }
     pub fn valid(&self) -> bool {
         self.valid
+    }
+
+    pub fn act(&mut self) {
+        if self.visible { self.invalid_visible = !self.valid; }
     }
 
     pub fn draw(&self, list: &mut DrawList, bounds: Bounds, scale: f32) {
@@ -62,7 +71,7 @@ impl ReqImage {
     /// Called after all original Stack children (including stack amounts).
     pub fn draw_invalid(&self, list: &mut DrawList, bounds: Bounds, scale: f32) {
         let Bounds { x, y, width, height } = bounds;
-        if self.visible && !self.valid {
+        if self.visible && self.invalid_visible {
             list.stroke = 2.0 * scale;
             list.color = rgba(0xa73e3eff);
             list.line([x, y - 2.0 + height], [x + width, y - 2.0]);

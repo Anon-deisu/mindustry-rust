@@ -53,20 +53,18 @@ impl ContinuousTurret {
     pub fn ammo_fraction(&self, block: &crate::world::Block, building: &Building) -> f32 {
         let mut fraction = building.efficiency;
         // findConsumer returns the first ConsumeLiquidBase, not the first ConsumeLiquid.
-        let liquid = block.consumers.iter().find(|c| {
-            matches!(
-                c,
-                Consumer::Liquid(_)
-                    | Consumer::LiquidFilter(_)
-                    | Consumer::LiquidFlammable(_)
-                    | Consumer::Coolant(_)
-            )
-        });
-        if let Some(Consumer::Liquid(consumer)) = liquid {
-            fraction = fraction.min(
-                building.liquids.as_ref().unwrap().get(consumer.liquid)
-                    / block.liquid_capacity,
-            );
+        let liquid = block.find_consumer(super::TurretCoolant::is_liquid_base);
+        if let Some(liquid) = liquid {
+            let liquid = match &*liquid.borrow() {
+                Consumer::Liquid(consumer) => Some(consumer.liquid),
+                Consumer::LandingPadLiquid(consumer) => Some(consumer.liquid.liquid),
+                _ => None,
+            };
+            if let Some(liquid) = liquid {
+                fraction = fraction.min(
+                    building.liquids.as_ref().unwrap().get(liquid) / block.liquid_capacity,
+                );
+            }
         }
         fraction
     }

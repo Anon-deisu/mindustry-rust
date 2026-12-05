@@ -389,14 +389,15 @@ pub fn production_recipe(
             &*definition.borrow()
         {
             if let Some(upgrade) = config.upgrades.iter().find(|pair| pair[1] == unit) {
-                if let Some(Consumer::Items(items)) = block
-                    .consumers
-                    .iter()
-                    .find(|consumer| matches!(consumer, Consumer::Items(_)))
-                {
+                if let Some(consumer) = block.find_consumer(|consumer| matches!(consumer, Consumer::Items(_))) {
+                    let requirements = {
+                        let consumer = consumer.borrow();
+                        let Consumer::Items(items) = &*consumer else { unreachable!() };
+                        items.items.clone()
+                    };
                     return Some(UnitProductionRecipe::Reconstructor {
                         previous: upgrade[0],
-                        requirements: items.items.clone(),
+                        requirements,
                         time: config.construct_time,
                     });
                 }

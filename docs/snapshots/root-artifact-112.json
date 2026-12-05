@@ -1,0 +1,109 @@
+{
+  "executable": "Mindustry.exe",
+  "launcher": "Play-Mindustry.cmd",
+  "snapshot": "snapshot112",
+  "base_source_commit": "a2d85fdf19aa9f53f011a041f24a2fb2f90b3dfb",
+  "source_manifest": "target/verification/diagnostic112-src.json",
+  "sha256": "2fd61ce60784c0d183456e0d21ae2f0909319b0fe040f0eb95c339033623f72f",
+  "assets": "target/assets",
+  "verification": [
+    "target/verification/build112-exit.txt",
+    "target/verification/build112-evidence.json",
+    "target/verification/diagnostic112-src.json",
+    "target/verification/native112-scope.json",
+    "target/verification/native112-acceptance.json",
+    "target/verification/native112-save-run.json",
+    "target/verification/native109b-acceptance.json",
+    "target/verification/native109b-editor-run.json",
+    "target/verification/native109b-editor-metadata.json",
+    "target/verification/native109a-acceptance.json",
+    "target/verification/native109a-startup-run.json",
+    "target/verification/native109a-save-run.json"
+  ],
+  "verified_scope": "112 actual existing840-frame gameplay route passed: build/save copper165 with Duo250HP and core1100HP; demolish183; reset empty; load restores165+Duo250; post-load demolition183. One actual fresh-profile run, natural exit0. Root viewed112 loaded/final images and verified actual traces. Historical109b editor metadata/six-tabs/save acceptance and historical109a31-task startup/loading evidence retain original timestamps and were not rerun or relabelled112. The112 scope covers this integrated baseline, not every new specialized engine family.",
+  "performance_feature": "OS sampler and menu setting were verified in base44a; same source retained",
+  "visual_fidelity": "Root visually accepted112 loaded Duo and post-load demolition frames. Eight accepted109b UI icon drawing files are byte-identical in112; historical109b MapInfo/Assets Content icon centering approval retained. Original lower MapInfo scroll-pane clipping remains separate.",
+  "previous_sha256": "9e6fa0e6ec963cabf1cfcfb20a70cf736227dc38b671ad5edabe296fe5c2cbed",
+  "updated_utc": "2026-12-05T03:53:04.705303+00:00",
+  "replacement_policy": "Replace only after successful build, native startup and previously working basic build interaction; otherwise retain verified artifact.",
+  "source_manifest_sha256": "d21bd6ae92f55dc7c89e1b6e5242d3102f679e35b11822a87ae0de571e07670c",
+  "verification_sha256": {
+    "build112-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "build112-evidence.json": "07b52a7526626ff39601b8ed801d72949a8ca058530c4680e035dfbc41f3d2d6",
+    "diagnostic112-src.json": "d21bd6ae92f55dc7c89e1b6e5242d3102f679e35b11822a87ae0de571e07670c",
+    "native112-scope.json": "03057a7ff3dfd601609055fc65faa0590bea58e631f840ce09a8f311694db6b9",
+    "native112-acceptance.json": "d8713118c15cb8d31813c0d8d295f95d4b027d43be12a2906c8e582b044c2f66",
+    "native112-save-run.json": "61399cf081cdce7cb4422624c94c7ad7426af2801f96b9530704dc86c8fc0d04",
+    "native109b-acceptance.json": "f458b743c7947ec968ff02d3ad420a0b6bd065e84e378728a97acc2955c7eb9f",
+    "native109b-editor-run.json": "c0e380d9b2e794a169c797e96c2fdf0ab329cdf517846209af25c01eaf73d5a6",
+    "native109b-editor-metadata.json": "a83947421ea316e44755cab610e4d1c5dd4567a6a8963d727093d2e109e5ad86",
+    "native109a-acceptance.json": "1812fdc5f61ef2f1782db42f06834c396d3c553d84116358117b0495496d8763",
+    "native109a-startup-run.json": "d1618fdfef317b04b7dd5ec54143d1d3046af44fa70dc74b6b792661aac1d5bb",
+    "native109a-save-run.json": "2927a174ea9e84f14d734823c6535dd9f53995a773d4f24b883fc55fae59df41"
+  },
+  "previous_current_build_sha256": "c302dd727440089e7e2889b78a2681322f3bf835d69ad0b5350da5863a2c8d52",
+  "installed_from": "target/verification/snapshot112-bin/Mindustry.exe",
+  "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
+  "native_evidence_dates": {
+    "native109a-startup": {
+      "start_utc": "2026-12-05T03:34:01.713563+00:00",
+      "end_utc": "2026-12-05T03:34:06.757074+00:00",
+      "pid": 48948,
+      "exit_code": 0
+    },
+    "native109a-save": {
+      "start_utc": "2026-12-05T03:34:11.981816+00:00",
+      "end_utc": "2026-12-05T03:34:44.344489+00:00",
+      "pid": 5948,
+      "exit_code": 0
+    },
+    "native109b-editor": {
+      "start_utc": "2026-12-05T03:41:15.603213+00:00",
+      "end_utc": "2026-12-05T03:41:56.543698+00:00",
+      "pid": 51312,
+      "exit_code": 0
+    },
+    "native112-save": {
+      "start_utc": "2026-12-05T03:49:13.109958+00:00",
+      "end_utc": "2026-12-05T03:49:45.504972+00:00",
+      "pid": 6116,
+      "exit_code": 0
+    }
+  },
+  "installation_scope": "Only root Mindustry.exe and current-build.json plus verification/root-artifact-112.json updated; launcher and user data untouched. No new native/Cargo/Git operation.",
+  "installed_root_sha256": "2fd61ce60784c0d183456e0d21ae2f0909319b0fe040f0eb95c339033623f72f",
+  "copied_bytes": 45805056,
+  "historical_ui_delta_109b_from109a": [
+    "crates/mindustry/src/editor/map_assets_dialog.rs",
+    "crates/mindustry/src/editor/map_info_dialog.rs",
+    "crates/mindustry/src/editor/map_objective_fields.rs",
+    "crates/mindustry/src/editor/map_objectives_canvas.rs",
+    "crates/mindustry/src/editor/sector_generate_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/editor_maps_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/map_generate_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/mod_browser_dialog.rs"
+  ],
+  "historical_root_visual_approval_109b": {
+    "authority": "root explicit install authorization after personally viewing actual109b PNGs",
+    "captures": {
+      "native109b-editor-metadata.png": "29373b6fb8e059dbb17e7a01a7c28864f81e038d8dd627bba10b112857a814d2",
+      "native109b-editor-assets-content.png": "794255589ba49abc22f65aba2af3b98f178e1487ca2513055087be57cf774958"
+    },
+    "remaining_layout_issue": "Original lower MapInfo scroll-pane clipping tracked separately"
+  },
+  "source_snapshot": "diagnostic112-src",
+  "source_delta_from109b": {
+    "added": 10,
+    "modified": 254,
+    "deleted": 0,
+    "scope_evidence": "target/verification/native112-scope.json",
+    "accepted_ui_files_all_equal": true
+  },
+  "root_visual_approval": {
+    "authority": "root explicit112 installation authorization after viewing loaded/final images and reading actual traces",
+    "captures": {
+      "native112-save-loaded.png": "165da7ece022c5dbacd26a04f191c88795f88ff41fdc12c086794428b1292eeb",
+      "native112-save-final.png": "d2b904434d7a777cf8981e846afb47ff61330ecfaa7937a38b22cde2936ac37d"
+    }
+  }
+}

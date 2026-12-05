@@ -116,13 +116,14 @@ impl MoveLightningAbility {
             let x = ux + Angles::trnsx_xy(unit.rotation(), self.y, self.x * self.side);
             let y = uy + Angles::trnsy_xy(unit.rotation(), self.y, self.x * self.side);
             world.colored_effect(
+                unit,
                 &self.shoot_effect,
                 x,
                 y,
                 unit.rotation(),
                 self.color,
                 if self.parentize_effects {
-                    Some(unit.id())
+                    Some(unit.unit_ref())
                 } else {
                     None
                 },

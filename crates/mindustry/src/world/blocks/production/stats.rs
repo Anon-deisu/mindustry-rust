@@ -14,7 +14,7 @@ use crate::{
     ctype::ContentRef,
     world::{
         consumers::{Consumer, ConsumerContext},
-        meta::{stat_values, Stat, StatUnit, StatValue, Stats},
+        meta::{stat_values, SpeedBoosterLiquids, Stat, StatUnit, StatValue, Stats},
         Block,
     },
     ContentId,
@@ -100,7 +100,6 @@ impl ProductionRuntime {
                 if drill.liquid_boost_intensity != 1.0 {
                     append_speed_boosters(
                         &mut stats,
-                        world,
                         &block,
                         drill.liquid_boost_intensity * drill.liquid_boost_intensity,
                         &mut localize,
@@ -130,7 +129,6 @@ impl ProductionRuntime {
                 if drill.liquid_boost_intensity != 1.0 {
                     append_speed_boosters(
                         &mut stats,
-                        world,
                         &block,
                         drill.liquid_boost_intensity,
                         &mut localize,
@@ -159,7 +157,6 @@ impl ProductionRuntime {
                 if drill.optional_boost_intensity != 1.0 {
                     append_speed_boosters(
                         &mut stats,
-                        world,
                         &block,
                         drill.optional_boost_intensity,
                         &mut localize,
@@ -232,7 +229,6 @@ impl ProductionRuntime {
                 if crafter.liquid_boost_intensity != 1.0 {
                     append_speed_boosters(
                         &mut stats,
-                        world,
                         &block,
                         crafter.liquid_boost_intensity,
                         &mut localize,
@@ -322,56 +318,38 @@ fn append_drillables(
 }
 fn append_speed_boosters(
     stats: &mut Stats,
-    world: &World,
     block: &Block,
     speed: f32,
     localize: &mut impl FnMut(&str) -> String,
 ) {
-    for consumer in &block.consumers {
-        if !consumer.base().booster {
-            continue;
+    let Some(consumer) = block.find_consumer(|consumer| {
+        matches!(consumer,
+            Consumer::Liquid(_)
+                | Consumer::LandingPadLiquid(_)
+                | Consumer::LiquidFilter(_)
+                | Consumer::LiquidFlammable(_)
+                | Consumer::Coolant(_))
+            && consumer.base().booster
+    }) else { return; };
+    let amount = {
+        let consumer = consumer.borrow();
+        match &*consumer {
+            Consumer::Liquid(c) => c.amount,
+            Consumer::LandingPadLiquid(c) => c.liquid.amount,
+            Consumer::LiquidFilter(c) => c.amount,
+            Consumer::LiquidFlammable(c) => c.amount,
+            Consumer::Coolant(c) => c.amount,
+            _ => unreachable!(),
         }
-        let (amount, liquids) = match consumer {
-            Consumer::Liquid(c) => (c.amount, vec![c.liquid]),
-            Consumer::LiquidFilter(c) => (
-                c.amount,
-                world
-                    .liquids
-                    .iter()
-                    .filter(|liquid| c.consumes(liquid))
-                    .map(|liquid| liquid.id)
-                    .collect(),
-            ),
-            Consumer::LiquidFlammable(c) => (
-                c.amount,
-                world
-                    .liquids
-                    .iter()
-                    .filter(|liquid| c.consumes(liquid))
-                    .map(|liquid| liquid.id)
-                    .collect(),
-            ),
-            Consumer::Coolant(c) => (
-                c.amount,
-                world
-                    .liquids
-                    .iter()
-                    .filter(|liquid| c.consumes(liquid))
-                    .map(|liquid| liquid.id)
-                    .collect(),
-            ),
-            _ => continue,
-        };
-        stats.replace(
+    };
+    stats.replace(
             Stat::BOOSTER,
             StatValue::SpeedBoosters {
                 unit: format!("{{0}}{}", StatUnit::TIMES_SPEED.localized(localize)),
                 amount,
                 speed,
                 strength: false,
-                liquids,
+                liquids: SpeedBoosterLiquids::Consumer(consumer),
             },
         );
-        break;
-    }
 }

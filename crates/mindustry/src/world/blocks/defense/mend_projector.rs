@@ -75,7 +75,7 @@ pub trait MendContext {
     fn heal(&mut self, id: EntityId, amount: f32);
     fn health_changed(&mut self, building: &Building);
     fn recently_healed(&mut self, id: EntityId);
-    fn heal_effect(&mut self, id: EntityId, color: Color);
+    fn heal_effect(&mut self, owner: &Building, id: EntityId, color: Color);
     fn mend_sound(&mut self, building: &Building, volume: f32);
 }
 
@@ -153,7 +153,7 @@ impl MendBuild {
                         self.base.heal(amount);
                         context.health_changed(&self.base);
                         self.base.last_heal_time = context.time();
-                        context.heal_effect(id, definition.with_mend(|config| config.base_color));
+                        context.heal_effect(&self.base, id, definition.with_mend(|config| config.base_color));
                         any = true;
                     }
                     continue;
@@ -168,7 +168,7 @@ impl MendBuild {
                         * self.base.efficiency;
                     context.heal(id, amount);
                     context.recently_healed(id);
-                    context.heal_effect(id, definition.with_mend(|config| config.base_color));
+                    context.heal_effect(&self.base, id, definition.with_mend(|config| config.base_color));
                     any = true;
                 }
             }

@@ -526,20 +526,14 @@ pub fn restore_campaign(
             reset_team = Some(team)
         });
         if let Some(team) = reset_team {
-            for id in logic.units.unit_group.copy() {
-                let unit = logic.units.units.get_mut(&id).unwrap();
+            let group = logic.units.unit_group.clone();
+            group.begin_update();
+            while let Some(reference) = group.next_update() {
+                let unit = logic.units.resolve_ref(&logic.world, &reference, None);
                 if unit.team == team && !unit.is_player() {
-                    let definition = &logic.units.unit_types[&unit.type_id];
                     logic
                         .units
-                        .ai
-                        .reset_unit_controller(
-                            unit,
-                            definition,
-                            &logic.state.rules,
-                            logic.world.time,
-                            &mut logic.world.rng,
-                        )
+                        .reset_controller_ref(&mut logic.world, &reference, &logic.state.rules)
                         .map_err(io::Error::other)?;
                 }
             }

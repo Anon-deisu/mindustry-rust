@@ -48,7 +48,7 @@ use crate::{
         units::{
             ai_controller::AIController,
             unit_controller::UnitControllerKind,
-            weapon_mount::{WeaponTarget, WeaponTargetId},
+            weapon_mount::{WeaponTarget, WeaponTargetRef},
         },
     },
     game::{FogControl, GameState, Team},
@@ -108,7 +108,7 @@ impl ControllerState {
             Self::Cargo(ai) => ai.base.bound_object,
         }
     }
-    fn matches_kind(&self, kind: UnitControllerKind) -> bool {
+    fn matches_kind(&self, kind: &UnitControllerKind) -> bool {
         matches!(
             (self, kind),
             (Self::Base(_), UnitControllerKind::Ai)
@@ -262,7 +262,7 @@ impl Default for AiRuntime {
     }
 }
 impl AiRuntime {
-    pub fn is_logic_controllable(&self, id: EntityId, kind: UnitControllerKind) -> bool {
+    pub fn is_logic_controllable(&self, id: EntityId, kind: &UnitControllerKind) -> bool {
         match kind {
             UnitControllerKind::Uninitialized => {
                 panic!("Uninitialized unit controller queried before afterSync")
@@ -306,7 +306,7 @@ impl AiRuntime {
     pub fn logic_mut(
         &mut self,
         unit: &mut Unit,
-        processor: EntityId,
+        processor: crate::world::BuildingRef,
         time: f32,
         random: &mut crate::arc::math::Rand,
     ) -> &mut LogicAI {
@@ -315,7 +315,7 @@ impl AiRuntime {
     pub fn logic_mut_optional(
         &mut self,
         unit: &mut Unit,
-        processor: Option<EntityId>,
+        processor: Option<crate::world::BuildingRef>,
         time: f32,
         random: &mut crate::arc::math::Rand,
     ) -> &mut LogicAI {
@@ -328,7 +328,7 @@ impl AiRuntime {
                 ControllerState::Logic(LogicAI::new(AIController::new(unit.id, time, random))),
             );
         }
-        unit.controller = UnitControllerKind::Logic(processor);
+        unit.controller = UnitControllerKind::Logic(processor.clone());
         let ControllerState::Logic(controller) = self.controllers.get_mut(&unit.id).unwrap() else {
             unreachable!()
         };
@@ -419,77 +419,48 @@ impl AiContext<'_> {
                 || discovered(x + offset, y - offset)
         }
     }
-    pub fn target(&self, id: WeaponTargetId) -> Option<WeaponTarget> {
-        match id {
-            WeaponTargetId::Bullet(id) => self.combat.bullets.get(&id).map(|bullet| WeaponTarget {
-                id: WeaponTargetId::Bullet(id),
-                team: bullet.team,
-                position: Vec2::new(bullet.x, bullet.y),
-                delta: Vec2::new(bullet.x - bullet.last_x, bullet.y - bullet.last_y),
-                hit_size: self.combat.bullet_types[bullet.type_id as usize].hit_size,
-                priority: 0.0,
-                flying: false,
-                under_bullets: false,
-                valid: bullet.added,
-            }),
-            WeaponTargetId::Position {
-                team,
-                x_bits,
-                y_bits,
-            } => Some(WeaponTarget {
-                id,
-                team,
-                position: Vec2::new(f32::from_bits(x_bits), f32::from_bits(y_bits)),
-                delta: Vec2::ZERO,
-                hit_size: 0.0,
-                priority: 0.0,
-                flying: false,
-                under_bullets: false,
-                valid: true,
-            }),
-            WeaponTargetId::Unit(id) => self.units.units.get(&id).map(|unit| WeaponTarget {
-                id: WeaponTargetId::Unit(id),
-                team: unit.team,
-                position: Vec2::new(unit.x, unit.y),
-                delta: Vec2::new(unit.delta_x, unit.delta_y),
-                hit_size: unit.hit_size,
-                priority: self.units.unit_type(unit.type_id).target_priority,
-                flying: unit.is_flying(),
-                under_bullets: false,
-                valid: unit.is_valid(),
-            }),
-            WeaponTargetId::Building(id) => {
-                self.world.buildings.get(&id).map(|building| WeaponTarget {
-                    id: WeaponTargetId::Building(id),
-                    team: building.team,
-                    position: Vec2::new(building.x, building.y),
-                    delta: Vec2::ZERO,
-                    hit_size: self.world.resolve_block(&building.block).size as f32 * 8.0,
-                    priority: self.world.resolve_block(&building.block).priority,
-                    flying: false,
-                    under_bullets: self.world.resolve_block(&building.block).under_bullets,
-                    valid: !building.dead,
-                })
-            }
-        }
+    pub fn target(&self, reference: &WeaponTargetRef) -> WeaponTarget {
+        self.target_with_detached(reference, None)
+    }
+    /// Reads the same selected allocation, including the Unit currently being updated.
+    pub fn target_with_detached(
+        &self,
+        reference: &WeaponTargetRef,
+        detached: Option<&Unit>,
+    ) -> WeaponTarget {
+        reference.view(self.world, self.units, self.combat, detached)
+    }
+    pub fn target_is_added(
+        &self,
+        reference: &WeaponTargetRef,
+        detached: Option<&Unit>,
+    ) -> bool {
+        reference.is_added(self.world, self.units, self.combat, detached)
     }
     pub fn invalid(
         &self,
-        id: Option<WeaponTargetId>,
+        reference: Option<&WeaponTargetRef>,
         team: TeamId,
         x: f32,
         y: f32,
         range: f32,
     ) -> bool {
-        let Some(id) = id else {
+        self.invalid_with_detached(reference, team, x, y, range, None)
+    }
+    pub fn invalid_with_detached(
+        &self,
+        reference: Option<&WeaponTargetRef>,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        range: f32,
+        detached: Option<&Unit>,
+    ) -> bool {
+        let Some(reference) = reference else {
             return true;
         };
-        let Some(target) = self.target(id) else {
-            return true;
-        };
-        !target.valid
-            || target.team == team
-            || (range != f32::MAX
+        let target = self.target_with_detached(reference, detached);
+        (range != f32::MAX
                 && !Mathf::within(
                     x,
                     y,
@@ -497,7 +468,16 @@ impl AiContext<'_> {
                     target.position.y,
                     range + target.hit_size / 2.0,
                 ))
-            || matches!(id,WeaponTargetId::Unit(id) if !self.units.units[&id].targetable(self.units.unit_type(self.units.units[&id].type_id),team))
+            || target.team == team
+            || (matches!(reference, WeaponTargetRef::Unit(_) | WeaponTargetRef::Building(_))
+                && !target.valid)
+            || match reference {
+                WeaponTargetRef::Unit(reference) => {
+                    let unit = self.units.resolve_ref(self.world, reference, detached);
+                    !unit.targetable(self.units.unit_type(unit.type_id), team)
+                }
+                _ => false,
+            }
     }
     /// Units.closestTarget: unit-first selection with exact targetPriority ordering.
     pub fn find_target(
@@ -509,8 +489,21 @@ impl AiContext<'_> {
         air: bool,
         ground: bool,
         target_under_blocks: bool,
-    ) -> Option<WeaponTargetId> {
-        self.find_target_filtered(
+    ) -> Option<WeaponTargetRef> {
+        self.find_target_with_detached(team, x, y, range, air, ground, target_under_blocks, None)
+    }
+    pub fn find_target_with_detached(
+        &self,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        range: f32,
+        air: bool,
+        ground: bool,
+        target_under_blocks: bool,
+        detached: Option<&Unit>,
+    ) -> Option<WeaponTargetRef> {
+        self.find_target_filtered_with_detached(
             team,
             x,
             y,
@@ -519,6 +512,7 @@ impl AiContext<'_> {
             |building| {
                 ground && (target_under_blocks || !self.world.resolve_block(&building.block).under_bullets)
             },
+            detached,
         )
     }
     pub fn closest_enemy(
@@ -528,7 +522,18 @@ impl AiContext<'_> {
         y: f32,
         range: f32,
         unit_predicate: impl Fn(&Unit, &UnitType) -> bool,
-    ) -> Option<WeaponTargetId> {
+    ) -> Option<WeaponTargetRef> {
+        self.closest_enemy_with_detached(team, x, y, range, unit_predicate, None)
+    }
+    fn closest_enemy_with_detached(
+        &self,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        range: f32,
+        unit_predicate: impl Fn(&Unit, &UnitType) -> bool,
+        detached: Option<&Unit>,
+    ) -> Option<WeaponTargetRef> {
         if team == 0 {
             return None;
         }
@@ -539,13 +544,13 @@ impl AiContext<'_> {
             self.world,
             team,
             crate::arc::math::Rect::new(x - range, y - range, range * 2.0, range * 2.0),
-            None,
+            detached,
         ) {
-            let unit = self.units.resolve_ref(self.world, &reference, None);
+            let unit = self.units.resolve_ref(self.world, &reference, detached);
             let definition = self.units.unit_type(unit.type_id);
-            if unit.team == 0
-                || unit.dead
+            if unit.dead
                 || !unit_predicate(unit, definition)
+                || unit.team == 0
                 || !unit.targetable(definition, team)
                 || self.unit_in_fog(unit, team)
             {
@@ -556,7 +561,7 @@ impl AiContext<'_> {
                 && (result.is_none() || squared < distance || definition.target_priority > priority)
                 && definition.target_priority >= priority
             {
-                result = Some(WeaponTargetId::Unit(unit.id));
+                result = Some(WeaponTargetRef::Unit(reference));
                 distance = squared;
                 priority = definition.target_priority;
             }
@@ -571,11 +576,25 @@ impl AiContext<'_> {
         range: f32,
         unit_predicate: impl Fn(&Unit, &UnitType) -> bool,
         building_predicate: impl Fn(&Building) -> bool,
-    ) -> Option<WeaponTargetId> {
+    ) -> Option<WeaponTargetRef> {
+        self.find_target_filtered_with_detached(
+            team, x, y, range, unit_predicate, building_predicate, None,
+        )
+    }
+    fn find_target_filtered_with_detached(
+        &self,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        range: f32,
+        unit_predicate: impl Fn(&Unit, &UnitType) -> bool,
+        building_predicate: impl Fn(&Building) -> bool,
+        detached: Option<&Unit>,
+    ) -> Option<WeaponTargetRef> {
         if team == 0 {
             return None;
         }
-        let result = self.closest_enemy(team, x, y, range, unit_predicate);
+        let result = self.closest_enemy_with_detached(team, x, y, range, unit_predicate, detached);
         if result.is_some() {
             return result;
         }
@@ -593,7 +612,7 @@ impl AiContext<'_> {
                 |building| self.building_discovered(building, team),
                 None,
             )
-            .map(WeaponTargetId::Building)
+            .map(|id| WeaponTargetRef::Building(self.world.buildings[&id].object_ref()))
     }
     pub fn closest_ally(
         &self,
@@ -601,7 +620,7 @@ impl AiContext<'_> {
         range: f32,
         predicate: impl Fn(&Unit) -> bool,
         cost: impl Fn(&Unit) -> f32,
-    ) -> Option<EntityId> {
+    ) -> Option<crate::entities::UnitRef> {
         let mut result = None;
         let mut minimum = 0.0;
         for reference in self.units.units_in_rect_with(
@@ -619,7 +638,7 @@ impl AiContext<'_> {
             }
             let score = cost(other);
             if result.is_none() || score < minimum {
-                result = Some(reference.id());
+                result = Some(reference);
                 minimum = score;
             }
         }
@@ -644,7 +663,7 @@ impl AiContext<'_> {
         flag: BlockFlag,
         enemy: bool,
         active: bool,
-    ) -> Option<WeaponTargetId> {
+    ) -> Option<WeaponTargetRef> {
         if team == 0 {
             return None;
         }
@@ -662,12 +681,12 @@ impl AiContext<'_> {
                 let block = self.world.resolve_block(&building.block);
                 !active
                     || ((building.items.as_ref().is_some_and(|items| items.any())
-                        || building_status(self.world, building, self.state)
+                        || building_status(self.world, self.units, building, self.state)
                             != BlockStatus::NoInput)
                         && block.targetable)
             })
             .min_by(|a, b| Mathf::dst2(x, y, a.x, a.y).total_cmp(&Mathf::dst2(x, y, b.x, b.y)))
-            .map(|building| WeaponTargetId::Building(building.id))
+            .map(|building| WeaponTargetRef::Building(building.object_ref()))
     }
 }
 pub fn path_cost(id: i32) -> PathCost {
@@ -681,7 +700,12 @@ pub fn path_cost(id: i32) -> PathCost {
     ][id as usize]
 }
 
-pub(crate) fn building_status(world: &World, building: &Building, state: &GameState) -> BlockStatus {
+pub(crate) fn building_status(world: &World, units: &UnitWorld, building: &Building, state: &GameState) -> BlockStatus {
+    if let Some(status) = crate::world::blocks::defense::runtime::DefenseRuntime::build_turret_status(
+        world, units, building, state.tick,
+    ) {
+        return status;
+    }
     if let Some(status) = world.defense.repair_turret_status(building, state.tick) {
         return status;
     }

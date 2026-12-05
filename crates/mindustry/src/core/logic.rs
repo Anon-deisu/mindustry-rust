@@ -336,7 +336,19 @@ impl Logic {
             match entity {
                 AllEntity::Weather(handle) => self.weather.remove_ref(&mut self.world, &handle),
                 AllEntity::Puddle(handle) => Puddles::remove_ref(&mut self.world, &handle),
-                AllEntity::Fire(handle) => Fires::remove_ref(&mut self.world, &handle),
+                AllEntity::Fire(handle) => {
+                    let mut frame = UnitFrameContext {
+                        state: &mut self.state,
+                        paths: &mut self.pathfinder,
+                        fog: &mut self.fog,
+                        players: &mut self.players,
+                        effects: &mut self.effects,
+                        spawner: &mut self.spawner,
+                        unit_physics: &mut self.physics,
+                        services,
+                    };
+                    Fires::remove_ref(&mut self.world, &handle, &mut frame);
+                }
                 AllEntity::Decal(handle) => {
                     crate::entities::decals::Decals::remove_ref(&mut self.world, &handle)
                 }
@@ -378,11 +390,11 @@ impl Logic {
             .clear(&mut self.world, &mut self.units, &self.state.rules)
             .map_err(io::Error::other)?;
         self.combat.clear(&mut self.world);
-        for id in self.units.unit_group.copy() {
-            let reference = self.units.unit(id).unwrap().unit_ref();
+        let units = self.units.unit_group.clone();
+        units.clear(|reference| {
             self.units
                 .remove_ref(&mut self.world, &mut self.combat, &reference, None);
-        }
+        });
         self.world.clear_buildings();
         let sync = self.world.sync_entities.clone();
         sync.try_clear(|entity| {
@@ -395,7 +407,19 @@ impl Logic {
                     .players
                     .remove_handle(&handle, &mut self.world, &mut self.units, &self.state.rules)
                     .map_err(io::Error::other)?,
-                SyncEntity::Fire(handle) => Fires::remove_ref(&mut self.world, &handle),
+                SyncEntity::Fire(handle) => {
+                    let mut frame = UnitFrameContext {
+                        state: &mut self.state,
+                        paths: &mut self.pathfinder,
+                        fog: &mut self.fog,
+                        players: &mut self.players,
+                        effects: &mut self.effects,
+                        spawner: &mut self.spawner,
+                        unit_physics: &mut self.physics,
+                        services,
+                    };
+                    Fires::remove_ref(&mut self.world, &handle, &mut frame);
+                }
                 SyncEntity::Puddle(handle) => Puddles::remove_ref(&mut self.world, &handle),
                 SyncEntity::Weather(handle) => self.weather.remove_ref(&mut self.world, &handle),
                 SyncEntity::WorldLabel(handle) => {
@@ -427,7 +451,19 @@ impl Logic {
                 DrawEntity::Player(reference) => self.players.remove_handle(
                     &reference, &mut self.world, &mut self.units, &self.state.rules,
                 ).map_err(io::Error::other)?,
-                DrawEntity::Fire(reference) => Fires::remove_ref(&mut self.world, &reference),
+                DrawEntity::Fire(reference) => {
+                    let mut frame = UnitFrameContext {
+                        state: &mut self.state,
+                        paths: &mut self.pathfinder,
+                        fog: &mut self.fog,
+                        players: &mut self.players,
+                        effects: &mut self.effects,
+                        spawner: &mut self.spawner,
+                        unit_physics: &mut self.physics,
+                        services,
+                    };
+                    Fires::remove_ref(&mut self.world, &reference, &mut frame);
+                }
                 DrawEntity::Puddle(reference) => Puddles::remove_ref(&mut self.world, &reference),
                 DrawEntity::Decal(reference) => {
                     crate::entities::decals::Decals::remove_ref(&mut self.world, &reference)
@@ -621,15 +657,7 @@ impl Logic {
             return Ok(());
         }
         if !self.network_client {
-            self.state.enemies = self
-                .units
-                .units
-                .values()
-                .filter(|unit| {
-                    unit.team == self.state.rules.wave_team
-                        && self.units.unit_type(unit.type_id).is_enemy
-                })
-                .count() as i32;
+            self.state.enemies = self.units.enemy_count(self.state.rules.wave_team) as i32;
         }
         if !self.state.is_paused() {
             self.events
@@ -807,8 +835,8 @@ impl Logic {
                         .run_task(&mut self.world, &mut self.units, &mut frame, task)?;
                 }
                 SimulationTask::Wave(task) => frame.spawner.execute_task(task),
-                SimulationTask::WaveVisual(task) => task.execute(&mut self.wave_events),
-                SimulationTask::ShockwaveDust(task) => task.run(&mut self.world, &mut self.combat),
+                SimulationTask::WaveVisual(task) => task.execute(&self.world, &mut frame),
+                SimulationTask::ShockwaveDust(task) => task.run(&mut self.world, &mut frame),
                 SimulationTask::UnitSpirit(task) => {
                     task.run(&mut self.world, &self.units, &self.combat, &mut frame)
                 }
@@ -845,8 +873,8 @@ impl Logic {
                     let mut access = crate::entities::UnitCombatAccess::new(&mut self.units);
                     crate::world::blocks::campaign::accelerator_runtime::run_dust(
                         &mut self.world,
-                        &mut self.combat,
                         &mut access,
+                        &mut frame,
                         task,
                     );
                 }
@@ -1148,6 +1176,7 @@ impl Logic {
                     delta,
                     frame.state.rules.wave_team,
                     frame.services.headless,
+                    &mut frame,
                 ),
                 AllEntity::Puddle(handle) => {
                     let context = PuddleContext::from_state(
@@ -1272,8 +1301,12 @@ impl Logic {
     pub fn refresh_team_stats(&mut self) {
         self.state.teams.begin_stats_update();
         let type_count = self.units.content_unit_count;
-        for id in self.units.unit_group.copy() {
-            let unit = &self.units.units[&id];
+        let group = self.units.unit_group.clone();
+        let mut index = 0;
+        while index < group.size() {
+            let reference = group.index(index);
+            index += 1;
+            let unit = self.units.resolve_ref(&self.world, &reference, None);
             self.state.teams.record_unit(
                 unit.team,
                 unit.unit_ref(),
@@ -1731,7 +1764,13 @@ pub fn effect_parent(
             position: Vec2::new(building.x, building.y),
             rotation: crate::world::blocks::units::repair_turret_parent::rotation(
                 world, units, &building.reference, None,
-            ).or_else(|| world.defense.turrets.build_rotation(id)),
+            ).or_else(|| {
+                if let Some(crate::world::blocks::defense::runtime::DefenseState::BuildTurret(state)) = world.defense.states.get(&id) {
+                    Some(units.resolve_ref(world, &state.unit, None).rotation)
+                } else {
+                    world.defense.turrets.build_rotation(id)
+                }
+            }),
         });
     }
     combat.bullets.get(&id).map(|bullet| ParentTransform {

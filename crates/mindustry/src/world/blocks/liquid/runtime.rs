@@ -3,7 +3,7 @@ use crate::world::blocks::distribution::runtime::LiquidEvent;
 use crate::{
     arc::graphics::Color,
     core::World,
-    entities::{PuddleContext, PuddleEvent, Puddles},
+    entities::{PuddleContext, Puddles},
 };
 
 impl World {
@@ -76,13 +76,7 @@ impl World {
                         )?;
                         if crate::arc::math::Mathf::chance_delta(&mut self.rng, 0.1, context.delta)
                         {
-                            self.puddles.events.push(PuddleEvent::Effect {
-                                name: "fire".into(),
-                                x,
-                                y,
-                                rotation: 0.0,
-                                color: Color::WHITE,
-                            });
+                            frame.emit_plain_effect(&self.timers, "fire", x, y, 0.0, Color::WHITE);
                         }
                     } else if steams {
                         let inventory =
@@ -93,13 +87,7 @@ impl World {
                             0.2f32 as f64,
                             context.delta,
                         ) {
-                            self.puddles.events.push(PuddleEvent::Effect {
-                                name: "steam".into(),
-                                x,
-                                y,
-                                rotation: 0.0,
-                                color: Color::WHITE,
-                            });
+                            frame.emit_plain_effect(&self.timers, "steam", x, y, 0.0, Color::WHITE);
                         }
                     }
                 }

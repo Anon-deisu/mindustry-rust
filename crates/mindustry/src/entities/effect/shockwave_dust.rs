@@ -7,8 +7,8 @@ use crate::{
         graphics::Color,
         math::{Angles, Mathf},
     },
-    core::World,
-    entities::{CombatWorld, combat_world::CombatEvent, simulation_timers::SimulationTask},
+    core::{World, runtime_context::UnitFrameContext},
+    entities::simulation_timers::SimulationTask,
 };
 
 /// The source lambda captures the center, density and ring index, not tiles,
@@ -37,7 +37,7 @@ pub fn schedule(world: &World, x: f32, y: f32, radius: f32, density: f32) {
 }
 
 impl ShockwaveDustTask {
-    pub fn run(self, world: &mut World, combat: &mut CombatWorld) {
+    pub fn run(self, world: &mut World, frame: &mut UnitFrameContext<'_, '_>) {
         let radius = 1.0 + 12.0 * self.ring as f32;
         let rays = Mathf::ceil(radius * Mathf::PI * 2.0 / 6.0 * self.density);
         for ray in 0..rays {
@@ -54,13 +54,7 @@ impl ShockwaveDustTask {
                     };
                     let rotation = angle + world.rng.range(30.0);
                     color.mul(1.7 + world.rng.range(0.15));
-                    combat.events.push(CombatEvent::Effect {
-                        name: "podLandDust".into(),
-                        x,
-                        y,
-                        rotation,
-                        color,
-                    });
+                    frame.emit_plain_effect(&world.timers, "podLandDust", x, y, rotation, color);
                 }
             }
         }

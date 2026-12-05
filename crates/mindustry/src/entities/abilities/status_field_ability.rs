@@ -78,12 +78,13 @@ impl StatusFieldAbility {
             for other in world.nearby_allied(unit, unit.team(), x, y, self.range) {
                 world.apply_status(unit, &other.reference, self.effect.unwrap(), self.duration);
                 world.effect(
+                    unit,
                     &self.apply_effect,
                     other.x,
                     other.y,
                     0.0,
                     if self.parentize_effects {
-                        Some(other.id)
+                        Some(other.reference.clone())
                     } else {
                         None
                     },
@@ -92,6 +93,7 @@ impl StatusFieldAbility {
             let x = x + Angles::trnsx_xy(unit.rotation(), self.effect_y, self.effect_x);
             let y = y + Angles::trnsy_xy(unit.rotation(), self.effect_y, self.effect_x);
             world.colored_effect(
+                unit,
                 &self.active_effect,
                 x,
                 y,
@@ -102,7 +104,7 @@ impl StatusFieldAbility {
                 },
                 self.color,
                 if self.parentize_effects {
-                    Some(unit.id())
+                    Some(unit.unit_ref())
                 } else {
                     None
                 },

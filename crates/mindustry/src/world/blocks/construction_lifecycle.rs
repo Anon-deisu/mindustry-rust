@@ -230,6 +230,9 @@ pub fn placed(
         access,
         detached.as_deref_mut(),
     );
+    crate::world::blocks::defense::runtime::DefenseRuntime::build_turret_placed_ref(
+        world, receiver, access, detached.as_deref_mut(),
+    );
     Ok(())
 }
 

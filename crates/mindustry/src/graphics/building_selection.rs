@@ -31,6 +31,13 @@ pub fn draw_item_select(
     let object_id = building.block.object_id();
     if let Some(definition) = world.defense.blocks.get(&object_id) {
         let config = definition.borrow();
+        if let crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(config) = &*config {
+            crate::graphics::Drawf::dash_circle(
+                draw, building.x, building.y, config.base.range,
+                crate::game::Team::get(building.team as i32).color,
+            );
+            return true;
+        }
         if let crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(config) = &*config
         {
             config.draw_select(building, draw);

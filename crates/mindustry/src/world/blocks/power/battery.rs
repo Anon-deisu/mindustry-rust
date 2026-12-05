@@ -52,10 +52,10 @@ impl Battery {
     ) {
         for (other, other_block) in previous {
             if let (Some(power), Some(cons)) = (other.power, other_block.cons_power) {
-                if cons.buffered {
-                    let amount = cons.capacity * power.status;
+                if cons.power().buffered {
+                    let amount = cons.power().capacity * power.status;
                     let status = &mut build.power.as_mut().unwrap().status;
-                    *status = (*status + amount / block.cons_power.as_ref().unwrap().capacity)
+                    *status = (*status + amount / block.cons_power.as_ref().unwrap().power().capacity)
                         .clamp(0.0, 1.0);
                 }
             }

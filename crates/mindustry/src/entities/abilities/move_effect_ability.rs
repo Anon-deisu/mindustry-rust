@@ -79,12 +79,15 @@ impl MoveEffectAbility {
             ..Self::default()
         }
     }
-    pub fn update(
+    pub fn update<W: MoveEffectWorld>(
         &mut self,
-        unit: &impl MoveEffectUnit,
-        world: &mut impl MoveEffectWorld,
+        unit: &W::Unit,
+        world: &mut W,
         delta: f32,
-    ) {
+    )
+    where
+        W::Unit: MoveEffectUnit,
+    {
         if world.headless() {
             return;
         }
@@ -116,6 +119,7 @@ impl MoveEffectAbility {
             };
             for _ in 0..self.amount {
                 world.colored_effect(
+                    unit,
                     &self.effect,
                     x + offset.x,
                     y + offset.y,
@@ -126,7 +130,7 @@ impl MoveEffectAbility {
                     }) + self.rotation,
                     color,
                     if self.parentize_effects {
-                        Some(unit.id())
+                        Some(unit.unit_ref())
                     } else {
                         None
                     },

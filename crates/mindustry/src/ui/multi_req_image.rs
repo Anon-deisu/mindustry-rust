@@ -15,6 +15,7 @@ impl MultiReqImage {
     /// The source uses global Time.delta rather than the actor's seconds delta.
     pub fn act(&mut self, time_delta: f32) {
         for display in &mut self.displays {
+            display.act();
             display.visible = false;
         }
         if let Some(index) = Self::active_index(&mut self.time, time_delta, self.displays.len(), |index| self.displays[index].valid()) {

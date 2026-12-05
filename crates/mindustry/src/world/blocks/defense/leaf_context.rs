@@ -204,13 +204,9 @@ impl TargetDummyContext for LeafRuntimeContext<'_, '_, '_, '_> {
 
 impl LeafRuntimeContext<'_, '_, '_, '_> {
     fn visual_effect(&mut self, name: &str, x: f32, y: f32, rotation: f32, color: Color) {
-        self.core.combat.events.push(CombatEvent::Effect {
-            name: name.into(),
-            x,
-            y,
-            rotation,
-            color,
-        });
+        self.core
+            .frame
+            .emit_plain_effect(&self.core.world.timers, name, x, y, rotation, color);
     }
     pub fn check_suppression(&mut self, building: &Building) -> bool {
         let block = self.core.world.resolve_block(&building.block);
@@ -242,7 +238,6 @@ impl BaseShieldContext for LeafRuntimeContext<'_, '_, '_, '_> {
             team: bullet.team,
             absorbable: definition.absorbable,
             absorbed: bullet.absorbed,
-            shield_damage: definition.shield_damage(bullet),
         }
     }
     fn absorb_bullet(&mut self, id: EntityId) -> std::io::Result<()> {

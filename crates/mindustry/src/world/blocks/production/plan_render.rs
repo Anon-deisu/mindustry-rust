@@ -13,7 +13,7 @@ impl ProductionRuntime {
         &self,
         world: &World,
         plan: &BuildPlan,
-        _plans: &[BuildPlan],
+        _plans: &[&BuildPlan],
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) -> bool {
@@ -72,7 +72,7 @@ impl ProductionRuntime {
         &self,
         world: &World,
         plan: &BuildPlan,
-        _plans: &[BuildPlan],
+        _plans: &[&BuildPlan],
         plan_team: Option<TeamId>,
         regions: &impl RegionSource,
         draw: &mut DrawList,

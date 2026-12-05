@@ -554,34 +554,42 @@ impl StackConveyorBuild {
         let items = building.items.as_ref().unwrap();
         !items.any() || items.has(item)
     }
-    /// Returns whether the source's load effect fires.
-    pub fn handle_item(&mut self, building: &mut Building, item: ContentId) -> bool {
+    pub fn handle_item(
+        &mut self,
+        building: &mut Building,
+        item: ContentId,
+        effect: impl FnOnce(&Building),
+    ) {
         let poof = building.items.as_ref().unwrap().empty();
         if poof {
             self.link = building.tile;
+            effect(building);
         }
         building.items.as_mut().unwrap().add(item, 1);
         self.last_item = Some(item);
-        poof
     }
-    pub fn handle_stack(&mut self, building: &mut Building, item: ContentId, amount: i32) -> bool {
+    pub fn handle_stack(
+        &mut self,
+        building: &mut Building,
+        item: ContentId,
+        amount: i32,
+        effect: impl FnOnce(&Building),
+    ) {
         if amount <= 0 {
-            return false;
+            return;
         }
         let poof = building.items.as_ref().unwrap().empty();
         if poof {
             self.link = building.tile;
+            effect(building);
         }
         building.handle_stack(item, amount);
         self.last_item = Some(item);
-        poof
     }
-    pub fn item_taken(&mut self, building: &Building) -> bool {
+    pub fn item_taken(&mut self, building: &Building, effect: impl FnOnce(&Building)) {
         if building.items.as_ref().unwrap().empty() {
+            effect(building);
             self.link = -1;
-            true
-        } else {
-            false
         }
     }
     pub fn remove_stack(
@@ -589,9 +597,11 @@ impl StackConveyorBuild {
         building: &mut Building,
         item: ContentId,
         amount: i32,
-    ) -> (i32, bool) {
+        effect: impl FnOnce(&Building),
+    ) -> i32 {
         let removed = building.remove_stack(item, amount);
-        (removed, self.item_taken(building))
+        self.item_taken(building, effect);
+        removed
     }
     pub fn write(&self, output: &mut impl Write) -> io::Result<()> {
         output.write_all(&self.link.to_be_bytes())?;

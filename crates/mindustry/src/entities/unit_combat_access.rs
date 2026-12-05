@@ -40,11 +40,7 @@ impl<'a> UnitCombatAccess<'a> {
         detached: Option<&Unit>,
     ) -> Vec<super::unit_ref::UnitRef> {
         self.world
-            .unit_index
-            .intersect_with(team, rectangle, |reference| {
-                let unit = self.resolve_ref(world, reference, detached);
-                unit.hitbox.hitbox(unit.x, unit.y)
-            })
+            .units_in_rect_with(world, team, rectangle, detached)
     }
     pub fn resolve_ref<'b>(
         &'b self,
@@ -313,6 +309,7 @@ impl<'a> UnitCombatAccess<'a> {
         duration: f32,
         wave_team: TeamId,
         detached: Option<&mut Unit>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) {
         let unit = super::unit_ref::resolve_parts_mut(
             &mut self.world.units,
@@ -330,6 +327,8 @@ impl<'a> UnitCombatAccess<'a> {
             &self.world.status_effects,
             wave_team,
             &mut world.rng,
+            &world.timers,
+            frame,
         );
     }
     pub fn enemy_units_in_rect(
@@ -466,6 +465,8 @@ impl<'a> UnitCombatAccess<'a> {
         duration: f32,
         wave_team: TeamId,
         random: &mut Rand,
+        timers: &crate::arc::util::time::DelayQueue<super::simulation_timers::SimulationTask>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) {
         let unit = self.world.units.get_mut(&id).unwrap();
         unit.apply_status(
@@ -475,6 +476,8 @@ impl<'a> UnitCombatAccess<'a> {
             &self.world.status_effects,
             wave_team,
             random,
+            timers,
+            frame,
         );
     }
     pub fn kill_unit(&mut self, id: EntityId) {

@@ -115,13 +115,16 @@ impl BlockRenderer {
         draw: &mut DrawList,
         delta: f32,
         paused: bool,
+        rules: &Rules,
+        editor: bool,
+        animate_shields: bool,
         emit: &mut impl FnMut(&World, crate::world::blocks::environment::runtime::EnvironmentEffect),
     ) {
         self.update_render(world, delta, paused, emit);
         self.floor
             .draw_floor(world, regions, view, draw, true, false);
         self.floor.draw_walls(view, draw);
-        self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, |_, _| true);
+        self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, rules, editor, animate_shields, |_, _| true);
     }
     pub fn draw_world_fog(
         &mut self,
@@ -136,13 +139,15 @@ impl BlockRenderer {
         campaign: bool,
         delta: f32,
         paused: bool,
+        editor: bool,
+        animate_shields: bool,
         emit: &mut impl FnMut(&World, crate::world::blocks::environment::runtime::EnvironmentEffect),
     ) {
         self.update_render(world, delta, paused, emit);
         self.floor
             .draw_floor(world, regions, view, draw, true, false);
         self.floor.draw_walls(view, draw);
-        self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, |world, build| {
+        self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, rules, editor, animate_shields, |world, build| {
             !world
                 .defense
                 .in_fog_to(build, player_team)
@@ -159,8 +164,11 @@ impl BlockRenderer {
         draw: &mut DrawList,
         delta: f32,
         paused: bool,
+        rules: &Rules,
+        editor: bool,
+        animate_shields: bool,
     ) {
-        self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, |_, _| true);
+        self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, rules, editor, animate_shields, |_, _| true);
     }
     fn draw_blocks_visible(
         &mut self,
@@ -171,6 +179,9 @@ impl BlockRenderer {
         draw: &mut DrawList,
         delta: f32,
         paused: bool,
+        rules: &Rules,
+        editor: bool,
+        animate_shields: bool,
         visible: impl Fn(&World, &Building) -> bool,
     ) {
         use crate::world::blocks::distribution::runtime::LogisticsRuntime;
@@ -264,7 +275,8 @@ impl BlockRenderer {
                     &mut self.random,
                     self.lod,
                 ) || crate::world::blocks::defense::runtime::DefenseRuntime::draw_building(
-                    world, &world.buildings[&id], regions, draw, &mut self.random, self.lod,
+                    world, units, &world.buildings[&id], regions, draw, &mut self.random, self.lod,
+                    rules, editor, animate_shields,
                 ) || world.production.draw(
                     world,
                     &world.buildings[&id],

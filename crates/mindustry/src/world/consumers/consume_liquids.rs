@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/world/consumers/ConsumeLiquids.java
-use super::Consume;
+use super::{Consume, RequirementArray};
 use crate::{
     type_::LiquidStack,
     world::{Block, Building},
@@ -7,18 +7,19 @@ use crate::{
 #[derive(Clone, Debug)]
 pub struct ConsumeLiquids {
     pub base: Consume,
-    pub liquids: Vec<LiquidStack>,
+    pub liquids: RequirementArray<LiquidStack>,
 }
 impl ConsumeLiquids {
     pub fn new(liquids: Vec<LiquidStack>) -> Self {
         Self {
             base: Consume::default(),
-            liquids,
+            liquids: RequirementArray::new(liquids),
         }
     }
     pub fn apply(&self, block: &mut Block) {
         block.has_liquids = true;
-        for stack in &self.liquids {
+        for stack in self.liquids.borrow().iter() {
+            let stack = stack.borrow();
             if (stack.liquid as usize) < block.liquid_filter.len() {
                 block.liquid_filter[stack.liquid as usize] = true;
             }
@@ -29,7 +30,8 @@ impl ConsumeLiquids {
     }
     pub fn update_with_multiplier(&self, build: &mut Building, delta: f32, multiplier: f32) {
         let amount = build.edelta(delta) * multiplier;
-        for stack in &self.liquids {
+        for stack in self.liquids.borrow().iter() {
+            let stack = stack.borrow();
             build
                 .liquids
                 .as_mut()
@@ -45,10 +47,11 @@ impl ConsumeLiquids {
         if ed <= 0.00000001 {
             return 0.0;
         }
-        self.liquids.iter().fold(1.0, |min, stack| {
-            min.min(
+        self.liquids.borrow().iter().fold(1.0, |min, stack| {
+            let stack = stack.borrow();
+            crate::arc::math::Mathf::min(
                 build.liquids.as_ref().unwrap().get(stack.liquid)
-                    / (stack.amount * ed * multiplier),
+                    / (stack.amount * ed * multiplier), min,
             )
         })
     }

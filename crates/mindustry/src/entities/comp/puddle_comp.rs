@@ -239,6 +239,7 @@ impl Puddle {
                     120.0,
                     context.wave_team,
                     None,
+                    frame,
                 );
                 let unit = units.resolve_ref(world, &reference, None);
                 let (unit_x, unit_y, velocity2, ripple_scale) = (
@@ -248,7 +249,7 @@ impl Puddle {
                     units.unit_types[&unit.type_id].ripple_scale,
                 );
                 if velocity2 > 0.1 * 0.1 {
-                    Puddles::effect(world, "ripple", unit_x, unit_y, ripple_scale, liquid.color);
+                    Puddles::effect(world, frame, "ripple", unit_x, unit_y, ripple_scale, liquid.color);
                 }
             }
             if liquid.temperature > 0.7 && world.resolve_tile(&tile).build.is_some() && chance(&mut world.rng, 0.5) {
@@ -269,17 +270,18 @@ impl Puddle {
             puddle.effect_time += context.delta;
             if puddle.effect_time >= liquid.particle_spacing {
                 let size = Mathf::clamp(puddle.amount / (Puddles::MAX_LIQUID / 1.5)) * 4.0;
-                puddle.effect_time = 0.0;
                 let effect_x = x + world.rng.range(size);
                 let effect_y = y + world.rng.range(size);
                 Puddles::effect(
                     world,
+                    frame,
                     &liquid.particle_effect,
                     effect_x,
                     effect_y,
                     0.0,
                     Color::WHITE,
                 );
+                world.puddles.resolve_mut(identity).effect_time = 0.0;
             }
         }
         world.puddles.resolve_mut(identity).update_time -= context.delta;

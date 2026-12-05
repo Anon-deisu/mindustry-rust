@@ -4,8 +4,9 @@ use super::{
     logic_op::java_round,
 };
 use crate::{
-    EntityId, TeamId,
+    TeamId,
     arc::{graphics::Color, math::Rand},
+    world::BuildingRef,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -138,11 +139,11 @@ pub enum LInstruction {
     },
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct LogicAccess {
     pub team: TeamId,
     pub privileged: bool,
-    pub processor: Option<EntityId>,
+    pub processor: Option<BuildingRef>,
 }
 
 /// Implemented by the live world. Permission checks here correspond to
@@ -180,7 +181,7 @@ pub trait LogicHost {
     ) -> Result<(), LogicExecutionError>;
     fn control(
         &mut self,
-        target: EntityId,
+        target: &BuildingRef,
         kind: LAccess,
         params: &[LVar; 4],
         access: LogicAccess,
@@ -198,8 +199,8 @@ pub trait LogicHost {
     fn headless(&self) -> bool;
     fn logic_font_metrics(&self) -> (i32, i32);
     fn logic_font_has_glyph(&self, character: u16) -> bool;
-    fn display_root_index(&self, building: EntityId) -> Option<i32>;
-    fn draw(&mut self, target: EntityId, commands: &[i64], access: LogicAccess);
+    fn display_root_index(&self, building: &BuildingRef) -> Option<i32>;
+    fn draw(&mut self, target: &BuildingRef, commands: &[i64], access: LogicAccess);
     fn read(
         &mut self,
         target: &LogicObject,
@@ -208,7 +209,7 @@ pub trait LogicHost {
         access: LogicAccess,
     );
     fn write(&mut self, target: &LogicObject, position: &LVar, value: &LVar, access: LogicAccess);
-    fn print(&mut self, target: EntityId, text: &[u16], access: LogicAccess);
+    fn print(&mut self, target: &BuildingRef, text: &[u16], access: LogicAccess);
     fn sense(
         &mut self,
         target: &LogicObject,
@@ -234,10 +235,10 @@ pub struct LExecutor {
     pub stop: bool,
     pub graphics_buffer: Vec<i64>,
     pub text_buffer: Vec<u16>,
-    pub links: Vec<Option<EntityId>>,
+    pub links: Vec<Option<BuildingRef>>,
     pub team: TeamId,
     pub privileged: bool,
-    pub processor: Option<EntityId>,
+    pub processor: Option<BuildingRef>,
     pub random: Rc<RefCell<Rand>>,
     pub binds: Vec<i32>,
     /// SetRateI mutates the owning LogicBuild before its next instruction.
@@ -332,7 +333,7 @@ impl LExecutor {
         LogicAccess {
             team: self.team,
             privileged: self.privileged,
-            processor: self.processor,
+            processor: self.processor.clone(),
         }
     }
     pub fn run_once(
@@ -425,7 +426,7 @@ impl LExecutor {
                 let target = target.borrow().building();
                 if let Some(target) = target {
                     let params = params.each_ref().map(|p| p.borrow().clone());
-                    host.control(target, access, &params, self.access())?;
+                    host.control(&target, access, &params, self.access())?;
                 }
             }
             LInstruction::GetBlock { layer, dest, x, y } => {
@@ -456,7 +457,7 @@ impl LExecutor {
             LInstruction::Draw { kind, values } => self.draw(kind, &values, host),
             LInstruction::DrawFlush { target } => {
                 if let Some(target) = target.borrow().building() {
-                    host.draw(target, &self.graphics_buffer, self.access());
+                    host.draw(&target, &self.graphics_buffer, self.access());
                 }
                 self.graphics_buffer.clear();
             }
@@ -563,7 +564,7 @@ impl LExecutor {
             }
             LInstruction::PrintFlush { target } => {
                 if let Some(building) = target.borrow().building() {
-                    host.print(building, &self.text_buffer, self.access());
+                    host.print(&building, &self.text_buffer, self.access());
                 }
                 self.text_buffer.clear();
             }
@@ -574,7 +575,7 @@ impl LExecutor {
                 } else {
                     self.links
                         .get(index as usize)
-                        .copied()
+                        .cloned()
                         .flatten()
                         .map(LogicObject::Building)
                 };
@@ -769,8 +770,8 @@ impl LExecutor {
                     Some(LogicObject::Content { kind, id }) => {
                         (*id as i32) << 5 | (*kind as i32 & 31)
                     }
-                    Some(LogicObject::Building(id)) => host
-                        .display_root_index(*id)
+                    Some(LogicObject::Building(reference)) => host
+                        .display_root_index(reference)
                         .map(|index| index << 5 | 30)
                         .unwrap_or(-1),
                     _ => -1,

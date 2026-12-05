@@ -113,6 +113,67 @@ impl UnitFrameContext<'_, '_> {
     }
 
     // Source: core/src/mindustry/entities/Effect.java
+    /// Invoke Effect.create at the source call site. Delayed effects remain in
+    /// the original world Time queue; immediate effects allocate/add now.
+    pub fn emit_effect_data(
+        &mut self,
+        timers: &crate::arc::util::time::DelayQueue<crate::entities::simulation_timers::SimulationTask>,
+        name: &str,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        color: crate::arc::graphics::Color,
+        data: Option<crate::entities::effect::EffectData>,
+        parent: Option<EntityId>,
+        parent_transform: Option<crate::entities::comp::ParentTransform>,
+    ) -> bool {
+        self.emit_effect_data_with_parent(
+            timers, name, x, y, rotation, color, data, parent, |_| parent_transform,
+        )
+    }
+
+    /// Resolve the real parent only when Effect.add executes; visibility and
+    /// startDelay checks must not prematurely read the parent object.
+    pub fn emit_effect_data_with_parent(
+        &mut self,
+        timers: &crate::arc::util::time::DelayQueue<crate::entities::simulation_timers::SimulationTask>,
+        name: &str,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        color: crate::arc::graphics::Color,
+        data: Option<crate::entities::effect::EffectData>,
+        parent: Option<EntityId>,
+        resolve_parent: impl Fn(EntityId) -> Option<crate::entities::comp::ParentTransform>,
+    ) -> bool {
+        if self.services.headless {
+            return false;
+        }
+        let effect = self.effects.find(name).unwrap().id;
+        self.effects.create(
+            crate::entities::effect::EffectSpawn {
+                effect, x, y, rotation, color, data, parent,
+            },
+            self.services.effect_viewport.unwrap(),
+            false,
+            self.services.settings.get_bool_or("effects", true),
+            timers,
+            resolve_parent,
+        )
+    }
+
+    pub fn emit_plain_effect(
+        &mut self,
+        timers: &crate::arc::util::time::DelayQueue<crate::entities::simulation_timers::SimulationTask>,
+        name: &str,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        color: crate::arc::graphics::Color,
+    ) -> bool {
+        self.emit_effect_data(timers, name, x, y, rotation, color, None, None, None)
+    }
+
     /// Effect.at(Position): a position-only effect has no data or parent object.
     pub fn emit_position_effect(
         &mut self,
@@ -123,26 +184,7 @@ impl UnitFrameContext<'_, '_> {
         rotation: f32,
         color: crate::arc::graphics::Color,
     ) {
-        if self.services.headless {
-            return;
-        }
-        let effect = self.effects.find(name).unwrap().id;
-        self.effects.create(
-            crate::entities::effect::EffectSpawn {
-                effect,
-                x,
-                y,
-                rotation,
-                color,
-                data: None,
-                parent: None,
-            },
-            self.services.effect_viewport.unwrap(),
-            false,
-            self.services.settings.get_bool_or("effects", true),
-            &world.timers,
-            |_| None,
-        );
+        self.emit_plain_effect(&world.timers, name, x, y, rotation, color);
     }
 
     pub fn recache_building(
@@ -235,11 +277,12 @@ impl RuntimePlayerUnitResolver {
                 )
                 .map(Some);
         }
-        if world.resolve_block(&block_ref).subclass.as_deref() == Some("BuildTurret") {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "BuildTurret ControlBlock runtime is not registered",
-            ));
+        if world.defense.blocks.get(&block_ref.object_id()).is_some_and(|definition| {
+            matches!(&*definition.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(_))
+        }) {
+            return Ok(Some(build_turret_control_unit(
+                world, units, reference, detached_unit, detached_building,
+            )));
         }
         Ok(None)
     }
@@ -260,11 +303,10 @@ impl RuntimePlayerUnitResolver {
             crate::world::blocks::distribution::router::RouterBuild::can_control(
                 world.resolve_block(&block_ref).size,
             )
-        } else if world.resolve_block(&block_ref).subclass.as_deref() == Some("BuildTurret") {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "BuildTurret ControlBlock runtime is not registered",
-            ));
+        } else if world.defense.blocks.get(&block_ref.object_id()).is_some_and(|definition| {
+            matches!(&*definition.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(_))
+        }) {
+            true
         } else {
             false
         };
@@ -274,6 +316,50 @@ impl RuntimePlayerUnitResolver {
             Ok(None)
         }
     }
+}
+
+fn build_turret_control_unit(
+    world: &mut crate::core::World,
+    units: &mut crate::entities::UnitWorld,
+    reference: &crate::world::BuildingRef,
+    detached_unit: Option<&mut crate::entities::Unit>,
+    detached_building: Option<&mut crate::world::Building>,
+) -> crate::entities::UnitRef {
+    use crate::world::{
+        building_ref::{BuildingRefTarget, with_building_ref_detached},
+        blocks::defense::runtime::DefenseState,
+    };
+    fn bind(
+        world: &crate::core::World,
+        units: &mut crate::entities::UnitWorld,
+        building: &crate::world::Building,
+        unit: &crate::entities::UnitRef,
+    ) -> crate::entities::UnitRef {
+        let proxy = units.block_units.values_mut()
+            .find(|proxy| proxy.unit.reference == *unit).unwrap();
+        proxy.tile(building, world.resolve_block(&building.block));
+        proxy.unit.team = building.team;
+        proxy.unit.dead = building.dead;
+        proxy.unit.added = !building.dead && world.tile_at(building.tile)
+            .is_some_and(|tile| tile.build.as_ref() == Some(&building.reference));
+        proxy.unit.unit_ref()
+    }
+    if let Some(building) = detached_building.filter(|building| building.reference == *reference) {
+        let unit = units.block_units.values()
+            .find(|proxy| proxy.tile.as_ref() == Some(reference)).unwrap().unit.unit_ref();
+        return bind(world, units, building, &unit);
+    }
+    with_building_ref_detached(world, units, reference, detached_unit, |target, world, units, _| {
+        let (building, state) = match target {
+            BuildingRefTarget::Live(id) => (&world.buildings[&id], &world.defense.states[&id]),
+            BuildingRefTarget::Payload(payload) => (
+                &payload.build,
+                payload.defense.as_ref().unwrap().defense.as_ref().unwrap(),
+            ),
+        };
+        let DefenseState::BuildTurret(state) = state else { unreachable!() };
+        bind(world, units, building, &state.unit)
+    })
 }
 
 impl PlayerUnitResolver for RuntimePlayerUnitResolver {

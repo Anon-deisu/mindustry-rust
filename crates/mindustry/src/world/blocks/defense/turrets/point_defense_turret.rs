@@ -13,7 +13,7 @@ use crate::{
     },
     world::Building,
 };
-use std::io::{Read, Write};
+use std::{io::{Read, Write}, rc::Rc};
 
 #[derive(Debug)]
 pub struct PointDefenseTurret {
@@ -144,24 +144,25 @@ impl PointDefenseBuild {
             self.target = None;
         }
         if config.coolant.is_some() && self.reload_counter < config.reload {
-            self.base.update_cooling(
-                &config.base,
-                world.blocks.resolve(&building.block),
-                building,
-                delta,
-                1.0,
-                &world.liquids,
-                &mut world.rng,
-                |name, x, y| {
-                    events.push(TurretEvent::Effect {
-                        name: name.into(),
-                        x,
-                        y,
-                        rotation: 0.0,
-                        color: Color::WHITE,
-                    })
-                },
-            );
+            let coolant = config.coolant.as_ref().unwrap();
+            if coolant.efficiency(building, delta, &world.liquids) > 0.0
+                && building.efficiency > 0.0
+            {
+                let capacity = coolant.heat_capacity(building, &world.liquids);
+                let amount = coolant.amount() * coolant.efficiency(building, delta, &world.liquids);
+                coolant.update(building, delta, &world.liquids);
+                self.reload_counter +=
+                    amount * building.edelta(delta) * capacity * config.coolant_multiplier;
+                if world.rng.chance(0.06 * amount as f64) {
+                    let size = world.resolve_block(&building.block).size;
+                    let name = config.cool_effect.clone();
+                    let x = building.x + world.rng.range(size as f32 * 4.0);
+                    let y = building.y + world.rng.range(size as f32 * 4.0);
+                    drop(config);
+                    frame.emit_plain_effect(&world.timers, &name, x, y, 0.0, Color::WHITE);
+                    config = definition.borrow();
+                }
+            }
         }
         if let Some(handle) = self.target.clone() {
             let bullet = combat.captured_bullet_ref(&handle);
@@ -193,38 +194,50 @@ impl PointDefenseBuild {
                         )?;
                         config = definition.borrow();
                     }
-                    let target = combat.captured_bullet_ref(&handle);
-                    let position = Vec2::new(target.x, target.y);
-                    let (x, y) = (
-                        building.x + Angles::trnsx(self.rotation, config.shoot_length),
-                        building.y + Angles::trnsy(self.rotation, config.shoot_length),
+                    let offset = Vec2::new(
+                        Angles::trnsx(self.rotation, config.shoot_length),
+                        Angles::trnsy(self.rotation, config.shoot_length),
                     );
-                    events.push(TurretEvent::Beam {
-                        name: config.beam_effect.clone(),
-                        x,
-                        y,
-                        rotation: self.rotation,
-                        color: config.color,
-                        target: position,
-                    });
-                    events.push(TurretEvent::Effect {
-                        name: config.shoot_effect.clone(),
-                        x,
-                        y,
-                        rotation: self.rotation,
-                        color: config.color,
-                    });
-                    events.push(TurretEvent::Effect {
-                        name: config.hit_effect.clone(),
-                        x: position.x,
-                        y: position.y,
-                        rotation: 0.0,
-                        color: config.color,
-                    });
+                    let name = config.beam_effect.clone();
+                    let color = config.color;
+                    let target = combat.captured_bullet_ref(self.target.as_ref().unwrap());
+                    let position = Vec2::new(target.x, target.y);
+                    drop(config);
+                    frame.emit_effect_data(
+                        &world.timers,
+                        &name,
+                        building.x + offset.x,
+                        building.y + offset.y,
+                        self.rotation,
+                        color,
+                        Some(Rc::new(position)),
+                        None,
+                        None,
+                    );
+                    config = definition.borrow();
+                    let name = config.shoot_effect.clone();
+                    let color = config.color;
+                    drop(config);
+                    frame.emit_plain_effect(
+                        &world.timers,
+                        &name,
+                        building.x + offset.x,
+                        building.y + offset.y,
+                        self.rotation,
+                        color,
+                    );
+                    config = definition.borrow();
+                    let name = config.hit_effect.clone();
+                    let target = combat.captured_bullet_ref(self.target.as_ref().unwrap());
+                    let (x, y) = (target.x, target.y);
+                    let color = config.color;
+                    drop(config);
+                    frame.emit_plain_effect(&world.timers, &name, x, y, 0.0, color);
+                    config = definition.borrow();
                     events.push(TurretEvent::Sound {
                         name: config.shoot_sound.clone(),
-                        x,
-                        y,
+                        x: building.x + offset.x,
+                        y: building.y + offset.y,
                         pitch: world.rng.random(0.9, 1.1),
                         volume: 1.0,
                     });

@@ -27,7 +27,12 @@ pub(super) fn drop(
     result.map(|_| ()).map_err(Into::into)
 }
 
-pub(super) fn take_unit(world: &mut World, units: &mut UnitWorld, id: EntityId) {
+pub(super) fn take_unit(
+    world: &mut World,
+    units: &mut UnitWorld,
+    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    id: EntityId,
+) {
     let carrier = &units.units[&id];
     let definition = units.unit_type(carrier.type_id);
     let range = definition.hit_size * 2.0;
@@ -64,7 +69,7 @@ pub(super) fn take_unit(world: &mut World, units: &mut UnitWorld, id: EntityId) 
     }
     if let Some(target) = closest {
         let mut carrier = units.units.remove(&id).unwrap();
-        units.pickup_unit_payload(world, &mut carrier, target.current_id());
+        units.pickup_unit_payload_ref(world, &mut carrier, &target, frame);
         units.units.insert(id, carrier);
     }
 }
@@ -109,7 +114,7 @@ pub(super) fn take_building(
 pub(super) fn enter(
     world: &mut World,
     units: &mut UnitWorld,
-    game: &crate::game::GameState,
+    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     id: EntityId,
 ) -> Result<Option<crate::entities::comp::payload_comp::PayloadUnitIdTask>, LogicExecutionError> {
     let unit = &units.units[&id];
@@ -124,14 +129,14 @@ pub(super) fn enter(
         unit,
         units.unit_type(unit.type_id),
         units,
-        game,
+        frame.state,
     )? {
         return Ok(None);
     }
     let building = building.id;
     let unit = units.units.remove(&id).unwrap();
     let controller = Box::new(units.ai.controllers.remove(&id).unwrap());
-    match units.control_select_unit_payload(world, unit, building, controller, game) {
+    match units.control_select_unit_payload(world, unit, building, controller, frame) {
         Ok(task) => Ok(task),
         Err((error, unit, controller)) => {
             units.units.insert(id, unit);

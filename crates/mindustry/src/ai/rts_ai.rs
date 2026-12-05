@@ -120,7 +120,7 @@ impl RtsAI {
         spawns: &[Vec2],
         avoidance: Option<&[i32]>,
         delta: f32,
-        effects: &mut Vec<WaveSpawnEvent>,
+        _effects: &mut Vec<WaveSpawnEvent>,
     ) -> std::io::Result<()> {
         if self.timer.get(0, 120.0, world.time) {
             let rts = RtsContext {
@@ -142,7 +142,7 @@ impl RtsAI {
             {
                 let unit_type = core_unit_type(world, units, &data.cores[0]);
                 if data.count_type(unit_type) < data.cores.len() as i32 {
-                    spawn_core_unit(world, units, frame, self.team, unit_type, effects)?;
+                    spawn_core_unit(world, units, frame, self.team, unit_type)?;
                 }
             }
         }
@@ -291,8 +291,8 @@ impl RtsAI {
                     unit.check_target(target_air, target_ground)
                 })
             {
-                defend_position = Some(context.target(target).unwrap().position);
-                defend_target = Some(CommandTarget::from_live_id(target, world, units).unwrap());
+                defend_position = Some(context.target(&target).position);
+                defend_target = Some(CommandTarget::from_target(&target));
             } else {
                 let mut distance = f32::MAX;
                 for id in world

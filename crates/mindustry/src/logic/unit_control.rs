@@ -6,7 +6,7 @@ use crate::{
     core::World,
     entities::{
         UnitCombatAccess, UnitWorld,
-        units::{unit_controller::UnitControllerKind, weapon_mount::WeaponTargetId},
+        units::{unit_controller::UnitControllerKind, weapon_mount::WeaponTargetRef},
     },
     world::blocks::logic::runtime::LogicRuntime,
 };
@@ -92,21 +92,21 @@ pub fn control(
     let is_control = !matches!(kind, LUnitControl::Unbind | LUnitControl::Within);
     let controllable = unit.is_valid()
         && (unit.team == access.team || access.privileged)
-        && units.ai.is_logic_controllable(id, unit.controller);
-    let old_logic = matches!(unit.controller, UnitControllerKind::Logic(_));
+        && units.is_logic_controllable_ref(world, reference, None);
+    let old_logic = matches!(&unit.controller, UnitControllerKind::Logic(_));
     let has_ai = controllable && (old_logic || is_control);
     if !has_ai && is_control {
         return Ok(());
     }
     if has_ai {
-        let unit = units.units.get_mut(&id).unwrap();
+        units.logic_mut_ref(world, reference, access.processor);
         if !old_logic {
+            let unit = units.resolve_ref_mut(world, reference, None);
             unit.mine_tile = None;
             unit.clear_building();
         }
-        units
-            .ai
-            .logic_mut_optional(unit, access.processor, world.time, &mut world.rng);
+        logic_ai(world, units, reference).control_timer =
+            crate::ai::types::logic_ai::LOGIC_CONTROL_TIMEOUT;
     }
     let values = params.each_ref().map(|p| p.borrow().clone());
     let [p1, p2, p3, p4, p5] = &values;
@@ -114,7 +114,7 @@ pub fn control(
     match kind {
         LUnitControl::Unbind => {
             let unit = units.resolve_ref(world, reference, None);
-            if matches!(unit.controller, UnitControllerKind::Logic(_)) {
+            if matches!(&unit.controller, UnitControllerKind::Logic(_)) {
                 units.reset_controller_ref(world, reference, &frame.state.rules)?;
             }
         }
@@ -123,12 +123,12 @@ pub fn control(
                 .resolve_ref(world, reference, None)
                 .within(x, y, radius),
         ),
-        LUnitControl::Idle | LUnitControl::AutoPathfind => logic_ai(units, id).control = kind,
+        LUnitControl::Idle | LUnitControl::AutoPathfind => logic_ai(world, units, reference).control = kind,
         LUnitControl::Move
         | LUnitControl::Stop
         | LUnitControl::Approach
         | LUnitControl::Pathfind => {
-            let ai = logic_ai(units, id);
+            let ai = logic_ai(world, units, reference);
             ai.control = kind;
             ai.move_x = x;
             ai.move_y = y;
@@ -142,25 +142,27 @@ pub fn control(
             }
         }
         LUnitControl::Target => {
-            let ai = logic_ai(units, id);
+            let ai = logic_ai(world, units, reference);
             ai.position_target.set(x, y);
             ai.aim_control = kind;
             ai.main_target = None;
             ai.shoot = p3.bool();
         }
         LUnitControl::Targetp => {
-            let ai = logic_ai(units, id);
+            let ai = logic_ai(world, units, reference);
             ai.aim_control = kind;
             ai.main_target = match p1.obj() {
                 Some(LogicObject::Unit(reference)) => {
-                    Some(WeaponTargetId::Unit(reference.current_id()))
+                    Some(WeaponTargetRef::Unit(reference.clone()))
                 }
-                Some(LogicObject::Building(id)) => Some(WeaponTargetId::Building(*id)),
+                Some(LogicObject::Building(reference)) => {
+                    Some(WeaponTargetRef::Building(reference.clone()))
+                },
                 _ => None,
             };
             ai.shoot = p2.bool();
         }
-        LUnitControl::Boost => logic_ai(units, id).boost = p1.bool(),
+        LUnitControl::Boost => logic_ai(world, units, reference).boost = p1.bool(),
         LUnitControl::Flag => units.units.get_mut(&id).unwrap().flag = p1.num(),
         LUnitControl::Mine => {
             let unit = &units.units[&id];
@@ -196,7 +198,7 @@ pub fn control(
             if super::payload_control::is_payload_unit(units, id) {
                 std::mem::swap(&mut world.processors, runtime);
                 let result = if p1.bool() {
-                    super::payload_control::take_unit(world, units, id);
+                    super::payload_control::take_unit(world, units, frame, id);
                     Ok(())
                 } else {
                     super::payload_control::take_building(world, units, combat, frame, id)
@@ -208,7 +210,7 @@ pub fn control(
         }
         LUnitControl::PayEnter => {
             std::mem::swap(&mut world.processors, runtime);
-            let result = super::payload_control::enter(world, units, frame.state, id);
+            let result = super::payload_control::enter(world, units, frame, id);
             std::mem::swap(&mut world.processors, runtime);
             if let Some(task) = result? {
                 world
@@ -217,6 +219,7 @@ pub fn control(
             }
         }
         LUnitControl::Build => {
+            let plan = logic_ai(world, units, reference).plan.clone();
             let Some(LogicObject::Block(block_reference)) = p3.obj()
             else {
                 return Ok(());
@@ -246,9 +249,8 @@ pub fn control(
                 p4.numi().rem_euclid(4),
             );
             let empty = unit.plans.is_empty();
-            let ai = logic_ai(units, id);
             {
-                let mut plan = ai.plan.borrow_mut();
+                let mut plan = plan.borrow_mut();
                 if plan.x != tx
                     || plan.y != ty
                     || plan.block.as_ref() != Some(block_reference)
@@ -271,14 +273,14 @@ pub fn control(
                             *id,
                         )))
                     }
-                    Some(LogicObject::Building(id)) => world
-                        .buildings
-                        .get(id)
-                        .map(|b| std::rc::Rc::new(crate::io::type_io::Object::Building(b.tile))),
+                    Some(LogicObject::Building(reference)) => {
+                        Some(std::rc::Rc::new(crate::io::type_io::Object::Building(
+                            reference.clone(),
+                        )))
+                    }
                     _ => None,
                 };
             }
-            let plan = ai.plan.clone();
             let unit = units.units.get_mut(&id).unwrap();
             unit.clear_building();
             if world.tile(tx, ty).is_some_and(|tile| {
@@ -306,7 +308,7 @@ pub fn control(
                 unit.plans.is_empty(),
                 unit.team,
             );
-            let ai = logic_ai(units, id);
+            let ai = logic_ai(world, units, reference);
             {
                 let mut plan = ai.plan.borrow_mut();
                 if plan.x != tx || plan.y != ty || !plan.breaking || empty {
@@ -346,7 +348,7 @@ pub fn control(
                     .setobj(Some(LogicObject::Block(tile.block.clone())));
                 params[3]
                     .borrow_mut()
-                    .setobj(tile.build_id().map(LogicObject::Building));
+                    .setobj(tile.build.clone().map(LogicObject::Building));
                 params[4].borrow_mut().setobj(Some(LogicObject::Block(
                     if tile.overlay == world.block_ref(crate::content::Blocks::AIR) {
                         tile.floor.clone()
@@ -371,19 +373,19 @@ pub fn control(
                 return Ok(());
             }
             let unit = &units.units[&id];
-            let Some(target) = p1.building().and_then(|id| world.buildings.get(&id)) else {
+            let Some(target_ref) = p1.building() else {
                 return Ok(());
             };
+            let target = world.resolve_building_ref(units, &target_ref, None);
             let dropped = unit.stack.amount.min(p2.numi());
             let block = world.resolve_block(&target.block);
             if target.team == unit.team
-                && !target.dead
+                && world.building_is_valid(target)
                 && (block.always_allow_deposit || !frame.state.rules.only_deposit_core)
                 && dropped > 0
                 && unit.within(target.x, target.y, 45.0 + block.size as f32 * 4.0)
             {
-                let (target_ref, target_id, item, team, x, y, has_items) = (
-                    target.object_ref(),
+                let (target_id, item, team, x, y, has_items) = (
                     target.id,
                     unit.stack.item,
                     unit.team,
@@ -438,9 +440,10 @@ pub fn control(
                 return Ok(());
             }
             let unit = &units.units[&id];
-            let Some(target) = p1.building().and_then(|id| world.buildings.get(&id)) else {
+            let Some(target_ref) = p1.building() else {
                 return Ok(());
             };
+            let target = world.resolve_building_ref(units, &target_ref, None);
             let Some(LogicObject::Content { kind: 0, id: item }) = p2.obj() else {
                 return Ok(());
             };
@@ -450,7 +453,7 @@ pub fn control(
             };
             let def = units.unit_type(unit.type_id);
             if target.team == unit.team
-                && !target.dead
+                && world.building_is_valid(target)
                 && unit.within(
                     target.x,
                     target.y,
@@ -461,8 +464,7 @@ pub fn control(
                     .get(item)
                     .min(p3.numi().min(unit.max_accepted(item, def)));
                 if taken > 0 {
-                    let (target_ref, target_id, x, y, type_id) = (
-                        target.object_ref(),
+                    let (target_id, x, y, type_id) = (
                         target.id,
                         target.x,
                         target.y,
@@ -505,8 +507,12 @@ pub fn control(
 fn timeout_done(runtime: &LogicRuntime, id: EntityId, time: f32) -> bool {
     time >= runtime.unit_timeouts.get(&id).copied().unwrap_or(0.0) + TRANSFER_DELAY
 }
-fn logic_ai(units: &mut UnitWorld, id: EntityId) -> &mut crate::ai::types::LogicAI {
-    let ControllerState::Logic(ai) = units.ai.controllers.get_mut(&id).unwrap() else {
+fn logic_ai<'a>(
+    world: &'a mut World,
+    units: &'a mut UnitWorld,
+    reference: &crate::entities::unit_ref::UnitRef,
+) -> &'a mut crate::ai::types::LogicAI {
+    let ControllerState::Logic(ai) = units.controller_ref_mut(world, reference, None).unwrap() else {
         unreachable!()
     };
     ai

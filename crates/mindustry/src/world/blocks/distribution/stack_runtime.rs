@@ -99,16 +99,16 @@ impl World {
         let receiver = self.build_at(position).unwrap().object_ref();
         stack_refs::remove_stack_ref(self, access, frame, &receiver, item, amount, None, None)
     }
-    pub fn stack_conveyor_effect(&mut self, position: TilePosition, name: &str) {
+    pub fn stack_conveyor_effect(
+        &mut self,
+        position: TilePosition,
+        name: &str,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
         let build = self.build_at(position).unwrap();
         let (x, y) = (build.x, build.y);
-        self.logistics
-            .power_events
-            .push(crate::world::blocks::power::PowerEvent::Effect {
-                position,
-                name: name.to_owned(),
-                x,
-                y,
-            });
+        frame.emit_plain_effect(
+            &self.timers, name, x, y, 0.0, crate::arc::graphics::Color::WHITE,
+        );
     }
 }

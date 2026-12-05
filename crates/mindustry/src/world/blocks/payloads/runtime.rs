@@ -1351,20 +1351,44 @@ impl World {
         &mut self,
         id: EntityId,
         payload: Payload,
+        source_position: (f32, f32),
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> Result<(), PayloadRuntimeError> {
+        if !matches!(payload, Payload::Unit(_)) {
+            return Err(PayloadRuntimeError::InvalidPayloadKind(self.buildings[&id].block.id()));
+        }
+        self.payloads.states.get_mut(&id).unwrap().put(payload);
+        let payload = self.payloads.states[&id].payload().unwrap();
+        frame.emit_plain_effect(
+            &self.timers, "unitDrop", payload.x(), payload.y(), 0.0,
+            crate::arc::graphics::Color::WHITE,
+        );
         let building = &self.buildings[&id];
         let definition = self
             .payloads
             .definitions
             .get(&building.block.object_id())
             .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))?;
-        handle_unit_payload_state(
-            &definition.borrow(),
-            building,
-            self.blocks.resolve(&building.block),
-            self.payloads.states.get_mut(&id).unwrap(),
-            payload,
-        )
+        let state = self.payloads.states.get_mut(&id).unwrap();
+        let finish = |state: &mut PayloadBlockState| {
+            let rotation = state.payload.as_ref().unwrap().rotation();
+            state.finish_unit_payload(
+                building, self.blocks.resolve(&building.block), source_position, rotation,
+            );
+        };
+        match (&*definition.borrow(), state) {
+            (PayloadDefinition::Extra(_), PayloadState::Extra(state)) => finish(state.base_mut()),
+            (PayloadDefinition::Units(_), PayloadState::Units(state)) => finish(state.base_mut()),
+            (PayloadDefinition::Block(_), PayloadState::Block(state)) => finish(state),
+            (PayloadDefinition::Void(_), PayloadState::Void(state)) => finish(state),
+            (PayloadDefinition::Conveyor(_), PayloadState::Conveyor(_)) => {}
+            (PayloadDefinition::Router(block), PayloadState::Router(state)) => {
+                state.rec_dir = building.rotation;
+                state.check_match(block);
+            }
+            _ => unreachable!("payload state matches its registered block"),
+        }
+        Ok(())
     }
     pub fn handle_unit_payload_ref(
         &mut self,
@@ -1424,7 +1448,18 @@ impl World {
         units: &UnitWorld,
         game: &GameState,
     ) -> Result<bool, PayloadRuntimeError> {
-        let building = &self.buildings[&id];
+        let reference = self.buildings[&id].object_ref();
+        self.can_enter_unit_payload_ref(&reference, unit, unit_type, units, game)
+    }
+    pub fn can_enter_unit_payload_ref(
+        &self,
+        reference: &crate::world::BuildingRef,
+        unit: &Unit,
+        unit_type: &UnitType,
+        units: &UnitWorld,
+        game: &GameState,
+    ) -> Result<bool, PayloadRuntimeError> {
+        let building = self.resolve_building_ref_with_detached(units, reference, &[], &[unit], &[]);
         let Some(definition) = self.payloads.definitions.get(&building.block.object_id()) else {
             return if PayloadRuntime::unported_override(self.resolve_block(&building.block)) {
                 Err(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))
@@ -1432,16 +1467,17 @@ impl World {
                 Ok(false)
             };
         };
+        let state = super::update::payload_state(self, units, reference, Some(unit));
         if unit.spawned_by_core
             || !unit_type.allowed_in_payloads
-            || self.payloads.states[&id].payload().is_some()
+            || state.payload().is_some()
         {
             return Ok(false);
         }
         let guard = definition.borrow();
         match &*guard {
             PayloadDefinition::Units(config) => {
-                let PayloadState::Units(state) = &self.payloads.states[&id] else {
+                let PayloadState::Units(state) = state else {
                     unreachable!()
                 };
                 Ok(
@@ -1464,7 +1500,7 @@ impl World {
                 )
             }
             PayloadDefinition::Extra(config) => {
-                let PayloadState::Extra(state) = &self.payloads.states[&id] else {
+                let PayloadState::Extra(state) = state else {
                     unreachable!()
                 };
                 Ok(config.accept_unit_payload(

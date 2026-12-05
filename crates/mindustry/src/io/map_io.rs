@@ -470,7 +470,7 @@ pub fn apply_document_patches(
 }
 
 pub struct MapEntityContext<'a> {
-    pub units: &'a crate::entities::UnitWorld,
+    pub units: &'a mut crate::entities::UnitWorld,
     pub rules: &'a crate::game::Rules,
     pub header: &'a ContentHeader,
     pub time: f32,
@@ -632,7 +632,7 @@ pub fn install_stored_map(
             if let (Some(id), Some(saved)) = (building_id, stored.buildings.get(&index)) {
                 let mut input = Reads::new(saved.data.as_slice());
                 let mut entity_context = MapEntityContext {
-                    units: access.world,
+                    units: &mut *access.world,
                     rules: &frame.state.rules,
                     header,
                     time: entities.as_ref().map_or(world.time, |context| context.time),

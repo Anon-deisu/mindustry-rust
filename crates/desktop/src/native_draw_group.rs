@@ -40,7 +40,6 @@ pub fn draw_entities(
         view.height,
     );
     let group = logic.world.draw_entities.clone();
-    let targets = UnitRenderer::repair_targets(&logic.units.units);
     let pixelate = settings.get_bool("pixelate");
     let animate_shields = settings.get_bool("animatedwater");
     let editor = logic.state.is_editor();
@@ -65,11 +64,11 @@ pub fn draw_entities(
                 let rules = &logic.state.rules;
                 logic
                     .units
-                    .with_unit_ref_mut(&mut logic.world, &reference, |unit, world| {
+                    .with_unit_ref_mut_access(&mut logic.world, &reference, |unit, world, units| {
                         let context = UnitDrawContext {
                             world,
                             rules,
-                            targets: &targets,
+                            units,
                             lod,
                             editor,
                             time,

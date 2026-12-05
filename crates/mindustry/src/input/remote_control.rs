@@ -70,8 +70,9 @@ pub fn player_controllable(world: &World, units: &UnitWorld, reference: &UnitRef
         return false;
     }
     if let Some(ControllerState::Logic(controller)) = units.controller_ref(world, reference) {
-        if let Some(building) = controller.controller {
-            if world.resolve_block(&world.buildings[&building].block).privileged {
+        if let Some(building) = &controller.controller {
+            let building = world.resolve_building_ref(units, building, None);
+            if world.resolve_block(&building.block).privileged {
                 return false;
             }
         }
@@ -236,13 +237,12 @@ pub fn unit_control(
                 let previous = units.resolve_ref(world, &before, None);
                 if previous.spawned_by_core && !previous.is_player() {
                     crate::net::call::unit_despawn_parts(
-                        frame.services.net,
                         world,
                         units,
                         combat,
+                        frame,
                         Some(&before),
                         None,
-                        frame.services.player_units,
                     )?;
                 }
             }

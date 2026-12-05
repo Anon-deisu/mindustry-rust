@@ -338,13 +338,14 @@ impl Puddles {
         let liquid = &world.liquids[liquid_id as usize];
         if liquid.will_boil(context.environment_heat) {
             if chance_delta(&mut world.rng, 0.16_f32 as f64, context.delta) {
-                world.puddles.events.push(PuddleEvent::Effect {
-                    name: liquid.vapor_effect.clone(),
+                frame.emit_plain_effect(
+                    &world.timers,
+                    &liquid.vapor_effect,
                     x,
                     y,
-                    rotation: 0.0,
-                    color: liquid.gas_color,
-                });
+                    0.0,
+                    liquid.gas_color,
+                );
             }
             return Ok(());
         }
@@ -395,16 +396,16 @@ impl Puddles {
                     owner.as_deref_mut(),
                     owner_building.as_deref_mut(),
                 )?;
-                let time = world.time;
                 if initial {
-                    if let Some(puddle) = Self::get_mut(world, target) {
-                        if puddle.last_ripple <= time - 40.0 {
-                            puddle.last_ripple = time;
+                    if let Some(puddle) = Self::get(world, target) {
+                        if puddle.last_ripple <= world.time - 40.0 {
+                            let identity = puddle.identity.clone();
                             let current_floor = &world.resolve_tile(&tile_reference).floor;
                             let current_floor_liquid =
                                 world.floor(current_floor).unwrap().liquid_drop.unwrap();
                             let color = world.liquids[current_floor_liquid as usize].color;
-                            Self::effect(world, "ripple", x, y, 1.0, color);
+                            Self::effect(world, frame, "ripple", x, y, 1.0, color);
+                            world.puddles.resolve_mut(&identity).last_ripple = world.time;
                         }
                     }
                 }
@@ -436,9 +437,9 @@ impl Puddles {
                     && puddle.last_ripple <= world.time - 40.0
                     && puddle.amount >= Self::MAX_LIQUID / 2.0
                 {
-                    puddle.last_ripple = world.time;
                     let color = world.liquids[liquid_id as usize].color;
-                    Self::effect(world, "ripple", x, y, 1.0, color);
+                    Self::effect(world, frame, "ripple", x, y, 1.0, color);
+                    world.puddles.resolve_mut(&identity).last_ripple = world.time;
                 }
             }
             Some((identity, current, puddle_x, puddle_y)) => {
@@ -518,12 +519,12 @@ impl Puddles {
             }
         } else if dest.temperature > 0.7 && incoming.temperature < 0.55 {
             if chance(&mut world.rng, (0.5 * amount) as f64) {
-                Self::effect(world, "steam", x, y, 0.0, Color::WHITE);
+                Self::effect(world, frame, "steam", x, y, 0.0, Color::WHITE);
             }
             return Ok(-0.1 * amount);
         } else if incoming.temperature > 0.7 && dest.temperature < 0.55 {
             if chance(&mut world.rng, (0.8 * amount) as f64) {
-                Self::effect(world, "steam", x, y, 0.0, Color::WHITE);
+                Self::effect(world, frame, "steam", x, y, 0.0, Color::WHITE);
             }
             return Ok(-0.7 * amount);
         }
@@ -534,20 +535,15 @@ impl Puddles {
     }
 
     pub(crate) fn effect(
-        world: &mut World,
+        world: &World,
+        frame: &mut UnitFrameContext<'_, '_>,
         name: &str,
         x: f32,
         y: f32,
         rotation: f32,
         color: Color,
     ) {
-        world.puddles.events.push(PuddleEvent::Effect {
-            name: name.into(),
-            x,
-            y,
-            rotation,
-            color,
-        });
+        frame.emit_plain_effect(&world.timers, name, x, y, rotation, color);
     }
 
     /// Called by the shared Groups.all dispatcher, which also contains fires

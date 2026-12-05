@@ -21,7 +21,8 @@ pub(super) struct ForceRuntimeContext<'a, 'b, 'frame, 'services> {
 }
 impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
     fn phase_valid(&self, building: &Building) -> bool {
-        self.config.with_force(|config| config.item_consumer.as_ref().is_some_and(|consumer| {
+        let consumer = self.config.with_force(|config| config.item_consumer.clone());
+        consumer.is_some_and(|consumer| {
             consumer.efficiency(
                 building,
                 self.delta,
@@ -31,7 +32,7 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
                     liquids: &self.common.world.liquids,
                 },
             ) > 0.0
-        }))
+        })
     }
     fn timer(&mut self, building: &mut Building, timer: i32, interval: f32) -> bool {
         building.timer(timer as usize, interval, self.common.world.time)
@@ -51,27 +52,50 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
     fn reactor_smoke(&mut self, building: &Building) {
         let x = building.x + self.common.world.rng.range(4.0);
         let y = building.y + self.common.world.rng.range(4.0);
-        self.common.events.push(DefenseEvent::ReactorSmoke { x, y });
+        self.common.frame.emit_plain_effect(
+            &self.common.world.timers, "reactorsmoke", x, y, 0.0, Color::WHITE,
+        );
     }
     fn update_coolant(&mut self, building: &mut Building) -> Option<f32> {
-        self.config.with_force(|config| {
-            let coolant = config.coolant_consumer.as_ref()?;
-            if coolant.efficiency(building, self.delta, &self.common.world.liquids) <= 0.0 {
-                return None;
-            }
-            coolant.update(building, self.delta, &self.common.world.liquids);
+        let coolant = self.config.with_force(|config| config.coolant_consumer.clone())?;
+        let efficiency = coolant.efficiency(
+            building,
+            self.delta,
+            ConsumptionState::base(building),
+            ConsumerContext {
+                items: &self.common.world.items,
+                liquids: &self.common.world.liquids,
+            },
+        );
+        if efficiency > 0.0 {
+            // efficiency may synchronously change the outer coolantConsumer.
+            // The source reads that field again for its update call.
+            let coolant = self.config.with_force(|config| config.coolant_consumer.clone()).unwrap();
+            coolant.update(building, self.delta, ConsumerContext {
+                items: &self.common.world.items,
+                liquids: &self.common.world.liquids,
+            });
             let liquid = building.liquids.as_ref().unwrap().current();
             Some(self.common.world.liquids[liquid as usize].heat_capacity)
-        })
+        } else {
+            None
+        }
     }
     fn shield_break(&mut self, building: &Building, radius: f32) {
-        self.common.events.push(DefenseEvent::ShieldBreak {
-            x: building.x,
-            y: building.y,
+        let effect = self.config.with_force(|config| config.shield_break_effect.clone());
+        self.common.frame.emit_effect_data(
+            &self.common.world.timers,
+            &effect,
+            building.x,
+            building.y,
             radius,
-            team: building.team,
-            block: building.block.clone(),
-        });
+            crate::game::Team::get(building.team as i32).color,
+            Some(std::rc::Rc::new(crate::entities::effect::BlockEffectData {
+                block: building.block.clone(),
+            })),
+            None,
+            None,
+        );
         self.common.events.push(DefenseEvent::Sound {
             name: "shieldBreak".into(),
             x: building.x,
@@ -99,19 +123,20 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
             team: bullet.team,
             absorbable: definition.absorbable,
             absorbed: bullet.absorbed,
-            shield_damage: definition.shield_damage(bullet),
         }
     }
-    fn absorb_bullet(&mut self, id: EntityId) -> std::io::Result<ShieldBulletSnapshot> {
+    fn absorb_bullet(&mut self, id: EntityId) -> std::io::Result<crate::entities::entity_pool::EntityHandle> {
+        let reference = self.combat.bullet_ref(id).identity.clone();
         self.combat.absorb_with_units(
             id,
             self.common.world,
             &mut crate::entities::UnitCombatAccess::new(self.units),
             self.common.frame,
         )?;
-        Ok(self.bullet(id))
+        Ok(reference)
     }
-    fn absorbed_bullet(&mut self, bullet: ShieldBulletSnapshot, hit_sound_volume: f32) {
+    fn absorbed_bullet(&mut self, reference: &crate::entities::entity_pool::EntityHandle, hit_sound_volume: f32) {
+        let bullet = self.combat.captured_bullet_ref(reference);
         self.common.events.push(DefenseEvent::Sound {
             name: "shieldHit".into(),
             x: bullet.x,
@@ -119,27 +144,32 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
             pitch: 1.0 + self.common.world.rng.range(0.1),
             volume: hit_sound_volume,
         });
-        self.common.events.push(DefenseEvent::Absorb {
-            name: self.config.with_force(|config| config.absorb_effect.clone()),
-            x: bullet.x,
-            y: bullet.y,
-        });
+        let effect = self.config.with_force(|config| config.absorb_effect.clone());
+        let bullet = self.combat.captured_bullet_ref(reference);
+        self.common.frame.emit_plain_effect(
+            &self.common.world.timers, &effect, bullet.x, bullet.y, 0.0, Color::WHITE,
+        );
+    }
+    fn absorbed_bullet_damage(&self, reference: &crate::entities::entity_pool::EntityHandle) -> f32 {
+        let bullet = self.combat.captured_bullet_ref(reference);
+        self.combat.bullet_types[bullet.type_id as usize].shield_damage(bullet)
     }
     fn absorb_explosion_effect(&mut self, x: f32, y: f32) {
-        self.common.events.push(DefenseEvent::Absorb {
-            name: self.config.with_force(|config| config.absorb_effect.clone()),
-            x,
-            y,
-        });
+        let effect = self.config.with_force(|config| config.absorb_effect.clone());
+        self.common.frame.emit_plain_effect(
+            &self.common.world.timers, &effect, x, y, 0.0, Color::WHITE,
+        );
     }
     fn force_shrink(&mut self, building: &Building, radius: f32) {
-        self.common.events.push(DefenseEvent::ForceShrink {
-            name: self.config.with_force(|config| config.force_shrink_effect.clone()),
-            x: building.x,
-            y: building.y,
+        let effect = self.config.with_force(|config| config.force_shrink_effect.clone());
+        self.common.frame.emit_plain_effect(
+            &self.common.world.timers,
+            &effect,
+            building.x,
+            building.y,
             radius,
-            team: building.team,
-        });
+            crate::game::Team::get(building.team as i32).color,
+        );
     }
 }
 
@@ -202,14 +232,25 @@ impl MendContext for RuntimeContext<'_, '_, '_> {
     fn recently_healed(&mut self, id: EntityId) {
         self.world.buildings.get_mut(&id).unwrap().last_heal_time = self.world.time;
     }
-    fn heal_effect(&mut self, id: EntityId, color: Color) {
-        self.events.push(DefenseEvent::Heal {
-            building: id,
+    fn heal_effect(&mut self, owner: &Building, id: EntityId, color: Color) {
+        let building = if id == owner.id { owner } else { &self.world.buildings[&id] };
+        self.frame.emit_effect_data(
+            &self.world.timers,
+            "healBlockFull",
+            building.x,
+            building.y,
+            self.world.resolve_block(&building.block).size as f32,
             color,
-        });
+            Some(std::rc::Rc::new(crate::entities::effect::BlockEffectData {
+                block: building.block.clone(),
+            })),
+            None,
+            None,
+        );
     }
     fn mend_sound(&mut self, building: &Building, volume: f32) {
-        self.events.push(DefenseEvent::HealWave {
+        self.events.push(DefenseEvent::Sound {
+            name: "healWave".into(),
             x: building.x,
             y: building.y,
             pitch: 1.0 + self.world.rng.range(0.1),

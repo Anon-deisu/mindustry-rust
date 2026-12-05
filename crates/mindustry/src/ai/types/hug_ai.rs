@@ -5,7 +5,7 @@ use crate::{
     core::World,
     entities::{
         comp::unit_comp::Unit,
-        units::{ai_controller::AIController, weapon_mount::WeaponTargetId},
+        units::{ai_controller::AIController, weapon_mount::WeaponTargetRef},
     },
     type_::UnitType,
 };
@@ -28,15 +28,16 @@ impl HugAI {
             if unit.within(
                 core.x,
                 core.y,
-                definition.max_range / 1.1 + context.world.resolve_block(&core.block).size as f32 * 4.0,
+                definition.max_range / 1.1
+                    + context.world.resolve_block(&core.block).size as f32 * 4.0,
             ) {
-                self.base.target = Some(WeaponTargetId::Building(core.id));
+                self.base.target = Some(WeaponTargetRef::Building(core.object_ref()));
                 for mount in &mut unit.mounts {
                     let weapon = &definition.weapons[mount.weapon_index];
                     if weapon.controllable
                         && context.combat.bullet_types[weapon.bullet as usize].collides_ground
                     {
-                        mount.target = self.base.target;
+                        mount.target = self.base.target.clone();
                     }
                 }
             }
@@ -52,7 +53,11 @@ impl HugAI {
                         context.state.rules.drop_zone_radius + 120.0,
                     )
                 }));
-        let target = self.base.target.and_then(|id| context.target(id));
+        let target = self
+            .base
+            .target
+            .as_ref()
+            .map(|reference| context.target_with_detached(reference, Some(unit)));
         if let Some(target) = target.filter(|target| {
             unit.within(target.position.x, target.position.y, definition.range)
                 && !World::raycast(

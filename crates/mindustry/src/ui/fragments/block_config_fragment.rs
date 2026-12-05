@@ -119,7 +119,7 @@ pub enum BuildingConfigCommand {
         color: i32,
     },
     Campaign {
-        building: EntityId,
+        building: crate::world::BuildingRef,
         command: CampaignBuildConfigCommand,
     },
     PlaySound {
@@ -226,8 +226,11 @@ impl BlockConfigFragment {
                     .as_ref()
                     .is_some_and(ItemSelection::has_keyboard_focus))
     }
-    pub fn set_campaign_actions(&mut self, building: EntityId, actions: Vec<CampaignBuildAction>) {
-        if self.actor_building == Some(building) {
+    pub fn campaign_building(&self) -> Option<&crate::world::BuildingRef> {
+        self.selected.as_ref().and(self.actor_ref.as_ref())
+    }
+    pub fn set_campaign_actions(&mut self, building: &crate::world::BuildingRef, actions: Vec<CampaignBuildAction>) {
+        if self.actor_ref.as_ref() == Some(building) {
             self.campaign_actions = actions;
         }
     }
@@ -318,6 +321,12 @@ impl BlockConfigFragment {
             }
             return true;
         }
+        if matches!(logistics.as_deref(), Some(crate::world::blocks::distribution::runtime::LogisticsBlock::LandingPad(_)))
+            && (same || !LandingPadBuild::accessible(building, context.game))
+        {
+            self.hide_config();
+            return false;
+        }
         match block.subclass.as_deref() {
             Some("LogicBlock") => {
                 if same || !LogicBlock::accessible(block, &context.game.rules) {
@@ -347,12 +356,6 @@ impl BlockConfigFragment {
                     return false;
                 }
                 return true;
-            }
-            Some("LandingPad") => {
-                if same || !LandingPadBuild::accessible(building, context.game) {
-                    self.hide_config();
-                    return false;
-                }
             }
             _ => {}
         }
@@ -396,6 +399,15 @@ impl BlockConfigFragment {
         let build = world.resolve_building_ref(context.units, reference, None);
         let id = build.id;
         let block = world.resolve_block(&build.block);
+        let logistics = world.logistics.definitions.get(&build.block.object_id()).map(|definition| definition.borrow());
+        if matches!(logistics.as_deref(), Some(crate::world::blocks::distribution::runtime::LogisticsBlock::Accelerator(_))) {
+            self.hide_config();
+            self.actions.push(BuildingConfigCommand::Campaign {
+                building: reference.clone(),
+                command: CampaignBuildConfigCommand::ConfigureAccelerator,
+            });
+            return false;
+        }
         if block.subclass.as_deref() == Some("SwitchBlock") {
             if SwitchBlock::accessible(block, &context.game.rules) {
                 self.actions
@@ -409,6 +421,10 @@ impl BlockConfigFragment {
         }
         let panel = match block.subclass.as_deref() {
             _ if world.logistics.definitions.get(&build.block.object_id()).is_some_and(|handle| handle.borrow().power_node().is_some()) => Panel::PowerNode,
+            _ if matches!(logistics.as_deref(), Some(crate::world::blocks::distribution::runtime::LogisticsBlock::LandingPad(_)))
+                && LandingPadBuild::accessible(build, context.game) => Panel::Items,
+            _ if matches!(logistics.as_deref(), Some(crate::world::blocks::distribution::runtime::LogisticsBlock::LaunchPad(_)))
+                && context.game.is_campaign() && !unlocks.is_client() => Panel::Campaign,
             Some(
                 "Sorter"
                 | "DuctRouter"
@@ -418,7 +434,6 @@ impl BlockConfigFragment {
                 | "UnitCargoUnloadPoint"
                 | "ItemSource",
             ) => Panel::Items,
-            Some("LandingPad") if LandingPadBuild::accessible(build, context.game) => Panel::Items,
             Some("LiquidSource") => Panel::Liquids,
             Some("Constructor") => Panel::Constructor,
             Some("PayloadRouter") => Panel::PayloadRouter,
@@ -449,9 +464,6 @@ impl BlockConfigFragment {
             Some("CanvasBlock") => Panel::Canvas,
             Some("LightBlock") => Panel::Light,
             Some("TargetDummy") => Panel::Dummy,
-            Some("LaunchPad") if context.game.is_campaign() && !unlocks.is_client() => {
-                Panel::Campaign
-            }
             Some("CoreBlock") => {
                 if !context.game.rules.core_build_and_config
                     || (build.team == context.game.rules.default_team
@@ -1171,7 +1183,7 @@ impl BlockConfigFragment {
                         }
                         Some(Hit::Campaign(index)) => {
                             self.actions.push(BuildingConfigCommand::Campaign {
-                                building: id,
+                                building: self.actor_ref.as_ref().unwrap().clone(),
                                 command: self.campaign_actions[index].command.clone(),
                             })
                         }

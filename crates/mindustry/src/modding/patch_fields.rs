@@ -12,7 +12,7 @@ use crate::{
         ControllerFactory, ControllerSelection, ItemStack, LiquidStack, UnitEngine, UnitEntityKind,
         Weapon,
     },
-    world::blocks::{Attributes, payloads::PayloadContent},
+    world::{blocks::{Attributes, payloads::PayloadContent}, consumers::{RequirementArray, RequirementRef}},
 };
 use std::collections::{BTreeMap, HashSet};
 
@@ -68,6 +68,12 @@ pub(crate) enum Field<'a> {
     OptionalLiquidStack(&'a mut Option<LiquidStack>),
     OptionalLiquidStacks(&'a mut Option<Vec<LiquidStack>>),
     LiquidStacks(&'a mut Vec<LiquidStack>),
+    RequiredItems(&'a mut RequirementArray<ItemStack>),
+    RequiredLiquids(&'a mut RequirementArray<LiquidStack>),
+    RequiredItemEntry(&'a mut RequirementArray<ItemStack>, usize),
+    RequiredLiquidEntry(&'a mut RequirementArray<LiquidStack>, usize),
+    RequiredItemField(RequirementRef<ItemStack>, RequirementMember),
+    RequiredLiquidField(RequirementRef<LiquidStack>, RequirementMember),
     Patterns(&'a mut Vec<crate::entities::pattern::Pattern>),
     Pattern(&'a mut crate::entities::pattern::Pattern),
     Weapons(&'a mut Vec<Weapon>),
@@ -115,6 +121,14 @@ pub(crate) enum Stored {
     OptionalLiquidStack(Option<LiquidStack>),
     OptionalLiquidStacks(Option<Vec<LiquidStack>>),
     LiquidStacks(Vec<LiquidStack>),
+    RequiredItems(RequirementArray<ItemStack>),
+    RequiredLiquids(RequirementArray<LiquidStack>),
+    RequiredItemEntry(RequirementArray<ItemStack>, usize, RequirementRef<ItemStack>),
+    RequiredLiquidEntry(RequirementArray<LiquidStack>, usize, RequirementRef<LiquidStack>),
+    RequiredItemContent(RequirementRef<ItemStack>, ContentId),
+    RequiredItemAmount(RequirementRef<ItemStack>, i32),
+    RequiredLiquidContent(RequirementRef<LiquidStack>, ContentId),
+    RequiredLiquidAmount(RequirementRef<LiquidStack>, f32),
     Patterns(Vec<crate::entities::pattern::Pattern>),
     Pattern(crate::entities::pattern::Pattern),
     Weapons(Vec<Weapon>),
@@ -126,7 +140,54 @@ pub(crate) enum Stored {
 pub(crate) const ATTRIBUTE_NAMES: [&str; 7] =
     ["heat", "spores", "water", "oil", "light", "sand", "steam"];
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(crate) enum RequirementMember { Content, Amount }
+
+/// Original object plus reflected field, not the path used to reach it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(crate) struct RequirementFieldIdentity {
+    allocation: usize,
+    liquid: bool,
+    member: RequirementMember,
+}
+
+impl Stored {
+    /// Array entries and stack fields retain their original receiver. They
+    /// remain resettable after a later assignment replaces the parent array.
+    pub(crate) fn restore_requirement_receiver(&self) -> bool {
+        match self {
+            Self::RequiredItemEntry(array, index, previous) => array.borrow_mut()[*index] = previous.clone(),
+            Self::RequiredLiquidEntry(array, index, previous) => array.borrow_mut()[*index] = previous.clone(),
+            Self::RequiredItemContent(stack, previous) => stack.borrow_mut().item = *previous,
+            Self::RequiredItemAmount(stack, previous) => stack.borrow_mut().amount = *previous,
+            Self::RequiredLiquidContent(stack, previous) => stack.borrow_mut().liquid = *previous,
+            Self::RequiredLiquidAmount(stack, previous) => stack.borrow_mut().amount = *previous,
+            _ => return false,
+        }
+        true
+    }
+}
+
 impl<'a> Field<'a> {
+    pub(crate) fn requirement_field_identity(&self) -> Option<RequirementFieldIdentity> {
+        match self {
+            Self::RequiredItemField(stack, member) => Some(RequirementFieldIdentity { allocation: stack.allocation_id(), liquid: false, member: *member }),
+            Self::RequiredLiquidField(stack, member) => Some(RequirementFieldIdentity { allocation: stack.allocation_id(), liquid: true, member: *member }),
+            _ => None,
+        }
+    }
+    pub(crate) fn requirement_entry(&self) -> bool {
+        matches!(self, Self::RequiredItemEntry(..) | Self::RequiredLiquidEntry(..))
+    }
+    /// DataPatcher.modifiedField(parent, field, copyArray(array)): a new array
+    /// identity containing the same stack references, never copied stack bodies.
+    pub(crate) fn requirement_parent_snapshot(&self) -> Option<Stored> {
+        match self {
+            Self::RequiredItems(array) => Some(Stored::RequiredItems(RequirementArray::from_refs(array.borrow().iter().cloned().collect()))),
+            Self::RequiredLiquids(array) => Some(Stored::RequiredLiquids(RequirementArray::from_refs(array.borrow().iter().cloned().collect()))),
+            _ => None,
+        }
+    }
     /// BulletType strings refer to fields of Bullets, not ContentLoader's
     /// MappableContent name table. The IDs come from the live CombatWorld.
     pub fn assign_with_assets(
@@ -233,6 +294,8 @@ impl<'a> Field<'a> {
             return Some(PatchTarget::Block(reference.clone()));
         }
         let key = match self {
+            Self::RequiredItemField(stack, RequirementMember::Content) => Some(ContentKey { content_type: ContentType::Item, id: stack.borrow().item }),
+            Self::RequiredLiquidField(stack, RequirementMember::Content) => Some(ContentKey { content_type: ContentType::Liquid, id: stack.borrow().liquid }),
             Self::Content(id, kind) => Some(crate::ctype::ContentKey {
                 content_type: *kind,
                 id: **id,
@@ -314,6 +377,32 @@ impl<'a> Field<'a> {
                 let index = index(name, values.len())?;
                 Ok(Self::Object(&mut values[index]))
             }
+            Self::RequiredItems(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::RequiredItemEntry(values, index))
+            }
+            Self::RequiredLiquids(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::RequiredLiquidEntry(values, index))
+            }
+            Self::RequiredItemEntry(values, index) => {
+                let stack = values.borrow()[index].clone();
+                let field = match name {
+                    "item" => RequirementMember::Content,
+                    "amount" => RequirementMember::Amount,
+                    _ => return Err(format!("Unknown ItemStack field '{name}'")),
+                };
+                Ok(Self::RequiredItemField(stack, field))
+            }
+            Self::RequiredLiquidEntry(values, index) => {
+                let stack = values.borrow()[index].clone();
+                let field = match name {
+                    "liquid" => RequirementMember::Content,
+                    "amount" => RequirementMember::Amount,
+                    _ => return Err(format!("Unknown LiquidStack field '{name}'")),
+                };
+                Ok(Self::RequiredLiquidField(stack, field))
+            }
             Self::ContentVec(values, kind) => {
                 let index = index(name, values.len())?;
                 Ok(Self::Content(&mut values[index], kind))
@@ -375,6 +464,10 @@ impl<'a> Field<'a> {
                 | Self::OptionalLiquidStack(Some(_))
                 | Self::OptionalLiquidStacks(Some(_))
                 | Self::LiquidStacks(_)
+                | Self::RequiredItems(_)
+                | Self::RequiredLiquids(_)
+                | Self::RequiredItemEntry(..)
+                | Self::RequiredLiquidEntry(..)
                 | Self::ContentVec(_, _)
                 | Self::OptionalContentVec(Some(_), _)
                 | Self::ContentMap(_, _, _)
@@ -432,6 +525,14 @@ impl<'a> Field<'a> {
             Self::OptionalLiquidStack(v) => Stored::OptionalLiquidStack(**v),
             Self::OptionalLiquidStacks(v) => Stored::OptionalLiquidStacks((**v).clone()),
             Self::LiquidStacks(v) => Stored::LiquidStacks((**v).clone()),
+            Self::RequiredItems(v) => Stored::RequiredItems((**v).clone()),
+            Self::RequiredLiquids(v) => Stored::RequiredLiquids((**v).clone()),
+            Self::RequiredItemEntry(v, index) => Stored::RequiredItemEntry((**v).clone(), *index, v.borrow()[*index].clone()),
+            Self::RequiredLiquidEntry(v, index) => Stored::RequiredLiquidEntry((**v).clone(), *index, v.borrow()[*index].clone()),
+            Self::RequiredItemField(stack, RequirementMember::Content) => Stored::RequiredItemContent(stack.clone(), stack.borrow().item),
+            Self::RequiredItemField(stack, RequirementMember::Amount) => Stored::RequiredItemAmount(stack.clone(), stack.borrow().amount),
+            Self::RequiredLiquidField(stack, RequirementMember::Content) => Stored::RequiredLiquidContent(stack.clone(), stack.borrow().liquid),
+            Self::RequiredLiquidField(stack, RequirementMember::Amount) => Stored::RequiredLiquidAmount(stack.clone(), stack.borrow().amount),
             Self::Weapons(v) => Stored::Weapons((**v).clone()),
             Self::Patterns(v) => Stored::Patterns((**v).clone()),
             Self::Pattern(v) => Stored::Pattern((**v).clone()),
@@ -450,6 +551,7 @@ impl<'a> Field<'a> {
         })
     }
     pub fn restore(self, previous: Stored, registry: &ContentRegistry) -> Result<(), String> {
+        if previous.restore_requirement_receiver() { return Ok(()); }
         match (self, previous) {
             (Self::F32(v), Stored::F32(p)) => *v = p,
             (Self::Interp(v), Stored::Interp(p)) => *v = p,
@@ -502,6 +604,8 @@ impl<'a> Field<'a> {
             (Self::OptionalLiquidStack(v), Stored::OptionalLiquidStack(p)) => *v = p,
             (Self::OptionalLiquidStacks(v), Stored::OptionalLiquidStacks(p)) => *v = p,
             (Self::LiquidStacks(v), Stored::LiquidStacks(p)) => *v = p,
+            (Self::RequiredItems(v), Stored::RequiredItems(p)) => *v = p,
+            (Self::RequiredLiquids(v), Stored::RequiredLiquids(p)) => *v = p,
             (Self::Weapons(v), Stored::Weapons(p)) => *v = p,
             (Self::Patterns(v), Stored::Patterns(p)) => *v = p,
             (Self::Pattern(v), Stored::Pattern(p)) => *v = p,
@@ -693,6 +797,14 @@ impl<'a> Field<'a> {
                     .map(|value| liquid_stack(value, registry))
                     .collect::<Result<_, _>>()?
             }
+            Self::RequiredItems(v) => *v = RequirementArray::new(array(value)?.iter().map(|value| item_stack(value, registry)).collect::<Result<_, _>>()?),
+            Self::RequiredLiquids(v) => *v = RequirementArray::new(array(value)?.iter().map(|value| liquid_stack(value, registry)).collect::<Result<_, _>>()?),
+            Self::RequiredItemEntry(v, index) => v.borrow_mut()[index] = RequirementRef::new(item_stack(value, registry)?),
+            Self::RequiredLiquidEntry(v, index) => v.borrow_mut()[index] = RequirementRef::new(liquid_stack(value, registry)?),
+            Self::RequiredItemField(stack, RequirementMember::Content) => stack.borrow_mut().item = content(value, ContentType::Item, registry)?,
+            Self::RequiredItemField(stack, RequirementMember::Amount) => stack.borrow_mut().amount = integer(value)?,
+            Self::RequiredLiquidField(stack, RequirementMember::Content) => stack.borrow_mut().liquid = content(value, ContentType::Liquid, registry)?,
+            Self::RequiredLiquidField(stack, RequirementMember::Amount) => stack.borrow_mut().amount = number(value)? as f32,
             Self::Weapons(v) => {
                 *v = array(value)?
                     .iter()
@@ -809,6 +921,18 @@ impl<'a> Field<'a> {
                     .map(|value| liquid_stack(value, registry))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
+            Self::RequiredItems(target) => {
+                let added = values.iter().map(|value| item_stack(value, registry).map(RequirementRef::new)).collect::<Result<Vec<_>, _>>()?;
+                let mut entries: Vec<_> = target.borrow().iter().cloned().collect();
+                entries.extend(added);
+                *target = RequirementArray::from_refs(entries);
+            }
+            Self::RequiredLiquids(target) => {
+                let added = values.iter().map(|value| liquid_stack(value, registry).map(RequirementRef::new)).collect::<Result<Vec<_>, _>>()?;
+                let mut entries: Vec<_> = target.borrow().iter().cloned().collect();
+                entries.extend(added);
+                *target = RequirementArray::from_refs(entries);
+            }
             Self::Weapons(target) => target.extend(
                 values
                     .iter()

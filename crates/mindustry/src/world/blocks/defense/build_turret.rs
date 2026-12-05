@@ -4,7 +4,7 @@ use super::{
     turrets::base_turret::{BaseTurret, BaseTurretBuild},
 };
 use crate::{
-    ContentId, EntityId, TeamId,
+    ContentId, TeamId,
     arc::graphics::Color,
     entities::{
         Unit,
@@ -121,7 +121,7 @@ pub trait BuildTurretContext {
     fn construction_matches(&self, plan: &BuildPlan) -> bool;
     fn player_breaking_same_plan(&self, team: TeamId, plan: &BuildPlan) -> bool;
     fn remove_team_plan(&mut self, team: TeamId, x: i32, y: i32);
-    fn plan_building(&self, plan: &BuildPlan) -> Option<EntityId>;
+    fn plan_building(&self, plan: &BuildPlan) -> Option<BuildingRef>;
     fn update_build_logic(&mut self, unit: &UnitRef) -> std::io::Result<()>;
 }
 
@@ -134,6 +134,23 @@ pub struct BuildTurretBuild {
     pub warmup: f32,
 }
 impl BuildTurretBuild {
+    pub fn create(block: &BuildTurret, building: &Building, base: &Block, units: &mut crate::entities::UnitWorld) -> Self {
+        let id = crate::entities::entity_group::next_id();
+        let mut proxy = crate::entities::comp::block_unit_comp::BlockUnitComp::new(
+            id, units.unit_type(block.unit_type.unwrap()), building.team,
+        );
+        proxy.tile(building, base);
+        proxy.unit.rotation = 90.0;
+        let unit = proxy.unit.unit_ref();
+        units.block_units.insert(id, proxy);
+        Self {
+            base: BaseTurretBuild::default(),
+            unit,
+            following: None,
+            last_plan: None,
+            warmup: 0.0,
+        }
+    }
     /// `unit` is the live BlockUnit object created from BuildTurret.unitType, not in Groups.unit.
     pub fn new(unit: UnitRef, context: &mut impl BuildTurretContext) -> Self {
         context.unit_mut(&unit).rotation = 90.0;
@@ -165,10 +182,15 @@ impl BuildTurretBuild {
     pub fn update_tile(
         &mut self,
         building: &BuildingRef,
-        block: &BuildTurret,
+        definition: &crate::world::Definition<super::runtime::DefenseBlock>,
         delta: f32,
         context: &mut impl BuildTurretContext,
     ) -> std::io::Result<()> {
+        let (range, timer_target, timer_target2, target_interval) = {
+            let definition = definition.borrow();
+            let super::runtime::DefenseBlock::BuildTurret(block) = &*definition else { unreachable!() };
+            (block.base.range, block.timer_target, block.timer_target2, block.target_interval)
+        };
         context.bind_unit(&self.unit, building);
         self.base.rotation = context.unit(&self.unit).rotation;
         if context.actively_building(&self.unit) {
@@ -180,8 +202,7 @@ impl BuildTurretBuild {
             context.building_mut(building).potential_efficiency = 0.0;
         }
         let source = context.building(building);
-        let (id, team, x, y, efficiency, speed_multiplier) = (
-            source.id,
+        let (team, x, y, efficiency, speed_multiplier) = (
             source.team,
             source.x,
             source.y,
@@ -217,8 +238,8 @@ impl BuildTurretBuild {
                 }
             } else if context.unit(&self.unit).plans.is_empty()
                 && context.building_mut(building).timer(
-                    block.timer_target as usize,
-                    block.target_interval as f32,
+                    timer_target as usize,
+                    target_interval as f32,
                     time,
                 )
             {
@@ -227,7 +248,7 @@ impl BuildTurretBuild {
                     let tx = candidate.x as i32;
                     let ty = candidate.y as i32;
                     if (x - tx as f32 * 8.0).powi(2) + (y - ty as f32 * 8.0).powi(2)
-                        < block.base.range.powi(2)
+                        < range.powi(2)
                         && context.valid_place(
                             team,
                             tx,
@@ -246,10 +267,10 @@ impl BuildTurretBuild {
                 }
                 if context.unit(&self.unit).plans.is_empty() {
                     self.following = None;
-                    for other in context.nearby_units(team, x, y, block.base.range) {
+                    for other in context.nearby_units(team, x, y, range) {
                         if context.can_build(&other) && context.actively_building(&other) {
                             let plan = context.unit(&other).plans.front().unwrap().borrow();
-                            if context.construction_within(&plan, building, block.base.range) {
+                            if context.construction_within(&plan, building, range) {
                                 drop(plan);
                                 self.following = Some(other);
                                 break;
@@ -261,7 +282,7 @@ impl BuildTurretBuild {
                 let request = plan.borrow();
                 if !request.breaking
                     && context.building_mut(building).timer(
-                        block.timer_target2 as usize,
+                        timer_target2 as usize,
                         30.0,
                         time,
                     )
@@ -301,11 +322,14 @@ impl BuildTurretBuild {
             .unit(&self.unit)
             .plans
             .iter()
-            .position(|plan| context.plan_building(&plan.borrow()) == Some(id));
+            .position(|plan| context.plan_building(&plan.borrow()).as_ref() == Some(building));
         if let Some(index) = own_plan {
             context.unit_mut(&self.unit).plans.remove(index);
         }
         context.update_build_logic(&self.unit)
+    }
+    pub fn warmup(&self) -> f32 {
+        self.warmup
     }
     /// Runtime invokes the unit's drawBuilding immediately after this pass when efficiency > 0.
     pub fn draw(
@@ -347,7 +371,7 @@ impl BuildTurretBuild {
                 draw,
                 glow,
                 block.heat_color,
-                self.warmup,
+                self.warmup(),
                 building.x,
                 building.y,
                 self.base.rotation - 90.0,

@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/Block.java
 use super::{
     blocks::Attributes,
-    consumers::ConsumePower,
+    consumers::{Consumer, ConsumerRef},
     meta::{BlockFlag, BlockGroup},
 };
 use crate::{
@@ -46,8 +46,12 @@ pub struct Block {
     pub requirements: Vec<ItemStack>,
     pub research_cost: Option<Vec<ItemStack>>,
     pub research_cost_multipliers: std::collections::BTreeMap<ContentId, f32>,
-    pub cons_power: Option<ConsumePower>,
-    pub consumers: Vec<super::consumers::Consumer>,
+    pub cons_power: Option<ConsumerRef>,
+    pub consume_builder: Vec<ConsumerRef>,
+    pub consumers: Vec<ConsumerRef>,
+    pub optional_consumers: Vec<ConsumerRef>,
+    pub non_optional_consumers: Vec<ConsumerRef>,
+    pub update_consumers: Vec<ConsumerRef>,
     pub item_filter: Vec<bool>,
     pub liquid_filter: Vec<bool>,
     pub item_drop: Option<ContentId>,
@@ -240,7 +244,11 @@ impl Block {
             research_cost: None,
             research_cost_multipliers: std::collections::BTreeMap::new(),
             cons_power: None,
+            consume_builder: Vec::new(),
             consumers: Vec::new(),
+            optional_consumers: Vec::new(),
+            non_optional_consumers: Vec::new(),
+            update_consumers: Vec::new(),
             item_filter: Vec::new(),
             liquid_filter: Vec::new(),
             item_drop: None,
@@ -433,12 +441,39 @@ impl Block {
     pub fn consumes_liquid(&self, liquid: ContentId) -> bool {
         self.liquid_filter[liquid as usize]
     }
-    pub fn add_consumer(&mut self, consumer: super::consumers::Consumer) {
-        if let super::consumers::Consumer::Power(power) = &consumer {
-            self.consumers.retain(|other| !other.is_power());
-            self.cons_power = Some(power.clone());
+    pub fn add_consumer(&mut self, consumer: Consumer) -> ConsumerRef {
+        self.add_consumer_ref(ConsumerRef::new(consumer))
+    }
+    pub fn add_consumer_ref(&mut self, consumer: ConsumerRef) -> ConsumerRef {
+        if consumer.is_power() {
+            self.consume_builder.retain(|other| !other.is_power());
+            self.cons_power = Some(consumer.clone());
         }
-        self.consumers.push(consumer);
+        self.consume_builder.push(consumer.clone());
+        consumer
+    }
+    pub fn has_consumer(&self, consumer: &ConsumerRef) -> bool {
+        self.consume_builder.iter().any(|other| other.ptr_eq(consumer))
+    }
+    pub fn find_consumer(&self, mut predicate: impl FnMut(&Consumer) -> bool) -> Option<ConsumerRef> {
+        let consumers = if self.consumers.is_empty() { &self.consume_builder } else { &self.consumers };
+        consumers.iter().find(|consumer| predicate(&consumer.borrow())).cloned()
+    }
+    pub fn remove_consumers(&mut self, mut predicate: impl FnMut(&Consumer) -> bool) {
+        self.consume_builder.retain(|consumer| !predicate(&consumer.borrow()));
+        if !self.consume_builder.iter().any(ConsumerRef::is_power) {
+            self.cons_power = None;
+        }
+    }
+    fn initialize_consumer_arrays(&mut self) {
+        self.consumers = self.consume_builder.clone();
+        self.optional_consumers = self.consume_builder.iter()
+            .filter(|consumer| consumer.base().optional && !consumer.ignore()).cloned().collect();
+        self.non_optional_consumers = self.consume_builder.iter()
+            .filter(|consumer| !consumer.base().optional && !consumer.ignore()).cloned().collect();
+        self.update_consumers = self.consume_builder.iter()
+            .filter(|consumer| consumer.base().update && !consumer.ignore()).cloned().collect();
+        self.has_consumers = !self.consumers.is_empty();
     }
     pub fn init_consumers(
         &mut self,
@@ -451,15 +486,16 @@ impl Block {
     fn initialize_liquid_capacity(&mut self) {
         if self.liquid_capacity < 0.0 {
             let mut amount: f32 = 1.0;
-            for consumer in &self.consumers {
-                match consumer {
+            for consumer in &self.consume_builder {
+                match &*consumer.borrow() {
                     super::consumers::Consumer::Liquid(c) => amount = amount.max(c.amount * 60.0),
                     super::consumers::Consumer::LandingPadLiquid(c) => amount = amount.max(c.liquid.amount * 60.0),
                     super::consumers::Consumer::LiquidFilter(c) => amount = amount.max(c.amount * 60.0),
                     super::consumers::Consumer::LiquidFlammable(c) => amount = amount.max(c.amount * 60.0),
                     super::consumers::Consumer::Coolant(c) => amount = amount.max(c.amount * 60.0),
                     super::consumers::Consumer::Liquids(c) => {
-                        for stack in &c.liquids {
+                        for stack in c.liquids.borrow().iter() {
+                            let stack = stack.borrow();
                             amount = amount.max(stack.amount * 60.0);
                         }
                     }
@@ -481,20 +517,16 @@ impl Block {
     ) {
         self.init_geometry(|item| items[item as usize].health_scaling);
         self.init_build_time(|item| items[item as usize].cost);
+        self.initialize_consumer_arrays();
         self.apply_consumers(items, liquids);
         // Bars in the current runtime are computed from the canonical block
         // and its consumer fields by building_flow_view, not stored callbacks.
         if !self.logic_configurable && unlockable_configuration {
             self.logic_configurable = true;
         }
-        if !self.outputs_power && self.cons_power.as_ref().is_some_and(|power| power.buffered) {
+        if !self.outputs_power && self.cons_power.as_ref().is_some_and(|consumer| consumer.power().buffered) {
             eprintln!("Consumer using buffered power: {}. Disabling buffered power.", self.name);
-            self.cons_power.as_mut().unwrap().buffered = false;
-            if let Some(super::consumers::Consumer::Power(power)) =
-                self.consumers.iter_mut().rev().find(|consumer| consumer.is_power())
-            {
-                power.buffered = false;
-            }
+            self.cons_power.as_ref().unwrap().power_mut().buffered = false;
         }
         if matches!(self.build_visibility, super::meta::BuildVisibility::SandboxOnly) {
             self.hide_details = false;
@@ -505,17 +537,15 @@ impl Block {
         self.item_filter.resize(items, false);
         self.liquid_filter.resize(liquids, false);
     }
-    /// Block.reinitializeConsumers: consumer views are filtered from the one
-    /// authoritative collection by Building, without rerunning Block.init.
+    /// The original initialized arrays own membership separately, while every
+    /// entry and consPower retain the same objects as consumeBuilder.
     pub fn reinitialize_consumers(
         &mut self,
         items: &[crate::type_::Item],
         liquids: &[crate::type_::Liquid],
     ) {
-        self.cons_power = self.consumers.iter().find_map(|consumer| match consumer {
-            super::consumers::Consumer::Power(power) => Some(power.clone()),
-            _ => None,
-        });
+        self.initialize_consumer_arrays();
+        self.cons_power = self.consumers.iter().find(|consumer| consumer.is_power()).cloned();
         if self.outputs_power {
             self.has_power = true;
         }

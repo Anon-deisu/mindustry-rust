@@ -7,8 +7,8 @@
 - 上游跟踪文件：4265
 - 本地源码状态：{'matching': 4265}
 - Java 源文件：871（包括平台入口、工具和上游测试源码）
-- Rust 源文件：1176
-- Rust 盘点范围：`explicit_snapshot`（`docs/snapshots/snapshot109b-src.json`）
+- Rust 源文件：1186
+- Rust 盘点范围：`explicit_snapshot`（`docs/snapshots/diagnostic112-src.json`）
 - 未移植：97；部分移植：774；逐文件验收通过：0
 
 `partial` 仅表示 Rust 文件通过 `// Source: ...` 声明了对应实现，不代表完整功能或编译通过。

@@ -9,7 +9,7 @@ use crate::{
         units::{
             BuildPlan,
             ai_controller::{AIController, AITargeting},
-            weapon_mount::WeaponTargetId,
+            weapon_mount::WeaponTargetRef,
         },
     },
     game::{GameState, Rules, Team, teams::BlockPlanRef},
@@ -46,7 +46,7 @@ pub struct BuilderAI {
     pub base: AIController,
     pub assist_following: Option<UnitRef>,
     pub following: Option<UnitRef>,
-    pub enemy: Option<WeaponTargetId>,
+    pub enemy: Option<WeaponTargetRef>,
     pub last_plan: Option<BlockPlanRef>,
     pub flee_range: f32,
     pub rebuild_period: f32,
@@ -156,7 +156,8 @@ impl BuilderAI {
         let units = context.units;
         let state = context.state;
         if self.base.target.is_some() && Self::should_shoot(unit, definition) {
-            let target = context.target(self.base.target.unwrap()).unwrap();
+            let target =
+                context.target_with_detached(self.base.target.as_ref().unwrap(), Some(unit));
             unit.look_at(
                 Angles::angle_between(unit.x, unit.y, target.position.x, target.position.y),
                 definition,
@@ -226,7 +227,10 @@ impl BuilderAI {
             if self.retreat_timer >= RETREAT_DELAY || self.always_flee {
                 if self.enemy.is_some() {
                     unit.clear_building();
-                    if let Some(core) = state.teams.closest_core(unit.x, unit.y, unit.team, world) {
+                    if let Some(core) = state
+                        .teams
+                        .closest_core(unit.x, unit.y, unit.team, world, units)
+                    {
                         if !unit.within(core.x, core.y, RETREAT_DISTANCE) {
                             self.base.move_to(
                                 unit,
@@ -519,9 +523,7 @@ impl BuilderAI {
                     || floor.is_deep()
             };
             unit.update_boosting(
-                definition.boost_when_building
-                    || moving
-                    || boost_floor,
+                definition.boost_when_building || moving || boost_floor,
                 false,
                 definition,
                 world,

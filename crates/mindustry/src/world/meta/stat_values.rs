@@ -55,6 +55,20 @@ pub fn items(stacks: Vec<ItemStack>) -> StatValue {
         time_period: None,
     }
 }
+pub fn required_items(
+    stacks: crate::world::consumers::RequirementArray<ItemStack>,
+    display_name: bool,
+    time_period: Option<f32>,
+) -> StatValue {
+    StatValue::RequiredItems { stacks, display_name, time_period }
+}
+pub fn required_liquids(
+    time_period: f32,
+    per_second: bool,
+    stacks: crate::world::consumers::RequirementArray<LiquidStack>,
+) -> StatValue {
+    StatValue::RequiredLiquids { stacks, time_period, per_second }
+}
 pub fn liquid(liquid: ContentId, amount: f32, per_second: bool) -> StatValue {
     StatValue::Liquid {
         liquid,

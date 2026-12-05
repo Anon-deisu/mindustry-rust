@@ -2,8 +2,9 @@
 use super::unit_comp::{Unit, UnitEvent};
 use crate::{
     ContentId, TeamId,
-    arc::{graphics::Color, math::Rand},
-    entities::units::StatusEntry,
+    arc::{graphics::Color, math::{Rand, Vec2}, util::time::DelayQueue},
+    core::runtime_context::UnitFrameContext,
+    entities::{comp::ParentTransform, effect::EffectData, simulation_timers::SimulationTask, units::StatusEntry},
     type_::{StatusEffect, StatusTarget, UnitType},
 };
 
@@ -28,8 +29,10 @@ impl Unit {
         statuses: &[StatusEffect],
         wave_team: TeamId,
         random: &mut Rand,
+        timers: &DelayQueue<SimulationTask>,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) {
-        self.apply_status_duration(effect, duration, false, def, statuses, wave_team, random);
+        self.apply_status_duration(effect, duration, false, def, statuses, wave_team, random, timers, frame);
     }
     pub fn set_duration(
         &mut self,
@@ -39,8 +42,10 @@ impl Unit {
         statuses: &[StatusEffect],
         wave_team: TeamId,
         random: &mut Rand,
+        timers: &DelayQueue<SimulationTask>,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) {
-        self.apply_status_duration(effect, duration, true, def, statuses, wave_team, random);
+        self.apply_status_duration(effect, duration, true, def, statuses, wave_team, random, timers, frame);
     }
     fn apply_status_duration(
         &mut self,
@@ -51,6 +56,8 @@ impl Unit {
         statuses: &[StatusEffect],
         wave_team: TeamId,
         random: &mut Rand,
+        timers: &DelayQueue<SimulationTask>,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) {
         if effect == crate::content::StatusEffects::NONE || def.immunities.contains(&effect) {
             return;
@@ -68,12 +75,12 @@ impl Unit {
                 } else {
                     entry.time.max(duration)
                 };
-                incoming.applied(&mut UnitStatusTarget { unit: self, def }, true);
+                incoming.applied(&mut UnitStatusTarget { unit: self, def, timers, frame }, true);
                 self.statuses = entries;
                 return;
             }
             if statuses[entry.effect as usize].apply_transition(
-                &mut UnitStatusTarget { unit: self, def },
+                &mut UnitStatusTarget { unit: self, def, timers, frame },
                 effect,
                 entry,
                 duration,
@@ -89,7 +96,7 @@ impl Unit {
             entry.set(effect, duration);
             entries.push(entry);
             self.applied.insert(effect);
-            incoming.applied(&mut UnitStatusTarget { unit: self, def }, false);
+            incoming.applied(&mut UnitStatusTarget { unit: self, def, timers, frame }, false);
         }
         self.statuses = entries;
     }
@@ -116,6 +123,8 @@ impl Unit {
         dynamic: ContentId,
         statuses: &[StatusEffect],
         def: &UnitType,
+        timers: &DelayQueue<SimulationTask>,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) -> &mut StatusEntry {
         if let Some(index) = self
             .statuses
@@ -128,7 +137,7 @@ impl Unit {
         entry.set(dynamic, f32::INFINITY);
         self.statuses.push(entry);
         self.applied.insert(dynamic);
-        statuses[dynamic as usize].applied(&mut UnitStatusTarget { unit: self, def }, false);
+        statuses[dynamic as usize].applied(&mut UnitStatusTarget { unit: self, def, timers, frame }, false);
         self.statuses.last_mut().unwrap()
     }
     pub fn update_statuses(
@@ -138,6 +147,8 @@ impl Unit {
         delta: f32,
         headless: bool,
         random: &mut Rand,
+        timers: &DelayQueue<SimulationTask>,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) {
         self.applied.clear();
         self.armor_override = -1.0;
@@ -180,7 +191,7 @@ impl Unit {
             }
             self.disarmed |= effect.disarm;
             effect.update(
-                &mut UnitStatusTarget { unit: self, def },
+                &mut UnitStatusTarget { unit: self, def, timers, frame },
                 &mut entry,
                 delta,
                 headless,
@@ -190,11 +201,13 @@ impl Unit {
         }
     }
 }
-struct UnitStatusTarget<'a> {
+struct UnitStatusTarget<'a, 'frame, 'services> {
     unit: &'a mut Unit,
     def: &'a UnitType,
+    timers: &'a DelayQueue<SimulationTask>,
+    frame: &'a mut UnitFrameContext<'frame, 'services>,
 }
-impl StatusTarget for UnitStatusTarget<'_> {
+impl StatusTarget for UnitStatusTarget<'_, '_, '_> {
     fn damage_continuous_pierce(&mut self, amount: f32, delta: f32) {
         let effect = self.unit.hit_time <= -20.0 + super::HealthComp::HIT_DURATION;
         let result = self.unit.shield_comp.damage_pierce(
@@ -248,15 +261,21 @@ impl StatusTarget for UnitStatusTarget<'_> {
         self.unit.hidden_in_fog
     }
     fn emit_effect(&mut self, effect: &str, x: f32, y: f32, color: Color, parentize: bool) {
-        self.unit.events.push(UnitEvent::Effect {
-            unit: self.unit.id,
-            name: effect.into(),
+        let unit = &*self.unit;
+        self.frame.emit_effect_data_with_parent(
+            self.timers,
+            effect,
             x,
             y,
-            rotation: 0.0,
+            0.0,
             color,
-            parentize,
-        });
+            parentize.then(|| std::rc::Rc::new(unit.unit_ref()) as EffectData),
+            parentize.then_some(unit.id),
+            |_| Some(ParentTransform {
+                position: Vec2::new(unit.x, unit.y),
+                rotation: Some(unit.rotation),
+            }),
+        );
     }
     fn trigger(&mut self, trigger: &str) {
         self.unit.events.push(UnitEvent::Trigger(trigger.into()));

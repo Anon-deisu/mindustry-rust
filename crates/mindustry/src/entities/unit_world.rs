@@ -17,7 +17,7 @@ use crate::{
             ShieldDamage,
             unit_comp::{Unit, UnitEvent},
         },
-        units::weapon_mount::{WeaponEvent, WeaponTarget, WeaponTargetId},
+        units::weapon_mount::WeaponEvent,
     },
     game::Rules,
     type_::{StatusEffect, UnitEntityKind, UnitType},
@@ -80,7 +80,7 @@ pub struct UnitWorld {
     pub block_units: BTreeMap<EntityId, super::comp::block_unit_comp::BlockUnitComp>,
     pub retired_units: BTreeMap<u64, Unit>,
     pub retired_controllers: BTreeMap<u64, Box<crate::ai::types::ControllerState>>,
-    pub unit_group: super::entity_group::EntityIdGroup,
+    pub unit_group: super::unit_group::UnitGroup,
     pub sync_entities: super::sync_group::SyncGroup,
     pub draw_entities: super::draw_group::DrawGroup,
     pub unit_counts: crate::game::team_unit_count::TeamUnitCounts,
@@ -114,7 +114,7 @@ impl UnitWorld {
             block_units: BTreeMap::new(),
             retired_units: BTreeMap::new(),
             retired_controllers: BTreeMap::new(),
-            unit_group: super::entity_group::EntityIdGroup::new(),
+            unit_group: super::unit_group::UnitGroup::new(),
             sync_entities,
             draw_entities,
             unit_counts,
@@ -139,9 +139,29 @@ impl UnitWorld {
     }
 }
 impl UnitWorld {
-    /// Groups.unit.getByID: network decoding only resolves group-owned live units.
+    /// Groups.unit.getByID reads the group's independent source IntMap.
     pub fn unit_ref(&self, id: EntityId) -> Option<super::unit_ref::UnitRef> {
-        self.units.get(&id).map(Unit::unit_ref)
+        self.unit_group.get_by_id(id)
+    }
+    pub fn group_unit(&self, reference: &super::unit_ref::UnitRef) -> &Unit {
+        super::unit_group::resolve_group_unit(&self.units, &self.retired_units, reference)
+    }
+    pub fn group_unit_mut(&mut self, reference: &super::unit_ref::UnitRef) -> &mut Unit {
+        super::unit_group::resolve_group_unit_mut(&mut self.units, &mut self.retired_units, reference)
+    }
+    /// Explicit insertion changes the owning lookup, not existing group slots.
+    pub(crate) fn store_group_unit(&mut self, unit: Unit) {
+        if let Some(previous) = self.units.remove(&unit.id) {
+            self.retain_removed(previous);
+        }
+        self.units.insert(unit.id, unit);
+    }
+    fn take_group_unit(&mut self, reference: &super::unit_ref::UnitRef) -> (Unit, bool) {
+        if self.units.get(&reference.id()).is_some_and(|unit| unit.reference == *reference) {
+            (self.units.remove(&reference.id()).unwrap(), true)
+        } else {
+            (self.retired_units.remove(&reference.object_id()).unwrap(), false)
+        }
     }
     pub fn update_boosting_ref(
         &mut self,
@@ -190,6 +210,7 @@ impl UnitWorld {
         duration: f32,
         wave_team: TeamId,
         detached: Option<&mut Unit>,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) {
         let unit = super::unit_ref::resolve_parts_mut(
             &mut self.units,
@@ -207,6 +228,8 @@ impl UnitWorld {
             &self.status_effects,
             wave_team,
             &mut world.rng,
+            &world.timers,
+            frame,
         );
     }
     pub fn resolve_ref<'a>(
@@ -328,15 +351,21 @@ impl UnitWorld {
         for tree in self.unit_index.teams.values_mut() {
             tree.clear();
         }
-        for id in self.unit_group.copy() {
-            let unit = &self.units[&id];
+        let units = &self.units;
+        let retired = &self.retired_units;
+        let group = self.unit_group.clone();
+        let mut index = 0;
+        while index < group.size() {
+            let reference = group.index(index);
+            index += 1;
+            let unit = super::unit_group::resolve_group_unit(units, retired, &reference);
             let tree = self
                 .unit_index
                 .teams
                 .entry(unit.team)
                 .or_insert_with(|| QuadTree::new(bounds));
-            tree.insert(unit.unit_ref(), &mut |other| {
-                let unit = &self.units[&other.id()];
+            tree.insert(reference, &mut |other| {
+                let unit = super::unit_group::resolve_group_unit(units, retired, &other);
                 unit.hitbox.hitbox(unit.x, unit.y)
             });
         }
@@ -344,18 +373,20 @@ impl UnitWorld {
     /// EntityCollisions.updatePhysics: fill first, then updateLastPosition.
     pub fn update_physics(&mut self, bounds: Rect) {
         self.unit_index.resize(bounds);
-        let ids = self.unit_group.copy();
-        let references: Vec<_> = ids.iter().map(|id| self.units[id].unit_ref()).collect();
+        let group = self.unit_group.clone();
+        let references = group.copy();
+        let units = &self.units;
+        let retired = &self.retired_units;
         self.unit_index.group.fill(&references, &mut |reference| {
-            let unit = &self.units[&reference.id()];
+            let unit = super::unit_group::resolve_group_unit(units, retired, &reference);
             unit.hitbox.hitbox(unit.x, unit.y)
         });
-        for id in ids {
-            let unit = self.units.get_mut(&id).unwrap();
+        group.each(|reference| {
+            let unit = self.group_unit_mut(&reference);
             unit.hitbox.update_last_position(unit.x, unit.y);
             unit.delta_x = unit.hitbox.delta_x;
             unit.delta_y = unit.hitbox.delta_y;
-        }
+        });
     }
     pub fn units_in_rect(
         &self,
@@ -396,6 +427,11 @@ impl UnitWorld {
         rectangle: Rect,
         detached: &[&Unit],
     ) -> Vec<super::unit_ref::UnitRef> {
+        // EntityGroup.intersect skips its cached tree when the group is empty.
+        // TeamData trees have their own rebuild lifetime and no group guard.
+        if team.is_none() && self.unit_group.is_empty() {
+            return Vec::new();
+        }
         self.unit_index
             .intersect_with(team, rectangle, |reference| {
                 let unit = self.resolve_ref_with_detached(world, reference, detached);
@@ -430,10 +466,18 @@ impl UnitWorld {
         );
     }
     pub fn enemy_count(&self, team: TeamId) -> usize {
-        self.units
-            .values()
-            .filter(|u| u.team == team && u.added && self.unit_type(u.type_id).is_enemy)
-            .count()
+        let group = self.unit_group.clone();
+        let mut index = 0;
+        let mut count = 0;
+        while index < group.size() {
+            let reference = group.index(index);
+            let unit = self.group_unit(&reference);
+            if unit.team == team && self.unit_type(unit.type_id).is_enemy {
+                count += 1;
+            }
+            index += 1;
+        }
+        count
     }
     pub fn is_boss(&self, id: EntityId) -> bool {
         self.units[&id].is_boss(self.boss_status)
@@ -449,6 +493,8 @@ impl UnitWorld {
         duration: f32,
         wave_team: TeamId,
         random: &mut Rand,
+        timers: &crate::arc::util::time::DelayQueue<super::simulation_timers::SimulationTask>,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) {
         let unit = self.units.get_mut(&id).unwrap();
         unit.apply_status(
@@ -458,6 +504,8 @@ impl UnitWorld {
             &self.status_effects,
             wave_team,
             random,
+            timers,
+            frame,
         );
     }
     pub fn damage_unit(&mut self, id: EntityId, amount: f32, rules: &Rules) -> ShieldDamage {
@@ -492,8 +540,15 @@ impl UnitWorld {
         )
     }
     pub fn remove(&mut self, id: EntityId) -> Option<Unit> {
-        let mut unit = self.units.remove(&id)?;
-        self.unit_group.remove(id);
+        let reference = self.unit_ref(id)?;
+        Some(self.remove_group_unit(&reference))
+    }
+    pub(crate) fn remove_group_unit(&mut self, reference: &super::unit_ref::UnitRef) -> Unit {
+        let (mut unit, _) = self.take_group_unit(reference);
+        if !unit.added {
+            return unit;
+        }
+        self.unit_group.remove(reference);
         self.sync_entities
             .remove(&super::sync_group::SyncEntity::Unit(unit.unit_ref()));
         self.draw_entities
@@ -511,11 +566,11 @@ impl UnitWorld {
             }
         }
         self.events.append(&mut unit.events);
-        self.events.push(UnitEvent::Removed(id));
-        Some(unit)
+        self.events.push(UnitEvent::Removed(unit.id));
+        unit
     }
     fn remove_body(&mut self, world: &mut World, combat: &mut CombatWorld, unit: &mut Unit) {
-        self.unit_group.remove(unit.id);
+        self.unit_group.remove(&unit.unit_ref());
         self.sync_entities
             .remove(&super::sync_group::SyncEntity::Unit(unit.unit_ref()));
         self.draw_entities
@@ -603,23 +658,28 @@ impl UnitWorld {
         &mut self,
         world: &mut World,
         combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
         reference: &super::unit_ref::UnitRef,
         detached: Option<&mut Unit>,
     ) {
         let unit = self.resolve_ref(world, reference, detached.as_deref());
         let (x, y) = (unit.x, unit.y);
-        self.ability_events
-            .push(super::unit_abilities::AbilityEvent::Effect {
-                name: "unitDespawn".into(),
-                x,
-                y,
-                rotation: 0.0,
-                color: Color::WHITE,
-                parent: None,
-                data: Some(crate::entities::abilities::ShieldEffectData::Unit(
-                    reference.clone(),
-                )),
-            });
+        frame.emit_effect_data_with_parent(
+            &world.timers,
+            "unitDespawn",
+            x,
+            y,
+            0.0,
+            Color::WHITE,
+            Some(std::rc::Rc::new(crate::entities::abilities::ShieldEffectData::Unit(
+                reference.clone(),
+            ))),
+            Some(unit.id),
+            |_| Some(super::comp::ParentTransform {
+                position: Vec2::new(unit.x, unit.y),
+                rotation: Some(unit.rotation),
+            }),
+        );
         self.remove_ref(world, combat, reference, detached);
     }
     /// Units.unitSafeDeath removes without killed(), destroy(), crash damage or ability death.
@@ -627,21 +687,21 @@ impl UnitWorld {
         &mut self,
         world: &mut World,
         combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
         reference: &super::unit_ref::UnitRef,
         detached: Option<&mut Unit>,
     ) {
         let unit = self.resolve_ref(world, reference, detached.as_deref());
         let definition = self.unit_type_ref(unit.type_id);
         let (id, x, y, hit_size) = (unit.id, unit.x, unit.y, unit.hit_size);
-        self.events.push(UnitEvent::Effect {
-            unit: id,
-            name: definition.death_explosion_effect.clone(),
+        frame.emit_plain_effect(
+            &world.timers,
+            &definition.death_explosion_effect,
             x,
             y,
-            rotation: hit_size / 8.0,
-            color: Color::WHITE,
-            parentize: false,
-        });
+            hit_size / 8.0,
+            Color::WHITE,
+        );
         let shake = if definition.death_shake < 0.0 {
             hit_size / 3.0
         } else {
@@ -662,37 +722,6 @@ impl UnitWorld {
         });
         self.remove_ref(world, combat, reference, detached);
     }
-    pub fn weapon_targets(&self, world: &World) -> Vec<WeaponTarget> {
-        let mut targets = Vec::with_capacity(self.units.len() + world.buildings.len());
-        for unit in self.units.values() {
-            targets.push(WeaponTarget {
-                id: WeaponTargetId::Unit(unit.id),
-                team: unit.team,
-                position: Vec2::new(unit.x, unit.y),
-                delta: Vec2::new(unit.delta_x, unit.delta_y),
-                hit_size: unit.hit_size,
-                flying: unit.is_flying(),
-                under_bullets: false,
-                priority: self.unit_type(unit.type_id).target_priority,
-                valid: unit.is_valid() && unit.targetable(self.unit_type(unit.type_id), unit.team),
-            });
-        }
-        for build in world.buildings.values() {
-            let block = world.resolve_block(&build.block);
-            targets.push(WeaponTarget {
-                id: WeaponTargetId::Building(build.id),
-                team: build.team,
-                position: Vec2::new(build.x, build.y),
-                delta: Vec2::ZERO,
-                hit_size: block.size as f32 * 8.0,
-                flying: false,
-                under_bullets: block.under_bullets,
-                priority: block.priority,
-                valid: !build.dead && block.targetable,
-            });
-        }
-        targets
-    }
     fn apply_leg_step(
         &mut self,
         unit: &mut Unit,
@@ -702,7 +731,6 @@ impl UnitWorld {
         frame: &mut UnitFrameContext<'_, '_>,
         step: super::comp::legs_comp::LegStep,
     ) -> io::Result<()> {
-        let rules = &frame.state.rules;
         let air = world.block_ref(crate::content::Blocks::AIR);
         let tile_ref = world.tile_world(step.x, step.y).map(|tile| tile.object_ref());
         let tile = tile_ref.as_ref().map(|tile| world.resolve_tile(tile));
@@ -710,20 +738,24 @@ impl UnitWorld {
         let liquid = world.floor(&floor_ref).unwrap().is_liquid
             && tile.is_some_and(|tile| tile.block == air);
         if !self.headless && !unit.hidden_in_fog {
-            let color = tile.map_or(Color::CLEAR, |tile| world.resolve_block(&tile.floor).map_color);
-            self.events.push(UnitEvent::Effect {
-                unit: unit.id,
-                name: if liquid {
-                    world.floor(&floor_ref).unwrap().walk_effect.clone()
-                } else {
-                    "unitLandSmall".into()
-                },
-                x: step.x,
-                y: step.y,
-                rotation: definition.ripple_scale,
-                color,
-                parentize: false,
+            let color = tile.map_or(Color::CLEAR, |tile| {
+                crate::graphics::minimap_renderer::block_color(world, tile, &tile.floor)
             });
+            {
+                let effect = if liquid {
+                    &world.floor(&floor_ref).unwrap().walk_effect
+                } else {
+                    "unitLandSmall"
+                };
+                frame.emit_plain_effect(
+                    &world.timers,
+                    effect,
+                    step.x,
+                    step.y,
+                    definition.ripple_scale,
+                    color,
+                );
+            }
             self.weapon_events.push(WeaponEvent::Sound {
                 name: if liquid {
                     world.floor(&floor_ref).unwrap().walk_sound.clone()
@@ -754,7 +786,7 @@ impl UnitWorld {
         }
         if definition.leg_splash_damage > 0.0 && !unit.disarmed {
             let radius = definition.leg_splash_range;
-            let damage = definition.leg_splash_damage * rules.unit_damage(unit.team);
+            let damage = definition.leg_splash_damage * frame.state.rules.unit_damage(unit.team);
             combat.damage_area_with(
                 world,
                 &mut super::unit_combat_access::UnitCombatAccess::new(self),
@@ -788,8 +820,10 @@ impl UnitWorld {
         }
         Ok(())
     }
-    fn restore_updated_unit(&mut self, unit: Unit) {
-        if unit.added {
+    fn restore_updated_unit(&mut self, unit: Unit, occupied_lookup: bool) {
+        // The update does not add the object again. If a callback has inserted
+        // a different unit at this ID, retain this original in its own store.
+        if unit.added && occupied_lookup && !self.units.contains_key(&unit.id) {
             self.units.insert(unit.id, unit);
         } else {
             self.retain_removed(unit);
@@ -821,10 +855,10 @@ impl UnitWorld {
         self.last_delta = delta;
         let group = self.unit_group.clone();
         group.begin_update();
-        while let Some(id) = group.next_update() {
-            let mut unit = self.units.remove(&id).unwrap();
+        while let Some(reference) = group.next_update() {
+            let (mut unit, occupied_lookup) = self.take_group_unit(&reference);
             if frame.state.rules.editor && !unit.is_player() && !unit.spawned_by_core {
-                self.units.insert(id, unit);
+                self.restore_updated_unit(unit, occupied_lookup);
                 continue;
             }
             let def_ref = self.unit_type_ref(unit.type_id);
@@ -836,7 +870,7 @@ impl UnitWorld {
                 unit.update_velocity(def, world, delta);
             }
             if let Err(error) = builder_hook(&mut unit, self, world, combat, frame, delta) {
-                self.restore_updated_unit(unit);
+                self.restore_updated_unit(unit, occupied_lookup);
                 return Err(error);
             }
             self.builder_events.append(&mut unit.builder_events);
@@ -845,11 +879,10 @@ impl UnitWorld {
                     world,
                     self,
                     combat,
-                    frame.services.net,
-                    frame.services.player_units,
+                    frame,
                 );
                 if let Err(error) = result {
-                    self.restore_updated_unit(unit);
+                    self.restore_updated_unit(unit, occupied_lookup);
                     return Err(error);
                 }
             }
@@ -861,7 +894,7 @@ impl UnitWorld {
                 if let Err(error) = super::comp::crawl_comp::CrawlComp::update(
                     &mut unit, def, world, self, combat, frame, delta,
                 ) {
-                    self.restore_updated_unit(unit);
+                    self.restore_updated_unit(unit, occupied_lookup);
                     return Err(error);
                 }
             }
@@ -873,15 +906,16 @@ impl UnitWorld {
                 0.05,
                 delta,
             );
-            if let Some(mut legs) = unit.legs.take() {
-                let steps = legs.update(&unit, def, world, delta);
-                unit.legs = Some(legs);
-                for step in steps {
-                    if let Err(error) = self.apply_leg_step(&mut unit, def, world, combat, frame, step)
-                    {
-                        self.restore_updated_unit(unit);
-                        return Err(error);
-                    }
+            if unit.legs.is_some() {
+                if let Err(error) = super::comp::legs_comp::LegsComp::update(
+                    &mut unit,
+                    def,
+                    world,
+                    delta,
+                    |unit, world, step| self.apply_leg_step(unit, def, world, combat, frame, step),
+                ) {
+                    self.restore_updated_unit(unit, occupied_lookup);
+                    return Err(error);
                 }
             }
             let mut mining = std::mem::take(&mut self.mining);
@@ -892,6 +926,7 @@ impl UnitWorld {
                     self.network_client,
                     self.headless,
                     delta,
+                    frame,
                 ));
             }
             let mining_result = mining.update_unit(
@@ -905,7 +940,7 @@ impl UnitWorld {
             );
             self.mining = mining;
             if let Err(error) = mining_result {
-                self.restore_updated_unit(unit);
+                self.restore_updated_unit(unit, occupied_lookup);
                 return Err(error);
             }
             match unit.update_carried_payloads(world, self, combat, frame, delta) {
@@ -915,7 +950,7 @@ impl UnitWorld {
                     }
                 }
                 Err(error) => {
-                    self.restore_updated_unit(unit);
+                    self.restore_updated_unit(unit, occupied_lookup);
                     return Err(io::Error::other(error));
                 }
             }
@@ -938,6 +973,8 @@ impl UnitWorld {
                         &self.status_effects,
                         frame.state.rules.wave_team,
                         &mut world.rng,
+                        &world.timers,
+                        frame,
                     );
                 }
             }
@@ -947,6 +984,8 @@ impl UnitWorld {
                 delta,
                 self.headless,
                 &mut world.rng,
+                &world.timers,
+                frame,
             );
             if (frame.services.net.client() && !unit.local) || unit.is_remote() {
                 let class = match unit.generated_class {
@@ -961,7 +1000,7 @@ impl UnitWorld {
                     )
                 });
                 if let Err(error) = result {
-                    self.restore_updated_unit(unit);
+                    self.restore_updated_unit(unit, occupied_lookup);
                     return Err(error);
                 }
             }
@@ -970,10 +1009,9 @@ impl UnitWorld {
                     world,
                     self,
                     combat,
-                    frame.services.net,
-                    frame.services.player_units,
+                    frame,
                 ) {
-                    self.restore_updated_unit(unit);
+                    self.restore_updated_unit(unit, occupied_lookup);
                     return Err(error);
                 }
             }
@@ -999,7 +1037,7 @@ impl UnitWorld {
                     &reference,
                     Some(&mut unit),
                 ) {
-                    self.restore_updated_unit(unit);
+                    self.restore_updated_unit(unit, occupied_lookup);
                     return Err(error);
                 }
             }
@@ -1013,7 +1051,7 @@ impl UnitWorld {
                     &reference,
                     Some(&mut unit),
                 ) {
-                    self.restore_updated_unit(unit);
+                    self.restore_updated_unit(unit, occupied_lookup);
                     return Err(error);
                 }
             }
@@ -1069,7 +1107,7 @@ impl UnitWorld {
                     &reference,
                     Some(&mut unit),
                 ) {
-                    self.restore_updated_unit(unit);
+                    self.restore_updated_unit(unit, occupied_lookup);
                     return Err(error);
                 }
                 if let Err(error) = frame.fire_event(
@@ -1079,7 +1117,7 @@ impl UnitWorld {
                     Some(&mut unit),
                     None,
                 ) {
-                    self.restore_updated_unit(unit);
+                    self.restore_updated_unit(unit, occupied_lookup);
                     return Err(error);
                 }
             }
@@ -1094,7 +1132,7 @@ impl UnitWorld {
                 if let Err(error) =
                     self.call_unit_env_death(world, frame, &reference, Some(&mut unit))
                 {
-                    self.restore_updated_unit(unit);
+                    self.restore_updated_unit(unit, occupied_lookup);
                     return Err(error);
                 }
                 self.update_count(unit.team, unit.type_id, -1);
@@ -1102,7 +1140,7 @@ impl UnitWorld {
             if let Err(error) = super::unit_abilities::update_abilities(
                 &mut unit, self, world, combat, frame, delta,
             ) {
-                self.restore_updated_unit(unit);
+                self.restore_updated_unit(unit, occupied_lookup);
                 return Err(error);
             }
             if !unit.added {
@@ -1152,7 +1190,7 @@ impl UnitWorld {
                         unit_id,
                         Some(&mut unit),
                     ) {
-                        self.restore_updated_unit(unit);
+                        self.restore_updated_unit(unit, occupied_lookup);
                         return Err(error);
                     }
                 }
@@ -1172,7 +1210,7 @@ impl UnitWorld {
                             &mut unit,
                         )
                     {
-                        self.restore_updated_unit(unit);
+                        self.restore_updated_unit(unit, occupied_lookup);
                         return Err(error);
                     }
                 }
@@ -1191,7 +1229,7 @@ impl UnitWorld {
                             Some(&mut unit),
                         )
                     {
-                        self.restore_updated_unit(unit);
+                        self.restore_updated_unit(unit, occupied_lookup);
                         return Err(error);
                     }
                 }
@@ -1206,7 +1244,7 @@ impl UnitWorld {
                     if let Err(error) = super::unit_combat_access::UnitCombatAccess::new(self)
                         .kill_ref(world, combat, frame, &reference, Some(&mut unit))
                     {
-                        self.restore_updated_unit(unit);
+                        self.restore_updated_unit(unit, occupied_lookup);
                         return Err(error);
                     }
                 }
@@ -1215,7 +1253,7 @@ impl UnitWorld {
                 let outcome = match ai_hook(&mut unit, self, world, combat, frame, delta) {
                     Ok(outcome) => outcome,
                     Err(error) => {
-                        self.restore_updated_unit(unit);
+                        self.restore_updated_unit(unit, occupied_lookup);
                         return Err(error);
                     }
                 };
@@ -1235,8 +1273,9 @@ impl UnitWorld {
                             unit: returned,
                             controller,
                         }) => {
-                            self.ai.controllers.insert(returned.id, *controller);
-                            self.restore_updated_unit(returned);
+                            let reference = returned.unit_ref();
+                            self.restore_updated_unit(returned, occupied_lookup);
+                            self.put_controller_ref(world, &reference, controller);
                             return Err(io::Error::other(error));
                         }
                         Err(super::comp::payload_comp::UnitPayloadEnterError::AfterRemoval(
@@ -1249,7 +1288,6 @@ impl UnitWorld {
                 water.update(&unit, def, world, delta);
                 unit.water_move = Some(water);
             }
-            let targets = self.weapon_targets(world);
             for index in 0..def.weapons.len() {
                 let result = def.weapons[index].update(
                     &mut unit,
@@ -1257,13 +1295,12 @@ impl UnitWorld {
                     def,
                     world,
                     combat,
-                    &targets,
                     frame,
                     delta,
                     &mut super::unit_combat_access::UnitCombatAccess::new(self),
                 );
                 if let Err(error) = result {
-                    self.restore_updated_unit(unit);
+                    self.restore_updated_unit(unit, occupied_lookup);
                     return Err(error);
                 }
             }
@@ -1277,13 +1314,13 @@ impl UnitWorld {
                     if let Err(error) = super::unit_combat_access::UnitCombatAccess::new(self)
                         .kill_ref(world, combat, frame, &reference, Some(&mut unit))
                     {
-                        self.restore_updated_unit(unit);
+                        self.restore_updated_unit(unit, occupied_lookup);
                         return Err(error);
                     }
                 }
             }
             self.events.append(&mut unit.events);
-            self.restore_updated_unit(unit);
+            self.restore_updated_unit(unit, occupied_lookup);
             self.flush_deaths(world, combat, frame)?;
         }
         self.flush_deaths(world, combat, frame)?;
@@ -1344,11 +1381,11 @@ impl UnitWorld {
         id: EntityId,
         detached: Option<&mut Unit>,
     ) -> io::Result<()> {
+        let Some(reference) = self.unit_ref(id) else {
+            return Ok(());
+        };
         if let Some(unit) = detached {
-            if unit.id == id {
-                if !unit.added {
-                    return Ok(());
-                }
+            if unit.unit_ref() == reference {
                 let definition = self.unit_type_ref(unit.type_id);
                 unit.killed(&definition);
                 if unit.pending_destroy {
@@ -1357,21 +1394,18 @@ impl UnitWorld {
                 return Ok(());
             }
         }
-        let Some(mut unit) = self.units.remove(&id) else {
-            return Ok(());
-        };
-        let definition = self.unit_type_ref(unit.type_id);
+        // A source IntMap entry can outlive group membership after id(int).
+        // killed() still updates that same carried object's state; destroy()
+        // itself has the original !isAdded gate.
+        let definition = self.unit_type_ref(self.resolve_ref(world, &reference, None).type_id);
+        let unit = self.resolve_ref_mut(world, &reference, None);
         unit.killed(&definition);
-        let result = if unit.pending_destroy {
-            self.destroy_detached(world, combat, frame, &mut unit)
-        } else {
-            Ok(())
-        };
-        if unit.added {
-            self.units.insert(id, unit);
-        } else {
-            self.retain_removed(unit);
+        if !unit.pending_destroy || !unit.added {
+            return Ok(());
         }
+        let (mut unit, occupied_lookup) = self.take_group_unit(&reference);
+        let result = self.destroy_detached(world, combat, frame, &mut unit);
+        self.restore_updated_unit(unit, occupied_lookup);
         result
     }
     /// Local body of Units.unitDestroy, without routing through kill/killed.
@@ -1383,8 +1417,11 @@ impl UnitWorld {
         id: EntityId,
         detached: Option<&mut Unit>,
     ) -> io::Result<()> {
+        let Some(reference) = self.unit_ref(id) else {
+            return Ok(());
+        };
         if let Some(unit) = detached {
-            if unit.id == id {
+            if unit.unit_ref() == reference {
                 if !unit.added {
                     return Ok(());
                 }
@@ -1392,15 +1429,12 @@ impl UnitWorld {
                 return Ok(());
             }
         }
-        let Some(mut unit) = self.units.remove(&id) else {
+        if !self.resolve_ref(world, &reference, None).added {
             return Ok(());
-        };
-        let result = self.destroy_detached(world, combat, frame, &mut unit);
-        if unit.added {
-            self.units.insert(id, unit);
-        } else {
-            self.retain_removed(unit);
         }
+        let (mut unit, occupied_lookup) = self.take_group_unit(&reference);
+        let result = self.destroy_detached(world, combat, frame, &mut unit);
+        self.restore_updated_unit(unit, occupied_lookup);
         result
     }
     /// Complete queued local component deaths after damage dispatch.
@@ -1410,13 +1444,18 @@ impl UnitWorld {
         combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
-        let ids: Vec<_> = self
-            .units
-            .iter()
-            .filter_map(|(&id, unit)| unit.pending_destroy.then_some(id))
+        let references: Vec<_> = self.unit_group.copy().into_iter()
+            .filter(|reference| self.group_unit(reference).pending_destroy)
             .collect();
-        for id in ids {
-            self.unit_destroy(world, combat, frame, id, None)?;
+        for reference in references {
+            // UnitComp.destroy reads the current added flag at each invocation.
+            if !self.resolve_ref(world, &reference, None).added {
+                continue;
+            }
+            let (mut unit, occupied_lookup) = self.take_group_unit(&reference);
+            let result = self.destroy_detached(world, combat, frame, &mut unit);
+            self.restore_updated_unit(unit, occupied_lookup);
+            result?;
         }
         Ok(())
     }
@@ -1428,7 +1467,6 @@ impl UnitWorld {
         unit: &mut Unit,
     ) -> io::Result<()> {
         let id = unit.id;
-        let targets = self.weapon_targets(world);
         let def_ref = self.unit_type_ref(unit.type_id);
         let def = &*def_ref;
         if !unit.added || !def.killable {
@@ -1454,17 +1492,17 @@ impl UnitWorld {
                 Some(unit.team),
                 &def.death_explosion_effect,
                 0.0,
+                frame,
             );
         } else {
-            self.events.push(UnitEvent::Effect {
-                unit: id,
-                name: def.death_explosion_effect.clone(),
-                x: unit.x,
-                y: unit.y,
-                rotation: unit.bounds() / 16.0,
-                color: Color::WHITE,
-                parentize: false,
-            });
+            frame.emit_plain_effect(
+                &world.timers,
+                &def.death_explosion_effect,
+                unit.x,
+                unit.y,
+                unit.bounds() / 16.0,
+                Color::WHITE,
+            );
         }
         let shake = if def.death_shake < 0.0 {
             3.0 + unit.hit_size / 3.0
@@ -1502,15 +1540,14 @@ impl UnitWorld {
                 if let Some(effect) = &weapon.shoot_on_death_effect {
                     if !unit.has_target {
                         unit.mounts[index].allow_shoot_effects = false;
-                        unit.events.push(UnitEvent::Effect {
-                            unit: id,
-                            name: effect.clone(),
-                            x: unit.x,
-                            y: unit.y,
-                            rotation: unit.rotation,
-                            color: Color::WHITE,
-                            parentize: false,
-                        });
+                        frame.emit_plain_effect(
+                            &world.timers,
+                            effect,
+                            unit.x,
+                            unit.y,
+                            unit.rotation,
+                            Color::WHITE,
+                        );
                     }
                 }
                 unit.mounts[index].reload = 0.0;
@@ -1521,7 +1558,6 @@ impl UnitWorld {
                     def,
                     world,
                     combat,
-                    &targets,
                     frame,
                     self.last_delta,
                     &mut super::unit_combat_access::UnitCombatAccess::new(self),
@@ -1546,7 +1582,7 @@ impl UnitWorld {
             );
             let absorbed =
                 crate::world::blocks::defense::runtime::DefenseRuntime::absorb_explosion_candidates(
-                    world, &shields, unit.x, unit.y, damage,
+                    world, &shields, unit.x, unit.y, damage, frame,
                 );
             if !absorbed {
                 combat.damage_area_with(

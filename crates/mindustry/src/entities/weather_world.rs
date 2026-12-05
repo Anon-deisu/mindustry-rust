@@ -9,7 +9,7 @@ use crate::{
         util::noise::Noise,
     },
     content::StatusEffects,
-    core::World,
+    core::{World, runtime_context::UnitFrameContext},
     type_::{Weather, weather::WeatherKind},
     world::blocks::Attributes,
 };
@@ -220,9 +220,10 @@ impl WeatherWorld {
         delta: f32,
         wave_team: TeamId,
         headless: bool,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) {
         let identity = self.states[&id].identity.clone();
-        self.update_ref(world, units, &identity, delta, wave_team, headless);
+        self.update_ref(world, units, &identity, delta, wave_team, headless, frame);
     }
     pub fn update_ref(
         &mut self,
@@ -232,6 +233,7 @@ impl WeatherWorld {
         delta: f32,
         wave_team: TeamId,
         headless: bool,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) {
         let id = self.resolve(identity).id;
         let state = self.states.get_mut(&id).unwrap();
@@ -247,24 +249,35 @@ impl WeatherWorld {
             let speed = particle.force * state.intensity * delta;
             if speed > 0.001 {
                 let impulse = Vec2::new(state.wind_vector.x * speed, state.wind_vector.y * speed);
-                for id in units.unit_group.copy() {
-                    units.units.get_mut(&id).unwrap().impulse(impulse);
+                // ParticleWeather uses the Seq iterator, independently of
+                // EntityGroup.each's shared callback cursor.
+                let group = units.unit_group.clone();
+                let mut index = 0;
+                while index < group.size() {
+                    let reference = group.index(index);
+                    index += 1;
+                    units.resolve_ref_mut(world, &reference, None).impulse(impulse);
                 }
             }
         }
         if definition.status != StatusEffects::NONE {
             if state.effect_timer <= 0.0 {
                 state.effect_timer = definition.status_duration - 5.0;
-                for id in units.unit_group.copy() {
-                    if units.units[&id]
+                let group = units.unit_group.clone();
+                group.begin_update();
+                while let Some(reference) = group.next_update() {
+                    if units
+                        .resolve_ref(world, &reference, None)
                         .check_target(definition.status_air, definition.status_ground)
                     {
-                        units.apply_status(
-                            id,
+                        units.apply_status_ref(
+                            world,
+                            &reference,
                             definition.status,
                             definition.status_duration,
                             wave_team,
-                            &mut world.rng,
+                            None,
+                            frame,
                         );
                     }
                 }

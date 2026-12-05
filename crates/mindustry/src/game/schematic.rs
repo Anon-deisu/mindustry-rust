@@ -67,7 +67,7 @@ impl Schematic {
                 .resolve(&tile.block)
                 .cons_power
                 .as_ref()
-                .map_or(0.0, |power| power.usage)
+                .map_or(0.0, |power| power.power().usage)
         })
     }
     pub fn requirements(&self, blocks: &BlockStore, item_count: usize) -> ItemSeq {

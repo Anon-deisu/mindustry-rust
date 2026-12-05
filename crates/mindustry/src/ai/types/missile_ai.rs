@@ -8,7 +8,7 @@ use crate::{
         units::{
             ai_controller::{AIController, AITargeting},
             unit_controller::{UnitController, UnitControllerKind},
-            weapon_mount::WeaponTargetId,
+            weapon_mount::WeaponTargetRef,
         },
     },
     type_::{UnitEntityKind, UnitType},
@@ -58,9 +58,9 @@ impl MissileAI {
         if time >= definition.homing_delay {
             if let UnitControllerKind::Missile {
                 shooter: Some(shooter),
-            } = unit.controller
+            } = &unit.controller
             {
-                if let Some(shooter) = context.units.unit(shooter).filter(|shooter| !shooter.dead) {
+                if let Some(shooter) = context.units.unit(*shooter).filter(|shooter| !shooter.dead) {
                     unit.look_at(
                         Angles::angle_between(unit.x, unit.y, shooter.aim_x, shooter.aim_y),
                         definition,
@@ -86,7 +86,8 @@ impl MissileAI {
         if let Some(building) = context.world.build_world(unit.x, unit.y) {
             if definition.target_ground
                 && building.team != unit.team
-                && (self.base.target == Some(WeaponTargetId::Building(building.id))
+                && (self.base.target.as_ref()
+                    == Some(&WeaponTargetRef::Building(building.object_ref()))
                     || !context.world.resolve_block(&building.block).under_bullets)
             {
                 unit.has_target = true;
@@ -97,7 +98,7 @@ impl MissileAI {
 }
 pub struct MissileTargeting;
 impl AITargeting for MissileTargeting {
-    fn retarget_interval(&self, _target: Option<WeaponTargetId>) -> f32 {
+    fn retarget_interval(&self, _target: Option<&WeaponTargetRef>) -> f32 {
         4.0
     }
     fn find_target(
@@ -110,14 +111,14 @@ impl AITargeting for MissileTargeting {
         range: f32,
         air: bool,
         ground: bool,
-    ) -> Option<WeaponTargetId> {
+    ) -> Option<WeaponTargetRef> {
         let aimed_building =
-            if let UnitControllerKind::Missile { shooter: Some(id) } = unit.controller {
+            if let UnitControllerKind::Missile { shooter: Some(id) } = &unit.controller {
                 context
                     .units
-                    .unit(id)
+                    .unit(*id)
                     .and_then(|shooter| context.world.build_world(shooter.aim_x, shooter.aim_y))
-                    .map(|building| building.id)
+                    .map(|building| building.object_ref())
             } else {
                 None
             };
@@ -133,7 +134,7 @@ impl AITargeting for MissileTargeting {
             |building| {
                 ground
                     && (!context.world.resolve_block(&building.block).under_bullets
-                        || Some(building.id) == aimed_building)
+                        || Some(&building.object_ref()) == aimed_building.as_ref())
             },
         )
     }

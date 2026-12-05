@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/input/InputHandler.java
-use super::{placement::Placement, placement_hooks};
+use super::{placement::Placement, placement_chain, placement_hooks};
 use crate::{
     ContentId, EntityId, TilePosition,
     core::{World, runtime_context::UnitFrameContext},
@@ -31,13 +31,6 @@ pub enum InputEvent {
         item: ContentId,
         amount: i32,
     },
-    DropItem {
-        unit: EntityId,
-        item: ContentId,
-        x: f32,
-        y: f32,
-        angle: f32,
-    },
 }
 
 pub struct InputHandler {
@@ -54,6 +47,9 @@ pub struct InputHandler {
     pub logic_cam_speed: f32,
     pub last_plans: Vec<BuildPlanRef>,
     pub rotation: i32,
+    pub override_line_rotation: bool,
+    // InputHandler.PlaceLine.rotation survives calls when relativeTo returns -1.
+    line_rotation: i32,
     pub command_mode: bool,
     pub command_units: super::CommandSelection,
     pub command_buildings: Vec<crate::world::BuildingRef>,
@@ -86,6 +82,8 @@ impl Default for InputHandler {
             logic_cam_speed: 0.1,
             last_plans: Vec::new(),
             rotation: 1,
+            override_line_rotation: false,
+            line_rotation: 0,
             command_mode: false,
             command_units: Default::default(),
             command_buildings: Vec::new(),
@@ -177,15 +175,19 @@ impl InputHandler {
         let (team, x, y) = (current.team, current.x, current.y);
         let mut closest = None;
         let mut closest_distance = 0.0;
-        for id in units.unit_group.copy() {
-            let unit = &units.units[&id];
+        let group = units.unit_group.clone();
+        let mut index = 0;
+        while index < group.size() {
+            let reference = group.index(index);
+            index += 1;
+            let unit = units.resolve_ref(world, &reference, None);
             if unit.is_player() || unit.type_id != controlled_type || unit.dead || unit.team != team
             {
                 continue;
             }
             let distance = (unit.x - x).powi(2) + (unit.y - y).powi(2);
             if closest.is_none() || distance < closest_distance {
-                closest = Some(unit.unit_ref());
+                closest = Some(reference);
                 closest_distance = distance;
             }
         }
@@ -465,20 +467,20 @@ impl InputHandler {
         &mut self,
         world: &mut World,
         units: &mut UnitWorld,
-        player: &Player,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        player_handle: &EntityHandle,
         angle: f32,
-    ) {
-        let Some(unit) = player.unit_mut(world, units) else {
-            return;
-        };
-        self.events.push(InputEvent::DropItem {
-            unit: unit.id,
-            item: unit.stack.item,
-            x: unit.x,
-            y: unit.y,
-            angle,
-        });
-        unit.clear_item();
+    ) -> std::io::Result<()> {
+        let player = frame.players.resolve_handle(player_handle).id;
+        crate::net::input_calls::call_input(
+            frame,
+            world,
+            units,
+            combat,
+            Some(player),
+            crate::net::input_calls::InputCall::DropItem { angle },
+        )
     }
     pub fn can_tap_player(
         &self,
@@ -575,12 +577,15 @@ impl InputHandler {
                 self.item_deposit_cooldown = frame.state.rules.item_deposit_cooldown;
             }
         } else {
+            let angle = crate::arc::math::Angles::angle(x - player.x, y - player.y);
             self.drop_item(
                 world,
                 units,
-                player,
-                crate::arc::math::Angles::angle(x - player.x, y - player.y),
-            );
+                combat,
+                frame,
+                player_handle,
+                angle,
+            )?;
         }
         Ok(())
     }
@@ -823,30 +828,46 @@ impl InputHandler {
         x2: i32,
         y2: i32,
         diagonal: bool,
-        _rectangle: bool,
+        mobile: bool,
+        swap_diagonal: bool,
         conveyor_pathfinding: bool,
         block_replace: bool,
     ) {
         self.line_plans.clear();
         let Some(id) = self.block.as_ref() else { return };
         let block = world.resolve_block(id);
-        let diagonal = diagonal != block.swap_diagonal_placement;
+        let diagonal = (diagonal != (mobile && swap_diagonal)) != block.swap_diagonal_placement;
+        let start = world.tile(x, y).and_then(|tile| tile.build.as_ref());
+        let end = world.tile(x2, y2).and_then(|tile| tile.build.as_ref());
         let mut points = if diagonal && block.allow_diagonal {
-            Placement::pathfind_line(
-                world,
-                Some(id),
-                block.conveyor_placement,
-                conveyor_pathfinding,
-                x,
-                y,
-                x2,
-                y2,
-            )
+            if start.is_some_and(|reference| placement_chain::is_chained(world, units, reference))
+                && end.is_some_and(|reference| placement_chain::is_chained(world, units, reference))
+                && block.can_replace(world.resolve_block(&world.resolve_building_ref(units, end.unwrap(), None).block))
+                && block.can_replace(world.resolve_block(&world.resolve_building_ref(units, start.unwrap(), None).block))
+            {
+                Placement::upgrade_line(world, units, Some(id), conveyor_pathfinding, x, y, x2, y2)
+            } else {
+                Placement::pathfind_line(
+                    world, Some(id), block.conveyor_placement, conveyor_pathfinding, x, y, x2, y2,
+                )
+            }
         } else if block.allow_rectangle_placement {
             Placement::normalize_rectangle(x, y, x2, y2, block.size)
         } else {
             Placement::normalize_line(x, y, x2, y2)
         };
+        let mut end_rotation = -1;
+        if points.len() > 1
+            && end.is_some_and(|reference| placement_chain::is_chained(world, units, reference))
+        {
+            let previous = points[points.len() - 2];
+            if !world.tile(previous.x, previous.y)
+                .and_then(|tile| tile.build.as_ref())
+                .is_some_and(|reference| placement_chain::is_chained(world, units, reference))
+            {
+                end_rotation = world.resolve_building_ref(units, end.unwrap(), None).rotation;
+            }
+        }
         if let Some(definition) = world.logistics.definitions.get(&id.object_id()) {
             let definition = definition.borrow();
             if let crate::world::blocks::distribution::runtime::LogisticsBlock::BeamNode(config) = &*definition {
@@ -882,44 +903,54 @@ impl InputHandler {
                 |point, other| (point.x - other.x).abs().max((point.y - other.y).abs()) <= range,
             );
         }
-        let base_rotation = if x == x2 && y == y2 {
-            self.rotation
-        } else {
-            ((crate::arc::math::Angles::angle((x2 - x) as f32, (y2 - y) as f32) + 45.0) / 90.0)
-                as i32
-                % 4
-        };
+        if let Some(definition) = world.processors.definitions.get(&id.object_id()) {
+            let definition = definition.borrow();
+            if let crate::world::blocks::logic::runtime::LogicDefinition::Light(light) = &*definition {
+                let context = environment.context(world, units);
+                light.change_placement_path(&mut points, |point| {
+                    Build::valid_place(&context, id, team, point.x, point.y, self.rotation, true, true)
+                });
+            }
+        }
+        let mut base_rotation = self.rotation;
+        if !self.override_line_rotation || diagonal {
+            base_rotation = if x == x2 && y == y2 {
+                self.rotation
+            } else {
+                ((crate::arc::math::Angles::angle((x2 - x) as f32, (y2 - y) as f32) + 45.0) / 90.0)
+                    as i32 % 4
+            };
+        }
+        let mut previous_bounds = crate::arc::math::geom::Rect::new(-1.0, -1.0, 0.0, 0.0);
         for (index, point) in points.iter().enumerate() {
-            if self.line_plans.last().is_some_and(|previous| {
-                let previous = previous.borrow();
-                Build::bounds(block, previous.x, previous.y)
-                    .overlaps(Build::bounds(block, point.x, point.y))
-            }) {
+            let bounds = Build::bounds(block, point.x, point.y);
+            if bounds.overlaps(previous_bounds) {
                 continue;
             }
-            let rotation = if points.len() > 1 && !block.ignore_line_rotation {
+            if (!self.override_line_rotation || diagonal) && !(block.ignore_line_rotation && !mobile) {
                 let direction = if index + 1 < points.len() {
                     let next = points[index + 1];
                     crate::world::Tile::relative(point.x, point.y, next.x, next.y) as i32
-                } else if block.conveyor_placement {
+                } else if end_rotation != -1 {
+                    end_rotation
+                } else if block.conveyor_placement && index > 0 {
                     let previous = points[index - 1];
                     crate::world::Tile::relative(previous.x, previous.y, point.x, point.y) as i32
                 } else {
                     base_rotation
                 };
-                if direction == -1 {
-                    self.rotation
-                } else {
-                    direction
+                if direction != -1 {
+                    self.line_rotation = direction;
                 }
             } else {
-                self.rotation
-            };
+                self.line_rotation = self.rotation;
+            }
+            self.rotation = self.line_rotation;
             let mut plan =
-                BuildPlan::configured(point.x, point.y, rotation, block, block.next_config());
+                BuildPlan::configured(point.x, point.y, self.line_rotation, block, block.next_config());
             plan.anim_scale = 1.0;
             self.line_plans.push(plan.into());
-            self.rotation = rotation;
+            previous_bounds = bounds;
         }
         if block_replace {
             let context = environment.context(world, units);

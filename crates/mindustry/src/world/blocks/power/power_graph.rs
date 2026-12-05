@@ -157,7 +157,7 @@ impl PowerGraph {
             let b = world.building(id);
             if b.enabled {
                 total += b.power.as_ref().unwrap().status
-                    * world.block(&b.block).cons_power.as_ref().unwrap().capacity;
+                    * world.block(&b.block).cons_power.as_ref().unwrap().power().capacity;
             }
         }
         total
@@ -169,18 +169,31 @@ impl PowerGraph {
             let b = world.building(id);
             if b.enabled {
                 total += (1.0 - b.power.as_ref().unwrap().status)
-                    * world.block(&b.block).cons_power.as_ref().unwrap().capacity;
+                    * world.block(&b.block).cons_power.as_ref().unwrap().power().capacity;
             }
         }
         total
     }
 
     pub fn total_battery_capacity(&self, world: &impl PowerWorld) -> f32 {
+        self.total_battery_capacity_with(
+            |reference| world.building(reference),
+            |reference| world.block(reference),
+        )
+    }
+
+    /// The same source loop with original-member resolution supplied by a
+    /// read-only scene, including buildings carried by its canonical UnitWorld.
+    pub fn total_battery_capacity_with<'a>(
+        &self,
+        mut resolve_building: impl FnMut(&BuildingRef) -> &'a Building,
+        mut resolve_block: impl FnMut(&ContentRef) -> &'a Block,
+    ) -> f32 {
         let mut total = 0.0;
-        for id in &self.batteries {
-            let b = world.building(id);
-            if b.enabled {
-                total += world.block(&b.block).cons_power.as_ref().unwrap().capacity;
+        for reference in &self.batteries {
+            let building = resolve_building(reference);
+            if building.enabled {
+                total += resolve_block(&building.block).cons_power.as_ref().unwrap().power().capacity;
             }
         }
         total
@@ -210,7 +223,7 @@ impl PowerGraph {
         }
         for id in &self.batteries {
             let b = world.building(id);
-            if b.enabled && world.block(&b.block).cons_power.as_ref().unwrap().capacity > 0.0 {
+            if b.enabled && world.block(&b.block).cons_power.as_ref().unwrap().power().capacity > 0.0 {
                 let status = &mut world.building_mut(id).power.as_mut().unwrap().status;
                 *status += (1.0 - *status) * charged_fraction;
             }
@@ -245,17 +258,17 @@ impl PowerGraph {
         };
         for id in &self.consumers {
             let b = world.building(id);
-            let cons = world.block(&b.block).cons_power.as_ref().unwrap();
-            let status = if cons.buffered {
-                if zero(cons.capacity) {
+            let cons = world.block(&b.block).cons_power.as_ref().unwrap().clone();
+            let status = if cons.power().buffered {
+                if zero(cons.power().capacity) {
                     continue;
                 }
                 let rate = world.requested_power(id) * coverage * b.delta(delta);
-                (b.power.as_ref().unwrap().status + rate / cons.capacity).clamp(0.0, 1.0)
+                (b.power.as_ref().unwrap().status + rate / cons.power().capacity).clamp(0.0, 1.0)
             } else if b.should_consume_power {
                 coverage
             } else {
-                let estimate = produced / (needed + cons.usage * b.delta(delta));
+                let estimate = produced / (needed + cons.power().usage * b.delta(delta));
                 if estimate.is_nan() {
                     0.0
                 } else {
@@ -307,7 +320,7 @@ impl PowerGraph {
         let block = world.block(&world.building(id).block);
         let produces = block.outputs_power;
         let consumes = block.consumes_power;
-        let buffered = block.cons_power.as_ref().is_some_and(|p| p.buffered);
+        let buffered = block.cons_power.as_ref().is_some_and(|p| p.power().buffered);
         let has_consumer = block.cons_power.is_some();
         self.add_fields(
             world.building_mut(id),
@@ -324,7 +337,7 @@ impl PowerGraph {
             building,
             block.outputs_power,
             block.consumes_power,
-            block.cons_power.as_ref().is_some_and(|p| p.buffered),
+            block.cons_power.as_ref().is_some_and(|p| p.power().buffered),
             block.cons_power.is_some(),
         );
     }

@@ -17,18 +17,13 @@ use crate::{
     type_::{UnitType, Weapon},
 };
 
-pub type UnitRenderTargets = std::collections::BTreeMap<
-    crate::EntityId,
-    crate::type_::weapons::repair_beam_weapon::HealBeamTarget,
->;
-
 /// Read-only world/configuration inputs used while the canonical current Unit
 /// is mutably borrowed for beam state and source-defined Mech body translation.
 #[derive(Clone, Copy)]
 pub struct UnitDrawContext<'a> {
     pub world: &'a World,
     pub rules: &'a crate::game::Rules,
-    pub targets: &'a UnitRenderTargets,
+    pub units: &'a crate::entities::UnitWorld,
     pub lod: &'a super::Lod,
     pub editor: bool,
     pub time: f32,
@@ -164,7 +159,7 @@ impl UnitRenderer {
             unit,
             def,
             context.world,
-            context.targets,
+            context.units,
             context.rules,
             context.editor,
             context.time,
@@ -361,30 +356,6 @@ impl UnitRenderer {
         );
         draw.mix = Color::CLEAR;
     }
-    /// Renderer-only target projections from the canonical live store. Capture
-    /// once before mutably drawing mounts so RepairBeam retains its state.
-    pub fn repair_targets(
-        units: &std::collections::BTreeMap<crate::EntityId, Unit>,
-    ) -> std::collections::BTreeMap<
-        crate::EntityId,
-        crate::type_::weapons::repair_beam_weapon::HealBeamTarget,
-    > {
-        units
-            .iter()
-            .map(|(&id, unit)| {
-                (
-                    id,
-                    crate::type_::weapons::repair_beam_weapon::HealBeamTarget {
-                        id,
-                        x: unit.x,
-                        y: unit.y,
-                        hit_size: unit.hit_size,
-                        rotation: unit.rotation,
-                    },
-                )
-            })
-            .collect()
-    }
     /// Original Weapon.draw followed immediately by its subclass override.
     /// The temporary ownership move is restored; healing lastEnd/offset remains
     /// in the one canonical mount, never in a detached clone.
@@ -392,10 +363,7 @@ impl UnitRenderer {
         unit: &mut Unit,
         def: &UnitType,
         world: &World,
-        unit_targets: &std::collections::BTreeMap<
-            crate::EntityId,
-            crate::type_::weapons::repair_beam_weapon::HealBeamTarget,
-        >,
+        units: &crate::entities::UnitWorld,
         rules: &crate::game::Rules,
         editor: bool,
         time: f32,
@@ -406,7 +374,7 @@ impl UnitRenderer {
         lod: &super::Lod,
     ) {
         use crate::{
-            entities::units::weapon_mount::WeaponTargetId,
+            entities::units::weapon_mount::WeaponTargetRef,
             type_::{weapon::WeaponBehavior, weapons::repair_beam_weapon::HealBeamTarget},
         };
         if unit.hidden_in_fog {
@@ -421,19 +389,35 @@ impl UnitRenderer {
                 | WeaponBehavior::PointDefense(_)
                 | WeaponBehavior::PointDefenseBullet(_) => {}
                 WeaponBehavior::RepairBeam(repair) => {
-                    let target = mount.target.and_then(|target| match target {
-                        WeaponTargetId::Unit(id) => unit_targets.get(&id).copied(),
-                        WeaponTargetId::Building(id) => {
-                            world.buildings.get(&id).map(|building| HealBeamTarget {
-                                id,
-                                x: building.x,
-                                y: building.y,
-                                hit_size: world.resolve_block(&building.block).size as f32 * 8.0,
+                    let target = if unit.can_shoot() && !weapon.controllable {
+                        mount.target.as_ref().and_then(|target| match target {
+                        WeaponTargetRef::Unit(reference) => {
+                            let target = units.resolve_ref(world, reference, Some(unit));
+                            Some(HealBeamTarget {
+                                id: target.id,
+                                x: target.x,
+                                y: target.y,
+                                hit_size: target.hit_size,
+                                rotation: target.rotation,
+                            })
+                        }
+                        WeaponTargetRef::Building(reference) => {
+                            let target = world.resolve_building_ref_with_detached(
+                                units, reference, &[], &[unit], &[],
+                            );
+                            Some(HealBeamTarget {
+                                id: target.id,
+                                x: target.x,
+                                y: target.y,
+                                hit_size: world.resolve_block(&world.resolve_tile(target.tile_ref()).block).size as f32 * 8.0,
                                 rotation: 0.0,
                             })
                         }
-                        WeaponTargetId::Bullet(_) | WeaponTargetId::Position { .. } => None,
-                    });
+                        WeaponTargetRef::Bullet(_) | WeaponTargetRef::Position { .. } => None,
+                        })
+                    } else {
+                        None
+                    };
                     repair.draw(weapon, unit, mount, target, time, regions, draw, lod);
                 }
                 WeaponBehavior::Mine(mine) => mine.draw(

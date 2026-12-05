@@ -7,7 +7,7 @@ use crate::{
         math::{Angles, Mathf, Rect, Vec2},
     },
     content::StatusEffects,
-    core::World,
+    core::{World, runtime_context::UnitFrameContext},
     entities::{
         UnitCombatAccess, UnitWorld,
         comp::{health_comp::HealthComp, physics_comp::PhysicsComp},
@@ -203,9 +203,7 @@ impl TractorBeamBuild {
         building: &mut Building,
         world: &mut World,
         units: &mut UnitWorld,
-        rules: &Rules,
-        fog: &FogControl,
-        campaign: bool,
+        frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
         events: &mut Vec<TurretEvent>,
     ) {
@@ -222,7 +220,15 @@ impl TractorBeamBuild {
             config.retarget_time,
             world.time,
         ) {
-            self.target = self.find_target(&config, building, world, units, rules, fog, campaign);
+            self.target = self.find_target(
+                &config,
+                building,
+                world,
+                units,
+                &frame.state.rules,
+                frame.fog,
+                frame.state.is_campaign(),
+            );
         }
         if self.target.is_some() {
             if let Some(coolant) = &config.coolant {
@@ -236,17 +242,17 @@ impl TractorBeamBuild {
                     .min(coolant.amount() * delta)
                     .min(((1.0 / self.coolant_multiplier) / heat_capacity).max(0.0));
                 building.liquids.as_mut().unwrap().remove(liquid, used);
-                if Mathf::chance(&mut world.rng, (0.06 * used) as f64) {
+                if Mathf::chance(&mut world.rng, 0.06 * used as f64) {
                     let size = world.resolve_block(&building.block).size;
-                    events.push(TurretEvent::Effect {
-                        name: config.cool_effect.clone(),
-                        x: building.x + world.rng.range(size as f32 * 4.0),
-                        y: building.y + world.rng.range(size as f32 * 4.0),
-                        rotation: 0.0,
-                        color: Color::WHITE,
-                    });
+                    let name = config.cool_effect.clone();
+                    let x = building.x + world.rng.range(size as f32 * 4.0);
+                    let y = building.y + world.rng.range(size as f32 * 4.0);
+                    drop(config);
+                    frame.emit_plain_effect(&world.timers, &name, x, y, 0.0, Color::WHITE);
+                    config = definition.borrow();
                 }
-                self.coolant_multiplier = 1.0 + used * heat_capacity * self.coolant_multiplier;
+                self.coolant_multiplier = 1.0
+                    + used * world.liquids[liquid as usize].heat_capacity * self.coolant_multiplier;
             }
         }
         self.any = false;
@@ -283,7 +289,7 @@ impl TractorBeamBuild {
                     let damage = config.damage
                         * eff
                         * building.time_scale
-                        * rules.block_damage(building.team)
+                        * frame.state.rules.block_damage(building.team)
                         * delta;
                     drop(config);
                     let _damage = UnitCombatAccess::new(units).damage_ref_pierce(
@@ -291,7 +297,7 @@ impl TractorBeamBuild {
                         &reference,
                         damage,
                         with_effect,
-                        rules,
+                        &frame.state.rules,
                         None,
                     );
                     config = definition.borrow();
@@ -307,8 +313,9 @@ impl TractorBeamBuild {
                         &reference,
                         status,
                         duration,
-                        rules.wave_team,
+                        frame.state.rules.wave_team,
                         None,
+                        frame,
                     );
                     config = definition.borrow();
                 }

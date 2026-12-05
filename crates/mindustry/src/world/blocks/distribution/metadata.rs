@@ -228,6 +228,11 @@ impl LogisticsRuntime {
                 config.launch_time / 60.0,
                 StatUnit::SECONDS,
             ),
+            LogisticsBlock::LandingPad(config) => stats.add_number(
+                Stat::COOLDOWN_TIME,
+                (config.cooldown_time + config.arrival_duration) / 60.0,
+                StatUnit::SECONDS,
+            ),
             LogisticsBlock::DuctBridge(config) => stats.add_number(
                 Stat::ITEMS_MOVED,
                 60.0 / config.speed,
@@ -473,7 +478,7 @@ impl LogisticsRuntime {
                     let maximum = config.stat_warmup(0.001);
                     let equal = config.stat_warmup(
                         1.0 - crate::arc::math::Mathf::pow(
-                            power.usage / config.generator.power_production,
+                            power.power().usage / config.generator.power_production,
                             1.0 / 5.0,
                         ),
                     );

@@ -2,10 +2,13 @@
 //! The canonical user collection and launch-loadout index; rendering owns its preview buffers.
 use super::{SchematicBlockKind, SchematicHandle, Schematics};
 use crate::{
+    TilePosition,
+    core::World,
+    entities::UnitWorld,
     content::{ContentRegistry, Loadouts},
     ctype::{ContentRef, ContentValue},
     world::{
-        Block, BlockStore,
+        Block, BlockStore, Building, BuildingRef,
         meta::{BlockFlag, BuildVisibility},
     },
 };
@@ -20,6 +23,8 @@ use std::{
 pub struct SchematicLibraryContext<'a> {
     pub registry: &'a ContentRegistry,
     pub blocks: &'a BlockStore,
+    pub world: &'a World,
+    pub units: &'a UnitWorld,
     pub network_client: bool,
     pub researched: &'a HashSet<ContentValue>,
 }
@@ -110,6 +115,7 @@ impl SchematicsLibrary {
             context.registry,
             context.blocks,
             kind,
+            &|position| context.world.build_at(position).map(Building::object_ref),
         )?));
         self.all.push(Rc::clone(&schematic));
         self.check_loadout(&schematic, true, context);
@@ -134,7 +140,10 @@ impl SchematicsLibrary {
         self.all.push(Rc::clone(&schematic));
         let name = crate::arc::util::strings::sanitize_filename(schematic.borrow().name());
         let path = self.find_file(&name);
-        let result = self.write_file(&schematic, &path, context.registry, context.blocks);
+        let result = self.write_file(
+            &schematic, &path, context.registry, context.blocks,
+            &|reference| context.world.resolve_building_ref(context.units, reference, None).tile,
+        );
         if result.is_ok() {
             schematic.borrow_mut().file = Some(path);
         }
@@ -148,10 +157,11 @@ impl SchematicsLibrary {
         schematic: &SchematicHandle,
         registry: &ContentRegistry,
         blocks: &BlockStore,
+        position: &impl Fn(&BuildingRef) -> TilePosition,
     ) -> io::Result<()> {
         let file = schematic.borrow().file.clone();
         let result = match file {
-            Some(file) => self.write_file(schematic, &file, registry, blocks),
+            Some(file) => self.write_file(schematic, &file, registry, blocks, position),
             None => Ok(()),
         };
         self.sort();
@@ -206,6 +216,7 @@ impl SchematicsLibrary {
             target.borrow().file.as_ref().unwrap(),
             context.registry,
             context.blocks,
+            &|reference| context.world.resolve_building_ref(context.units, reference, None).tile,
         )
     }
     pub fn export_file(
@@ -214,16 +225,18 @@ impl SchematicsLibrary {
         path: &Path,
         registry: &ContentRegistry,
         blocks: &BlockStore,
+        position: &impl Fn(&BuildingRef) -> TilePosition,
     ) -> io::Result<()> {
-        self.write_file(schematic, path, registry, blocks)
+        self.write_file(schematic, path, registry, blocks, position)
     }
     pub fn export_base64(
         &self,
         schematic: &SchematicHandle,
         registry: &ContentRegistry,
         blocks: &BlockStore,
+        position: &impl Fn(&BuildingRef) -> TilePosition,
     ) -> io::Result<String> {
-        Schematics::write_base64(&mut schematic.borrow_mut(), registry, blocks)
+        Schematics::write_base64(&mut schematic.borrow_mut(), registry, blocks, position)
     }
     pub fn import_file(
         &mut self,
@@ -236,6 +249,7 @@ impl SchematicsLibrary {
             context.registry,
             context.blocks,
             kind,
+            &|position| context.world.build_at(position).map(Building::object_ref),
         )?));
         self.add(Rc::clone(&schematic), context)?;
         Ok(schematic)
@@ -251,6 +265,7 @@ impl SchematicsLibrary {
             context.registry,
             context.blocks,
             kind,
+            &|position| context.world.build_at(position).map(Building::object_ref),
         )?));
         self.add(Rc::clone(&schematic), context)?;
         Ok(schematic)
@@ -261,9 +276,10 @@ impl SchematicsLibrary {
         path: &Path,
         registry: &ContentRegistry,
         blocks: &BlockStore,
+        position: &impl Fn(&BuildingRef) -> TilePosition,
     ) -> io::Result<()> {
         fs::create_dir_all(path.parent().unwrap())?;
-        Schematics::write_file(&mut schematic.borrow_mut(), path, registry, blocks)
+        Schematics::write_file(&mut schematic.borrow_mut(), path, registry, blocks, position)
     }
     fn find_file(&self, name: &str) -> PathBuf {
         let name = if name.is_empty() { "empty" } else { name };

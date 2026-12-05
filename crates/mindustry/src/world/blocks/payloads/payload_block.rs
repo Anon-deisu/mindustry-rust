@@ -108,13 +108,24 @@ impl PayloadBlockState {
         block: &PayloadBlock,
         payload: Payload,
     ) {
+        let position = (payload.x(), payload.y());
+        let rotation = payload.rotation();
+        self.payload = Some(payload);
+        self.finish_unit_payload(building, base, position, rotation);
+    }
+    pub fn finish_unit_payload(
+        &mut self,
+        building: &Building,
+        base: &Block,
+        position: (f32, f32),
+        rotation: f32,
+    ) {
         let extent = base.size as f32 * TILE_SIZE / 2.0;
         self.pay_vector = Vec2::new(
-            (payload.x() - building.x).clamp(-extent, extent),
-            (payload.y() - building.y).clamp(-extent, extent),
+            (position.0 - building.x).clamp(-extent, extent),
+            (position.1 - building.y).clamp(-extent, extent),
         );
-        self.pay_rotation = payload.rotation();
-        self.payload = Some(payload);
+        self.pay_rotation = rotation;
     }
     pub fn update_payload(&mut self, building: &Building) {
         if let Some(payload) = &mut self.payload {

@@ -103,7 +103,7 @@ pub fn height(
     let building = world.resolve_building_ref(units, reference, None);
     let (name, _) = display_header(world, units, reference, bundle);
     let mut height = 10.0 * scale + header_height(&name, scale, metrics);
-    if building.team != player_team {
+    if !consumption.displayed_for_team() {
         return height;
     }
     height += bars.height(scale);
@@ -197,7 +197,7 @@ pub fn draw(
         FontKind::Default,
     );
     y -= header_height(&name, scale, metrics);
-    if building.team != player_team {
+    if !consumption.displayed_for_team() {
         list.color = WHITE;
         return;
     }

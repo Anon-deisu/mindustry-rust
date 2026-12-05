@@ -1,0 +1,127 @@
+{
+  "reviewed_utc": "2026-12-05T03:54:23.562492+00:00",
+  "snapshot": "diagnostic112-src",
+  "publication_parent": "a2d85fdf19aa9f53f011a041f24a2fb2f90b3dfb",
+  "manifest_sha256": "d21bd6ae92f55dc7c89e1b6e5242d3102f679e35b11822a87ae0de571e07670c",
+  "frozen_utc": "2026-12-05T03:40:51.593463+00:00",
+  "source_files": 1752,
+  "delta_from_109b": {
+    "added": [
+      "crates/desktop/src/native_builder_plan.rs",
+      "crates/mindustry/src/entities/unit_group.rs",
+      "crates/mindustry/src/entities/units/weapon_target.rs",
+      "crates/mindustry/src/input/placement_chain.rs",
+      "crates/mindustry/src/ui/fragments/building_bars/campaign.rs",
+      "crates/mindustry/src/ui/fragments/building_bars/diode.rs",
+      "crates/mindustry/src/world/blocks/defense/build_turret_runtime.rs",
+      "crates/mindustry/src/world/blocks/distribution/transport_init.rs",
+      "crates/mindustry/src/world/blocks/logic/building_state.rs",
+      "crates/mindustry/src/world/consumers/consumer_ref.rs"
+    ],
+    "modified_count": 254,
+    "deleted": []
+  },
+  "accepted_ui_files_retained": {
+    "crates/mindustry/src/editor/map_assets_dialog.rs": {
+      "109b_sha256": "fae278d06df66180455533928b5dcc3e9d6937d64e6a75965d64eda11c022f1d",
+      "112_sha256": "fae278d06df66180455533928b5dcc3e9d6937d64e6a75965d64eda11c022f1d",
+      "equal": true
+    },
+    "crates/mindustry/src/editor/map_info_dialog.rs": {
+      "109b_sha256": "57d146dff7e34425cc923c9fcc5117862beb49fcb15287c559c7c3764075b72b",
+      "112_sha256": "57d146dff7e34425cc923c9fcc5117862beb49fcb15287c559c7c3764075b72b",
+      "equal": true
+    },
+    "crates/mindustry/src/editor/map_objective_fields.rs": {
+      "109b_sha256": "8d873e0b3b578b45107c600fc95bf43b8d44ae59a02c138ce1e1b6d52500502c",
+      "112_sha256": "8d873e0b3b578b45107c600fc95bf43b8d44ae59a02c138ce1e1b6d52500502c",
+      "equal": true
+    },
+    "crates/mindustry/src/editor/map_objectives_canvas.rs": {
+      "109b_sha256": "bea61c924b1ea2b4cb9a6143b530ea090857660dd2677934d7ef383d8eca4452",
+      "112_sha256": "bea61c924b1ea2b4cb9a6143b530ea090857660dd2677934d7ef383d8eca4452",
+      "equal": true
+    },
+    "crates/mindustry/src/editor/sector_generate_dialog.rs": {
+      "109b_sha256": "da1111e416f04c0d9f3ae441dca134345de6e9b1db04576cff53122a1a2708a0",
+      "112_sha256": "da1111e416f04c0d9f3ae441dca134345de6e9b1db04576cff53122a1a2708a0",
+      "equal": true
+    },
+    "crates/mindustry/src/ui/dialogs/editor_maps_dialog.rs": {
+      "109b_sha256": "c5632c550c40ec1b7d784c985afab52dc1f958a2259e6333f0209d01ff778bcd",
+      "112_sha256": "c5632c550c40ec1b7d784c985afab52dc1f958a2259e6333f0209d01ff778bcd",
+      "equal": true
+    },
+    "crates/mindustry/src/ui/dialogs/map_generate_dialog.rs": {
+      "109b_sha256": "6d0229c9bb96d87369889cbec0fe8602cb2b1c09320cb8a198b83be3c71050c3",
+      "112_sha256": "6d0229c9bb96d87369889cbec0fe8602cb2b1c09320cb8a198b83be3c71050c3",
+      "equal": true
+    },
+    "crates/mindustry/src/ui/dialogs/mod_browser_dialog.rs": {
+      "109b_sha256": "4e1d0b3e2cfc20febd54d52ba81f9b9600a5c9977c7ea602780f8f772a355764",
+      "112_sha256": "4e1d0b3e2cfc20febd54d52ba81f9b9600a5c9977c7ea602780f8f772a355764",
+      "equal": true
+    }
+  },
+  "startup_launcher_unchanged": true,
+  "sampled_source_sha256": {
+    "crates/mindustry/src/entities/units/ai_controller.rs": "376f6d2f055e405a09380522fc34a360787b2e0a614a3e691d7df6754a11f23e",
+    "crates/mindustry/src/entities/units/weapon_mount.rs": "f93bc390c325cd89c3e226f91e63f38de52b65184c30a47ff68f8b2d3f853aba",
+    "crates/mindustry/src/entities/units/weapon_target.rs": "1da41e5bdc29c4becf75c0427a8f201862c25365a955d337d762dbc0af9c2305",
+    "crates/mindustry/src/world/consumers/consumer_ref.rs": "4ff08cb260f5c36cedf1ff2a400455f8958856e27a67fdbb650c51857a12a069",
+    "crates/mindustry/src/world/block.rs": "7fbc8b95e3b632a2a4dfd625c90735d1c9cdd58a657f92989ad38ae05efd8d45",
+    "crates/mindustry/src/entities/unit_group.rs": "1343b2a2bdae6ad396697ce0222aff03d7c302d1ac1fb5bc14a0a43a13a8dfd3",
+    "crates/mindustry/src/entities/unit_world.rs": "23b0c24a889b71b19a45f93e9f0386fb7ebf105ed24607b494121db380342d89",
+    "crates/mindustry/src/entities/effect.rs": "9972d6ec967ec3be83a6119a002fd5c43348f018592448b207b8f6b0b9a6b125",
+    "crates/mindustry/src/core/runtime_context.rs": "9e0d47ea4142c1bb8dc5d4fa0a08d7bad940f7e3cfe1c863192c87909c8257f0",
+    "crates/desktop/src/main.rs": "76c7be3c9ccb5234b31c9833950aabe55196302bfcbb44dea0fea426456ac8db",
+    "crates/mindustry/src/io/save_runtime.rs": "0e22137da18298e9bb3ede5c3b5b60a97fde8ac217874d4b6e1f71a154545af4",
+    "crates/mindustry/src/logic/l_var.rs": "9ddb6588fcbb1a02afcba28b1a0919dd40f2b9f1062430c0edac25297bfa033e",
+    "crates/mindustry/src/logic/l_executor.rs": "555e0091b2374a71e0290064dcd549368e62b4f02cd94e1cfbc74700f0cc8cf7",
+    "crates/mindustry/src/world/blocks/logic/logic_block.rs": "2546824a0157cb35140902d8c854ff72e8be80e91c51c1bce68ae7f30b02f761",
+    "crates/mindustry/src/world/blocks/logic/building_state.rs": "a27c01ded7736d87fa6cc0fd90cd3a9e9af3afe0e34ef13e9dbcf825b529657f",
+    "crates/mindustry/src/input/placement_chain.rs": "a8bc70a646de1f3194d13f831f19e9c7e23d366965b21c7230190c9b695a3267",
+    "crates/mindustry/src/world/blocks/defense/build_turret_runtime.rs": "7081983d9b357d74d4a27b36635ff0bccea05d99a284529cf9aa501b8d19f724",
+    "crates/desktop/src/native_builder_plan.rs": "e445fd015928fd51af7bfd1e77695ebdcb9e85b3e3148b8175a3ebf1fb51e965",
+    "crates/mindustry/src/world/blocks/distribution/transport_init.rs": "37b3df395f4fbc706f6eb8ccf6adb82c7db55ccaada42cb44253a34c77aae1d4",
+    "crates/mindustry/src/world/blocks/campaign/landing_runtime.rs": "3377fe579d9d12a08b287db4cbab25ef04f47a79fc603398a031c5743323a855",
+    "crates/mindustry/src/ui/fragments/building_bars/campaign.rs": "bcda3141e53bfcb77139b155e22725c22221948ce37871ebccd37909e1594606",
+    "crates/mindustry/src/world/retained_objects.rs": "6253ad814a90dccd90ed93633b3faa21a5ba4876e818414752720e1f7873c1b6",
+    "crates/mindustry/src/core/logic.rs": "d2f3dc40693670497e65aa8b2bbf3fa0e1427eeead781b3bb1f9312ddea376f9",
+    "crates/mindustry/src/world/blocks/defense/runtime_execution.rs": "7e81841cda2fb09db03daea3226ccb9df558aa207644e8eb73264c2b94748c65"
+  },
+  "evidence_sha256": {
+    "native112-scope.json": "03057a7ff3dfd601609055fc65faa0590bea58e631f840ce09a8f311694db6b9",
+    "native112-result.md": "bf075df9e7ccd2d494942530f93dafa8d01534fd52630994e26a895402a959d9",
+    "native112-acceptance.json": "d8713118c15cb8d31813c0d8d295f95d4b027d43be12a2906c8e582b044c2f66",
+    "native112-save-run.json": "61399cf081cdce7cb4422624c94c7ad7426af2801f96b9530704dc86c8fc0d04",
+    "check112-command.json": "c285d509a82f38d39efe91aae95e7fcc59e20ac184c950a5068b9b4fd0e8dd11",
+    "check112-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "check112-errors.json": "a5338d955b09046ec0b16f3a9625b7955c763aae07dc722e474e6078745f932f",
+    "build112-command.json": "56d2a9b5c129f2032d47c6cb5fcb89ab8b49956c7d96acd3702361df28324e52",
+    "build112-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "build112-evidence.json": "07b52a7526626ff39601b8ed801d72949a8ca058530c4680e035dfbc41f3d2d6"
+  },
+  "later_implementation_exclusions": [
+    {
+      "feature": "later campaign init provider",
+      "fixed_source_fact": "world/blocks/campaign/content_init.rs absent; campaign/mod.rs and block_content_init.rs have no new provider/export dispatch"
+    },
+    {
+      "feature": "later Accelerator content-array callback",
+      "fixed_source_fact": "Mods::prepare_content_with_bundle and data_patcher capacity lifecycle use base Block callback; distribution runtime lacks new subtype check_content_array_capacity"
+    },
+    {
+      "feature": "later logic fetch/status",
+      "fixed_source_fact": "l_assembler opcode match and LInstruction lack Fetch/Status and apply_status_ref"
+    },
+    {
+      "feature": "later production logic sensing",
+      "fixed_source_fact": "logic runtime state sensing dispatch includes defense then turret, not new production.sense_state path"
+    }
+  ],
+  "full_upstream_vendor_audit_repeated": false,
+  "full_native_evidence_reaudit": false,
+  "source_or_candidate_edited": false,
+  "cargo_tests_native_git_run": false
+}

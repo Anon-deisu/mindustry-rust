@@ -7,7 +7,7 @@ use crate::{
     TilePosition,
     arc::{graphics::Color, math::Rand},
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, Unit, UnitCombatAccess, combat_world::CombatEvent},
+    entities::{CombatWorld, Unit, UnitCombatAccess},
     game::event_type::Trigger,
     world::{
         Block, Building, BuildingRef,
@@ -115,7 +115,7 @@ pub fn update_nuclear(
     delta: f32,
 ) -> io::Result<()> {
     let reference = world.build_at(position).unwrap().object_ref();
-    let update = with_reactor(
+    let smoke = with_reactor(
         world,
         access,
         &reference,
@@ -126,19 +126,27 @@ pub fn update_nuclear(
             let LogisticsState::NuclearReactor(state) = state else {
                 unreachable!()
             };
-            state.update_tile(config, building, block, content, time, delta, random)
+            state.begin_update(config, building, block, content, time, delta, random)
         },
     );
-    if let Some([x, y]) = update.smoke {
-        combat.events.push(CombatEvent::Effect {
-            name: "reactorsmoke".into(),
-            x,
-            y,
-            rotation: 0.0,
-            color: Color::WHITE,
-        });
+    if let Some([x, y]) = smoke {
+        frame.emit_plain_effect(&world.timers, "reactorsmoke", x, y, 0.0, Color::WHITE);
     }
-    if update.overheated {
+    let overheated = with_reactor(
+        world,
+        access,
+        &reference,
+        |building, state, _, config, _, _, _| {
+            let LogisticsBlock::NuclearReactor(config) = config else {
+                unreachable!()
+            };
+            let LogisticsState::NuclearReactor(state) = state else {
+                unreachable!()
+            };
+            state.finish_update(config, building, delta)
+        },
+    );
+    if overheated {
         frame.fire_trigger(world, access, Trigger::ThoriumReactorOverheat)?;
         block_unit_world::kill_building_ref(world, combat, access, frame, &reference, None, None)?;
     }

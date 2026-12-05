@@ -6,7 +6,7 @@ use crate::{
         comp::unit_comp::Unit,
         units::{
             ai_controller::AIController, unit_controller::UnitControllerKind,
-            weapon_mount::WeaponTargetId,
+            weapon_mount::WeaponTargetRef,
         },
     },
     game::GameState,
@@ -16,7 +16,7 @@ use crate::{
 #[derive(Clone, Debug)]
 pub struct FlyingFollowAI {
     pub flying: FlyingAI,
-    pub following: Option<WeaponTargetId>,
+    pub following: Option<WeaponTargetRef>,
     pub fallback: Option<FlyingAI>,
 }
 impl FlyingFollowAI {
@@ -60,7 +60,8 @@ impl FlyingFollowAI {
                     .flying
                     .base
                     .target
-                    .and_then(|id| context.target(id))
+                    .as_ref()
+                    .map(|reference| context.target_with_detached(reference, Some(unit)))
                     .is_some_and(|target| {
                         unit.within(target.position.x, target.position.y, definition.max_range)
                     }))
@@ -90,7 +91,11 @@ impl FlyingFollowAI {
         definition: &UnitType,
         context: &AiContext<'_>,
     ) {
-        if let Some(following) = self.following.and_then(|id| context.target(id)) {
+        if let Some(following) = self
+            .following
+            .as_ref()
+            .map(|reference| context.target_with_detached(reference, Some(unit)))
+        {
             self.flying.base.move_to(
                 unit,
                 definition,
@@ -103,7 +108,13 @@ impl FlyingFollowAI {
                 false,
             );
         } else if !definition.weapons.is_empty() {
-            if let Some(target) = self.flying.base.target.and_then(|id| context.target(id)) {
+            if let Some(target) = self
+                .flying
+                .base
+                .target
+                .as_ref()
+                .map(|reference| context.target_with_detached(reference, Some(unit)))
+            {
                 self.flying.base.move_to(
                     unit,
                     definition,
@@ -118,11 +129,13 @@ impl FlyingFollowAI {
             }
         }
         let facing = if self.should_face_target(unit, definition, context) {
-            self.flying.base.target
+            self.flying.base.target.as_ref()
         } else {
-            self.following
+            self.following.as_ref()
         };
-        if let Some(facing) = facing.and_then(|id| context.target(id)) {
+        if let Some(facing) =
+            facing.map(|reference| context.target_with_detached(reference, Some(unit)))
+        {
             unit.look_at(
                 Angles::angle_between(unit.x, unit.y, facing.position.x, facing.position.y),
                 definition,
@@ -145,7 +158,7 @@ impl FlyingFollowAI {
                         -other.max_health + Mathf::dst2(other.x, other.y, unit.x, unit.y) / 6400.0
                     },
                 )
-                .map(WeaponTargetId::Unit);
+                .map(WeaponTargetRef::Unit);
         }
     }
     pub fn update_unit(&mut self, unit: &mut Unit, definition: &UnitType, context: &AiContext<'_>) {

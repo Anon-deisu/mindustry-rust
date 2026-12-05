@@ -217,10 +217,11 @@ impl EnergyFieldAbility {
                             self.heal_percent / 100.0 * other.max_health * mult,
                         )?;
                         let healed = world.energy_target(unit, &reference);
-                        world.effect(&self.heal_effect, healed.x, healed.y, 0.0, None);
+                        world.effect(unit, &self.heal_effect, healed.x, healed.y, 0.0, None);
                         let (owner_x, owner_y) = unit.position();
                         let angle = Angles::angle_between(owner_x, owner_y, healed.x, healed.y);
                         world.colored_effect(
+                            unit,
                             &self.damage_effect,
                             rx,
                             ry,
@@ -230,6 +231,7 @@ impl EnergyFieldAbility {
                             Some(ShieldEffectData::Target(reference.clone())),
                         );
                         world.colored_effect(
+                            unit,
                             &self.hit_effect,
                             rx,
                             ry,
@@ -240,6 +242,7 @@ impl EnergyFieldAbility {
                         );
                         if let Some(block) = healed.block {
                             world.colored_effect(
+                                unit,
                                 "healBlockFull",
                                 healed.x,
                                 healed.y,
@@ -260,6 +263,7 @@ impl EnergyFieldAbility {
                     let (owner_x, owner_y) = unit.position();
                     let angle = Angles::angle_between(owner_x, owner_y, hit.x, hit.y);
                     world.colored_effect(
+                        unit,
                         &self.hit_effect,
                         hit.x,
                         hit.y,
@@ -269,6 +273,7 @@ impl EnergyFieldAbility {
                         None,
                     );
                     world.colored_effect(
+                        unit,
                         &self.damage_effect,
                         rx,
                         ry,
@@ -277,7 +282,7 @@ impl EnergyFieldAbility {
                         None,
                         Some(ShieldEffectData::Target(reference)),
                     );
-                    world.colored_effect(&self.hit_effect, rx, ry, angle, self.color, None, None);
+                    world.colored_effect(unit, &self.hit_effect, rx, ry, angle, self.color, None, None);
                 }
             }
             if self.any_nearby {

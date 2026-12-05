@@ -66,11 +66,8 @@ impl RadarInstruction {
     ) {
         let source = self.radar.borrow().obj().cloned();
         let origin = match &source {
-            Some(LogicObject::Building(id)) => {
-                let Some(building) = world.buildings.get(id) else {
-                    self.output.borrow_mut().setobj(None);
-                    return;
-                };
+            Some(LogicObject::Building(reference)) => {
+                let building = world.resolve_building_ref(units, reference, None);
                 let block = world.resolve_block(&building.block);
                 let processor_range = runtime
                     .definitions
@@ -80,7 +77,7 @@ impl RadarInstruction {
                         _ => None,
                     });
                 let range = processor_range
-                    .or_else(|| world.defense.range(building, &combat.bullet_types));
+                    .or_else(|| building_range(world, units, combat, reference));
                 range
                     .filter(|_| {
                         (access.privileged || building.team == access.team)
@@ -92,53 +89,34 @@ impl RadarInstruction {
                 let unit = units.resolve_ref(world, reference, None);
                 if unit.is_valid()
                     && (access.privileged || unit.team == access.team)
-                    && units.ai.is_logic_controllable(unit.id, unit.controller)
+                    && units.is_logic_controllable_ref(world, reference, None)
                 {
-                    let (id, x, y, team, range) = (
-                        unit.id,
+                    let (x, y, team, range) = (
                         unit.x,
                         unit.y,
                         unit.team,
                         units.unit_type(unit.type_id).max_range,
                     );
-                    let was_logic = matches!(unit.controller, UnitControllerKind::Logic(_));
-                    let previous_timer = if was_logic {
-                        let ControllerState::Logic(ai) = &units.ai.controllers[&id] else {
-                            unreachable!()
-                        };
-                        Some(ai.control_timer)
-                    } else {
-                        None
-                    };
-                    let unit = units.units.get_mut(&id).unwrap();
+                    let was_logic = matches!(&unit.controller, UnitControllerKind::Logic(_));
+                    units.logic_mut_ref(world, reference, access.processor.clone());
                     if !was_logic {
+                        let unit = units.resolve_ref_mut(world, reference, None);
                         unit.mine_tile = None;
                         unit.clear_building();
                     }
-                    let ai = units.ai.logic_mut_optional(
-                        unit,
-                        access.processor,
-                        world.time,
-                        &mut world.rng,
-                    );
-                    // RadarI calls checkLogicAI but, unlike ucontrol/ulocate,
-                    // does not refresh an existing controller's controlTimer.
-                    if let Some(timer) = previous_timer {
-                        ai.control_timer = timer;
-                    }
-                    Some((x, y, team, range, Some(id)))
+                    Some((x, y, team, range, Some(reference.clone())))
                 } else {
                     None
                 }
             }
             _ => None,
         };
-        let Some((x, y, team, range, ai_id)) = origin else {
+        let Some((x, y, team, range, ai_unit)) = origin else {
             self.output.borrow_mut().setobj(None);
             return;
         };
-        let refresh = if let Some(id) = ai_id {
-            let ControllerState::Logic(ai) = units.ai.controllers.get_mut(&id).unwrap() else {
+        let refresh = if let Some(reference) = ai_unit.as_ref() {
+            let ControllerState::Logic(ai) = units.controller_ref_mut(world, reference, None).unwrap() else {
                 unreachable!()
             };
             ai.check_target_timer(self.identity)
@@ -195,8 +173,8 @@ impl RadarInstruction {
                     }
                 }
             }
-            if let Some(id) = ai_id {
-                let ControllerState::Logic(ai) = units.ai.controllers.get_mut(&id).unwrap() else {
+            if let Some(reference) = ai_unit.as_ref() {
+                let ControllerState::Logic(ai) = units.controller_ref_mut(world, reference, None).unwrap() else {
                     unreachable!()
                 };
                 ai.execution_cache
@@ -205,8 +183,8 @@ impl RadarInstruction {
             self.last_source = source;
             self.last_target = best.clone();
             best
-        } else if let Some(id) = ai_id {
-            let ControllerState::Logic(ai) = &units.ai.controllers[&id] else {
+        } else if let Some(reference) = ai_unit.as_ref() {
+            let ControllerState::Logic(ai) = units.controller_ref(world, reference).unwrap() else {
                 unreachable!()
             };
             match ai.execution_cache.get(&self.identity) {
@@ -223,6 +201,39 @@ impl RadarInstruction {
             .borrow_mut()
             .setobj(targeted.map(LogicObject::Unit));
     }
+}
+
+/// Ranged state stays with the referenced original building when it leaves the world.
+pub(crate) fn building_range(
+    world: &World,
+    units: &UnitWorld,
+    combat: &CombatWorld,
+    reference: &crate::world::BuildingRef,
+) -> Option<f32> {
+    use crate::world::blocks::defense::runtime::{DefenseBlock, DefenseState};
+
+    let building = world.resolve_building_ref(units, reference, None);
+    let payload = world.building_ref_parts(units).find_payload(reference);
+    if let Some(config) = world.defense.turrets.blocks.get(&building.block.object_id()) {
+        let state = match payload {
+            Some(payload) => payload.defense.as_ref().unwrap().turret.as_ref().unwrap(),
+            None => &world.defense.turrets.states[&building.id],
+        };
+        return Some(state.range(&config.borrow(), building, &combat.bullet_types));
+    }
+    if let Some(definition) = world.defense.blocks.get(&building.block.object_id()) {
+        if let DefenseBlock::Force(config) = &*definition.borrow() {
+            let state = match payload {
+                Some(payload) => payload.defense.as_ref().unwrap().defense.as_ref().unwrap(),
+                None => &world.defense.states[&building.id],
+            };
+            let DefenseState::Force { phase_heat, radscl, .. } = state else {
+                unreachable!()
+            };
+            return Some((config.radius + phase_heat * config.phase_radius_boost) * radscl);
+        }
+    }
+    world.defense.range(building, &combat.bullet_types)
 }
 
 struct RadarUnitView<'a> {

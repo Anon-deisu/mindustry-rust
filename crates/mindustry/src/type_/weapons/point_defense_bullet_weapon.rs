@@ -4,8 +4,7 @@ use crate::{
     entities::{
         CombatWorld,
         comp::unit_comp::Unit,
-        entity_pool::EntityHandle,
-        units::weapon_mount::{WeaponTarget, WeaponTargetId},
+        units::weapon_mount::{WeaponTarget, WeaponTargetRef},
     },
     type_::Weapon,
 };
@@ -41,13 +40,13 @@ impl PointDefenseBulletWeapon {
         y: f32,
         range: f32,
         combat: &CombatWorld,
-    ) -> Option<EntityHandle> {
+    ) -> Option<WeaponTargetRef> {
         let mut result = None;
         let mut minimum = f32::MAX;
-        for id in
-            combat.intersect_bullets(Rect::new(x - range, y - range, range * 2.0, range * 2.0))
+        for reference in
+            combat.intersect_bullet_refs(Rect::new(x - range, y - range, range * 2.0, range * 2.0))
         {
-            let bullet = combat.bullet_ref(id);
+            let bullet = combat.captured_bullet_ref(&reference);
             let definition = &combat.bullet_types[bullet.type_id as usize];
             if bullet.team != unit.team
                 && definition.hittable
@@ -57,17 +56,24 @@ impl PointDefenseBulletWeapon {
                     - bullet.damage * self.damage_target_weight;
                 if score <= minimum {
                     minimum = score;
-                    result = Some(bullet.identity.clone());
+                    result = Some(WeaponTargetRef::Bullet(reference.clone()));
                 }
             }
         }
         result
     }
 
-    pub fn resolve_target(&self, target: &EntityHandle, combat: &CombatWorld) -> WeaponTarget {
-        let bullet = combat.captured_bullet_ref(target);
-        WeaponTarget {
-            id: WeaponTargetId::Bullet(bullet.id),
+    pub fn resolve_target(
+        &self,
+        target: &WeaponTargetRef,
+        combat: &CombatWorld,
+    ) -> Option<WeaponTarget> {
+        let WeaponTargetRef::Bullet(reference) = target else {
+            return None;
+        };
+        let bullet = combat.captured_bullet_ref(reference);
+        Some(WeaponTarget {
+            reference: WeaponTargetRef::Bullet(reference.clone()),
             team: bullet.team,
             position: Vec2::new(bullet.x, bullet.y),
             delta: Vec2::new(bullet.delta_x, bullet.delta_y),
@@ -76,17 +82,20 @@ impl PointDefenseBulletWeapon {
             flying: false,
             under_bullets: false,
             valid: bullet.added,
-        }
+        })
     }
 
     pub fn check_target(
         &self,
         unit: &Unit,
-        target: &EntityHandle,
+        target: &WeaponTarget,
         range: f32,
         combat: &CombatWorld,
     ) -> bool {
-        let bullet = combat.captured_bullet_ref(target);
+        let WeaponTargetRef::Bullet(reference) = &target.reference else {
+            return true;
+        };
+        let bullet = combat.captured_bullet_ref(reference);
         !(Mathf::within(unit.x, unit.y, bullet.x, bullet.y, range)
             && bullet.team != unit.team
             && bullet.type_id != -1

@@ -157,92 +157,106 @@ pub fn send_message(
 // Source: core/src/mindustry/entities/Units.java
 // Source: core/src/mindustry/io/TypeIO.java
 pub fn unit_despawn(
-    net: &mut Net,
     logic: &mut crate::core::Logic,
+    services: &mut crate::core::runtime_context::RuntimeServices<'_>,
     unit: Option<&crate::entities::unit_ref::UnitRef>,
-    resolver: &dyn crate::io::player_serialization::PlayerUnitResolver,
 ) -> io::Result<()> {
+    let mut frame = crate::core::runtime_context::UnitFrameContext {
+        state: &mut logic.state,
+        paths: &mut logic.pathfinder,
+        fog: &mut logic.fog,
+        players: &mut logic.players,
+        effects: &mut logic.effects,
+        spawner: &mut logic.spawner,
+        unit_physics: &mut logic.physics,
+        services,
+    };
     unit_despawn_parts(
-        net,
         &mut logic.world,
         &mut logic.units,
         &mut logic.combat,
+        &mut frame,
         unit,
         None,
-        resolver,
     )
 }
 pub fn unit_safe_death(
-    net: &mut Net,
     logic: &mut crate::core::Logic,
+    services: &mut crate::core::runtime_context::RuntimeServices<'_>,
     unit: Option<&crate::entities::unit_ref::UnitRef>,
-    resolver: &dyn crate::io::player_serialization::PlayerUnitResolver,
 ) -> io::Result<()> {
+    let mut frame = crate::core::runtime_context::UnitFrameContext {
+        state: &mut logic.state,
+        paths: &mut logic.pathfinder,
+        fog: &mut logic.fog,
+        players: &mut logic.players,
+        effects: &mut logic.effects,
+        spawner: &mut logic.spawner,
+        unit_physics: &mut logic.physics,
+        services,
+    };
     unit_safe_death_parts(
-        net,
         &mut logic.world,
         &mut logic.units,
         &mut logic.combat,
+        &mut frame,
         unit,
         None,
-        resolver,
     )
 }
 pub fn unit_despawn_parts(
-    net: &mut Net,
     world: &mut crate::core::World,
     units: &mut crate::entities::UnitWorld,
     combat: &mut crate::entities::CombatWorld,
+    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     reference: Option<&crate::entities::unit_ref::UnitRef>,
     mut detached: Option<&mut crate::entities::Unit>,
-    resolver: &dyn crate::io::player_serialization::PlayerUnitResolver,
 ) -> io::Result<()> {
-    if net.invokes_locally(RpcId::UnitDespawn) {
+    if frame.services.net.invokes_locally(RpcId::UnitDespawn) {
         if let Some(reference) = reference {
-            units.unit_despawn_ref(world, combat, reference, detached.as_deref_mut());
+            units.unit_despawn_ref(world, combat, frame, reference, detached.as_deref_mut());
         }
     }
-    if net.transmits(RpcId::UnitDespawn) {
+    if frame.services.net.transmits(RpcId::UnitDespawn) {
         let packet = RpcPacket::new(RpcId::UnitDespawn, |out| {
             crate::io::player_serialization::write_unit_reference_with_detached(
                 out,
                 reference,
                 world,
                 units,
-                resolver,
+                frame.services.player_units,
                 detached.as_deref(),
             )
         })?;
-        net.send_rpc(&packet)?;
+        frame.services.net.send_rpc(&packet)?;
     }
     Ok(())
 }
 pub fn unit_safe_death_parts(
-    net: &mut Net,
     world: &mut crate::core::World,
     units: &mut crate::entities::UnitWorld,
     combat: &mut crate::entities::CombatWorld,
+    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     reference: Option<&crate::entities::unit_ref::UnitRef>,
     mut detached: Option<&mut crate::entities::Unit>,
-    resolver: &dyn crate::io::player_serialization::PlayerUnitResolver,
 ) -> io::Result<()> {
-    if net.invokes_locally(RpcId::UnitSafeDeath) {
+    if frame.services.net.invokes_locally(RpcId::UnitSafeDeath) {
         if let Some(reference) = reference {
-            units.unit_safe_death_ref(world, combat, reference, detached.as_deref_mut());
+            units.unit_safe_death_ref(world, combat, frame, reference, detached.as_deref_mut());
         }
     }
-    if net.transmits(RpcId::UnitSafeDeath) {
+    if frame.services.net.transmits(RpcId::UnitSafeDeath) {
         let packet = RpcPacket::new(RpcId::UnitSafeDeath, |out| {
             crate::io::player_serialization::write_unit_reference_with_detached(
                 out,
                 reference,
                 world,
                 units,
-                resolver,
+                frame.services.player_units,
                 detached.as_deref(),
             )
         })?;
-        net.send_rpc(&packet)?;
+        frame.services.net.send_rpc(&packet)?;
     }
     Ok(())
 }

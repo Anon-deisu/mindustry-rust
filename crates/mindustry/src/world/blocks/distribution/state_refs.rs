@@ -61,6 +61,7 @@ pub fn state_mut<'a>(
 pub fn incinerate_effect(
     world: &mut World,
     access: &UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
     destination: &BuildingRef,
     source: &BuildingRef,
     detached_unit: Option<&Unit>,
@@ -96,20 +97,13 @@ pub fn incinerate_effect(
     );
     if let (Some(edge), Some(edge2)) = (edge, edge2) {
         if building.was_visible {
-            let (position, x, y) = (
-                building.tile,
+            let (x, y) = (
                 (edge.worldx() + edge2.worldx()) / 2.0,
                 (edge.worldy() + edge2.worldy()) / 2.0,
             );
-            world
-                .logistics
-                .power_events
-                .push(crate::world::blocks::power::PowerEvent::Effect {
-                    position,
-                    name: "coreBurn".into(),
-                    x,
-                    y,
-                });
+            frame.emit_plain_effect(
+                &world.timers, "coreBurn", x, y, 0.0, crate::arc::graphics::Color::WHITE,
+            );
         }
     }
 }
@@ -165,6 +159,7 @@ pub fn handle_core_item(
                 incinerate_effect(
                     world,
                     access,
+                    frame,
                     destination,
                     source,
                     detached_unit.as_deref(),
@@ -196,6 +191,7 @@ pub fn handle_core_item(
         incinerate_effect(
             world,
             access,
+            frame,
             destination,
             source,
             detached_unit.as_deref(),
@@ -209,40 +205,22 @@ pub fn handle_core_item(
         core.no_effect = false;
     }
 }
-pub fn stack_load_effect(
-    world: &mut World,
-    access: &UnitCombatAccess<'_>,
-    destination: &BuildingRef,
-    detached_unit: Option<&Unit>,
-    detached_building: Option<&Building>,
+pub fn stack_effect(
+    timers: &crate::arc::util::time::DelayQueue<crate::entities::simulation_timers::SimulationTask>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    definition: &crate::world::Definition<LogisticsBlock>,
+    building: &Building,
+    loading: bool,
 ) {
-    let building = block_unit_world::resolve_building(
-        world,
-        access,
-        destination,
-        detached_unit,
-        detached_building,
-    );
-    let definition = world.logistics.definitions[&building.block.object_id()].clone();
-        let definition_body = definition.borrow();
-        let LogisticsBlock::StackConveyor(config) = &*definition_body else {
+    let definition_body = definition.borrow();
+    let LogisticsBlock::StackConveyor(config) = &*definition_body else {
         unreachable!()
     };
-    let (position, x, y, name) = (
-        building.tile,
-        building.x,
-        building.y,
-        config.load_effect.clone(),
+    let name = if loading { &config.load_effect } else { &config.unload_effect }.clone();
+    drop(definition_body);
+    frame.emit_plain_effect(
+        timers, &name, building.x, building.y, 0.0, crate::arc::graphics::Color::WHITE,
     );
-    world
-        .logistics
-        .power_events
-        .push(crate::world::blocks::power::PowerEvent::Effect {
-            position,
-            x,
-            y,
-            name,
-        });
 }
 
 fn core_account(
@@ -299,13 +277,6 @@ pub fn handle_core_stack(
         amount,
         incinerate,
     );
-    let (team, was_visible, position, x, y) = (
-        building.team,
-        building.was_visible,
-        building.tile,
-        building.x,
-        building.y,
-    );
     block_unit_world::resolve_building_mut(
         world,
         access,
@@ -314,20 +285,20 @@ pub fn handle_core_stack(
         detached_building.as_deref_mut(),
     )
     .handle_stack(item, real_amount);
+    let team = block_unit_world::resolve_building(
+        world, access, reference, detached_unit.as_deref(), detached_building.as_deref(),
+    ).team;
     if team == frame.state.rules.default_team && frame.state.is_campaign() {
         if !incinerate {
             core_account(world, frame, team, item, amount);
         }
-        if real_amount == 0 && was_visible {
-            world
-                .logistics
-                .power_events
-                .push(crate::world::blocks::power::PowerEvent::Effect {
-                    position,
-                    name: "coreBurn".into(),
-                    x,
-                    y,
-                });
+        let building = block_unit_world::resolve_building(
+            world, access, reference, detached_unit.as_deref(), detached_building.as_deref(),
+        );
+        if real_amount == 0 && building.was_visible {
+            frame.emit_plain_effect(
+                &world.timers, "coreBurn", building.x, building.y, 0.0, crate::arc::graphics::Color::WHITE,
+            );
         }
     }
 }

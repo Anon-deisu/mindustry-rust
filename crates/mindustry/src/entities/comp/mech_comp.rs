@@ -1,8 +1,8 @@
 // Source: core/src/mindustry/entities/comp/MechComp.java
-use super::unit_comp::{Unit, UnitEvent};
+use super::unit_comp::Unit;
 use crate::{
     arc::math::{Angles, Mathf, Vec2, geom::Geometry},
-    core::World,
+    core::{World, runtime_context::UnitFrameContext},
     entities::units::weapon_mount::WeaponEvent,
     type_::UnitType,
     ctype::ContentRef,
@@ -58,6 +58,7 @@ impl Unit {
         client: bool,
         headless: bool,
         delta: f32,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) -> Vec<WeaponEvent> {
         if self.walked || client || self.is_remote() {
             let length = self.hitbox.delta_len();
@@ -96,15 +97,14 @@ impl Unit {
             }
             if definition.mech_step_particles {
                 if let Some(tile) = world.tile_world(x, y) {
-                    self.events.push(UnitEvent::Effect {
-                        unit: self.id,
-                        name: "unitLand".into(),
+                    frame.emit_plain_effect(
+                        &world.timers,
+                        "unitLand",
                         x,
                         y,
-                        rotation: self.hit_size / 8.0,
-                        color: world.resolve_block(&tile.floor).map_color,
-                        parentize: false,
-                    });
+                        self.hit_size / 8.0,
+                        crate::graphics::minimap_renderer::block_color(world, tile, &tile.floor),
+                    );
                 }
             }
             events.push(WeaponEvent::Sound {

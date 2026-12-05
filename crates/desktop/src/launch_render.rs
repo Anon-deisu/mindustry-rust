@@ -117,10 +117,10 @@ pub(super) struct NativeLaunchState {
     overlays: Vec<LaunchOverlay>,
 }
 impl NativeLaunchState {
-    pub(super) fn show_core_landing(&mut self,world:&mut mindustry::core::World,units:&mut mindustry::entities::UnitWorld,combat:&mut mindustry::entities::CombatWorld,source:&BuildingRef,camera:&mut crate::camera::Camera,audio:&mut Option<crate::audio_backend::NativeAudio>,ui_scale:f32) {
+    pub(super) fn show_core_landing(&mut self,world:&mut mindustry::core::World,units:&mut mindustry::entities::UnitWorld,frame:&mut UnitFrameContext<'_, '_>,source:&BuildingRef,camera:&mut crate::camera::Camera,audio:&mut Option<crate::audio_backend::NativeAudio>,ui_scale:f32) {
         let duration=launch_renderer::core_definition(world,units,source).land_duration;
         self.renderer.show(source.clone(),duration,false);
-        launch_renderer::core_begin_launch(world,units,combat,source,false);
+        launch_renderer::core_begin_launch(world,units,frame,source,false);
         let config=launch_renderer::core_definition(world,units,source);
         if let Some(audio)=audio { audio.play_at(audio.sound_id(&config.land_sound),camera.x,camera.y,1.0,config.land_sound_volume); }
         drop(config);
@@ -182,18 +182,26 @@ impl super::Application {
             .show(source.clone(), duration, launching);
         let is_core = matches!(&*self.logic.world.logistics.definitions[&block.object_id()].borrow(), LogisticsBlock::Core(_));
         if is_core {
-                launch_renderer::core_begin_launch(
-                    &mut self.logic.world,
-                    &mut self.logic.units,
-                    &mut self.logic.combat,
-                    &source,
-                    launching,
-                );
-                self.native_launch.overlays.push(if launching {
-                    LaunchOverlay::launch((duration - 30.0) / 60.0, 30.0 / 60.0, 6.0 / 60.0)
-                } else {
-                    LaunchOverlay::landing()
-                });
+                self.with_simulation(|logic, services| {
+                    let mut frame = UnitFrameContext {
+                        state: &mut logic.state,
+                        paths: &mut logic.pathfinder,
+                        fog: &mut logic.fog,
+                        players: &mut logic.players,
+                        effects: &mut logic.effects,
+                        spawner: &mut logic.spawner,
+                        unit_physics: &mut logic.physics,
+                        services,
+                    };
+                    launch_renderer::core_begin_launch(
+                        &mut logic.world,
+                        &mut logic.units,
+                        &mut frame,
+                        &source,
+                        launching,
+                    );
+                    Ok(())
+                })?;
                 let config =
                     launch_renderer::core_definition(&self.logic.world, &self.logic.units, &source);
                 let (name, volume) = if launching {
@@ -211,6 +219,11 @@ impl super::Application {
                     );
                 }
                 drop(config);
+                self.native_launch.overlays.push(if launching {
+                    LaunchOverlay::launch((duration - 30.0) / 60.0, 30.0 / 60.0, 6.0 / 60.0)
+                } else {
+                    LaunchOverlay::landing()
+                });
                 if !launching {
                     self.logic.world.timers.run(
                         duration,
@@ -222,13 +235,28 @@ impl super::Application {
                     );
                 }
         } else {
-                if let Some(overlay) = accelerator_runtime::begin_launch(
-                    &mut self.logic.world,
-                    &mut self.logic.combat,
-                    &mut UnitCombatAccess::new(&mut self.logic.units),
-                    &source,
-                    launching,
-                ) {
+                let overlay = self.with_simulation(|logic, services| {
+                    let mut frame = UnitFrameContext {
+                        state: &mut logic.state,
+                        paths: &mut logic.pathfinder,
+                        fog: &mut logic.fog,
+                        players: &mut logic.players,
+                        effects: &mut logic.effects,
+                        spawner: &mut logic.spawner,
+                        unit_physics: &mut logic.physics,
+                        services,
+                    };
+                    Ok(accelerator_runtime::begin_launch(
+                        &mut logic.world,
+                        &mut UnitCombatAccess::new(&mut logic.units),
+                        &source,
+                        launching,
+                        |world, name, x, y, rotation, color| {
+                            frame.emit_plain_effect(&world.timers, name, x, y, rotation, color);
+                        },
+                    ))
+                })?;
+                if let Some(overlay) = overlay {
                     self.native_launch.overlays.push(LaunchOverlay::launch(
                         overlay.delay_seconds,
                         overlay.fade_seconds,
@@ -258,18 +286,32 @@ impl super::Application {
                     .world
                     .resolve_building_ref(&self.logic.units, source, None)
                     .block.clone();
-                if matches!(
+                let is_core = matches!(
                     &*self.logic.world.logistics.definitions[&block.object_id()].borrow(),
                     LogisticsBlock::Core(_)
-                ) {
-                    launch_renderer::core_update_launch(
-                        &mut self.logic.world,
-                        &mut self.logic.units,
-                        &mut self.logic.combat,
-                        source,
-                        fin,
-                        delta_ticks,
-                    );
+                );
+                if is_core {
+                    self.with_simulation(|logic, services| {
+                        let mut frame = UnitFrameContext {
+                            state: &mut logic.state,
+                            paths: &mut logic.pathfinder,
+                            fog: &mut logic.fog,
+                            players: &mut logic.players,
+                            effects: &mut logic.effects,
+                            spawner: &mut logic.spawner,
+                            unit_physics: &mut logic.physics,
+                            services,
+                        };
+                        launch_renderer::core_update_launch(
+                            &mut logic.world,
+                            &mut logic.units,
+                            &mut frame,
+                            source,
+                            fin,
+                            delta_ticks,
+                        );
+                        Ok(())
+                    })?;
                 } else {
                     let mut audio = self.audio.take();
                     let result = self.with_simulation(|logic, services| {

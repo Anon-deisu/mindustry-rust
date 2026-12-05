@@ -61,7 +61,15 @@ pub fn construct_finish(
             )?;
             output.write_i8(rotation)?;
             output.write_u8(team)?;
-            type_io::write_object(output, config.as_deref().unwrap_or(&Object::Null))
+            type_io::write_object(
+                output,
+                config.as_deref().unwrap_or(&Object::Null),
+                &|reference| {
+                    world.resolve_building_ref_with_detached(
+                        access.world, reference, &[], detached.as_deref().as_slice(), &[],
+                    ).tile
+                },
+            )
         })?;
         frame.services.net.send_rpc(&packet)?;
     }

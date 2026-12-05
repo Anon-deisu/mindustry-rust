@@ -160,18 +160,12 @@ pub struct NuclearReactorBuild {
     pub smooth_light: f32,
 }
 
-/// The caller emits smoke, then fires thoriumReactorOverheat and kills the
-/// building on `overheated`; destruction executes PowerGenerator's explosion.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NuclearReactorUpdate {
-    pub smoke: Option<[f32; 2]>,
-    pub overheated: bool,
-}
-
 impl NuclearReactorBuild {
     pub const VERSION: u8 = GeneratorBuild::VERSION;
 
-    pub fn update_tile(
+    /// Stop at the source's smoke call so its EffectState enters the groups
+    /// before the remaining heat update and overheat listener.
+    pub fn begin_update(
         &mut self,
         config: &NuclearReactor,
         building: &mut Building,
@@ -180,7 +174,7 @@ impl NuclearReactorBuild {
         time: f32,
         delta: f32,
         random: &mut Rand,
-    ) -> NuclearReactorUpdate {
+    ) -> Option<[f32; 2]> {
         let fuel = building.items.as_ref().unwrap().get(config.fuel_item);
         let fullness = fuel as f32 / block.item_capacity as f32;
         self.generator.production_efficiency = fullness;
@@ -211,18 +205,28 @@ impl NuclearReactorBuild {
             liquids.remove(liquids.current(), max_used);
         }
 
-        let mut result = NuclearReactorUpdate::default();
+        let mut smoke_position = None;
         if self.heat > config.smoke_threshold {
             let smoke = 1.0 + (self.heat - config.smoke_threshold) / (1.0 - config.smoke_threshold);
             if Mathf::chance(random, smoke as f64 / 20.0 * local_delta as f64) {
                 let range = block.size as f32 * TILE_SIZE / 2.0;
-                result.smoke = Some([
+                smoke_position = Some([
                     building.x + random.random(-range, range),
                     building.y + random.random(-range, range),
                 ]);
             }
         }
 
+        smoke_position
+    }
+
+    pub fn finish_update(
+        &mut self,
+        config: &NuclearReactor,
+        building: &Building,
+        delta: f32,
+    ) -> bool {
+        let local_delta = building.delta(delta);
         self.heat = Mathf::clamp(self.heat);
         self.heat_progress = if config.heat_output > 0.0 {
             let active = building.enabled && self.generator.production_efficiency > 0.0;
@@ -236,8 +240,7 @@ impl NuclearReactorBuild {
             0.0
         };
 
-        result.overheated = self.heat >= 0.999;
-        result
+        self.heat >= 0.999
     }
 
     pub fn heat(&self) -> f32 {

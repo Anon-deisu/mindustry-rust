@@ -83,7 +83,7 @@ impl ConsumptionState {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum Consumer {
     LandingPadLiquid(LandingPadLiquid),
     Power(ConsumePower),
@@ -155,18 +155,18 @@ impl Consumer {
             }
             Self::Items(c) => stats.add(
                 stat,
-                StatValue::Items {
-                    stacks: c.items.clone(),
-                    display_name: true,
-                    time_period: if stats.time_period < 0.0 {
+                stat_values::required_items(
+                    c.items.clone(),
+                    true,
+                    if stats.time_period < 0.0 {
                         None
                     } else {
                         Some(stats.time_period)
                     },
-                },
+                ),
             ),
             Self::Liquid(c) => stats.add_liquid(stat, c.liquid, c.amount * 60.0, true),
-            Self::Liquids(c) => stats.add(stat, stat_values::liquids(1.0, true, &c.liquids)),
+            Self::Liquids(c) => stats.add(stat, stat_values::required_liquids(1.0, true, c.liquids.clone())),
             Self::ItemEfficiency(c) => c.display(stats, content.items),
             Self::ItemFlammable(c) => c.display(stats, content.items),
             Self::ItemExplosive(c) => c.display(stats, content.items),
@@ -409,7 +409,7 @@ impl Consumer {
             Self::ItemRadioactive(c) => c.consumes(item),
             Self::ItemCharged(c) => c.consumes(item),
             Self::ItemList(c) => c.consumes(item),
-            Self::Items(c) => c.items.iter().any(|stack| stack.item == item.id),
+            Self::Items(c) => c.items.borrow().iter().any(|stack| stack.borrow().item == item.id),
             _ => false,
         }
     }

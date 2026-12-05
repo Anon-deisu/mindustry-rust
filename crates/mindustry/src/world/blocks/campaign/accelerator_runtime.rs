@@ -40,14 +40,14 @@ pub fn prepare_launch(
         .buildings
         .get(&source.current_id())
         .filter(|building| building.reference == source)?;
-    let (id, position, block) = (building.id, building.tile, building.block.clone());
+    let (id, block) = (building.id, building.block.clone());
     let requirement = {
         let config = borrow_definition(&world.logistics.definitions[&block.object_id()]);
         let LogisticsState::Accelerator(build) = world.logistics.states.get_ref(&source).unwrap()
         else {
             unreachable!()
         };
-        if !build.can_launch(&config, world, position, state, network_client) {
+        if !build.can_launch(&config, world, building, state, network_client) {
             return None;
         }
         config.power_buffer_requirement
@@ -158,10 +158,10 @@ pub struct LaunchOverlay {
 
 pub fn begin_launch(
     world: &mut World,
-    combat: &mut CombatWorld,
     access: &mut UnitCombatAccess<'_>,
     source: &BuildingRef,
     launching: bool,
+    mut emit: impl FnMut(&World, &str, f32, f32, f32, Color),
 ) -> Option<LaunchOverlay> {
     if !launching {
         return None;
@@ -172,8 +172,8 @@ pub fn begin_launch(
     let config = definition(world, access.world, source);
     let building = world.resolve_building_ref(access.world, source, None);
     let (x, y) = (building.x, building.y);
-    effect(
-        combat,
+    emit(
+        world,
         "coreLaunchConstruct",
         x,
         y,
@@ -230,15 +230,15 @@ pub fn run_charge(
     let config = definition(world, access.world, &task.source);
     let building = world.resolve_building_ref(access.world, &task.source, None);
     let (x, y) = (building.x, building.y);
-    effect(
-        combat,
+    frame.emit_plain_effect(
+        &world.timers,
         "coreLaunchConstruct",
         x,
         y,
         world.resolve_block(&config.launch_block).size as f32,
         Color::WHITE,
     );
-    effect(combat, "launchAccelerator", x, y, 0.0, Color::WHITE);
+    frame.emit_plain_effect(&world.timers, "launchAccelerator", x, y, 0.0, Color::WHITE);
     combat.events.push(CombatEvent::Shake {
         x,
         y,
@@ -266,8 +266,8 @@ pub fn run_charge(
 }
 pub fn run_dust(
     world: &mut World,
-    combat: &mut CombatWorld,
     access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
     task: AcceleratorDust,
 ) {
     let building = world.resolve_building_ref(access.world, &task.source, None);
@@ -289,7 +289,7 @@ pub fn run_dust(
                 let angle = angle + world.rng.random(-30.0, 30.0);
                 let mut color = color;
                 color.mul(1.7 + world.rng.random(-0.15, 0.15));
-                effect(combat, "coreLandDust", x, y, angle, color);
+                frame.emit_plain_effect(&world.timers, "coreLandDust", x, y, angle, color);
             }
         }
     }
@@ -459,14 +459,5 @@ fn sound(combat: &mut CombatWorld, name: &str, x: f32, y: f32, pitch: f32, volum
         y,
         pitch,
         volume,
-    });
-}
-fn effect(combat: &mut CombatWorld, name: &str, x: f32, y: f32, rotation: f32, color: Color) {
-    combat.events.push(CombatEvent::Effect {
-        name: name.into(),
-        x,
-        y,
-        rotation,
-        color,
     });
 }

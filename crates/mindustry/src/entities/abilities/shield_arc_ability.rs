@@ -260,7 +260,7 @@ impl ShieldArcAbility {
                         );
                     } else {
                         world.absorb_bullet(unit, bullet.id)?;
-                        world.effect("absorb", bullet.x, bullet.y, 0.0, None);
+                        world.effect(unit, "absorb", bullet.x, bullet.y, 0.0, None);
                         let pitch = 1.0 + world.random_signed(0.1);
                         world.sound(
                             &self.hit_sound,
@@ -273,6 +273,7 @@ impl ShieldArcAbility {
                     if self.base.data <= bullet.damage {
                         self.base.data -= self.cooldown * self.regen;
                         world.colored_effect(
+                            unit,
                             "arcShieldBreak",
                             px,
                             py,
@@ -305,8 +306,9 @@ impl ShieldArcAbility {
                     if other.missile && self.missile_unit_multiplier >= 0.0 {
                         world.missile_safe_death(unit, &other.reference)?;
                         let other = world.arc_unit(unit, &other.reference);
-                        world.effect("absorb", other.x, other.y, 0.0, None);
+                        world.effect(unit, "absorb", other.x, other.y, 0.0, None);
                         world.colored_effect(
+                            unit,
                             &self.push_effect,
                             other.x,
                             other.y,
@@ -335,6 +337,7 @@ impl ShieldArcAbility {
                                 world.push_arc_unit(unit, &other.reference, push.x, push.y, stop);
                             if world.chance_delta((0.3 * delta) as f64, delta) {
                                 world.colored_effect(
+                                    unit,
                                     &self.push_effect,
                                     x,
                                     y,

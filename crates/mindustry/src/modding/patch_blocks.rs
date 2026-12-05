@@ -20,12 +20,6 @@ pub(crate) fn with_field<R>(
 ) -> Result<R, String> {
     let object_id = reference.object_id();
     if name == "consumes" {
-        if world.defense.turrets.blocks.contains_key(&object_id)
-            || world.defense.turrets.point_blocks.contains_key(&object_id)
-            || world.defense.turrets.tractor_blocks.contains_key(&object_id)
-        {
-            return Err("Turret reinitializeConsumers coolant identity provider is not implemented".into());
-        }
         return operation(Field::Consumers(world, reference.clone()));
     }
     if name == "bullet" && world.logistics.definitions.get(&object_id).is_some_and(|definition| {

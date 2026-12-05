@@ -174,13 +174,7 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
                 == crate::ai::pathfinder::IMPASSABLE
     }
     fn peer_target_position(&self, unit: &crate::entities::unit_ref::UnitRef) -> Option<Vec2> {
-        match self
-            .units
-            .ai
-            .controllers
-            .get(&unit.id())
-            .or_else(|| self.units.controller_ref(self.world, unit))
-        {
+        match self.units.controller_ref(self.world, unit) {
             Some(ControllerState::Command(ai)) => ai.target_pos,
             _ => None,
         }
@@ -201,12 +195,24 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
     fn attack_target_position(&self, target: &CommandTarget, unit: &Unit) -> Vec2 {
         target.movement_position(&self.ai(), Some(unit))
     }
-    fn can_pickup_unit(&self, carrier: &Unit, definition: &UnitType, target: &Unit) -> bool {
+    fn can_pickup_unit(
+        &self,
+        carrier: &Unit,
+        definition: &UnitType,
+        target: &crate::entities::UnitRef,
+    ) -> bool {
+        let target = self.units.resolve_ref(self.world, target, Some(carrier));
         self.units
             .can_pickup_unit_payload(self.world, carrier, definition, target)
     }
-    fn pickup_unit(&mut self, carrier: &mut Unit, _definition: &UnitType, target: EntityId) {
-        self.units.pickup_unit_payload(self.world, carrier, target);
+    fn pickup_unit(
+        &mut self,
+        carrier: &mut Unit,
+        _definition: &UnitType,
+        target: &crate::entities::UnitRef,
+    ) {
+        self.units
+            .pickup_unit_payload_ref(self.world, carrier, target, self.frame);
     }
     fn can_pickup_build_payload(
         &self,
@@ -266,20 +272,20 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
     fn can_enter_payload(
         &mut self,
         unit: &mut Unit,
-        building: EntityId,
+        building: &crate::world::BuildingRef,
     ) -> Result<Option<crate::world::BuildingRef>, CommandError> {
-        if self.world.buildings[&building].team != unit.team {
+        if self.world.resolve_building_ref_with_detached(self.units, building, &[], &[unit], &[]).team != unit.team {
             return Ok(None);
         }
         let definition = self.units.unit_type(unit.type_id);
         if !self
             .world
-            .can_enter_unit_payload(building, unit, definition, self.units, self.frame.state)
+            .can_enter_unit_payload_ref(building, unit, definition, self.units, self.frame.state)
             .map_err(CommandError::Payload)?
         {
             return Ok(None);
         }
-        let receiver = self.world.buildings[&building].object_ref();
+        let receiver = building.clone();
         self.world
             .accept_unit_payload_ref_with_frame(&receiver, &receiver, unit, self.units, self.frame)
             .map(|accepted| accepted.then_some(receiver))
@@ -310,7 +316,7 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
                     radius + other.hit_size * 0.6,
                 )
             {
-                let (id, x, y) = (other.id, other.x, other.y);
+                let (x, y) = (other.x, other.y);
                 let stuck_time = (super::ground_ai::STUCK_RANGE * 2.0
                     / self.units.unit_type(other.type_id).speed)
                     .max(1.0)
@@ -322,14 +328,12 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
                         ai.stuck_time = stuck_time;
                     }
                 };
-                if let Some(controller) = self.units.ai.controllers.get_mut(&id) {
+                if let Some(controller) = self.units.controller_ref_mut(
+                    self.world,
+                    &reference,
+                    Some(unit),
+                ) {
                     apply(controller);
-                } else if let Some(mut controller) =
-                    self.units.take_controller_ref(self.world, &reference)
-                {
-                    apply(&mut controller);
-                    self.units
-                        .put_controller_ref(self.world, &reference, controller);
                 }
             }
         }
@@ -395,6 +399,20 @@ impl NestedController {
     }
 }
 impl CommandBehavior for NestedController {
+    fn visit_target_refs(&self, visitor: &mut dyn FnMut(&crate::entities::units::weapon_mount::WeaponTargetRef)) {
+        if let Some(base) = self.base() {
+            if let Some(target) = &base.target { visitor(target); }
+            if let Some(target) = &base.bomber_target { visitor(target); }
+        }
+        if let Self::Repair(ai) = self {
+            if let Some(target) = &ai.avoid { visitor(target); }
+        }
+    }
+    fn visit_building_refs(&self, visitor: &mut dyn FnMut(&crate::world::BuildingRef)) {
+        if let Self::Repair(ai) = self {
+            if let Some(target) = &ai.damaged_target { visitor(target); }
+        }
+    }
     fn owner_update(&self) -> Option<CommandOwnerUpdate> {
         match self {
             Self::Boost(_) => Some(BoostAI::update_command_unit),

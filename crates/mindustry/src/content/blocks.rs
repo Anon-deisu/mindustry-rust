@@ -4882,19 +4882,14 @@ impl Blocks {
                     Liquids::SLAG,
                     4.0 / 60.0,
                 )));
-            config.consumed_items = b
-                .consumers
-                .iter()
-                .filter_map(|c| {
-                    if let Consumer::Items(c) = c {
-                        Some(c.items.iter().copied())
-                    } else {
-                        None
-                    }
-                })
-                .flatten()
-                .collect();
             initialize(&mut b, items, liquids);
+            config.consumed_items = b
+                .find_consumer(|consumer| matches!(consumer, Consumer::Items(_)))
+                .map(|consumer| {
+                    let consumer = consumer.borrow();
+                    let Consumer::Items(items) = &*consumer else { unreachable!() };
+                    items.items.clone()
+                });
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1233:21"));
             registry.bind_block(reference.clone());
             production
@@ -4951,19 +4946,14 @@ impl Blocks {
                 )])));
             b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::SLAG, 0.12)));
-            config.consumed_items = b
-                .consumers
-                .iter()
-                .filter_map(|c| {
-                    if let Consumer::Items(c) = c {
-                        Some(c.items.iter().copied())
-                    } else {
-                        None
-                    }
-                })
-                .flatten()
-                .collect();
             initialize(&mut b, items, liquids);
+            config.consumed_items = b
+                .find_consumer(|consumer| matches!(consumer, Consumer::Items(_)))
+                .map(|consumer| {
+                    let consumer = consumer.borrow();
+                    let Consumer::Items(items) = &*consumer else { unreachable!() };
+                    items.items.clone()
+                });
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1251:24"));
             registry.bind_block(reference.clone());
             production
@@ -7198,10 +7188,14 @@ impl Blocks {
             config.cooldown_liquid = 1.2;
             config.cooldown_broken_base = 0.35;
             {
-                let mut c = ConsumeItems::new(vec![ItemStack::new(Items::PHASE_FABRIC, 1)]);
-                c.base = c.base.boost();
-                config.item_consumer = Some(Consumer::Items(c.clone()));
-                b.add_consumer(Consumer::Items(c));
+                let c = ConsumeItems::new(vec![ItemStack::new(Items::PHASE_FABRIC, 1)]);
+                let c = b.add_consumer(Consumer::Items(c));
+                {
+                    let mut base = c.base_mut();
+                    base.optional = true;
+                    base.booster = true;
+                }
+                config.item_consumer = Some(c);
             }
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
@@ -7276,15 +7270,9 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "build-tower")?;
             let mut b = Block::new(id, "build-tower");
-            b.update = true;
-            b.solid = true;
-            b.outline_icon = true;
-            b.attacks = true;
-            b.group = BlockGroup::Turrets;
-            b.flags = vec![BlockFlag::Turret];
-            b.group = BlockGroup::Turrets;
-            b.sync = false;
-            b.suppressable = true;
+            let mut config = crate::world::blocks::defense::build_turret::BuildTurret::new(&mut b);
+            config.base.range = 200.0;
+            config.build_speed = 1.5;
             b.outline_color = Pal::DARK_OUTLINE;
             b.size = 3;
             b.subclass = Some("BuildTurret".into());
@@ -7300,9 +7288,11 @@ impl Blocks {
                 Liquids::NITROGEN,
                 3.0 / 60.0,
             )));
+            config.base.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1999:22"));
             registry.bind_block(reference.clone());
+            defense.register(&reference, DefenseBlock::BuildTurret(config));
         }
 
         // Blocks.java:2011 — RegenProjector
@@ -7438,9 +7428,10 @@ impl Blocks {
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::COPPER, 1)];
-            initialize(&mut b, items, liquids);
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2070:20"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             logistics
                 .definitions
                 .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Conveyor(config)));
@@ -7472,9 +7463,10 @@ impl Blocks {
                 ItemStack::new(Items::LEAD, 1),
                 ItemStack::new(Items::TITANIUM, 1),
             ];
-            initialize(&mut b, items, liquids);
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2078:28"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             logistics
                 .definitions
                 .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Conveyor(config)));
@@ -7543,9 +7535,10 @@ impl Blocks {
                 ItemStack::new(Items::THORIUM, 1),
                 ItemStack::new(Items::METAGLASS, 1),
             ];
-            initialize(&mut b, items, liquids);
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2092:27"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             logistics
                 .definitions
                 .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ArmoredConveyor(config)));
@@ -7963,9 +7956,10 @@ impl Blocks {
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 1)];
-            initialize(&mut b, items, liquids);
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2179:16"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             logistics
                 .definitions
                 .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Duct(config)));
@@ -8006,9 +8000,10 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 2),
                 ItemStack::new(Items::TUNGSTEN, 1),
             ];
-            initialize(&mut b, items, liquids);
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2186:23"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             logistics
                 .definitions
                 .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Duct(config)));
@@ -8501,9 +8496,10 @@ impl Blocks {
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::METAGLASS, 1)];
-            initialize(&mut b, items, liquids);
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2323:19"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             logistics
                 .definitions
                 .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Conduit(config)));
@@ -8542,9 +8538,10 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 2),
                 ItemStack::new(Items::METAGLASS, 1),
             ];
-            initialize(&mut b, items, liquids);
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2330:24"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             logistics
                 .definitions
                 .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Conduit(config)));
@@ -8585,9 +8582,10 @@ impl Blocks {
                 ItemStack::new(Items::METAGLASS, 1),
                 ItemStack::new(Items::PLASTANIUM, 1),
             ];
-            initialize(&mut b, items, liquids);
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2338:25"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             logistics
                 .definitions
                 .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ArmoredConduit(config)));
@@ -8907,9 +8905,10 @@ impl Blocks {
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 2)];
-            initialize(&mut b, items, liquids);
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2413:29"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             logistics
                 .definitions
                 .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ArmoredConduit(config)));
@@ -8932,6 +8931,12 @@ impl Blocks {
             b.draw_dynamic = false;
             b.build_cost_multiplier = 3.0;
             b.health = 250;
+            {
+                let conduit = all.current_ref(Self::REINFORCED_CONDUIT);
+                let mut definition = logistics.definitions[&conduit.object_id()].borrow_mut();
+                let LogisticsBlock::ArmoredConduit(config) = &mut *definition else { unreachable!() };
+                config.junction_replacement = Some(b.reference());
+            }
             b.research_cost_multiplier = 1.0;
             b.solid = false;
             b.under_bullets = true;
@@ -8988,6 +8993,12 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 8),
                 ItemStack::new(Items::BERYLLIUM, 20),
             ];
+            {
+                let conduit = all.current_ref(Self::REINFORCED_CONDUIT);
+                let mut definition = logistics.definitions[&conduit.object_id()].borrow_mut();
+                let LogisticsBlock::ArmoredConduit(config) = &mut *definition else { unreachable!() };
+                config.rot_bridge_replacement = Some(b.reference());
+            }
             config.bridge.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2435:35"));
@@ -10725,10 +10736,14 @@ impl Blocks {
             config.attribute = Attribute::SAND;
             config.output = Items::SAND;
             {
-                let mut c = ConsumeItems::new(vec![ItemStack::new(Items::GRAPHITE, 1)]);
-                c.base = c.base.boost();
-                config.item_consumer = Some(Consumer::Items(c.clone()));
-                b.add_consumer(Consumer::Items(c));
+                let c = ConsumeItems::new(vec![ItemStack::new(Items::GRAPHITE, 1)]);
+                let c = b.add_consumer(Consumer::Items(c));
+                {
+                    let mut base = c.base_mut();
+                    base.optional = true;
+                    base.booster = true;
+                }
+                config.item_consumer = Some(c);
             }
             config.boost_item_use_time = 60.0 / 0.75;
             b.category = Category::Production;
@@ -14379,11 +14394,10 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "launch-pad")?;
             let mut b = Block::new(id, "launch-pad");
-            b.has_items = true;
-            b.solid = true;
-            b.update = true;
-            b.configurable = true;
-            b.flags = vec![BlockFlag::LaunchPad];
+            let mut config = crate::world::blocks::campaign::LaunchPad::default();
+            config.apply(&mut b);
+            config.launch_time = 60.0 * 20.0;
+            config.accept_multiple_items = true;
             b.size = 3;
             b.item_capacity = 100;
             b.has_power = true;
@@ -14400,17 +14414,17 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6840:21"));
             registry.bind_block(reference.clone());
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LaunchPad(config)));
         }
 
         // Blocks.java:6850 — LaunchPad
         {
             let id = registry.register(ContentType::Block, "advanced-launch-pad")?;
             let mut b = Block::new(id, "advanced-launch-pad");
-            b.has_items = true;
-            b.solid = true;
-            b.update = true;
-            b.configurable = true;
-            b.flags = vec![BlockFlag::LaunchPad];
+            let mut config = crate::world::blocks::campaign::LaunchPad::default();
+            config.apply(&mut b);
+            config.launch_time = 60.0 * 30.0;
+            config.draw_liquid = Some(Liquids::OIL);
             b.size = 4;
             b.item_capacity = 100;
             b.liquid_capacity = 40.0;
@@ -14432,21 +14446,17 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6850:29"));
             registry.bind_block(reference.clone());
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LaunchPad(config)));
         }
 
         // Blocks.java:6862 — LandingPad
         {
             let id = registry.register(ContentType::Block, "landing-pad")?;
             let mut b = Block::new(id, "landing-pad");
-            b.has_items = true;
-            b.has_liquids = true;
-            b.solid = true;
-            b.update = true;
-            b.configurable = true;
-            b.accepts_items = false;
-            b.can_overdrive = false;
-            b.emit_light = true;
-            b.light_radius = 90.0;
+            let mut config = crate::world::blocks::campaign::LandingPad::default();
+            config.apply(&mut b);
+            config.cooling_effect = "landing-pad-cooling".into();
+            config.consume_liquid_amount = 1500.0;
             b.size = 4;
             b.item_capacity = 100;
             b.liquid_capacity = 3000.0;
@@ -14458,24 +14468,22 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 100),
                 ItemStack::new(Items::TITANIUM, 100),
             ];
-            initialize(&mut b, items, liquids);
+            config.init(&mut b);
+            b.requirements.sort_by_key(|stack| stack.item);
+            // LandingPad's installed Item handler accepts UnlockableContent.
+            b.initialize_content(items, liquids, true);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6862:22"));
             registry.bind_block(reference.clone());
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LandingPad(config)));
         }
 
         // Blocks.java:6873 — Accelerator
         {
             let id = registry.register(ContentType::Block, "interplanetary-accelerator")?;
             let mut b = Block::new(id, "interplanetary-accelerator");
-            b.update = true;
-            b.solid = true;
-            b.has_items = true;
-            b.has_power = true;
-            b.item_capacity = 8000;
-            b.configurable = true;
-            b.emit_light = true;
-            b.light_radius = 70.0;
-            b.light_color = Pal::ACCENT;
+            let mut config = crate::world::blocks::campaign::Accelerator::new(all.current_ref(Self::CORE_NUCLEUS));
+            config.apply(&mut b);
+            config.power_buffer_requirement = 1_000_000.0;
             b.research_cost_multiplier = 0.1;
             b.size = 7;
             b.has_power = true;
@@ -14493,9 +14501,12 @@ impl Blocks {
                 ItemStack::new(Items::PHASE_FABRIC, 5000),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(10.0, 0.0, false)));
+            let launch_requirements = &all.resolve(&config.launch_block).requirements;
+            config.init(&mut b, launch_requirements, items.len());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6873:37"));
             registry.bind_block(reference.clone());
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Accelerator(config)));
         }
 
         // Blocks.java:6887 — MessageBlock
@@ -15078,6 +15089,15 @@ impl Blocks {
         registry: &mut ContentRegistry,
     ) -> Result<(), DuplicateContentName> {
         let missile_ids = crate::content::block_missiles::register_names(registry)?;
+        for definition in world.defense.blocks.values() {
+            let mut config = definition.borrow_mut();
+            if let DefenseBlock::BuildTurret(config) = &mut *config {
+                let block = world.blocks.resolve(definition.content_ref());
+                let id = registry.register(ContentType::Unit, &format!("turret-unit-{}", block.name))?;
+                let unit = config.init_after_block(block, id);
+                units.unit_types.insert(id, std::sync::Arc::new(unit));
+            }
+        }
         let mass_driver = world.blocks.current_ref(Self::MASS_DRIVER);
         crate::world::blocks::distribution::mass_driver_runtime::register(
             world,
@@ -15473,8 +15493,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                b.add_consumer(Consumer::Coolant(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Coolant(coolant)),
+                ));
             }
             config.coolant_multiplier = 10.0;
             config.limit_range(&mut combat.bullet_types, 5.0);
@@ -15959,8 +15980,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                b.add_consumer(Consumer::Coolant(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Coolant(coolant)),
+                ));
             }
             config.limit_range(&mut combat.bullet_types, 2.0);
             config.init(b, &combat.bullet_types);
@@ -16196,8 +16218,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                b.add_consumer(Consumer::Coolant(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Coolant(coolant)),
+                ));
             }
             config.init(b, &combat.bullet_types);
             initialize(b, &world.items, &world.liquids);
@@ -16670,8 +16693,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                b.add_consumer(Consumer::Coolant(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Coolant(coolant)),
+                ));
             }
             config.coolant_multiplier = 10.0;
             config.limit_range(&mut combat.bullet_types, 0.0);
@@ -16819,8 +16843,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                b.add_consumer(Consumer::Coolant(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Coolant(coolant)),
+                ));
             }
             config.charge_sound = "chargeLancer".into();
             config.shoot_type = {
@@ -17119,8 +17144,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                b.add_consumer(Consumer::Coolant(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Coolant(coolant)),
+                ));
             }
             config.coolant_multiplier = 30.0;
             config.init(b, &combat.bullet_types);
@@ -17529,8 +17555,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                b.add_consumer(Consumer::Coolant(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Coolant(coolant)),
+                ));
             }
             config.limit_range(&mut combat.bullet_types, 5.0);
             config.init(b, &combat.bullet_types);
@@ -18168,8 +18195,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                b.add_consumer(Consumer::Coolant(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Coolant(coolant)),
+                ));
             }
             config.limit_range(&mut combat.bullet_types, 9.0);
             config.init(b, &combat.bullet_types);
@@ -18591,8 +18619,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                b.add_consumer(Consumer::Coolant(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Coolant(coolant)),
+                ));
             }
             let brange: f32 = config.range + 10.0;
             config.ammo_types = vec![
@@ -19622,8 +19651,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                b.add_consumer(Consumer::Coolant(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Coolant(coolant)),
+                ));
             }
             config.shoot_sound = "shootRipple".into();
             config.scale_lifetime_offset = 1.0 / 10.0;
@@ -20324,8 +20354,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                b.add_consumer(Consumer::Coolant(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Coolant(coolant)),
+                ));
             }
             config.limit_range(&mut combat.bullet_types, 9.0);
             config.init(b, &combat.bullet_types);
@@ -20478,8 +20509,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                b.add_consumer(Consumer::Coolant(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Coolant(coolant)),
+                ));
             }
             config.init(b, &combat.bullet_types);
             initialize(b, &world.items, &world.liquids);
@@ -20878,8 +20910,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                b.add_consumer(Consumer::Coolant(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Coolant(coolant)),
+                ));
             }
             config.rotate_speed = 4.0;
             config.limit_range(&mut combat.bullet_types, 9.0);
@@ -21005,8 +21038,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
-                b.add_consumer(Consumer::Coolant(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Coolant(coolant)),
+                ));
             }
             config.init(b, &combat.bullet_types, |block| {
                 initialize(block, &world.items, &world.liquids)
@@ -21804,8 +21838,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Liquid(coolant.clone()));
-                b.add_consumer(Consumer::Liquid(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Liquid(coolant)),
+                ));
             }
             config.limit_range(&mut combat.bullet_types, 12.0);
             config.init(b, &combat.bullet_types);
@@ -22315,8 +22350,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Liquid(coolant.clone()));
-                b.add_consumer(Consumer::Liquid(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Liquid(coolant)),
+                ));
             }
             config.limit_range(&mut combat.bullet_types, 25.0);
             config.init(b, &combat.bullet_types);
@@ -23842,8 +23878,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Liquid(coolant.clone()));
-                b.add_consumer(Consumer::Liquid(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Liquid(coolant)),
+                ));
             }
             config.coolant_multiplier = 3.75;
             config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
@@ -24994,8 +25031,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Liquid(coolant.clone()));
-                b.add_consumer(Consumer::Liquid(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Liquid(coolant)),
+                ));
             }
             config.coolant_multiplier = 6.25;
             config.limit_range(&mut combat.bullet_types, 16.0);
@@ -25937,8 +25975,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Liquid(coolant.clone()));
-                b.add_consumer(Consumer::Liquid(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Liquid(coolant)),
+                ));
             }
             config.limit_range(&mut combat.bullet_types, 9.0);
             config.init(b, &combat.bullet_types);
@@ -26356,8 +26395,9 @@ impl Blocks {
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
-                config.coolant = Some(TurretCoolant::Liquid(coolant.clone()));
-                b.add_consumer(Consumer::Liquid(coolant));
+                config.coolant = Some(TurretCoolant::from_consumer(
+                    b.add_consumer(Consumer::Liquid(coolant)),
+                ));
             }
             config.loop_sound = "loopGlow".into();
             config.loop_sound_volume = 0.8;
@@ -27299,6 +27339,10 @@ impl Blocks {
                 54.0 / 4.0,
                 0.0,
             );
+        }
+        {
+            let steam = effects.find("steamCoolSmoke").unwrap().id;
+            effects.register_radial("landing-pad-cooling", steam, 4, 90.0, 0.0, 9.5, 180.0);
         }
         crate::content::block_missiles::load_effects(effects);
     }

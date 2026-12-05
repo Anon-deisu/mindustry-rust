@@ -42,15 +42,6 @@ pub enum UnitEvent {
         unit: EntityId,
         effect: ContentId,
     },
-    Effect {
-        unit: EntityId,
-        name: String,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        color: Color,
-        parentize: bool,
-    },
     Sound {
         unit: EntityId,
         name: String,

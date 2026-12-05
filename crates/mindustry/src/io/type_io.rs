@@ -6,6 +6,7 @@ use crate::arc::{
     math::{Vec2, geom::Point2},
 };
 use crate::ctype::{ContentRef, ContentType};
+use crate::world::BuildingRef;
 use crate::type_::{ItemStack, LiquidStack};
 use crate::{ContentId, EntityId, TeamId, TilePosition};
 use std::io::{self, Read, Write};
@@ -16,7 +17,7 @@ pub const MAX_SYNCED_PLANS: usize = 20;
 pub const MAX_PLAYER_PREVIEW_PLANS: i16 = 1000;
 
 #[derive(Clone, Debug)]
-pub enum Object<B = ContentRef> {
+pub enum Object<B = ContentRef, E = BuildingRef> {
     Null,
     Integer(i32),
     Long(i64),
@@ -32,7 +33,7 @@ pub enum Object<B = ContentRef> {
     TechNode(ContentType, ContentId),
     Boolean(bool),
     Double(f64),
-    Building(TilePosition),
+    Building(E),
     LAccess(i16),
     Bytes(Vec<u8>),
     Booleans(Vec<bool>),
@@ -41,13 +42,14 @@ pub enum Object<B = ContentRef> {
     Vec2(Vec2),
     Team(TeamId),
     Ints(Vec<i32>),
-    Objects(Vec<Object<B>>),
+    Objects(Vec<Object<B, E>>),
     UnitCommand(u16),
 }
-/// Serialized Block ordinals are decoded values, never runtime configuration objects.
-pub type WireObject = Object<ContentId>;
+/// Serialized Block ordinals and Building positions remain decoded wire values
+/// until the read boundary binds the current original objects once.
+pub type WireObject = Object<ContentId, TilePosition>;
 
-impl<B> Object<B> {
+impl<B, E> Object<B, E> {
     /// Rust strings cover well-formed UTF-16; the second representation retains
     /// Java strings containing unpaired surrogate code units without alteration.
     pub fn from_utf16(units: Vec<u16>) -> Self {
@@ -60,7 +62,7 @@ impl<B> Object<B> {
     /// Consumes a decoded value and binds each Block exactly once. Nested arrays
     /// move their other values unchanged; only actual content handles are cloned
     /// by callers that deliberately share an already resolved runtime object.
-    pub fn map_blocks<C>(self, bind: &mut impl FnMut(B) -> Option<C>) -> Object<C> {
+    pub fn map_blocks<C>(self, bind: &mut impl FnMut(B) -> Option<C>) -> Object<C, E> {
         match self {
             Self::Null => Object::Null,
             Self::Integer(value) => Object::Integer(value),
@@ -94,12 +96,49 @@ impl<B> Object<B> {
     }
 }
 
+impl<B, E> Object<B, E> {
+    /// Binds decoded Building positions once, preserving each already-bound
+    /// Block handle and moving the remaining values without an object copy.
+    pub fn map_buildings<F>(self, bind: &mut impl FnMut(E) -> Option<F>) -> Object<B, F> {
+        match self {
+            Self::Null => Object::Null,
+            Self::Integer(value) => Object::Integer(value),
+            Self::Long(value) => Object::Long(value),
+            Self::Float(value) => Object::Float(value),
+            Self::String(value) => Object::String(value),
+            Self::StringUtf16(value) => Object::StringUtf16(value),
+            Self::Block(value) => Object::Block(value),
+            Self::Content(kind, id) => Object::Content(kind, id),
+            Self::IntSeq(value) => Object::IntSeq(value),
+            Self::Point2(value) => Object::Point2(value),
+            Self::Point2Array(value) => Object::Point2Array(value),
+            Self::BlockTechNode(value) => Object::BlockTechNode(value),
+            Self::TechNode(kind, id) => Object::TechNode(kind, id),
+            Self::Boolean(value) => Object::Boolean(value),
+            Self::Double(value) => Object::Double(value),
+            Self::Building(value) => bind(value).map_or(Object::Null, Object::Building),
+            Self::LAccess(value) => Object::LAccess(value),
+            Self::Bytes(value) => Object::Bytes(value),
+            Self::Booleans(value) => Object::Booleans(value),
+            Self::Unit(value) => Object::Unit(value),
+            Self::Vec2Array(value) => Object::Vec2Array(value),
+            Self::Vec2(value) => Object::Vec2(value),
+            Self::Team(value) => Object::Team(value),
+            Self::Ints(value) => Object::Ints(value),
+            Self::Objects(values) => Object::Objects(
+                values.into_iter().map(|value| value.map_buildings(bind)).collect(),
+            ),
+            Self::UnitCommand(value) => Object::UnitCommand(value),
+        }
+    }
+}
+
 impl WireObject {
     pub fn resolve_blocks(
         self,
         blocks: &crate::world::BlockStore,
         mut map_block: impl FnMut(ContentId) -> Option<ContentId>,
-    ) -> Object {
+    ) -> Object<ContentRef, TilePosition> {
         self.map_blocks(&mut |id| {
             map_block(id).and_then(|id| blocks.get(id as usize).map(|block| block.reference()))
         })
@@ -155,16 +194,21 @@ pub fn map_wire_content(
 /// Applies readObject's immediate entity lookup after decoding a non-boxed value.
 /// Logic memory uses boxed references and deliberately does not call this step.
 pub fn resolve_object_entities(
-    object: &mut Object,
-    building_exists: &impl Fn(TilePosition) -> bool,
+    object: Object<ContentRef, TilePosition>,
+    building: &impl Fn(TilePosition) -> Option<BuildingRef>,
     unit_exists: &impl Fn(EntityId) -> bool,
-) {
+) -> Object {
+    let mut object = object.map_buildings(&mut |position| building(position));
+    resolve_object_units(&mut object, unit_exists);
+    object
+}
+
+fn resolve_object_units(object: &mut Object, unit_exists: &impl Fn(EntityId) -> bool) {
     match object {
-        Object::Building(position) if !building_exists(*position) => *object = Object::Null,
         Object::Unit(id) if !unit_exists(*id) => *object = Object::Null,
         Object::Objects(values) => {
             for value in values {
-                resolve_object_entities(value, building_exists, unit_exists);
+                resolve_object_units(value, unit_exists);
             }
         }
         _ => {}
@@ -173,8 +217,8 @@ pub fn resolve_object_entities(
 
 /// Resolves ContentLoader's live lookup. A TechNode tag dereferences an actual
 /// UnlockableContent.techNode; an invalid content reference is not a null node.
-pub fn resolve_object_content(
-    object: &mut Object,
+pub fn resolve_object_content<E>(
+    object: &mut Object<ContentRef, E>,
     registry: &crate::content::ContentRegistry,
     blocks: &crate::world::BlockStore,
     tech_node_exists: &impl Fn(crate::ctype::ContentKey) -> io::Result<bool>,
@@ -244,12 +288,11 @@ pub fn read_object_net<R: Read>(
     object.validate_block_tech_nodes(&world.blocks)?;
     let mut object = object.resolve_blocks(&world.blocks, Some);
     resolve_object_content(&mut object, registry, &world.blocks, tech_node_exists)?;
-    resolve_object_entities(
-        &mut object,
-        &|position| world.build_at(position).is_some(),
+    Ok(resolve_object_entities(
+        object,
+        &|position| world.build_at(position).map(crate::world::Building::object_ref),
         &|id| units.units.contains_key(&id),
-    );
-    Ok(object)
+    ))
 }
 
 pub fn array_length(value: i32) -> io::Result<usize> {
@@ -279,7 +322,21 @@ fn array_allowed(allowed: bool) -> io::Result<()> {
     Ok(())
 }
 
-pub fn write_object<W: Write>(output: &mut Writes<W>, object: &Object) -> io::Result<()> {
+pub fn write_object<W: Write>(
+    output: &mut Writes<W>,
+    object: &Object,
+    position: &impl Fn(&BuildingRef) -> TilePosition,
+) -> io::Result<()> {
+    write_object_with_buildings(output, object, position)
+}
+
+/// Building and BuildingBox share one wire layout. The caller supplies either
+/// the original object's current pos() or the boxed value's saved position.
+pub(crate) fn write_object_with_buildings<W: Write, E>(
+    output: &mut Writes<W>,
+    object: &Object<ContentRef, E>,
+    position: &impl Fn(&E) -> TilePosition,
+) -> io::Result<()> {
     match object {
         Object::Null => output.write_u8(0),
         Object::Integer(value) => {
@@ -345,9 +402,9 @@ pub fn write_object<W: Write>(output: &mut Writes<W>, object: &Object) -> io::Re
             output.write_u8(11)?;
             output.write_f64(*value)
         }
-        Object::Building(position) => {
+        Object::Building(reference) => {
             output.write_u8(12)?;
-            output.write_i32(*position)
+            output.write_i32(position(reference))
         }
         Object::LAccess(id) => {
             output.write_u8(13)?;
@@ -399,7 +456,7 @@ pub fn write_object<W: Write>(output: &mut Writes<W>, object: &Object) -> io::Re
             output.write_u8(22)?;
             output.write_i32(values.len() as i32)?;
             for value in values {
-                write_object(output, value)?;
+                write_object_with_buildings(output, value, position)?;
             }
             Ok(())
         }
@@ -808,10 +865,9 @@ pub fn read_plan<R: Read>(
         let has_config = input.read_u8()? == 1;
         let mut config = read_object_safe(input)?;
         map_wire_content(&mut config, &|kind, id| header.map_id(registry, kind, id));
-        let mut config = config.resolve_blocks(&world.blocks, Some);
-        resolve_object_entities(
-            &mut config,
-            &|position| world.build_at(position).is_some(),
+        let config = resolve_object_entities(
+            config.resolve_blocks(&world.blocks, Some),
+            &|position| world.build_at(position).map(crate::world::Building::object_ref),
             &|id| units.units.contains_key(&id),
         );
         let config = (has_config && !matches!(config, Object::Null)).then_some(Rc::new(config));
@@ -837,6 +893,7 @@ pub fn read_plan<R: Read>(
 pub fn write_plan<W: Write>(
     out: &mut Writes<W>,
     plan: &crate::entities::units::BuildPlan,
+    position: &impl Fn(&BuildingRef) -> TilePosition,
 ) -> io::Result<()> {
     out.write_u8(u8::from(plan.breaking))?;
     out.write_i32(crate::arc::math::geom::Point2::pack(plan.x, plan.y))?;
@@ -844,7 +901,7 @@ pub fn write_plan<W: Write>(
         out.write_i16(plan.block.as_ref().unwrap().id())?;
         out.write_i8(plan.rotation as i8)?;
         out.write_u8(1)?;
-        write_object(out, plan.config.as_deref().unwrap_or(&Object::Null))?;
+        write_object(out, plan.config.as_deref().unwrap_or(&Object::Null), position)?;
     }
     Ok(())
 }
@@ -853,13 +910,14 @@ pub fn write_plan<W: Write>(
 pub fn write_plans<W: Write>(
     output: &mut Writes<W>,
     plans: Option<&[crate::entities::units::BuildPlanRef]>,
+    position: &impl Fn(&BuildingRef) -> TilePosition,
 ) -> io::Result<()> {
     let Some(plans) = plans else {
         return output.write_i16(-1);
     };
     output.write_i16(plans.len() as i16)?;
     for plan in plans {
-        write_plan(output, &plan.borrow())?;
+        write_plan(output, &plan.borrow(), position)?;
     }
     Ok(())
 }
@@ -886,6 +944,7 @@ pub fn write_client_plans<W: Write>(
     output: &mut Writes<W>,
     plans: &[crate::entities::units::BuildPlan],
     world: &crate::core::World,
+    position: &impl Fn(&BuildingRef) -> TilePosition,
 ) -> io::Result<()> {
     output.write_i16(plans.len() as i16)?;
     for plan in plans {
@@ -916,6 +975,7 @@ pub fn write_client_plans<W: Write>(
                 | Object::Double(_) => config,
                 _ => &Object::Null,
             },
+            position,
         )?;
     }
     Ok(())
@@ -961,7 +1021,8 @@ pub fn read_client_plans<R: Read>(
             ));
         }
         let mut config = read_object_type(input, kind, false, false)?
-            .resolve_blocks(&world.blocks, Some);
+            .resolve_blocks(&world.blocks, Some)
+            .map_buildings(&mut |position| world.build_at(position).map(crate::world::Building::object_ref));
         if let Object::Content(kind, id) = config {
             if id < 0 || id as usize >= registry.count(kind) {
                 config = Object::Null;
@@ -1006,6 +1067,7 @@ pub fn max_synced_plans(
 pub fn write_plans_queue_net<W: Write>(
     output: &mut Writes<W>,
     plans: Option<&std::collections::VecDeque<crate::entities::units::BuildPlanRef>>,
+    position: &impl Fn(&BuildingRef) -> TilePosition,
 ) -> io::Result<()> {
     let Some(plans) = plans else {
         return output.write_i32(-1);
@@ -1013,7 +1075,7 @@ pub fn write_plans_queue_net<W: Write>(
     let used = max_synced_plans(plans);
     output.write_i32(used as i32)?;
     for plan in plans.iter().take(used) {
-        write_plan(output, &plan.borrow())?;
+        write_plan(output, &plan.borrow(), position)?;
     }
     Ok(())
 }

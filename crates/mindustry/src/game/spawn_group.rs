@@ -285,7 +285,7 @@ fn create_from(
     use crate::{
         arc::graphics::Color,
         entities::units::weapon_mount::WeaponEvent,
-        entities::{UnitEvent, unit_creation::DetachedUnit},
+        entities::unit_creation::DetachedUnit,
         type_::UnitEntityKind,
         world::blocks::payloads::{Payload, UnitPayload},
     };
@@ -308,7 +308,7 @@ fn create_from(
     let reference = reference.unwrap();
     if let Some(effect) = source.get(context.frame.state).effect {
         let wave_team = context.frame.state.rules.wave_team;
-        units.apply_status_ref(context.world, &reference, effect, 999999.0, wave_team, None);
+        units.apply_status_ref(context.world, &reference, effect, 999999.0, wave_team, None, context.frame);
     }
     if let Some(items) = source.get(context.frame.state).items {
         let def = units.unit_type_ref(units.resolve_ref(context.world, &reference, None).type_id);
@@ -349,15 +349,14 @@ fn create_from(
                 .resolve_ref_mut(context.world, &reference, None)
                 .payloads
                 .push(Payload::Unit(payload));
-            units.events.push(UnitEvent::Effect {
-                unit: id,
-                name: "unitPickup".into(),
+            context.frame.emit_plain_effect(
+                &context.world.timers,
+                "unitPickup",
                 x,
                 y,
-                rotation: 0.0,
-                color: Color::WHITE,
-                parentize: false,
-            });
+                0.0,
+                Color::WHITE,
+            );
             if context.frame.services.net.client() {
                 context
                     .frame

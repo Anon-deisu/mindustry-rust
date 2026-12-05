@@ -593,12 +593,6 @@ impl PayloadMassDriverData {
 
 #[derive(Clone, Debug)]
 pub enum PayloadDriverEvent {
-    Effect {
-        effect: String,
-        x: f32,
-        y: f32,
-        rotation: f32,
-    },
     Sound {
         sound: String,
         x: f32,

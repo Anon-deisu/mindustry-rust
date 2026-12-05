@@ -91,6 +91,16 @@ impl Payload {
                         Ok(()) => Ok(Self::Build(payload)),
                         Err(error) => Err((super::runtime::PayloadRuntimeError::Event { block: payload.build.block.id(), error: error.to_string() }, Self::Build(payload))),
                     }
+                } else if world.defense.blocks.get(&payload.build.block.object_id()).is_some_and(|definition| matches!(&*definition.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(_))) {
+                    let crate::world::blocks::defense::runtime::DefenseState::BuildTurret(state) =
+                        payload.defense.as_mut().unwrap().defense.as_mut().unwrap() else { unreachable!() };
+                    let result = crate::world::blocks::defense::runtime::DefenseRuntime::update_build_turret_payload(
+                        world, combat, units, frame, &mut payload.build, state, delta, detached_unit,
+                    );
+                    match result {
+                        Ok(()) => Ok(Self::Build(payload)),
+                        Err(error) => Err((super::runtime::PayloadRuntimeError::Event { block: payload.build.block.id(), error: error.to_string() }, Self::Build(payload))),
+                    }
                 } else if world.defense.blocks.get(&payload.build.block.object_id()).is_some_and(|definition| matches!(&*definition.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(_))) {
                     use crate::world::consumers::{ConsumerContext, ConsumptionState};
                     let crate::world::blocks::defense::runtime::DefenseState::RepairTurret(state) =
@@ -196,7 +206,7 @@ impl Payload {
                         return Ok(Self::Build(payload));
                     }
                     if crate::world::blocks::distribution::runtime::LogisticsRuntime::update_power_payload(
-                        world, &mut payload.build, payload.logistics.as_mut().unwrap(), delta
+                        world, frame, &mut payload.build, payload.logistics.as_mut().unwrap(), delta
                     ) {
                         Ok(Self::Build(payload))
                     } else {

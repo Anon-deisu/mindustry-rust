@@ -174,13 +174,14 @@ impl DoorContext for DoorRuntimeContext<'_, '_, '_, '_> {
         };
         let (x, y, size) = (building.x, building.y, self.core.world.resolve_block(&building.block).size);
         drop(definition);
-        self.core.combat.events.push(CombatEvent::Effect {
-            name,
+        self.core.frame.emit_plain_effect(
+            &self.core.world.timers,
+            &name,
             x,
             y,
-            rotation: size as f32,
-            color: Color::WHITE,
-        });
+            size as f32,
+            Color::WHITE,
+        );
     }
     fn door_sound(&mut self, reference: &BuildingRef, sound: &str) {
         let building = self.building(reference);
@@ -318,13 +319,14 @@ impl AutoDoorContext for AutoDoorRuntimeContext<'_, '_, '_, '_> {
         );
     }
     fn effect(&mut self, building: &Building, name: &str, size: i32) {
-        self.core.combat.events.push(CombatEvent::Effect {
-            name: name.into(),
-            x: building.x,
-            y: building.y,
-            rotation: size as f32,
-            color: Color::WHITE,
-        });
+        self.core.frame.emit_plain_effect(
+            &self.core.world.timers,
+            name,
+            building.x,
+            building.y,
+            size as f32,
+            Color::WHITE,
+        );
     }
     fn sound(&mut self, building: &Building, name: &str) {
         door_sound(

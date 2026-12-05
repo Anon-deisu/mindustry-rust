@@ -29,7 +29,12 @@ impl<T> Clone for RequirementArray<T> {
 
 impl<T> RequirementArray<T> {
     pub fn new(values: Vec<T>) -> Self {
-        Self(Rc::new(RefCell::new(values.into_iter().map(RequirementRef::new).collect())))
+        Self::from_refs(values.into_iter().map(RequirementRef::new).collect())
+    }
+    /// Java array copy changes the container identity while retaining its
+    /// original object elements (System.arraycopy / Arrays.copyOf).
+    pub fn from_refs(values: Vec<RequirementRef<T>>) -> Self {
+        Self(Rc::new(RefCell::new(values)))
     }
     pub fn borrow(&self) -> Ref<'_, Vec<RequirementRef<T>>> { self.0.borrow() }
     pub fn borrow_mut(&self) -> RefMut<'_, Vec<RequirementRef<T>>> { self.0.borrow_mut() }

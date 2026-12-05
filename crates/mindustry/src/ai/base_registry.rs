@@ -113,6 +113,7 @@ impl BaseRegistry {
                 registry,
                 &world.blocks,
                 &schematic_kind,
+                &|position| world.build_at(position).map(crate::world::Building::object_ref),
             )?));
             let mut part = BasePart::new(Rc::clone(&schematic));
             let mut center = Vec2::ZERO;

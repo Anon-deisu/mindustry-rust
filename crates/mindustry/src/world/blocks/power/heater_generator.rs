@@ -46,7 +46,7 @@ impl HeaterGenerator {
         self.consumer.generator.drawer.prepare();
     }
 
-    pub fn after_patch(&self, block: &mut Block) {
+    pub fn after_patch(&mut self, block: &mut Block) {
         self.consumer.after_patch(block);
     }
 }

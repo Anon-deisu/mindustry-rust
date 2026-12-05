@@ -5,7 +5,7 @@
 use super::{WaveSpawnHost, WaveSpawner, WorldPathfinder};
 use crate::{
     ContentId, EntityId, TeamId,
-    arc::math::{Mathf, Vec2},
+    arc::{graphics::Color, math::{Mathf, Vec2}},
     asyncs::PhysicsProcess,
     content::StatusEffects,
     core::{
@@ -27,23 +27,8 @@ use crate::{
 
 #[derive(Clone, Debug)]
 pub enum WaveSpawnEvent {
-    Shockwave {
-        x: f32,
-        y: f32,
-        radius: f32,
-    },
     UnitSpawn {
         unit: EntityId,
-    },
-    SpawnEffect {
-        x: f32,
-        y: f32,
-        rotation: f32,
-        unit_type: ContentId,
-    },
-    Spawn {
-        x: f32,
-        y: f32,
     },
     ExclusionDeath {
         unit: EntityId,
@@ -56,10 +41,41 @@ pub enum WaveVisualTask {
 }
 
 impl WaveVisualTask {
-    pub fn execute(self, events: &mut Vec<WaveSpawnEvent>) {
+    pub fn execute(self, world: &World, frame: &mut UnitFrameContext<'_, '_>) {
         match self {
-            Self::Spawn { x, y } => events.push(WaveSpawnEvent::Spawn { x, y }),
+            Self::Spawn { x, y } => {
+                frame.emit_plain_effect(&world.timers, "spawn", x, y, 0.0, Color::WHITE);
+            }
         }
+    }
+}
+
+impl WaveSpawner {
+    /// Original local body of Call.spawnEffect. Only Effect.create applies the
+    /// headless/visibility gates; scheduling Fx.spawn remains unconditional.
+    pub fn emit_spawn_effect(
+        world: &World,
+        frame: &mut UnitFrameContext<'_, '_>,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        unit_type: Option<std::sync::Arc<crate::type_::UnitType>>,
+    ) {
+        frame.emit_effect_data(
+            &world.timers,
+            "unitSpawn",
+            x,
+            y,
+            rotation,
+            Color::WHITE,
+            unit_type.map(|unit_type| std::rc::Rc::new(unit_type) as crate::entities::effect::EffectData),
+            None,
+            None,
+        );
+        world.timers.run(
+            30.0,
+            SimulationTask::WaveVisual(WaveVisualTask::Spawn { x, y }),
+        );
     }
 }
 
@@ -128,7 +144,19 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
         radius: f32,
         amount: f32,
     ) -> std::io::Result<()> {
-        self.events.push(WaveSpawnEvent::Shockwave { x, y, radius });
+        {
+            let mut frame = UnitFrameContext {
+                state: &mut *state,
+                paths: &mut *self.frame.paths,
+                fog: &mut *self.frame.fog,
+                players: &mut *self.frame.players,
+                unit_physics: &mut *self.frame.unit_physics,
+                effects: &mut *self.frame.effects,
+                spawner: &mut *spawner,
+                services: &mut *self.frame.services,
+            };
+            frame.emit_plain_effect(&world.timers, "spawnShockwave", x, y, radius, Color::WHITE);
+        }
         let targets: Vec<_> = self
             .units
             .units
@@ -242,6 +270,8 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
                     30.0,
                     wave_team,
                     &mut context.world.rng,
+                    &context.world.timers,
+                    context.frame,
                 );
                 units.apply_status(
                     id,
@@ -249,6 +279,8 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
                     60.0,
                     wave_team,
                     &mut context.world.rng,
+                    &context.world.timers,
+                    context.frame,
                 );
                 units.unloaded(id, &mut context.world.rng);
                 let reference = units.units[&id].unit_ref();
@@ -267,15 +299,14 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
                     .net
                     .invokes_locally(RpcId::SpawnEffect)
                 {
-                    events.push(WaveSpawnEvent::SpawnEffect {
+                    let unit_type = units.unit_types[&unit_type].clone();
+                    WaveSpawner::emit_spawn_effect(
+                        context.world,
+                        context.frame,
                         x,
                         y,
                         rotation,
-                        unit_type,
-                    });
-                    context.world.timers.run(
-                        30.0,
-                        SimulationTask::WaveVisual(WaveVisualTask::Spawn { x, y }),
+                        Some(unit_type),
                     );
                 }
                 if context.frame.services.net.transmits(RpcId::SpawnEffect) {

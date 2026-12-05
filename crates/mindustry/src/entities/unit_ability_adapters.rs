@@ -291,13 +291,12 @@ impl ShieldArcWorld for UnitAbilityContext<'_, '_, '_> {
     }
     fn missile_safe_death(&mut self, owner: &mut Unit, target: &UnitRef) -> std::io::Result<()> {
         crate::net::call::unit_safe_death_parts(
-            self.frame.services.net,
             self.world,
             self.units,
             self.combat,
+            self.frame,
             Some(target),
             Some(owner),
-            self.frame.services.player_units,
         )
     }
     fn push_arc_unit(
@@ -419,6 +418,7 @@ impl SuppressionFieldWorld for UnitAbilityContext<'_, '_, '_> {
             apply_particle_chance,
             super::damage_suppression::SuppressionSource::Unit(owner.unit_ref()),
             effect_color,
+            self.frame,
         );
     }
 }

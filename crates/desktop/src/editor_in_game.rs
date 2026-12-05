@@ -68,11 +68,9 @@ impl super::Application {
             // EntityGroup.each's removal-adjusted cursor or a copied sequence.
             let mut index = 0;
             while index < logic.units.unit_group.size() {
-                let id = logic.units.unit_group.index(index);
+                let reference = logic.units.unit_group.index(index);
                 index += 1;
-                let unit = &logic.units.units[&id];
-                if unit.spawned_by_core {
-                    let reference = unit.unit_ref();
+                if logic.units.resolve_ref(&logic.world, &reference, None).spawned_by_core {
                     logic.units.remove_ref(
                         &mut logic.world, &mut logic.combat, &reference, None,
                     );

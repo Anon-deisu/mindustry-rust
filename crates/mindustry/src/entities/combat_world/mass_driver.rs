@@ -1,9 +1,6 @@
 // Source: core/src/mindustry/entities/bullet/MassDriverBolt.java
 // Source: core/src/mindustry/world/blocks/distribution/MassDriver.java
-use super::{
-    CombatEvent,
-    context::{CombatContext, SchedulingContext},
-};
+use super::context::{CombatContext, SchedulingContext};
 use crate::{
     ContentId,
     arc::{graphics::Color, math::Vec2},
@@ -47,6 +44,7 @@ impl MassDriverContext for CombatContext<'_, '_, '_, '_> {
                 self.world,
                 self.combat,
                 &mut self.units,
+                self.frame,
                 &destination,
                 &mut cargo,
                 [bullet.x, bullet.y],
@@ -61,14 +59,19 @@ impl MassDriverContext for CombatContext<'_, '_, '_, '_> {
     }
 
     fn mass_driver_drop_item(&mut self, x: f32, y: f32, rotation: f32, item: ContentId) {
-        self.combat.events.push(CombatEvent::EffectItem {
-            name: "dropItem".into(),
+        self.frame.emit_effect_data(
+            &self.world.timers,
+            "dropItem",
             x,
             y,
             rotation,
-            color: Color::WHITE,
-            item,
-        });
+            Color::WHITE,
+            Some(std::rc::Rc::new(crate::entities::effect::ItemEffectData {
+                item,
+            })),
+            None,
+            None,
+        );
     }
 
     fn mass_driver_random_int(&mut self, maximum: i32) -> i32 {
@@ -95,6 +98,7 @@ impl DynamicExplosionContext for CombatContext<'_, '_, '_, '_> {
             &mut SchedulingContext {
                 combat: self.combat,
                 world: self.world,
+                frame: self.frame,
             },
             max,
         )
@@ -105,6 +109,7 @@ impl DynamicExplosionContext for CombatContext<'_, '_, '_, '_> {
             &mut SchedulingContext {
                 combat: self.combat,
                 world: self.world,
+                frame: self.frame,
             },
             delay,
             task,
@@ -116,6 +121,7 @@ impl DynamicExplosionContext for CombatContext<'_, '_, '_, '_> {
             &mut SchedulingContext {
                 combat: self.combat,
                 world: self.world,
+                frame: self.frame,
             },
             name,
             x,
@@ -129,6 +135,7 @@ impl DynamicExplosionContext for CombatContext<'_, '_, '_, '_> {
             &mut SchedulingContext {
                 combat: self.combat,
                 world: self.world,
+                frame: self.frame,
             },
             x,
             y,

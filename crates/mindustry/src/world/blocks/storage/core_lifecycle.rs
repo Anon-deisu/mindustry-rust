@@ -209,14 +209,9 @@ pub fn on_destroyed(
             None,
             "dynamicExplosion",
             3.0,
+            frame,
         );
-        combat.events.push(CombatEvent::Effect {
-            name: "commandSend".into(),
-            x,
-            y,
-            rotation: 140.0,
-            color: Color::WHITE,
-        });
+        frame.emit_plain_effect(&world.timers, "commandSend", x, y, 140.0, Color::WHITE);
         if !frame.services.headless {
             play_destroy_sound(
                 world,
@@ -261,13 +256,14 @@ pub fn on_destroyed(
         40.0 + size as f32 * TILE_SIZE,
         0.5,
     );
-    combat.events.push(CombatEvent::Effect {
-        name: "coreExplosion".into(),
+    frame.emit_plain_effect(
+        &world.timers,
+        "coreExplosion",
         x,
         y,
-        rotation: 0.0,
-        color: Team::all()[team as usize].color,
-    });
+        0.0,
+        Team::all()[team as usize].color,
+    );
 
     if frame.state.is_campaign()
         && team == frame.state.rules.wave_team

@@ -1,0 +1,321 @@
+{
+  "reviewed_utc": "2026-12-05T03:53:45.424598+00:00",
+  "method": "Narrow read-only112 artifact-chain review: hashes, original traces, PNG chunk CRC/header and MSAV metadata. No visual inspection, native launch, Cargo, tests, Git or source/candidate write. No109b historical or full-source/vendor re-audit.",
+  "source_manifest_sha256": "d21bd6ae92f55dc7c89e1b6e5242d3102f679e35b11822a87ae0de571e07670c",
+  "source_paths": 1752,
+  "executable_sha256": "2fd61ce60784c0d183456e0d21ae2f0909319b0fe040f0eb95c339033623f72f",
+  "checks": {
+    "fixed_source_manifest_build_binary_chain": true,
+    "one_840_frame_run_and_original_input_prefix_only": true,
+    "all_final_profile_paths_and_hashes": true,
+    "four_png_hashes_headers_and_crcs": true,
+    "six_actual_trace_records_independently_parsed": true,
+    "actual_save_and_backup_metadata_chain": true,
+    "runner_records_prior109b_artifact_unchanged": true,
+    "eight_retained_ui_hashes_agree_with112_manifest_and_scope_record": true
+  },
+  "run_summary": {
+    "pid": 6116,
+    "start_utc": "2026-12-05T03:49:13.109958+00:00",
+    "end_utc": "2026-12-05T03:49:45.504972+00:00",
+    "termination": "natural_exit",
+    "exit_code": 0,
+    "source_snapshot": "diagnostic112-src",
+    "source_manifest_sha256": "d21bd6ae92f55dc7c89e1b6e5242d3102f679e35b11822a87ae0de571e07670c",
+    "exe_sha256": "2fd61ce60784c0d183456e0d21ae2f0909319b0fe040f0eb95c339033623f72f",
+    "root_exe_sha256_before": "9e6fa0e6ec963cabf1cfcfb20a70cf736227dc38b671ad5edabe296fe5c2cbed",
+    "root_exe_sha256_after": "9e6fa0e6ec963cabf1cfcfb20a70cf736227dc38b671ad5edabe296fe5c2cbed"
+  },
+  "frames": 840,
+  "captures": {
+    "native112-save-final.png": {
+      "sha256": "d2b904434d7a777cf8981e846afb47ff61330ecfaa7937a38b22cde2936ac37d",
+      "bytes": 797809,
+      "width": 1350,
+      "height": 1050,
+      "all_chunk_crcs_match": true
+    },
+    "native112-save-loaded.png": {
+      "sha256": "165da7ece022c5dbacd26a04f191c88795f88ff41fdc12c086794428b1292eeb",
+      "bytes": 801310,
+      "width": 1350,
+      "height": 1050,
+      "all_chunk_crcs_match": true
+    },
+    "native112-save-reset.png": {
+      "sha256": "0bfa9da130e2e0cf1e7f13c57d333b45bdd42c749149857a88fdf96d45cd7797",
+      "bytes": 1015921,
+      "width": 1350,
+      "height": 1050,
+      "all_chunk_crcs_match": true
+    },
+    "native112-save-saved.png": {
+      "sha256": "b8ddb7b84f753915d6f5a88eaee45a1cb20b1d65f79fb4529b8f718655470d93",
+      "bytes": 379378,
+      "width": 1350,
+      "height": 1050,
+      "all_chunk_crcs_match": true
+    }
+  },
+  "actual_state_values": {
+    "build-finish": {
+      "copper": 165,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ],
+        [
+          114,
+          84,
+          "duo",
+          1,
+          250.0
+        ]
+      ]
+    },
+    "saved": {
+      "copper": 165,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ],
+        [
+          114,
+          84,
+          "duo",
+          1,
+          250.0
+        ]
+      ]
+    },
+    "demolished": {
+      "copper": 183,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ]
+      ]
+    },
+    "loaded": {
+      "copper": 165,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ],
+        [
+          114,
+          84,
+          "duo",
+          1,
+          250.0
+        ]
+      ]
+    },
+    "post-load-demolished": {
+      "copper": 183,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ]
+      ]
+    },
+    "reset": {
+      "empty_world": true
+    }
+  },
+  "actual_traces": {
+    "build-finish": "[InputTrace] label=\"build-finish\" frame=230 tick=459.40963689098135 player=Some(251) selected=Some(ContentRef { key: ContentKey { content_type: Block, id: 349 }, identity: ContentIdentity { object_id: 446 } }) carried=Some((888.0, 672.2984, ItemStack { item: 0, amount: 0 })) turrets=[(370, 0, None)] wave=1 enemies=0 bullets=0 units=[(251, 35, 1, 888.0, 672.2984, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]",
+    "saved": "[InputTrace] label=\"saved\" frame=340 tick=477.4111003042199 player=Some(251) selected=None carried=Some((888.0, 672.2984, ItemStack { item: 0, amount: 0 })) turrets=[(370, 0, None)] wave=1 enemies=0 bullets=0 units=[(251, 35, 1, 888.0, 672.2984, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]",
+    "demolished": "[InputTrace] label=\"demolished\" frame=490 tick=769.5491426349618 player=Some(251) selected=None carried=Some((888.0, 672.2984, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(251, 35, 1, 888.0, 672.2984, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]",
+    "loaded": "[InputTrace] label=\"loaded\" frame=670 tick=607.469382584095 player=Some(251) selected=None carried=Some((888.0, 672.2984, ItemStack { item: 0, amount: 0 })) turrets=[(376, 0, None)] wave=1 enemies=0 bullets=0 units=[(251, 35, 1, 888.0, 672.2984, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]",
+    "post-load-demolished": "[InputTrace] label=\"post-load-demolished\" frame=820 tick=907.6253154873848 player=Some(251) selected=None carried=Some((888.0, 672.2984, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(251, 35, 1, 888.0, 672.2984, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]",
+    "reset": "[InputTrace] label=\"reset\" frame=550 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]"
+  },
+  "actual_save_metadata": {
+    "native112-save-profile\\saves\\0.msav": {
+      "sha256": "d449c5f2debb4ac2077cdd970cf9a4f064d12bd6c1bf942321bf768d1cba1119",
+      "bytes": 15321,
+      "uncompressed_bytes": 46177,
+      "version": 13,
+      "metadata_bytes": 7879,
+      "tags_without_rules": {
+        "build": "-1",
+        "controlGroups": "[null,null,null,null,null,null,null,null,null,null]",
+        "controlledType": "alpha",
+        "hasExternalAssets": "false",
+        "height": "256",
+        "locales": "{}",
+        "mapname": "Maze",
+        "mods": "[]",
+        "nocores": "false",
+        "playerteam": "1",
+        "playtime": "7898",
+        "saved": "1796442566521",
+        "sectorPreset": "",
+        "stats": "{\"enemyUnitsDestroyed\":0,\"wavesLasted\":0,\"buildingsBuilt\":1,\"buildingsDeconstructed\":0,\"buildingsDestroyed\":0,\"unitsCreated\":0,\"coreItemCount\":{},\"placedBlockCount\":{\"duo\":1},\"destroyedBlockCount\":{}}",
+        "tick": "477.4111003042199",
+        "viewpos": "(888,672.2984)",
+        "wave": "1",
+        "wavetime": "13926.529",
+        "width": "256"
+      },
+      "rules_json_valid": true
+    },
+    "native112-save-profile\\saves\\0.msav-backup.msav": {
+      "sha256": "8c4445ff96afafbb686d32fc61cc70ae350318e5fb31138f91588d3c64c18b8d",
+      "bytes": 14509,
+      "uncompressed_bytes": 43774,
+      "version": 13,
+      "metadata_bytes": 5613,
+      "tags_without_rules": {
+        "build": "-1",
+        "controlGroups": "[null,null,null,null,null,null,null,null,null,null]",
+        "controlledType": "null",
+        "hasExternalAssets": "false",
+        "height": "256",
+        "locales": "{}",
+        "mapname": "Maze",
+        "mods": "[]",
+        "nocores": "false",
+        "playerteam": "1",
+        "playtime": "0",
+        "saved": "1796442557235",
+        "sectorPreset": "",
+        "stats": "{\"enemyUnitsDestroyed\":0,\"wavesLasted\":0,\"buildingsBuilt\":0,\"buildingsDeconstructed\":0,\"buildingsDestroyed\":0,\"unitsCreated\":0,\"coreItemCount\":{},\"placedBlockCount\":{},\"destroyedBlockCount\":{}}",
+        "tick": "0",
+        "viewpos": "(888,672)",
+        "wave": "1",
+        "wavetime": "14400",
+        "width": "256"
+      },
+      "rules_json_valid": true
+    }
+  },
+  "retained_ui_scope_record": {
+    "crates/mindustry/src/editor/map_assets_dialog.rs": {
+      "109b_sha256": "fae278d06df66180455533928b5dcc3e9d6937d64e6a75965d64eda11c022f1d",
+      "112_sha256": "fae278d06df66180455533928b5dcc3e9d6937d64e6a75965d64eda11c022f1d",
+      "equal": true
+    },
+    "crates/mindustry/src/editor/map_info_dialog.rs": {
+      "109b_sha256": "57d146dff7e34425cc923c9fcc5117862beb49fcb15287c559c7c3764075b72b",
+      "112_sha256": "57d146dff7e34425cc923c9fcc5117862beb49fcb15287c559c7c3764075b72b",
+      "equal": true
+    },
+    "crates/mindustry/src/editor/map_objective_fields.rs": {
+      "109b_sha256": "8d873e0b3b578b45107c600fc95bf43b8d44ae59a02c138ce1e1b6d52500502c",
+      "112_sha256": "8d873e0b3b578b45107c600fc95bf43b8d44ae59a02c138ce1e1b6d52500502c",
+      "equal": true
+    },
+    "crates/mindustry/src/editor/map_objectives_canvas.rs": {
+      "109b_sha256": "bea61c924b1ea2b4cb9a6143b530ea090857660dd2677934d7ef383d8eca4452",
+      "112_sha256": "bea61c924b1ea2b4cb9a6143b530ea090857660dd2677934d7ef383d8eca4452",
+      "equal": true
+    },
+    "crates/mindustry/src/editor/sector_generate_dialog.rs": {
+      "109b_sha256": "da1111e416f04c0d9f3ae441dca134345de6e9b1db04576cff53122a1a2708a0",
+      "112_sha256": "da1111e416f04c0d9f3ae441dca134345de6e9b1db04576cff53122a1a2708a0",
+      "equal": true
+    },
+    "crates/mindustry/src/ui/dialogs/editor_maps_dialog.rs": {
+      "109b_sha256": "c5632c550c40ec1b7d784c985afab52dc1f958a2259e6333f0209d01ff778bcd",
+      "112_sha256": "c5632c550c40ec1b7d784c985afab52dc1f958a2259e6333f0209d01ff778bcd",
+      "equal": true
+    },
+    "crates/mindustry/src/ui/dialogs/map_generate_dialog.rs": {
+      "109b_sha256": "6d0229c9bb96d87369889cbec0fe8602cb2b1c09320cb8a198b83be3c71050c3",
+      "112_sha256": "6d0229c9bb96d87369889cbec0fe8602cb2b1c09320cb8a198b83be3c71050c3",
+      "equal": true
+    },
+    "crates/mindustry/src/ui/dialogs/mod_browser_dialog.rs": {
+      "109b_sha256": "4e1d0b3e2cfc20febd54d52ba81f9b9600a5c9977c7ea602780f8f772a355764",
+      "112_sha256": "4e1d0b3e2cfc20febd54d52ba81f9b9600a5c9977c7ea602780f8f772a355764",
+      "equal": true
+    }
+  },
+  "startup_launcher_unchanged_attributed_to_scope": true,
+  "verified_file_hashes": {
+    "native112-acceptance.json": "d8713118c15cb8d31813c0d8d295f95d4b027d43be12a2906c8e582b044c2f66",
+    "native112-save-run.json": "61399cf081cdce7cb4422624c94c7ad7426af2801f96b9530704dc86c8fc0d04",
+    "native112-scope.json": "03057a7ff3dfd601609055fc65faa0590bea58e631f840ce09a8f311694db6b9",
+    "build112-evidence.json": "07b52a7526626ff39601b8ed801d72949a8ca058530c4680e035dfbc41f3d2d6",
+    "diagnostic112-src.json": "d21bd6ae92f55dc7c89e1b6e5242d3102f679e35b11822a87ae0de571e07670c",
+    "snapshot112-bin/Mindustry.exe": "2fd61ce60784c0d183456e0d21ae2f0909319b0fe040f0eb95c339033623f72f",
+    "build112-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "build112-command.json": "56d2a9b5c129f2032d47c6cb5fcb89ab8b49956c7d96acd3702361df28324e52",
+    "build112-stderr.log": "e300d557f3a445d17430173f669d8fc5a8cef41f6528d7c6208fe7ce81138fde",
+    "build112-stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "native112-result.md": "bf075df9e7ccd2d494942530f93dafa8d01534fd52630994e26a895402a959d9",
+    "run_native112_save.py": "b4c8c5b154ccf13329ca393930d84980a4c7c12b539d3b27af96f07b686376bc",
+    "native112-save.stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "native112-save.stderr.log": "b6b44862c1e1c78963f96c534150309edac1a9916634df6d1727f5cdb065e5d7",
+    "native112-save.events": "42deef5f854e3c0f59cbaf5d58d9a7d134161788fc8110f78e1875d965dda1e3",
+    "native109a-save.events": "f9a94a54963470157776f0212fa1b8e0a5621d62a92a689ad22bac7557817b99",
+    "native112-save-profile/previews/archipelago-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "native112-save-profile/previews/archipelago_v2.png": "5864b2feb225fe14f9300e2dde1d701632bd2f17a32a7f37562d13b9936787d8",
+    "native112-save-profile/previews/caldera-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "native112-save-profile/previews/caldera_v2.png": "3b22ef583f5bc4f1b4bf3bc4734b35a79d01905c55f0b47828c2a19ee0514758",
+    "native112-save-profile/previews/debrisField-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "native112-save-profile/previews/debrisField_v2.png": "31cbe4874591c0a6a2338c78f930734295353ee8c717292aff009aeca4fc3c64",
+    "native112-save-profile/previews/domain-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "native112-save-profile/previews/domain_v2.png": "4daf5b832c9bbd5530be22901254f42e4c9679979e9d6e21223ac604a247a0a5",
+    "native112-save-profile/previews/fork-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "native112-save-profile/previews/fork_v2.png": "063b214d51f8de06c72002fa03c3fe4235895b4c15ce2e1c8d62c4bd7415e3bf",
+    "native112-save-profile/previews/fortress-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "native112-save-profile/previews/fortress_v2.png": "a72b4c6fce75d2fa99667b01893f718956ae31a3f36da261a3e50dd9be6148be",
+    "native112-save-profile/previews/glacier-cache_v2.dat": "b376b46d1e21e2dc138486eac2c97af7e7ce9cc17ebfcb7ebf7a44fb4ae35d14",
+    "native112-save-profile/previews/glacier_v2.png": "90b85d7da3684bce9b84c3ba89660bd5da7f78f2a808d48436df8b7ca8d91a46",
+    "native112-save-profile/previews/islands-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "native112-save-profile/previews/islands_v2.png": "29a8368e524e0ae94a8086d2da44e8b33d8458ced7116d1676757e1fe0c9b112",
+    "native112-save-profile/previews/labyrinth-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "native112-save-profile/previews/labyrinth_v2.png": "e91c5010569a56f6cccb701ac45c69dfc69965baea857106b6600947d4fd82bd",
+    "native112-save-profile/previews/maze-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "native112-save-profile/previews/maze_v2.png": "67866260bf0a707e62b3284bd09c172e4d6dcaf4a3b576c0cf3cde0941d5de26",
+    "native112-save-profile/previews/moltenLake-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "native112-save-profile/previews/moltenLake_v2.png": "a522e149bea865c65a887893223e9111455f28b995ce9c8d1307318008ecc5e9",
+    "native112-save-profile/previews/mudFlats-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "native112-save-profile/previews/mudFlats_v2.png": "fad875facde5ead9b3f06df5f8a2292ae7ca50bd96e2009f2d5c4ce0b31bbced",
+    "native112-save-profile/previews/passage-cache_v2.dat": "ce101bbb363cb26dfe32360ce5ec12bcfa8e420718df783e0e50dee5ee515553",
+    "native112-save-profile/previews/passage_v2.png": "aa6beec18fa004898cb72d0a8270db870099a3b73097e939a8e224463e304e48",
+    "native112-save-profile/previews/save_slot_0.png": "0c64ac1f3c4ac783356a3a0021b847e5ba196aca580d15775bd46aa1b9c1eb8c",
+    "native112-save-profile/previews/shattered-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "native112-save-profile/previews/shattered_v2.png": "d75c6158107d92b76928420ced45be746824361cb6197e4f7a46c1e79dd0e8b3",
+    "native112-save-profile/previews/tendrils-cache_v2.dat": "2f97dddf8c0db56924d2076597466f0717ca640d5261cfbcd193a465017fc870",
+    "native112-save-profile/previews/tendrils_v2.png": "eeb926f36a40dff46d50ec13af63b85a15ea88b49e2629401503b497db699553",
+    "native112-save-profile/previews/triad-cache_v2.dat": "ef0ff7a743b11db57afd005c8d92d6bf22f393d263e0f9999a5deac9d6f6ba17",
+    "native112-save-profile/previews/triad_v2.png": "fa2565b8b4c5c09a8055cf514d4e66e65976833e107d5555292c94e5c4b3d9b5",
+    "native112-save-profile/previews/veins-cache_v2.dat": "b376b46d1e21e2dc138486eac2c97af7e7ce9cc17ebfcb7ebf7a44fb4ae35d14",
+    "native112-save-profile/previews/veins_v2.png": "89efdaeaec8c8e75afa9b425d9e91756df669d0d1f6c3314f1fe0392f29ef2f1",
+    "native112-save-profile/previews/wasteland-cache_v2.dat": "d550a1e4dde608994f8e553c3ae2d8d13f80f2a6ad9ba29ce4e3f969910729c0",
+    "native112-save-profile/previews/wasteland_v2.png": "73c3af598db91daa584b762b4f39eaa69dc0ed37ffb6e0e93d3b733e4c409260",
+    "native112-save-profile/saves/0.msav": "d449c5f2debb4ac2077cdd970cf9a4f064d12bd6c1bf942321bf768d1cba1119",
+    "native112-save-profile/saves/0.msav-backup.msav": "8c4445ff96afafbb686d32fc61cc70ae350318e5fb31138f91588d3c64c18b8d",
+    "native112-save-profile/settings.bin": "f55e62686bede0f0deae5a809f3a3e159c0313286d851988ea0fb91aad5665b9",
+    "native112-save-profile/settings_backups/1796442556967.bin": "f83c0469c46eed94e77fa4ea718f5087ae6fd549d34179a8099515e4f801acd7",
+    "native112-save-final.png": "d2b904434d7a777cf8981e846afb47ff61330ecfaa7937a38b22cde2936ac37d",
+    "native112-save-loaded.png": "165da7ece022c5dbacd26a04f191c88795f88ff41fdc12c086794428b1292eeb",
+    "native112-save-reset.png": "0bfa9da130e2e0cf1e7f13c57d333b45bdd42c749149857a88fdf96d45cd7797",
+    "native112-save-saved.png": "b8ddb7b84f753915d6f5a88eaee45a1cb20b1d65f79fb4529b8f718655470d93"
+  },
+  "publication_boundary": "112 accepts this one basic build/save/demolish/reset/load chain only. No112 editor or loading-stage acceptance is claimed.109b startup/UI evidence keeps its own source/run/date. Root visual acceptance and final installed artifact record remain separately owned."
+}

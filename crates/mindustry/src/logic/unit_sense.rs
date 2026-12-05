@@ -77,8 +77,8 @@ pub fn sense(
             output.setobj(if !unit.is_valid() {
                 None
             } else {
-                match unit.controller {
-                    UnitControllerKind::Logic(controller) => controller.map(LogicObject::Building),
+                match &unit.controller {
+                    UnitControllerKind::Logic(controller) => controller.clone().map(LogicObject::Building),
                     _ => Some(LogicObject::Unit(reference.clone())),
                 }
             });
@@ -89,7 +89,7 @@ pub fn sense(
                 unit.build_plan()
                     .filter(|plan| plan.breaking == (*access == LAccess::Breaking))
                     .and_then(|plan| world.build(plan.x, plan.y))
-                    .map(|building| LogicObject::Building(building.id)),
+                    .map(|building| LogicObject::Building(building.object_ref())),
             );
             return;
         }
@@ -146,7 +146,7 @@ pub fn sense(
             if !unit.is_valid() {
                 0.0
             } else {
-                match unit.controller{
+                match &unit.controller{
                 UnitControllerKind::Logic(_)=>GlobalVars::CTRL_PROCESSOR as f64,
                 UnitControllerKind::Player(_)=>GlobalVars::CTRL_PLAYER as f64,
                 UnitControllerKind::Command=>if units.controller_ref(world, reference).is_some_and(|state|matches!(state,ControllerState::Command(command)if command.has_command())){GlobalVars::CTRL_COMMAND as f64}else{0.0},_=>0.0,

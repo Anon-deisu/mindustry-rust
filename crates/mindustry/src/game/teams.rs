@@ -494,6 +494,12 @@ impl BlockPlanRef {
     pub fn ptr_eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
+    pub fn allocation_id(&self) -> usize {
+        Rc::as_ptr(&self.0) as usize
+    }
+    pub fn reference_count(&self) -> usize {
+        Rc::strong_count(&self.0)
+    }
 }
 impl From<BlockPlan> for BlockPlanRef {
     fn from(plan: BlockPlan) -> Self {

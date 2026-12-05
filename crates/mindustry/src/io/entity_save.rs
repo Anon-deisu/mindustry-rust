@@ -28,7 +28,10 @@ use crate::{
         },
     },
     type_::{ControllerFactory, ItemStack, UnitEntityKind, UnitType},
-    world::blocks::payloads::{Payload, UnitPayload},
+    world::{
+        BuildingRef,
+        blocks::payloads::{BuildPayload, Payload, UnitPayload},
+    },
 };
 use std::{
     collections::VecDeque,
@@ -39,19 +42,17 @@ use std::{
 pub trait EntityWriteUnits {
     fn unit_type(&self, id: ContentId) -> &UnitType;
     fn status_effect(&self, id: ContentId) -> &crate::type_::StatusEffect;
+    fn unit<'a>(&'a self, world: &'a World, reference: &crate::entities::UnitRef) -> &'a Unit;
     fn building<'a>(
         &'a self,
         world: &'a World,
         reference: &crate::world::building_ref::BuildingRef,
     ) -> &'a crate::world::Building;
-    fn building_position(
-        &self,
-        world: &World,
-        reference: &crate::world::building_ref::BuildingRef,
-        detached_unit: &Unit,
-    ) -> crate::TilePosition;
 }
 impl EntityWriteUnits for UnitWorld {
+    fn unit<'a>(&'a self, world: &'a World, reference: &crate::entities::UnitRef) -> &'a Unit {
+        self.resolve_ref(world, reference, None)
+    }
     fn unit_type(&self, id: ContentId) -> &UnitType {
         UnitWorld::unit_type(self, id)
     }
@@ -65,18 +66,11 @@ impl EntityWriteUnits for UnitWorld {
     ) -> &'a crate::world::Building {
         world.resolve_building_ref(self, reference, None)
     }
-    fn building_position(
-        &self,
-        world: &World,
-        reference: &crate::world::building_ref::BuildingRef,
-        detached_unit: &Unit,
-    ) -> crate::TilePosition {
-        world
-            .resolve_building_ref_with_detached(self, reference, &[], &[detached_unit], &[])
-            .tile
-    }
 }
 impl EntityWriteUnits for crate::entities::UnitCombatAccess<'_> {
+    fn unit<'a>(&'a self, world: &'a World, reference: &crate::entities::UnitRef) -> &'a Unit {
+        self.resolve_ref(world, reference, None)
+    }
     fn unit_type(&self, id: ContentId) -> &UnitType {
         &self.unit_types[&id]
     }
@@ -90,16 +84,13 @@ impl EntityWriteUnits for crate::entities::UnitCombatAccess<'_> {
     ) -> &'a crate::world::Building {
         world.resolve_building_ref(self.world, reference, None)
     }
-    fn building_position(
-        &self,
-        world: &World,
-        reference: &crate::world::building_ref::BuildingRef,
-        detached_unit: &Unit,
-    ) -> crate::TilePosition {
-        world
-            .resolve_building_ref_with_detached(self.world, reference, &[], &[detached_unit], &[])
-            .tile
-    }
+}
+/// The borrowed serialization root includes all original sibling and ancestor
+/// payload bodies, including when this root is temporarily outside World.
+#[derive(Clone, Copy)]
+pub(crate) enum EntityWriteScope<'a> {
+    Unit(&'a Unit),
+    BuildPayload(&'a BuildPayload),
 }
 pub struct EntityWriter<'a> {
     pub world: &'a World,
@@ -112,7 +103,7 @@ pub struct EntityReader<'a> {
     /// Original graphs constructed while the reader borrows content immutably.
     /// The owning read entry transfers these bodies to World before returning.
     pub power_graphs: &'a mut Vec<crate::world::blocks::power::PowerGraph>,
-    pub units: &'a UnitWorld,
+    pub units: &'a mut UnitWorld,
     pub registry: &'a ContentRegistry,
     pub header: &'a ContentHeader,
     pub random: &'a mut Rand,
@@ -195,6 +186,24 @@ pub fn class_kind(class: u8) -> io::Result<UnitEntityKind> {
 }
 
 impl EntityWriter<'_> {
+    pub(crate) fn building_position(
+        &self,
+        reference: &BuildingRef,
+        scope: EntityWriteScope<'_>,
+    ) -> crate::TilePosition {
+        let payload = match scope {
+            EntityWriteScope::Unit(unit) => {
+                crate::world::building_ref::find_in_unit(unit, reference)
+            }
+            EntityWriteScope::BuildPayload(payload) => {
+                crate::world::building_ref::find_in_build_payload(payload, reference)
+            }
+        };
+        match payload {
+            Some(payload) => payload.build.pos(),
+            None => self.units.building(self.world, reference).pos(),
+        }
+    }
     pub fn class_id(&self, unit: &Unit) -> io::Result<u8> {
         match unit.generated_class {
             Some(class) => Ok(class),
@@ -206,6 +215,15 @@ impl EntityWriter<'_> {
         output: &mut dyn Write,
         unit: &Unit,
         controller: Option<&ControllerState>,
+    ) -> io::Result<()> {
+        self.write_unit_scoped(output, unit, controller, EntityWriteScope::Unit(unit))
+    }
+    fn write_unit_scoped(
+        &self,
+        output: &mut dyn Write,
+        unit: &Unit,
+        controller: Option<&ControllerState>,
+        scope: EntityWriteScope<'_>,
     ) -> io::Result<()> {
         let class = self.class_id(unit)?;
         let revision = entity_schema::latest(class)?;
@@ -229,10 +247,12 @@ impl EntityWriter<'_> {
                         unit.tether_building.as_ref()
                     };
                     out.write_i32(reference.map_or(-1, |reference| {
-                        self.units.building_position(self.world, reference, unit)
+                        self.building_position(reference, scope)
                     }))?;
                 }
-                Field::Controller => self.write_controller(&mut out, unit, controller)?,
+                Field::Controller => {
+                    self.write_controller_scoped(&mut out, unit, controller, scope)?
+                }
                 Field::Deactivated => {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
@@ -256,13 +276,15 @@ impl EntityWriter<'_> {
                 Field::Payloads => {
                     out.write_i32(unit.payloads.len() as i32)?;
                     for payload in &unit.payloads {
-                        self.write_payload(&mut out, Some(payload))?;
+                        self.write_payload_scoped(&mut out, Some(payload), scope)?;
                     }
                 }
                 Field::Plans => {
                     out.write_i32(unit.plans.len() as i32)?;
                     for plan in &unit.plans {
-                        type_io::write_plan(&mut out, &plan.borrow())?;
+                        type_io::write_plan(&mut out, &plan.borrow(), &|reference| {
+                            self.building_position(reference, scope)
+                        })?;
                     }
                 }
                 Field::Rotation => out.write_f32(unit.rotation)?,
@@ -296,6 +318,15 @@ impl EntityWriter<'_> {
         unit: &Unit,
         state: Option<&ControllerState>,
     ) -> io::Result<()> {
+        self.write_controller_scoped(out, unit, state, EntityWriteScope::Unit(unit))
+    }
+    fn write_controller_scoped(
+        &self,
+        out: &mut Writes<&mut dyn Write>,
+        unit: &Unit,
+        state: Option<&ControllerState>,
+        scope: EntityWriteScope<'_>,
+    ) -> io::Result<()> {
         if matches!(unit.controller, UnitControllerKind::Command)
             && !matches!(state, Some(ControllerState::Command(_)))
         {
@@ -312,14 +343,14 @@ impl EntityWriter<'_> {
                 "Logic-controlled unit has no canonical LogicAI state at serialization",
             ));
         }
-        if let UnitControllerKind::Player(id) = unit.controller {
+        if let UnitControllerKind::Player(id) = &unit.controller {
             out.write_u8(0)?;
-            return out.write_i32(id);
+            return out.write_i32(*id);
         }
         if let Some(ControllerState::Logic(ai)) = state {
-            if let Some(build) = ai.controller.and_then(|id| self.world.buildings.get(&id)) {
+            if let Some(reference) = ai.controller.as_ref() {
                 out.write_u8(3)?;
-                return out.write_i32(build.tile);
+                return out.write_i32(self.building_position(reference, scope));
             }
         }
         if let Some(ControllerState::Command(ai)) = state {
@@ -333,7 +364,7 @@ impl EntityWriter<'_> {
                 match target {
                     CommandTarget::Building(reference) => {
                         out.write_u8(1)?;
-                        out.write_i32(self.units.building_position(self.world, reference, unit))?;
+                        out.write_i32(self.building_position(reference, scope))?;
                     }
                     CommandTarget::Unit(reference) => {
                         out.write_u8(0)?;
@@ -347,7 +378,7 @@ impl EntityWriter<'_> {
                 match entry {
                     CommandPosition::Target(CommandTarget::Building(reference)) => {
                         out.write_u8(0)?;
-                        out.write_i32(self.units.building_position(self.world, reference, unit))?;
+                        out.write_i32(self.building_position(reference, scope))?;
                     }
                     CommandPosition::Target(CommandTarget::Unit(reference)) => {
                         out.write_u8(1)?;
@@ -388,6 +419,22 @@ impl EntityWriter<'_> {
         output: &mut dyn Write,
         payload: Option<&Payload>,
     ) -> io::Result<()> {
+        match payload {
+            Some(Payload::Unit(root)) => {
+                self.write_payload_scoped(output, payload, EntityWriteScope::Unit(&root.unit))
+            }
+            Some(Payload::Build(root)) => {
+                self.write_payload_scoped(output, payload, EntityWriteScope::BuildPayload(root))
+            }
+            None => Writes::new(output).write_bool(false),
+        }
+    }
+    pub(crate) fn write_payload_scoped(
+        &self,
+        output: &mut dyn Write,
+        payload: Option<&Payload>,
+        scope: EntityWriteScope<'_>,
+    ) -> io::Result<()> {
         let mut out = Writes::new(output);
         out.write_bool(payload.is_some())?;
         match payload {
@@ -395,12 +442,17 @@ impl EntityWriter<'_> {
             Some(Payload::Unit(payload)) => {
                 out.write_u8(0)?;
                 out.write_u8(self.class_id(&payload.unit)?)?;
-                self.write_unit(&mut out, &payload.unit, payload.controller_state.as_deref())
+                self.write_unit_scoped(
+                    &mut out,
+                    &payload.unit,
+                    payload.controller_state.as_deref(),
+                    scope,
+                )
             }
             Some(Payload::Build(payload)) => {
                 out.write_u8(1)?;
                 out.write_i16(payload.build.block.id())?;
-                super::building_save::write_payload(self, &mut out, payload)
+                super::building_save::write_payload_scoped(self, &mut out, payload, scope)
             }
         }
     }
@@ -781,8 +833,8 @@ impl EntityReader<'_> {
             }
             SavedController::Logic(base, pos) => {
                 let mut ai = crate::ai::types::LogicAI::new(base);
-                ai.controller = self.world.build_at(pos).map(|build| build.id);
-                unit.controller = UnitControllerKind::Logic(ai.controller);
+                ai.controller = self.world.build_at(pos).map(|build| build.object_ref());
+                unit.controller = UnitControllerKind::Logic(ai.controller.clone());
                 Some(ControllerState::Logic(ai))
             }
             SavedController::Discarded(_base) => Some(

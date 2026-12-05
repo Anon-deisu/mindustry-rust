@@ -44,13 +44,6 @@ impl DynamicConsumption {
         *self = Self::default();
     }
 
-    pub fn overrides_consumer(&self, _index: usize) -> bool {
-        // The actual Rust anonymous consumers are represented by the subtype
-        // runtime rather than additional entries in Block.consumers. Explicit
-        // user-declared ItemFilter consumers are not those anonymous instances.
-        false
-    }
-
     pub fn prepare(
         &mut self,
         logic: &Logic,

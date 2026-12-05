@@ -12,7 +12,7 @@ use crate::{
     },
     world::{
         Block, Building,
-        consumers::{ConsumeCoolant, Consumer},
+        consumers::{ConsumeCoolant, Consumer, ConsumerRef},
         meta::{BlockFlag, BlockGroup, env},
     },
 };
@@ -38,8 +38,8 @@ pub struct ForceProjector {
     pub absorb_effect: String,
     pub shield_break_effect: String,
     pub force_shrink_effect: String,
-    pub item_consumer: Option<Consumer>,
-    pub coolant_consumer: Option<ConsumeCoolant>,
+    pub item_consumer: Option<ConsumerRef>,
+    pub coolant_consumer: Option<ConsumerRef>,
 }
 impl ForceProjector {
     pub fn new(block: &mut Block) -> Self {
@@ -53,8 +53,14 @@ impl ForceProjector {
         block.has_items = true;
         block.env_enabled |= env::SPACE;
         block.flags = vec![BlockFlag::Shield];
-        let mut coolant = ConsumeCoolant::new(0.1);
-        coolant.base = coolant.base.boost().update(false);
+        let coolant = ConsumeCoolant::new(0.1);
+        let coolant = block.add_consumer(Consumer::Coolant(coolant));
+        {
+            let mut base = coolant.base_mut();
+            base.booster = true;
+            base.optional = true;
+            base.update = false;
+        }
         Self {
             timer_use,
             phase_use_time: 350.0,
@@ -103,7 +109,6 @@ pub struct ShieldBulletSnapshot {
     pub team: TeamId,
     pub absorbable: bool,
     pub absorbed: bool,
-    pub shield_damage: f32,
 }
 pub trait ForceContext {
     fn phase_valid(&self, building: &Building) -> bool;
@@ -118,8 +123,9 @@ pub trait ForceContext {
     fn default_team(&self) -> TeamId;
     fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<EntityId>;
     fn bullet(&self, id: EntityId) -> ShieldBulletSnapshot;
-    fn absorb_bullet(&mut self, id: EntityId) -> std::io::Result<ShieldBulletSnapshot>;
-    fn absorbed_bullet(&mut self, bullet: ShieldBulletSnapshot, hit_sound_volume: f32);
+    fn absorb_bullet(&mut self, id: EntityId) -> std::io::Result<crate::entities::entity_pool::EntityHandle>;
+    fn absorbed_bullet(&mut self, bullet: &crate::entities::entity_pool::EntityHandle, hit_sound_volume: f32);
+    fn absorbed_bullet_damage(&self, bullet: &crate::entities::entity_pool::EntityHandle) -> f32;
     fn absorb_explosion_effect(&mut self, x: f32, y: f32);
     fn force_shrink(&mut self, building: &Building, radius: f32);
 }
@@ -274,9 +280,9 @@ impl ForceBuild {
                     )
                 {
                     let absorbed = context.absorb_bullet(id)?;
-                    context.absorbed_bullet(absorbed, definition.with_force(|config| config.hit_sound_volume));
+                    context.absorbed_bullet(&absorbed, definition.with_force(|config| config.hit_sound_volume));
                     self.hit = 1.0;
-                    self.buildup += absorbed.shield_damage;
+                    self.buildup += context.absorbed_bullet_damage(&absorbed);
                 }
             }
         }

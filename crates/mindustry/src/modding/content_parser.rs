@@ -446,6 +446,21 @@ pub(crate) fn initialize_init(
 ) -> Result<(), String> {
     let key = match target {
         PatchTarget::Block(reference) => {
+            if world.defense.blocks.get(&reference.object_id()).is_some_and(|definition| {
+                matches!(&*definition.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(_))
+            }) {
+                let definition = world.defense.blocks[&reference.object_id()].clone();
+                let mut definition = definition.borrow_mut();
+                let crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(config) = &mut *definition else { unreachable!() };
+                let block = world.blocks.resolve_mut(reference);
+                config.base.init(block);
+                block.initialize_content(&world.items, &world.liquids, false);
+                if config.elevation < 0.0 { config.elevation = block.size as f32 / 2.0; }
+                let units = units.unwrap();
+                let unit = std::sync::Arc::get_mut(units.unit_types.get_mut(&config.unit_type.unwrap()).unwrap()).unwrap();
+                config.after_patch(unit);
+                return Ok(());
+            }
             return super::block_content_init::initialize(world, reference);
         }
         PatchTarget::Other(key) => *key,

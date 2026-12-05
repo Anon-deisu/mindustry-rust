@@ -105,7 +105,15 @@ pub trait AbilityWorld {
         liquid: ContentId,
         amount: f32,
     ) -> std::io::Result<()>;
-    fn effect(&mut self, name: &str, x: f32, y: f32, rotation: f32, parent: Option<EntityId>);
+    fn effect(
+        &mut self,
+        owner: &Self::Unit,
+        name: &str,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        parent: Option<UnitRef>,
+    );
     fn nearby_allied(
         &self,
         owner: &impl AbilityUnit,
@@ -123,12 +131,13 @@ pub trait AbilityWorld {
     fn absorb_bullet(&mut self, owner: &mut Self::Unit, id: EntityId) -> std::io::Result<()>;
     fn colored_effect(
         &mut self,
+        owner: &Self::Unit,
         name: &str,
         x: f32,
         y: f32,
         rotation: f32,
         color: Color,
-        parent: Option<EntityId>,
+        parent: Option<UnitRef>,
         data: Option<ShieldEffectData>,
     );
 }

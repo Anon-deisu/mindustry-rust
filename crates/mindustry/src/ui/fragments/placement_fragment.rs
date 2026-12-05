@@ -443,7 +443,7 @@ impl PlacementFragment {
         presets: &crate::content::SectorPresets,
     ) {
         if self.menu_hover_block.as_ref().or(selected).is_some() { self.hovered_bounds = None; self.building_bars.clear(); self.building_consumption.clear(); return; }
-        let Some(reference) = self.hovered_building.as_ref() else { self.hovered_bounds = None; self.building_bars.clear(); self.building_consumption.clear(); return; };
+        let Some(reference) = self.hovered_building.as_ref() else { self.hovered_bounds = None; self.building_consumption.hide(); return; };
         self.building_bars.prepare(logic,reference,player_team,bundle);
         self.building_consumption.prepare(logic,reference,player_team,planets,presets);
         let height = super::building_flow_view::height(&logic.world,&logic.units,reference,player_team,network_active,&self.building_bars,&self.building_consumption,self.scale,bundle,metrics);
@@ -479,7 +479,17 @@ impl PlacementFragment {
     ) -> Option<Hit> {
         if self.hovered_bounds.is_some_and(|bounds| bounds.contains(point[0], point[1])) {
             if let Some(content) = self.building_consumption.content_at(point) {
-                return Some(Hit::Consumption(content));
+                let hidden = match &content {
+                    crate::ctype::ContentValue::Block(reference) => context.logic.world.resolve_block(reference)
+                        .is_hidden(&context.logic.state.rules, Some(context.visibility), context.advanced_launch_pad_unlocked),
+                    crate::ctype::ContentValue::Other(key) => match key.content_type {
+                        crate::ctype::ContentType::Item => context.logic.world.items[key.id as usize].is_hidden(),
+                        crate::ctype::ContentType::Liquid => context.logic.world.liquids[key.id as usize].is_hidden(),
+                        crate::ctype::ContentType::Unit => context.logic.units.unit_type(key.id).is_hidden(),
+                        _ => unreachable!("requirement images are item, liquid or payload content"),
+                    },
+                };
+                if !hidden { return Some(Hit::Consumption(content)); }
             }
         }
         for (index, category) in self.categories().into_iter().enumerate() {

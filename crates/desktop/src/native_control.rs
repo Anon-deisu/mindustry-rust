@@ -120,7 +120,7 @@ impl ControlEventHandler for NativeControlHost<'_> {
             self.launch.show_core_landing(
                 scope.world,
                 scope.units,
-                scope.combat,
+                &mut frame,
                 &core,
                 self.camera,
                 self.audio,

@@ -403,6 +403,7 @@ pub fn send_client_snapshot(
                 } else {
                     None
                 },
+                &|reference| logic.world.resolve_building_ref(&logic.units, reference, None).tile,
             )?;
             output.write_f32(camera.x)?;
             output.write_f32(camera.y)?;

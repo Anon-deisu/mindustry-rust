@@ -389,18 +389,30 @@ impl<S: GameService> ServiceRuntime<S> {
         if !state.is_campaign() {
             return;
         }
+        let group = units.unit_group.clone();
         let mut active = 0i32;
-        let mut polys = 0;
-        for id in units.unit_group.copy() {
-            let unit = units.unit(id).unwrap();
+        let mut index = 0;
+        while index < group.size() {
+            let reference = group.index(index);
+            let unit = units.resolve_ref(world, &reference, None);
             if unit.team == player_team {
                 active = active.wrapping_add(1);
-                if unit.type_id == UnitTypes::POLY {
-                    polys += 1;
-                }
             }
+            index += 1;
         }
         self.max_stat(SStat::MaxUnitActive, active, context);
+        // The original performs a second Seq.count after maxUnitActive.max;
+        // it is not one cached membership/count snapshot shared by both calls.
+        let mut polys = 0i32;
+        let mut index = 0;
+        while index < group.size() {
+            let reference = group.index(index);
+            let unit = units.resolve_ref(world, &reference, None);
+            if unit.type_id == UnitTypes::POLY && unit.team == player_team {
+                polys = polys.wrapping_add(1);
+            }
+            index += 1;
+        }
         if polys >= 10 {
             self.complete(Achievement::Active10Polys, context);
         }

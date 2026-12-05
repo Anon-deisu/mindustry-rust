@@ -14,7 +14,6 @@ use crate::{
     ContentId, EntityId, TeamId, TilePosition,
     arc::math::{Angles, Mathf, Vec2},
     core::{World, runtime_context::UnitFrameContext},
-    ctype::ContentRef,
     world::Building,
 };
 use std::collections::BTreeMap;
@@ -35,13 +34,6 @@ pub enum CombatEvent {
         x: f32,
         y: f32,
         absorbed: bool,
-    },
-    Effect {
-        name: String,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        color: crate::arc::graphics::Color,
     },
     EntityHit {
         entity: EntityId,
@@ -77,59 +69,6 @@ pub enum CombatEvent {
         intensity: f32,
         duration: f32,
     },
-    Lightning {
-        x: f32,
-        y: f32,
-        rotation: f32,
-        color: crate::arc::graphics::Color,
-        lines: Vec<Vec2>,
-    },
-    EffectNumber {
-        name: String,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        color: crate::arc::graphics::Color,
-        data: f32,
-    },
-    EffectPosition {
-        name: String,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        color: crate::arc::graphics::Color,
-        position: Vec2,
-    },
-    EffectBlock {
-        name: String,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        color: crate::arc::graphics::Color,
-        block: ContentRef,
-    },
-    EffectItem {
-        name: String,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        color: crate::arc::graphics::Color,
-        item: ContentId,
-    },
-    SuppressionEffect {
-        x: f32,
-        y: f32,
-        color: crate::arc::graphics::Color,
-        source: super::damage_suppression::SuppressionSource,
-    },
-    EffectTarget {
-        name: String,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        color: crate::arc::graphics::Color,
-        target: super::comp::bullet_comp::BulletPositionData,
-    },
     UnitCollision {
         unit: EntityId,
         bullet: EntityId,
@@ -140,13 +79,6 @@ pub enum CombatEvent {
         unit: EntityId,
         unit_type: ContentId,
         projectile_type: ContentId,
-    },
-    TrailFade {
-        x: f32,
-        y: f32,
-        width: f32,
-        color: crate::arc::graphics::Color,
-        trail: crate::graphics::Trail,
     },
 }
 
@@ -1248,6 +1180,7 @@ impl CombatWorld {
                     units: super::UnitCombatAccess::new(units),
                     detached: None,
                     detached_building: None,
+                    frame,
                 };
                 super::damage_suppression::run_particle(&mut context, task);
             }
@@ -1397,6 +1330,7 @@ impl CombatWorld {
         apply_particle_chance: f32,
         source: super::damage_suppression::SuppressionSource,
         color: crate::arc::graphics::Color,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) {
         let mut context = SuppressionRuntime {
             combat: self,
@@ -1404,6 +1338,7 @@ impl CombatWorld {
             units: units.reborrow(),
             detached: None,
             detached_building: None,
+            frame,
         };
         super::damage_suppression::apply_suppression(
             &mut context,
@@ -1432,11 +1367,13 @@ impl CombatWorld {
         ignore_team: Option<TeamId>,
         explosion_fx: &str,
         base_shake: f32,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) {
         super::dynamic_explosion::dynamic_explosion(
             &mut SchedulingContext {
                 combat: self,
                 world,
+                frame,
             },
             x,
             y,
@@ -1522,7 +1459,7 @@ impl CombatWorld {
                         frame.state,
                     );
                     crate::world::blocks::defense::runtime::DefenseRuntime::absorb_explosion_candidates(
-                        world, &shields, x, y, damage,
+                        world, &shields, x, y, damage, frame,
                     )
                 } else {
                     false
@@ -1540,13 +1477,12 @@ impl CombatWorld {
                         frame,
                     )?;
                 }
-                self.events.push(CombatEvent::Effect {
-                    name: "blockExplosionSmoke".into(),
-                    x: x + world.rng.range(radius),
-                    y: y + world.rng.range(radius),
-                    rotation: 0.0,
-                    color: crate::arc::graphics::Color::WHITE,
-                });
+                let effect_x = x + world.rng.range(radius);
+                let effect_y = y + world.rng.range(radius);
+                frame.emit_plain_effect(
+                    &world.timers, "blockExplosionSmoke", effect_x, effect_y, 0.0,
+                    crate::arc::graphics::Color::WHITE,
+                );
             }
         }
         Ok(())

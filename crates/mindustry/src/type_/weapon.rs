@@ -12,7 +12,7 @@ use crate::{
         comp::unit_comp::Unit,
         pattern::{Pattern, Shot},
         predict::Predict,
-        units::weapon_mount::{WeaponEvent, WeaponMount, WeaponTarget, WeaponTargetId},
+        units::weapon_mount::{WeaponEvent, WeaponMount, WeaponTarget, WeaponTargetRef},
     },
     type_::{
         UnitType,
@@ -323,134 +323,59 @@ impl Weapon {
                 + self.base_rotation
         }
     }
-    pub fn find_target<'a>(
+    pub fn find_target(
         &self,
-        team: crate::TeamId,
+        unit: &Unit,
+        definition: &UnitType,
+        context: &crate::ai::types::AiContext<'_>,
         x: f32,
         y: f32,
         bullet: &BulletType,
-        target_under_blocks: bool,
-        core_capture: bool,
-        targets: &'a [WeaponTarget],
-    ) -> Option<&'a WeaponTarget> {
-        if team == 0 {
-            return None;
-        }
-        let range = bullet.range + self.shoot_y.abs();
-        let mut result: Option<&WeaponTarget> = None;
-        let mut distance = 0.0;
-        let mut priority = -99999.0;
-        for target in targets
-            .iter()
-            .filter(|target| matches!(target.id, WeaponTargetId::Unit(_)))
-        {
-            if !target.valid
-                || target.team == team
-                || target.team == 0
-                || !(if target.flying {
-                    bullet.collides_air
-                } else {
-                    bullet.collides_ground
-                })
-            {
-                continue;
-            }
-            if (target.position.x - x).abs() > range + target.hit_size / 2.0
-                || (target.position.y - y).abs() > range + target.hit_size / 2.0
-            {
-                continue;
-            }
-            let cost = Mathf::dst2(x, y, target.position.x, target.position.y)
-                - target.hit_size * target.hit_size;
-            if cost < range * range
-                && (result.is_none() || cost < distance || target.priority > priority)
-                && target.priority >= priority
-            {
-                result = Some(target);
-                distance = cost;
-                priority = target.priority;
-            }
-        }
-        if result.is_some() {
-            return result;
-        }
-        for target in targets
-            .iter()
-            .filter(|target| matches!(target.id, WeaponTargetId::Building(_)))
-        {
-            if !target.valid
-                || target.team == team
-                || (target.team == 0 && !core_capture)
-                || !bullet.collides_ground
-                || (!target_under_blocks && target.under_bullets)
-            {
-                continue;
-            }
-            let cost =
-                Mathf::dst(x, y, target.position.x, target.position.y) - target.hit_size / 2.0;
-            if cost < range
-                && (result.is_none()
-                    || (cost < distance && target.priority >= priority)
-                    || target.priority > priority)
-            {
-                result = Some(target);
-                distance = cost;
-                priority = target.priority;
-            }
-        }
-        result
+    ) -> Option<WeaponTargetRef> {
+        context.find_target_with_detached(
+            unit.team,
+            x,
+            y,
+            bullet.range + self.shoot_y.abs(),
+            bullet.collides_air,
+            bullet.collides_ground,
+            definition.target_under_blocks,
+            Some(unit),
+        )
     }
     pub fn check_target(
         &self,
-        team: crate::TeamId,
-        target: &WeaponTarget,
+        context: &crate::ai::types::AiContext<'_>,
+        unit: &Unit,
+        target: &WeaponTargetRef,
         x: f32,
         y: f32,
         range: f32,
     ) -> bool {
-        !target.valid
-            || target.team == team
-            || !Mathf::within(
-                x,
-                y,
-                target.position.x,
-                target.position.y,
-                range + self.shoot_y.abs() + target.hit_size / 2.0,
-            )
+        context.invalid_with_detached(
+            Some(target),
+            unit.team,
+            x,
+            y,
+            range + self.shoot_y.abs(),
+            Some(unit),
+        )
     }
     fn resolve_target(
         &self,
-        id: WeaponTargetId,
-        bullet_target: Option<&crate::entities::entity_pool::EntityHandle>,
-        targets: &[WeaponTarget],
+        reference: &WeaponTargetRef,
         world: &World,
         combat: &CombatWorld,
         units: &UnitCombatAccess<'_>,
+        detached: &Unit,
     ) -> Option<WeaponTarget> {
         match &self.behavior {
-            WeaponBehavior::RepairBeam(config) => config.resolve_target(id, world, units),
-            WeaponBehavior::PointDefense(config) => config.resolve_target(id, combat),
-            WeaponBehavior::PointDefenseBullet(config) => {
-                bullet_target.map(|target| config.resolve_target(target, combat))
+            WeaponBehavior::RepairBeam(config) => {
+                config.resolve_target(reference, world, units, Some(detached))
             }
-            _ => match id {
-                WeaponTargetId::Position {
-                    team,
-                    x_bits,
-                    y_bits,
-                } => Some(WeaponTarget {
-                    id,
-                    team,
-                    position: Vec2::new(f32::from_bits(x_bits), f32::from_bits(y_bits)),
-                    delta: Vec2::ZERO,
-                    hit_size: 0.0,
-                    priority: 0.0,
-                    flying: false,
-                    under_bullets: false,
-                    valid: true,
-                }),
-                _ => targets.iter().find(|target| target.id == id).cloned(),
-            },
+            WeaponBehavior::PointDefense(config) => config.resolve_target(reference, combat),
+            WeaponBehavior::PointDefenseBullet(config) => config.resolve_target(reference, combat),
+            _ => Some(reference.view(world, &*units.world, combat, Some(detached))),
         }
     }
     pub fn update(
@@ -460,7 +385,6 @@ impl Weapon {
         unit_type: &UnitType,
         world: &mut World,
         combat: &mut CombatWorld,
-        targets: &[WeaponTarget],
         frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
         units: &mut UnitCombatAccess<'_>,
@@ -505,7 +429,7 @@ impl Weapon {
             );
         }
         let result = self.update_mount(
-            unit, mount, other, count, unit_type, world, combat, targets, frame, delta, units,
+            unit, mount, other, count, unit_type, world, combat, frame, delta, units,
         );
         if let Err(error) = result {
             unit.mounts = mounts;
@@ -529,7 +453,6 @@ impl Weapon {
         unit_type: &UnitType,
         world: &mut World,
         combat: &mut CombatWorld,
-        targets: &[WeaponTarget],
         frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
         units: &mut UnitCombatAccess<'_>,
@@ -589,30 +512,33 @@ impl Weapon {
         let mount_x = unit.x + Angles::trnsx_xy(unit.rotation - 90.0, self.x, self.y);
         let mount_y = unit.y + Angles::trnsy_xy(unit.rotation - 90.0, self.x, self.y);
         if !self.controllable && self.auto_target {
+            // Each mount queries the live owners at the source retarget point;
+            // earlier weapons may have synchronously changed membership or bodies.
+            let targeting = crate::ai::types::AiContext {
+                world,
+                units: &*units.world,
+                state: frame.state,
+                paths: frame.paths,
+                combat,
+                fog: frame.fog,
+                spawns: &units.ai.frame_spawns,
+                avoidance: units.ai.avoidance.visible_avoidance(),
+                time: world.time,
+                delta,
+            };
             mount.retarget -= delta;
             if mount.retarget <= 0.0 {
                 mount.target = match &self.behavior {
                     WeaponBehavior::RepairBeam(config) => config
                         .find_target(unit, mount_x, mount_y, bullet.range, world, units)
-                        .map(|target| target.id),
+                        .map(|target| target.reference.clone()),
                     WeaponBehavior::PointDefense(config) => config
                         .find_target(unit, mount_x, mount_y, bullet.range, combat)
-                        .map(|target| target.id),
+                        .map(|target| target.reference.clone()),
                     WeaponBehavior::PointDefenseBullet(config) => {
-                        mount.target_bullet = config.find_target(unit, mount_x, mount_y, bullet.range, combat);
-                        mount.target_bullet.as_ref().map(|target| WeaponTargetId::Bullet(target.id()))
+                        config.find_target(unit, mount_x, mount_y, bullet.range, combat)
                     }
-                    _ => self
-                        .find_target(
-                            unit.team,
-                            mount_x,
-                            mount_y,
-                            bullet,
-                            unit_type.target_under_blocks,
-                            frame.state.rules.core_capture,
-                            targets,
-                        )
-                        .map(|target| target.id),
+                    _ => self.find_target(unit, unit_type, &targeting, mount_x, mount_y, bullet),
                 };
                 mount.retarget = if mount.target.is_none() {
                     self.target_interval
@@ -622,7 +548,8 @@ impl Weapon {
             }
             let target = mount
                 .target
-                .and_then(|id| self.resolve_target(id, mount.target_bullet.as_ref(), targets, world, combat, units));
+                .as_ref()
+                .and_then(|reference| self.resolve_target(reference, world, combat, units, unit));
             if target.as_ref().is_some_and(|target| match &self.behavior {
                 WeaponBehavior::RepairBeam(config) => {
                     config.check_target(unit, target, bullet.range, world, units)
@@ -631,18 +558,18 @@ impl Weapon {
                     config.check_target(unit, target, bullet.range, combat)
                 }
                 WeaponBehavior::PointDefenseBullet(config) => {
-                    config.check_target(unit, mount.target_bullet.as_ref().unwrap(), bullet.range, combat)
+                    config.check_target(unit, target, bullet.range, combat)
                 }
-                _ => self.check_target(unit.team, target, mount_x, mount_y, bullet.range),
+                _ => self.check_target(&targeting, unit, &target.reference, mount_x, mount_y, bullet.range),
             }) || target.is_none()
             {
                 mount.target = None;
-                mount.target_bullet = None;
             }
             let mut shoot = false;
             if let Some(target) = mount
                 .target
-                .and_then(|id| self.resolve_target(id, mount.target_bullet.as_ref(), targets, world, combat, units))
+                .as_ref()
+                .and_then(|reference| self.resolve_target(reference, world, combat, units, unit))
             {
                 shoot = Mathf::within(
                     mount_x,
@@ -751,6 +678,8 @@ impl Weapon {
                         &units.world.status_effects,
                         frame.state.rules.wave_team,
                         &mut world.rng,
+                        &world.timers,
+                        frame,
                     );
                 }
             } else {
@@ -864,6 +793,8 @@ impl Weapon {
             &units.world.status_effects,
             frame.state.rules.wave_team,
             &mut world.rng,
+            &world.timers,
+            frame,
         );
         let bullet = &combat.bullet_types[self.bullet as usize];
         if self.shoot.base().first_shot_delay > 0.0 {
@@ -875,18 +806,21 @@ impl Weapon {
                 pitch: world.rng.random(self.sound_pitch_min, self.sound_pitch_max),
                 volume: 1.0,
             });
-            mount.events.push(WeaponEvent::Effect {
-                name: bullet.charge_effect.clone(),
-                x: shoot_x,
-                y: shoot_y,
+            let parentize = bullet.keep_velocity || self.parentize_effects;
+            frame.emit_effect_data_with_parent(
+                &world.timers,
+                &bullet.charge_effect,
+                shoot_x,
+                shoot_y,
                 rotation,
-                color: Color::WHITE,
-                parent: if bullet.keep_velocity || self.parentize_effects {
-                    Some(unit.id)
-                } else {
-                    None
-                },
-            });
+                Color::WHITE,
+                parentize.then(|| std::rc::Rc::new(unit.unit_ref()) as crate::entities::effect::EffectData),
+                parentize.then_some(unit.id),
+                |_| Some(crate::entities::comp::ParentTransform {
+                    position: Vec2::new(unit.x, unit.y),
+                    rotation: Some(unit.rotation),
+                }),
+            );
         }
         // Pattern callbacks and BulletType.create share one RNG stream, including immediate nested shots.
         let mut random = world.rng.clone();
@@ -1005,7 +939,7 @@ impl Weapon {
             }
         }
         if let WeaponBehavior::PointDefenseBullet(_) = &self.behavior {
-            if let Some(target) = &mount.target_bullet {
+            if let Some(WeaponTargetRef::Bullet(target)) = &mount.target {
                 combat.captured_bullet_mut(mount.bullet.as_ref().unwrap()).data_bullet = Some(target.clone());
             }
         }
@@ -1021,28 +955,49 @@ impl Weapon {
             volume: self.shoot_sound_volume,
         });
         if mount.allow_shoot_effects {
-            mount.events.push(WeaponEvent::Effect {
-                name: self.eject_effect.clone(),
-                x: mount_x,
-                y: mount_y,
-                rotation: angle * if self.x < 0.0 { -1.0 } else { 1.0 },
-                color: Color::WHITE,
-                parent: None,
-            });
-            for name in [&bullet.shoot_effect, &bullet.smoke_effect] {
-                mount.events.push(WeaponEvent::Effect {
-                    name: name.clone(),
-                    x: bullet_x,
-                    y: bullet_y,
-                    rotation: angle,
-                    color: bullet.hit_color,
-                    parent: Some(unit.id),
-                });
-            }
+            frame.emit_plain_effect(
+                &world.timers,
+                &self.eject_effect,
+                mount_x,
+                mount_y,
+                angle * if self.x < 0.0 { -1.0 } else { 1.0 },
+                Color::WHITE,
+            );
+            let bullet = &combat.bullet_types[self.bullet as usize];
+            frame.emit_effect_data_with_parent(
+                &world.timers,
+                &bullet.shoot_effect,
+                bullet_x,
+                bullet_y,
+                angle,
+                bullet.hit_color,
+                Some(std::rc::Rc::new(unit.unit_ref())),
+                Some(unit.id),
+                |_| Some(crate::entities::comp::ParentTransform {
+                    position: Vec2::new(unit.x, unit.y),
+                    rotation: Some(unit.rotation),
+                }),
+            );
+            let bullet = &combat.bullet_types[self.bullet as usize];
+            frame.emit_effect_data_with_parent(
+                &world.timers,
+                &bullet.smoke_effect,
+                bullet_x,
+                bullet_y,
+                angle,
+                bullet.hit_color,
+                Some(std::rc::Rc::new(unit.unit_ref())),
+                Some(unit.id),
+                |_| Some(crate::entities::comp::ParentTransform {
+                    position: Vec2::new(unit.x, unit.y),
+                    rotation: Some(unit.rotation),
+                }),
+            );
         }
+        let recoil = combat.bullet_types[self.bullet as usize].recoil;
         unit.vel.add(Vec2::new(
-            Angles::trnsx(shoot_angle + 180.0, bullet.recoil),
-            Angles::trnsy(shoot_angle + 180.0, bullet.recoil),
+            Angles::trnsx(shoot_angle + 180.0, recoil),
+            Angles::trnsy(shoot_angle + 180.0, recoil),
         ));
         mount.events.push(WeaponEvent::Shake {
             intensity: self.shake,

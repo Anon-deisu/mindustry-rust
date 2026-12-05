@@ -138,8 +138,8 @@ impl PrebuildAI {
         environment: &BuildEnvironment<'_>,
     ) -> Option<MinerTransfer> {
         let world = context.world;
-        if self.base.target.is_some() {
-            let target = context.target(self.base.target.unwrap()).unwrap();
+        if let Some(reference) = self.base.target.as_ref() {
+            let target = context.target_with_detached(reference, Some(unit));
             unit.look_at(
                 Angles::angle_between(unit.x, unit.y, target.position.x, target.position.y),
                 definition,

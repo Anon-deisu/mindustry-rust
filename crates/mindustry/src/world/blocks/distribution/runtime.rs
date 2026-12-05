@@ -220,6 +220,9 @@ pub enum LiquidEvent {
 #[derive(Debug, Default)]
 pub struct LogisticsRuntime {
     pub definitions: BTreeMap<u64, Definition<LogisticsBlock>>,
+    /// Built-in transport bases whose init waits for all content declarations
+    /// and mod field assignments, just like ContentLoader's global init pass.
+    pub(crate) pending_content_initialization: Vec<crate::ctype::ContentRef>,
     pub mass_driver_bullets: BTreeMap<u64, ContentId>,
     pub states: super::state_store::LogisticsStateStore,
     pub launch_payloads: Vec<LaunchPayload>,
@@ -956,7 +959,7 @@ impl World {
             LogisticsBlockKind::NuclearReactor => return crate::world::blocks::power::reactor_runtime::update_nuclear(self, combat, access, frame, position, delta),
             LogisticsBlockKind::VariableReactor => return crate::world::blocks::power::variable_runtime::update(self, combat, access, frame, &receiver, delta),
             LogisticsBlockKind::ImpactReactor => return crate::world::blocks::power::reactor_runtime::update_impact(self, combat, access, frame, position, delta),
-            LogisticsBlockKind::LaunchPad => self.update_launch_pad(position, delta),
+            LogisticsBlockKind::LaunchPad => self.update_launch_pad(position, delta, frame),
             LogisticsBlockKind::Accelerator => {
                 let config = definition.borrow();
                 let LogisticsBlock::Accelerator(config) = &*config else { unreachable!() };
@@ -987,13 +990,14 @@ impl World {
         destination: TilePosition,
         liquid: ContentId,
         amount: f32,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) -> f32 {
         let next = self.build_at(destination).unwrap();
         let flow = (self.resolve_block(&next.block).liquid_capacity
             - next.liquids.as_ref().unwrap().get(liquid))
         .min(amount);
         if LiquidWorldView::accept_liquid(self, destination, source, liquid) {
-            if !ProductionRuntime::handle_incineration(self, destination, true) {
+            if !ProductionRuntime::handle_incineration(self, destination, true, frame) {
                 let id = self.build_at(destination).unwrap().id;
                 let building = self.buildings.get_mut(&id).unwrap();
                 if matches!(self.logistics.definition(&building.block).as_deref(),Some(LogisticsBlock::LiquidVoid(_))) {
@@ -1020,6 +1024,7 @@ impl World {
         source: TilePosition,
         destination: TilePosition,
         liquid: ContentId,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) -> f32 {
         let destination = LiquidWorldView::liquid_destination(self, destination, source, liquid);
         let a = self.build_at(source).unwrap();
@@ -1037,7 +1042,7 @@ impl World {
                 && other_fraction <= fraction
                 && LiquidWorldView::accept_liquid(self, destination, source, liquid)
             {
-                if !ProductionRuntime::handle_incineration(self, destination, true) {
+                if !ProductionRuntime::handle_incineration(self, destination, true, frame) {
                     let id = self.build_at(destination).unwrap().id;
                     let building = self.buildings.get_mut(&id).unwrap();
                     if matches!(self.logistics.definition(&building.block).as_deref(),Some(LogisticsBlock::LiquidVoid(_))) {
@@ -1239,7 +1244,7 @@ impl LiquidWorld for World {
     fn building_mut(&mut self, position: TilePosition) -> &mut Building {
         self.build_at_mut(position).unwrap()
     }
-    fn move_liquid_forward(&mut self, position: TilePosition, leaks: bool, liquid: ContentId) {
+    fn move_liquid_forward(&mut self, position: TilePosition, leaks: bool, liquid: ContentId, frame: &mut UnitFrameContext<'_, '_>) {
         let b = self.build_at(position).unwrap();
         let direction = b.rotation;
         let (dx, dy) = match direction.rem_euclid(4) {
@@ -1253,7 +1258,7 @@ impl LiquidWorld for World {
         };
         if let Some(id) = next.build_id() {
             let destination = self.buildings[&id].tile;
-            self.move_liquid(position, destination, liquid);
+            self.move_liquid(position, destination, liquid, frame);
         } else if leaks && !self.resolve_block(&next.block).solid && !self.resolve_block(&next.block).has_liquids {
             let destination = next.pos();
             let amount = b.liquids.as_ref().unwrap().get(liquid) / 1.5;
@@ -1368,20 +1373,20 @@ pub(crate) fn requested_power_of(world: &World, building: &Building) -> f32 {
             .or_else(|| world.defense.states.get(&building.id)).unwrap();
         let crate::world::blocks::defense::runtime::DefenseState::RepairTurret(state) = state else { unreachable!() };
         // ConsumePowerCondition only evaluates target != null, not shouldConsume/enabled.
-        return if state.target.is_some() { world.resolve_block(&building.block).cons_power.as_ref().unwrap().usage } else { 0.0 };
+        return if state.target.is_some() { world.resolve_block(&building.block).cons_power.as_ref().unwrap().power().usage } else { 0.0 };
     }
     if matches!(world.defense.blocks.get(&building.block.object_id()).map(Definition::borrow).as_deref(), Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(_))) {
         let state = world_power_payload(world, &building.reference)
             .and_then(|p| p.defense.as_ref()).and_then(|p| p.defense.as_ref())
             .or_else(|| world.defense.states.get(&building.id)).unwrap();
         let crate::world::blocks::defense::runtime::DefenseState::RepairTower(state) = state else { unreachable!() };
-        return world.resolve_block(&building.block).cons_power.as_ref().unwrap()
+        return world.resolve_block(&building.block).cons_power.as_ref().unwrap().power()
             .requested_power(building, state.should_consume());
     }
 
     if world.cargo.definitions.contains_key(&building.block.object_id()) {
         let body = world.cargo.state_ref(&building.reference);
-        return world.resolve_block(&building.block).cons_power.as_ref().unwrap()
+        return world.resolve_block(&building.block).cons_power.as_ref().unwrap().power()
             .requested_power(building, body.borrow().should_consume(building));
     }
     if world.payloads.definitions.contains_key(&building.block.object_id()) {
@@ -1394,7 +1399,7 @@ pub(crate) fn requested_power_of(world: &World, building: &Building) -> f32 {
         (_, Some(state)) => state.should_consume(building),
         _ => building.should_consume(),
     };
-    world.resolve_block(&building.block).cons_power.as_ref().unwrap().requested_power(building, should_consume)
+    world.resolve_block(&building.block).cons_power.as_ref().unwrap().power().requested_power(building, should_consume)
 }
 
 pub(crate) fn power_connections_of(world: &World, building: &Building, detached: Option<&Building>) -> Vec<crate::world::BuildingRef> {

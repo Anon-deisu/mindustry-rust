@@ -104,14 +104,19 @@ impl UnitWorld {
             self.retain_removed(previous);
         }
         if let Some(controller) = controller {
-            self.ai.controllers.insert(id, *controller);
+            if let Some(previous) = self.ai.controllers.insert(id, *controller) {
+                let object = previous
+                    .bound_unit_object()
+                    .expect("An installed controller is bound to its original Unit");
+                self.retired_controllers.insert(object, Box::new(previous));
+            }
         }
         if unit.added {
-            self.units.insert(id, unit);
+            self.store_group_unit(unit);
             return Ok(id);
         }
         let reference = unit.unit_ref();
-        self.unit_group.add(id);
+        self.unit_group.add(reference.clone());
         self.sync_entities
             .add(super::sync_group::SyncEntity::Unit(reference.clone()));
         self.draw_entities
@@ -135,7 +140,7 @@ impl UnitWorld {
             );
         }
         let (team, type_id) = (unit.team, unit.type_id);
-        self.units.insert(id, unit);
+        self.store_group_unit(unit);
         self.update_count(team, type_id, 1);
         let unit = &self.units[&id];
         if self.unit_type(type_id).use_unit_cap
@@ -146,10 +151,11 @@ impl UnitWorld {
             && !context.frame.state.rules.editor
         {
             self.call_unit_cap_death(&reference, context)?;
-            self.update_count(team, type_id, -1);
+            let unit = self.resolve_ref(context.world, &reference, None);
+            self.update_count(unit.team, unit.type_id, -1);
         }
         context.frame.unit_physics.add(
-            reference,
+            reference.clone(),
             &mut UnitPhysicsContext {
                 units: self,
                 world: context.world,
@@ -157,7 +163,10 @@ impl UnitWorld {
                 network_client: context.frame.services.net.client(),
             },
         );
-        if let Some(water_move) = &mut self.units.get_mut(&id).unwrap().water_move {
+        if let Some(water_move) = &mut self
+            .resolve_ref_mut(context.world, &reference, None)
+            .water_move
+        {
             water_move.add();
         }
         Ok(id)

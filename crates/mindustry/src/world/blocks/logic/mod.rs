@@ -1,3 +1,4 @@
+pub(crate) mod building_state;
 pub mod canvas_block;
 pub mod config;
 pub mod lifecycle;

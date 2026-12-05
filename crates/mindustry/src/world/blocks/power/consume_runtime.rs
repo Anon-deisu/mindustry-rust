@@ -10,7 +10,7 @@ use crate::{
         math::{Mathf, Rand},
     },
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, Unit, UnitCombatAccess, combat_world::CombatEvent},
+    entities::{CombatWorld, Unit, UnitCombatAccess},
     game::event_type::GeneratorPressureExplodeEvent,
     world::{
         Block, Building, BuildingRef,
@@ -59,25 +59,16 @@ fn with_generator<R>(
     )
 }
 
-fn effect(
-    combat: &mut CombatWorld,
+fn effect_parameters(
     random: &mut Rand,
     building: &Building,
     name: &str,
     range: f32,
-) {
+) -> (String, f32, f32) {
     // Java evaluates both Mathf.range arguments even when the effect is Fx.none.
     let x = building.x + random.random(-range, range);
     let y = building.y + random.random(-range, range);
-    if name != "none" {
-        combat.events.push(CombatEvent::Effect {
-            name: name.into(),
-            x,
-            y,
-            rotation: 0.0,
-            color: Color::WHITE,
-        });
-    }
+    (name.into(), x, y)
 }
 
 pub fn update(
@@ -107,14 +98,13 @@ pub fn update_payload_ref(
         access,
         reference,
         detached_unit.as_deref_mut(),
-        |building, state, block, _, content, _| {
+        |building, state, block, config, content, _| {
             building.update_time_scale(delta);
             let mut consumption = ConsumptionState::base(building);
             consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
             consumption.trigger_valid = state.generator.generate_time > 0.0;
             if building.enabled || consumption.cheating || !block.has_consumers {
-                let filter = block.consumers.iter().find(|consumer| consumer.is_item_filter())
-                    .or_else(|| block.consumers.iter().find(|consumer| consumer.is_liquid_filter()));
+                let filter = config.filter_item.as_ref().or(config.filter_liquid.as_ref());
                 if let Some(filter) = filter {
                     let multiplier = filter.efficiency_multiplier(building, content);
                     if multiplier > 0.0 {
@@ -141,12 +131,12 @@ fn update_ref(
     delta: f32,
     mut detached_unit: Option<&mut Unit>,
 ) -> io::Result<()> {
-    let output = with_generator(
+    let (valid, generate_effect) = with_generator(
         world,
         access,
         reference,
         detached_unit.as_deref_mut(),
-        |building, state, block, config, content, random| {
+        |building, state, _, config, _, random| {
             let valid = building.efficiency > 0.0;
             state.warmup = Mathf::lerp_delta(
                 state.warmup,
@@ -157,20 +147,29 @@ fn update_ref(
             state.generator.production_efficiency =
                 building.efficiency * state.efficiency_multiplier;
             state.total_time += state.warmup * delta;
-            if valid && Mathf::chance_delta(random, config.effect_chance as f64, delta) {
-                effect(
-                    combat,
+            let generate_effect = if valid && Mathf::chance_delta(random, config.effect_chance as f64, delta) {
+                Some(effect_parameters(
                     random,
                     building,
                     &config.generate_effect,
                     config.generate_effect_range,
-                );
-            }
-            if let Some(filter) = block
-                .consumers
-                .iter()
-                .find(|consumer| consumer.is_item_filter())
-            {
+                ))
+            } else {
+                None
+            };
+            (valid, generate_effect)
+        },
+    );
+    if let Some((name, x, y)) = generate_effect {
+        frame.emit_plain_effect(&world.timers, &name, x, y, 0.0, Color::WHITE);
+    }
+    let consume_effect = with_generator(
+        world,
+        access,
+        reference,
+        detached_unit.as_deref_mut(),
+        |building, state, block, config, content, random| {
+            if let Some(filter) = &config.filter_item {
                 if valid
                     && !config.item_duration_multipliers.is_empty()
                     && filter.consumed_item(building, content.items).is_some()
@@ -185,13 +184,28 @@ fn update_ref(
             }
             if block.has_items && valid && state.generator.generate_time <= 0.0 {
                 building.consume(block, content);
-                effect(
-                    combat,
+                Some(effect_parameters(
                     random,
                     building,
                     &config.consume_effect,
                     config.generate_effect_range,
-                );
+                ))
+            } else {
+                None
+            }
+        },
+    );
+    let consumed = consume_effect.is_some();
+    if let Some((name, x, y)) = consume_effect {
+        frame.emit_plain_effect(&world.timers, &name, x, y, 0.0, Color::WHITE);
+    }
+    let output = with_generator(
+        world,
+        access,
+        reference,
+        detached_unit.as_deref_mut(),
+        |building, state, block, config, _, _| {
+            if consumed {
                 state.generator.generate_time = 1.0;
             }
             config.output_liquid.as_ref().map(|output| {

@@ -83,20 +83,12 @@ impl MassDriverFireContext for LiveMassDriverContext<'_, '_, '_, '_> {
         let (x, y) = (building.x, building.y);
         let effect_x = x + Angles::trnsx(shot.rotation, config.translation);
         let effect_y = y + Angles::trnsy(shot.rotation, config.translation);
-        self.combat.events.push(CombatEvent::Effect {
-            name: config.shoot_effect.clone(),
-            x: effect_x,
-            y: effect_y,
-            rotation: shot.rotation,
-            color: Color::WHITE,
-        });
-        self.combat.events.push(CombatEvent::Effect {
-            name: config.smoke_effect.clone(),
-            x: effect_x,
-            y: effect_y,
-            rotation: shot.rotation,
-            color: Color::WHITE,
-        });
+        self.frame.emit_plain_effect(
+            &world.timers, &config.shoot_effect, effect_x, effect_y, shot.rotation, Color::WHITE,
+        );
+        self.frame.emit_plain_effect(
+            &world.timers, &config.smoke_effect, effect_x, effect_y, shot.rotation, Color::WHITE,
+        );
         self.combat.events.push(CombatEvent::Shake {
             x,
             y,
@@ -327,6 +319,7 @@ pub fn receive(
     world: &mut World,
     combat: &mut CombatWorld,
     access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
     reference: &BuildingRef,
     data: &mut DriverBulletData,
     bullet_position: [f32; 2],
@@ -389,13 +382,10 @@ pub fn receive(
             intensity: config().shake,
             duration: config().shake,
         });
-        combat.events.push(CombatEvent::Effect {
-            name: config().receive_effect.clone(),
-            x: bullet_position[0],
-            y: bullet_position[1],
-            rotation: 0.0,
-            color: Color::WHITE,
-        });
+        frame.emit_plain_effect(
+            &world.timers, &config().receive_effect, bullet_position[0], bullet_position[1],
+            0.0, Color::WHITE,
+        );
         combat.events.push(CombatEvent::Sound {
             name: config().receive_sound.clone(),
             x: building.x,

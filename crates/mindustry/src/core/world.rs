@@ -405,9 +405,11 @@ impl World {
                 building.update_group = Some(self.building_group.clone());
                 if !building.sleeping {
                     self.building_group.add(building.id);
+                    building.added = true;
                 }
             } else {
                 building.update_group = None;
+                building.added = false;
             }
         }
     }
@@ -725,7 +727,7 @@ impl World {
             building.set_tile(self.resolve_tile(&original_tile), block, rotation.rem_euclid(4));
             // Generated Building.add returns when already added. Editor
             // updateRenderer supplies the same live Building on a new Tile.
-            let add_to_group = block.update && should_add && !self.building_group.contains(id);
+            let add_to_group = block.update && should_add && !building.added;
             if add_to_group {
                 building.update_group = Some(self.building_group.clone());
                 self.building_group.add(id);
@@ -764,6 +766,7 @@ impl World {
                     self.blocks.resolve(&building_block),
                     self.time,
                     &mut self.rng,
+                    access.world,
                 );
                 self.payloads
                     .install_new_state(id, &building_block, self.buildings[&id].rotation);
@@ -772,6 +775,8 @@ impl World {
             }
             self.initialize_logistics_power_for(id);
             if add_to_group {
+                // Generated add runs BuildingComp's power hook before EntityComp.added.
+                self.buildings.get_mut(&id).unwrap().added = true;
                 self.payloads.on_added(id, self.buildings[&id].rotation);
                 self.processors.added(id);
             }
@@ -913,10 +918,14 @@ impl World {
     /// deliberately leaves the old tiles and their original bodies intact.
     pub fn remove_building(&mut self, id: EntityId) {
         let building = self.buildings.get_mut(&id).unwrap();
+        if !building.added {
+            return;
+        }
         if let Some(group) = building.update_group.take() {
             group.remove(id);
         }
         self.building_group.remove(id);
+        building.added = false;
         self.events.push(WorldEvent::BuildingRemoved(id));
     }
     /// Removes membership and moves the original body and every runtime state.
@@ -947,9 +956,10 @@ impl World {
         let (logic, links) = self.processors.take_removed_state(id);
         if let Some(logic) = logic { self.processors.states.insert(id, logic); }
         for linked in links {
-            if let Some(target) = self.buildings.get_mut(&linked) {
-                if !target.enabled && target.last_disabler == Some(position) { target.enabled = true; }
-            }
+            let target = crate::world::blocks::defense::block_unit_world::resolve_building_mut(
+                self, units, &linked, detached_unit.as_deref_mut(), None,
+            );
+            if !target.enabled && target.last_disabler == Some(position) { target.enabled = true; }
         }
         let logistics = self.logistics_removed_after_core(&reference);
         if let Some(logistics) = logistics {
@@ -1004,7 +1014,10 @@ impl World {
         let logistics = self.logistics.states.remove_ref(&reference).map(Box::new);
         let logic = self.processors.states.remove(&id).map(Box::new);
         let mut building = self.buildings.remove(&id).unwrap();
-        self.building_group.remove(id);
+        if building.added {
+            self.building_group.remove(id);
+            building.added = false;
+        }
         building.update_group = None;
         let air = self.block_ref(crate::content::Blocks::AIR);
         for tile in self.tiles.iter_mut() {
@@ -1052,7 +1065,7 @@ impl World {
         if changing.is_none() && !self.generating {
             frame.fire_event(self, units, &mut crate::game::event_type::TilePreChangeEvent { tile: Some(center_tile.clone()) }, detached_unit.as_deref_mut(), None)?;
         }
-        self.defense.building_on_removed(&self.buildings[&id]);
+        self.defense.building_on_removed(&self.buildings[&id], &self.timers, frame);
         crate::world::blocks::units::UnitDefinition::removed_access(self, units, id, detached_unit.as_deref_mut());
         let position = self.buildings[&id].tile;
         let reference = self.buildings[&id].object_ref();
@@ -1144,7 +1157,7 @@ impl World {
         if !self.generating {
             frame.fire_event(self, units, &mut crate::game::event_type::TilePreChangeEvent { tile: Some(center_tile.clone()) }, detached_unit.as_deref_mut(), Some(building))?;
         }
-        self.defense.building_on_removed(building);
+        self.defense.building_on_removed(building, &self.timers, frame);
         crate::world::blocks::units::UnitDefinition::removed_ref_access(self, units, &building.object_ref(), detached_unit.as_deref_mut());
         if matches!(self.logistics.states.get_ref(&reference), Some(crate::world::blocks::distribution::runtime::LogisticsState::Core(_))) {
             let runtime = self.logistics.states.remove_ref(&reference).unwrap();
@@ -1193,9 +1206,10 @@ impl World {
         let (logic, links) = self.processors.take_removed_state(id);
         if let Some(logic) = logic { self.processors.states.insert(id, logic); }
         for linked in links {
-            if let Some(target) = self.buildings.get_mut(&linked) {
-                if !target.enabled && target.last_disabler == Some(position) { target.enabled = true; }
-            }
+            let target = crate::world::blocks::defense::block_unit_world::resolve_building_mut(
+                self, units, &linked, detached_unit.as_deref_mut(), Some(building),
+            );
+            if !target.enabled && target.last_disabler == Some(position) { target.enabled = true; }
         }
         let logistics = self.logistics_removed_detached_after_core(building);
         if let Some(logistics) = logistics {
@@ -1238,7 +1252,10 @@ impl World {
             tile.block = air; tile.build = None; tile.data = 0;
             observe(self, building, units, detached_unit.as_deref_mut(), Step::AfterTile(other_tile))?;
         }}
-        self.building_group.remove(id);
+        if building.added {
+            self.building_group.remove(id);
+            building.added = false;
+        }
         building.update_group = None;
         let defense = self.defense.remove_state(building);
         self.defense.restore_payload_state(id, defense);

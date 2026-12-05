@@ -159,13 +159,8 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
         let color = liquid.color;
         let extinguishes = liquid.temperature <= 0.5 && liquid.flammability < 0.3;
         let intensity = 400.0 * (liquid.heat_capacity / 0.4) * (definition.puddle_size / 6.0);
-        self.combat.events.push(CombatEvent::Effect {
-            name: definition.hit_effect.clone(),
-            x,
-            y,
-            rotation: 0.0,
-            color,
-        });
+        self.frame
+            .emit_plain_effect(&self.world.timers, &definition.hit_effect, x, y, 0.0, color);
         let env = self.combat.environment;
         let context = crate::entities::PuddleContext::from_state(
             self.frame.state,
@@ -196,7 +191,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                     .world
                     .tile_world(x + dx as f32 * 8.0, y + dy as f32 * 8.0)
                     .map(|tile| tile.pos());
-                crate::entities::Fires::extinguish(self.world, position, intensity, env.delta);
+                crate::entities::Fires::extinguish(self.world, position, intensity, env.delta, self.frame);
             }
         }
         let _ = bullet; // LiquidBulletType's hit override does not use the bullet state.
@@ -384,17 +379,18 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             let length = self.world.rng.random_max(definition.trail_spread);
             offset.rnd(&mut self.world.rng, length);
         }
-        self.combat.events.push(CombatEvent::Effect {
-            name: definition.trail_effect.clone(),
-            x: bullet.x + offset.x,
-            y: bullet.y + offset.y,
-            rotation: if definition.trail_rotation {
+        self.frame.emit_plain_effect(
+            &self.world.timers,
+            &definition.trail_effect,
+            bullet.x + offset.x,
+            bullet.y + offset.y,
+            if definition.trail_rotation {
                 bullet.rotation()
             } else {
                 definition.trail_param
             },
-            color: definition.trail_color,
-        });
+            definition.trail_color,
+        );
     }
     pub(super) fn splash_units(
         &mut self,
@@ -536,6 +532,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                         definition.status_duration,
                         self.frame.state.rules.wave_team,
                         self.detached.as_deref_mut(),
+                        self.frame,
                     );
                 }
             }
@@ -639,13 +636,14 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
         y: f32,
         create_frags: bool,
     ) -> std::io::Result<()> {
-        self.combat.events.push(CombatEvent::Effect {
-            name: definition.hit_effect.clone(),
+        self.frame.emit_plain_effect(
+            &self.world.timers,
+            &definition.hit_effect,
             x,
             y,
-            rotation: bullet.rotation(),
-            color: definition.hit_color,
-        });
+            bullet.rotation(),
+            definition.hit_color,
+        );
         self.combat.events.push(CombatEvent::Sound {
             name: definition.hit_sound.clone(),
             x,
@@ -727,6 +725,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                     units: self.units.reborrow(),
                     detached: self.detached.as_deref_mut(),
                     detached_building: self.detached_building.as_deref_mut(),
+                    frame: self.frame,
                 },
                 bullet.team,
                 bullet.x,
@@ -781,14 +780,19 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                 );
                 for id in candidates {
                     let building = &self.world.buildings[&id];
-                    self.combat.events.push(CombatEvent::EffectBlock {
-                        name: definition.heal_effect.clone(),
-                        x: building.x,
-                        y: building.y,
-                        rotation: 0.0,
-                        color: definition.heal_color,
-                        block: building.block.clone(),
-                    });
+                    self.frame.emit_effect_data(
+                        &self.world.timers,
+                        &definition.heal_effect,
+                        building.x,
+                        building.y,
+                        0.0,
+                        definition.heal_color,
+                        Some(std::rc::Rc::new(crate::entities::effect::BlockEffectData {
+                            block: building.block.clone(),
+                        })),
+                        None,
+                        None,
+                    );
                     let reference = building.object_ref();
                     let amount = definition.heal_percent / 100.0 * building.max_health
                         + definition.heal_amount;
@@ -844,12 +848,24 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
 }
 impl BulletContext for CombatContext<'_, '_, '_, '_> {
     fn add_to_groups(&mut self, reference: &crate::entities::entity_pool::EntityHandle) {
-        self.combat.group.add(super::BulletGroupRef(reference.clone()));
-        self.world.draw_entities.add(crate::entities::draw_group::DrawEntity::Bullet(reference.clone()));
+        self.combat
+            .group
+            .add(super::BulletGroupRef(reference.clone()));
+        self.world
+            .draw_entities
+            .add(crate::entities::draw_group::DrawEntity::Bullet(
+                reference.clone(),
+            ));
     }
     fn remove_from_groups(&mut self, reference: &crate::entities::entity_pool::EntityHandle) {
-        self.combat.group.remove(&super::BulletGroupRef(reference.clone()));
-        self.world.draw_entities.remove(&crate::entities::draw_group::DrawEntity::Bullet(reference.clone()));
+        self.combat
+            .group
+            .remove(&super::BulletGroupRef(reference.clone()));
+        self.world
+            .draw_entities
+            .remove(&crate::entities::draw_group::DrawEntity::Bullet(
+                reference.clone(),
+            ));
     }
     fn queue_free(&mut self, handle: crate::entities::entity_pool::EntityHandle) {
         self.world
@@ -1046,14 +1062,17 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
                 definition.pierce_cap,
             )?;
             let rotation = bullet.rotation();
-            self.combat.events.push(CombatEvent::EffectNumber {
-                name: laser.laser_effect.clone(),
-                x: bullet.x,
-                y: bullet.y,
+            self.frame.emit_effect_data(
+                &self.world.timers,
+                &laser.laser_effect,
+                bullet.x,
+                bullet.y,
                 rotation,
-                color: crate::arc::graphics::Color::WHITE,
-                data: length * 0.75,
-            });
+                crate::arc::graphics::Color::WHITE,
+                Some(std::rc::Rc::new(length * 0.75)),
+                None,
+                None,
+            );
             if laser.lightning_spacing > 0.0 {
                 let (mut distance, mut index) = (0.0, 0);
                 while distance <= length {
@@ -1243,7 +1262,10 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         }
         self.update_bullet_interval(bullet, definition)?;
         let subtype = self.combat.bullet_types[bullet.type_id as usize].clone();
-        subtype.update_subclass(bullet, self.world.time, &mut self.combat.events);
+        subtype.update_subclass(bullet, self.world.time, |name, x, y, rotation, color| {
+            self.frame
+                .emit_plain_effect(&self.world.timers, name, x, y, rotation, color);
+        });
         if let BulletDefinition::MassDriver(driver) = &subtype {
             driver.update_after_base(bullet, self)?;
         }
@@ -1290,19 +1312,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             }
         }
         if let BulletDefinition::Fire(fire) = &subtype {
-            if fire.update_subclass(bullet, delta, &mut self.world.rng, &mut self.combat.events) {
-                let position = self
-                    .world
-                    .tile_world(bullet.x, bullet.y)
-                    .map(|tile| tile.pos());
-                crate::entities::Fires::create_for_environment(
-                    self.world,
-                    position,
-                    self.frame.services.net.client(),
-                    self.frame.state.rules.fire,
-                    self.frame.state.rules.env,
-                );
-            }
+            fire.update_subclass(bullet, delta, self);
         }
         if let BulletDefinition::Liquid(liquid_type) = subtype {
             let liquid = &self.world.liquids[liquid_type.liquid.unwrap() as usize];
@@ -1313,13 +1323,14 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
                     .get(crate::world::meta::Attribute::HEAT),
             ) && bullet.time >= Mathf::random_seed_max(bullet.id as i64, liquid_type.boil_time)
             {
-                self.combat.events.push(CombatEvent::Effect {
-                    name: "vaporSmall".into(),
-                    x: bullet.x,
-                    y: bullet.y,
-                    rotation: 0.0,
-                    color: liquid.gas_color,
-                });
+                self.frame.emit_plain_effect(
+                    &self.world.timers,
+                    "vaporSmall",
+                    bullet.x,
+                    bullet.y,
+                    0.0,
+                    liquid.gas_color,
+                );
                 bullet.remove(definition, self)?;
                 return Ok(());
             }
@@ -1332,6 +1343,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
                             Some(position),
                             100.0,
                             delta,
+                            self.frame,
                         );
                         bullet.remove(definition, self)?;
                         self.hit(bullet, definition, bullet.x, bullet.y)?;
@@ -1461,6 +1473,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
                 definition.status_duration,
                 self.frame.state.rules.wave_team,
                 self.detached.as_deref_mut(),
+                self.frame,
             );
         }
         self.frame.fire_combat_event(
@@ -1544,14 +1557,19 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             && team == bullet.team
             && self.world.resolve_block(&block).subclass.as_deref() != Some("ConstructBlock")
         {
-            self.combat.events.push(CombatEvent::EffectBlock {
-                name: definition.heal_effect.clone(),
-                x: tx,
-                y: ty,
-                rotation: 0.0,
-                color: definition.heal_color,
-                block,
-            });
+            self.frame.emit_effect_data(
+                &self.world.timers,
+                &definition.heal_effect,
+                tx,
+                ty,
+                0.0,
+                definition.heal_color,
+                Some(std::rc::Rc::new(crate::entities::effect::BlockEffectData {
+                    block: block,
+                })),
+                None,
+                None,
+            );
             self.heal_building_reference(
                 &reference,
                 definition.heal_percent / 100.0 * max_health + definition.heal_amount,
@@ -1608,13 +1626,14 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         } else {
             self.create_units(bullet, definition, bullet.x, bullet.y)?;
         }
-        self.combat.events.push(CombatEvent::Effect {
-            name: definition.despawn_effect.clone(),
-            x: bullet.x,
-            y: bullet.y,
-            rotation: bullet.rotation(),
-            color: definition.hit_color,
-        });
+        self.frame.emit_plain_effect(
+            &self.world.timers,
+            &definition.despawn_effect,
+            bullet.x,
+            bullet.y,
+            bullet.rotation(),
+            definition.hit_color,
+        );
         self.combat.events.push(CombatEvent::Sound {
             name: definition.despawn_sound.clone(),
             x: bullet.x,
@@ -1638,13 +1657,14 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
                     .env_attrs
                     .get(crate::world::meta::Attribute::HEAT),
             ) {
-                self.combat.events.push(CombatEvent::Effect {
-                    name: definition.hit_effect.clone(),
-                    x: bullet.x,
-                    y: bullet.y,
-                    rotation: bullet.rotation(),
-                    color: liquid.color,
-                });
+                self.frame.emit_plain_effect(
+                    &self.world.timers,
+                    &definition.hit_effect,
+                    bullet.x,
+                    bullet.y,
+                    bullet.rotation(),
+                    liquid.color,
+                );
             }
         }
         if let BulletDefinition::MassDriver(driver) =
@@ -1665,13 +1685,17 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         if definition.trail_length > 0 {
             if let Some(trail) = &bullet.trail {
                 if trail.size() > 0 {
-                    self.combat.events.push(CombatEvent::TrailFade {
-                        x: bullet.x,
-                        y: bullet.y,
-                        width: definition.trail_width,
-                        color: definition.trail_color,
-                        trail: trail.copy(),
-                    });
+                    self.frame.emit_effect_data(
+                        &self.world.timers,
+                        "trailFade",
+                        bullet.x,
+                        bullet.y,
+                        definition.trail_width,
+                        definition.trail_color,
+                        Some(std::rc::Rc::new(std::cell::RefCell::new(trail.copy()))),
+                        None,
+                        None,
+                    );
                 }
             }
         }
@@ -1800,6 +1824,7 @@ impl crate::entities::bullet::emp_bullet_type::EmpContext for CombatContext<'_, 
             duration,
             wave_team,
             self.detached.as_deref_mut(),
+            self.frame,
         );
     }
     fn emp_chance(&mut self, chance: f32) -> bool {
@@ -1815,41 +1840,64 @@ impl crate::entities::bullet::emp_bullet_type::EmpContext for CombatContext<'_, 
         data: crate::entities::bullet::emp_bullet_type::EmpEffectData,
     ) {
         use crate::entities::bullet::emp_bullet_type::EmpEffectData;
-        let event = match data {
-            EmpEffectData::None => CombatEvent::Effect {
-                name: name.into(),
-                x,
-                y,
-                rotation,
-                color,
-            },
-            EmpEffectData::Block(block) => CombatEvent::EffectBlock {
-                name: name.into(),
-                x,
-                y,
-                rotation,
-                color,
-                block,
-            },
+        if self.frame.services.headless {
+            return;
+        }
+        let (data, parent, parent_transform): (
+            Option<crate::entities::effect::EffectData>,
+            Option<EntityId>,
+            Option<crate::entities::comp::ParentTransform>,
+        ) = match data {
+            EmpEffectData::None => (None, None, None),
+            EmpEffectData::Block(block) => (
+                Some(std::rc::Rc::new(crate::entities::effect::BlockEffectData {
+                    block,
+                })),
+                None,
+                None,
+            ),
             EmpEffectData::Target(id) => {
-                let target = if let Some(reference) = self.hit_units.borrow().get(&id) {
-                    crate::entities::comp::bullet_comp::BulletPositionData::Unit(reference.clone())
+                let unit_reference = self.hit_units.borrow().get(&id).cloned();
+                if let Some(reference) = unit_reference {
+                    let unit =
+                        self.units
+                            .resolve_ref(self.world, &reference, self.detached.as_deref());
+                    let transform = crate::entities::comp::ParentTransform {
+                        position: Vec2::new(unit.x, unit.y),
+                        rotation: Some(unit.rotation),
+                    };
+                    (Some(std::rc::Rc::new(reference)), Some(id), Some(transform))
                 } else {
-                    crate::entities::comp::bullet_comp::BulletPositionData::Building(
-                        self.capture_building(id),
-                    )
-                };
-                CombatEvent::EffectTarget {
-                    name: name.into(),
-                    x,
-                    y,
-                    rotation,
-                    color,
-                    target,
+                    let reference = self.capture_building(id);
+                    let building = self.building_reference(&reference);
+                    let position = Vec2::new(building.x, building.y);
+                    let definition = self.frame.effects.find(name).unwrap();
+                    let rotation = if definition.follow_parent && definition.rot_with_parent {
+                        crate::world::blocks::units::repair_turret_parent::rotation(
+                            self.world,
+                            self.units.world,
+                            &reference,
+                            self.detached.as_deref(),
+                        )
+                    } else {
+                        None
+                    };
+                    let transform = crate::entities::comp::ParentTransform { position, rotation };
+                    (Some(std::rc::Rc::new(reference)), Some(id), Some(transform))
                 }
             }
         };
-        self.combat.events.push(event);
+        self.frame.emit_effect_data(
+            &self.world.timers,
+            name,
+            x,
+            y,
+            rotation,
+            color,
+            data,
+            parent,
+            parent_transform,
+        );
     }
 }
 impl crate::entities::bullet::sap_bullet_type::SapContext for CombatContext<'_, '_, '_, '_> {
@@ -1980,13 +2028,14 @@ impl crate::entities::bullet::point_bullet_type::PointContext for CombatContext<
             .collect()
     }
     fn point_trail_effect(&mut self, name: &str, x: f32, y: f32, rotation: f32) {
-        self.combat.events.push(CombatEvent::Effect {
-            name: name.into(),
+        self.frame.emit_plain_effect(
+            &self.world.timers,
+            name,
             x,
             y,
             rotation,
-            color: crate::arc::graphics::Color::WHITE,
-        });
+            crate::arc::graphics::Color::WHITE,
+        );
     }
 }
 impl crate::entities::bullet::point_laser_bullet_type::PointLaserContext
@@ -2006,13 +2055,8 @@ impl crate::entities::bullet::point_laser_bullet_type::PointLaserContext
         rotation: f32,
         color: crate::arc::graphics::Color,
     ) {
-        self.combat.events.push(CombatEvent::Effect {
-            name: name.into(),
-            x,
-            y,
-            rotation,
-            color,
-        });
+        self.frame
+            .emit_plain_effect(&self.world.timers, name, x, y, rotation, color);
     }
     fn point_laser_spawn(
         &mut self,
@@ -2158,37 +2202,35 @@ impl crate::entities::bullet::rail_bullet_type::RailEffectContext
         color: crate::arc::graphics::Color,
         endpoint: Option<Vec2>,
     ) {
-        self.combat.events.push(match endpoint {
-            Some(position) => CombatEvent::EffectPosition {
-                name: name.into(),
-                x,
-                y,
-                rotation,
-                color,
-                position,
-            },
-            None => CombatEvent::Effect {
-                name: name.into(),
-                x,
-                y,
-                rotation,
-                color,
-            },
-        });
+        let data = endpoint
+            .map(|position| std::rc::Rc::new(position) as crate::entities::effect::EffectData);
+        self.frame.emit_effect_data(
+            &self.world.timers,
+            name,
+            x,
+            y,
+            rotation,
+            color,
+            data,
+            None,
+            None,
+        );
     }
 }
-pub(super) struct SchedulingContext<'a> {
+pub(super) struct SchedulingContext<'a, 'frame, 'services> {
     pub(super) combat: &'a mut CombatWorld,
     pub(super) world: &'a mut World,
+    pub(super) frame: &'a mut UnitFrameContext<'frame, 'services>,
 }
-pub(super) struct SuppressionRuntime<'a, 'u> {
+pub(super) struct SuppressionRuntime<'a, 'u, 'frame, 'services> {
     pub(super) combat: &'a mut CombatWorld,
     pub(super) world: &'a mut World,
     pub(super) units: crate::entities::UnitCombatAccess<'u>,
     pub(super) detached: Option<&'u mut crate::entities::Unit>,
     pub(super) detached_building: Option<&'u mut Building>,
+    pub(super) frame: &'a mut UnitFrameContext<'frame, 'services>,
 }
-impl SuppressionRuntime<'_, '_> {
+impl SuppressionRuntime<'_, '_, '_, '_> {
     fn building_reference(&self, reference: &crate::world::BuildingRef) -> &Building {
         self.world.building_ref_parts(self.units.world).resolve(
             reference,
@@ -2214,7 +2256,9 @@ impl SuppressionRuntime<'_, '_> {
         )
     }
 }
-impl crate::entities::damage_suppression::SuppressionContext for SuppressionRuntime<'_, '_> {
+impl crate::entities::damage_suppression::SuppressionContext
+    for SuppressionRuntime<'_, '_, '_, '_>
+{
     type Building = crate::world::BuildingRef;
     type Source = crate::entities::damage_suppression::SuppressionSource;
     fn nearby_enemy_buildings(
@@ -2283,15 +2327,44 @@ impl crate::entities::damage_suppression::SuppressionContext for SuppressionRunt
             .run(delay, SimulationTask::Combat(CombatTask::Suppression(task)));
     }
     fn effect(&mut self, x: f32, y: f32, color: crate::arc::graphics::Color, source: Self::Source) {
-        self.combat.events.push(CombatEvent::SuppressionEffect {
+        use crate::entities::damage_suppression::SuppressionSource;
+        let (data, parent, transform): (
+            Option<crate::entities::effect::EffectData>,
+            Option<EntityId>,
+            Option<crate::entities::comp::ParentTransform>,
+        ) = match source {
+            SuppressionSource::None => (None, None, None),
+            SuppressionSource::Position(position) => (Some(std::rc::Rc::new(position)), None, None),
+            SuppressionSource::Unit(reference) => {
+                let unit = self
+                    .units
+                    .resolve_ref(self.world, &reference, self.detached.as_deref());
+                let parent = unit.id;
+                let transform = crate::entities::comp::ParentTransform {
+                    position: Vec2::new(unit.x, unit.y),
+                    rotation: Some(unit.rotation),
+                };
+                (
+                    Some(std::rc::Rc::new(reference)),
+                    Some(parent),
+                    Some(transform),
+                )
+            }
+        };
+        self.frame.emit_effect_data(
+            &self.world.timers,
+            "regenSuppressSeek",
             x,
             y,
+            0.0,
             color,
-            source,
-        });
+            data,
+            parent,
+            transform,
+        );
     }
 }
-impl crate::entities::dynamic_explosion::DynamicExplosionContext for SchedulingContext<'_> {
+impl crate::entities::dynamic_explosion::DynamicExplosionContext for SchedulingContext<'_, '_, '_> {
     fn random_max(&mut self, max: f32) -> f32 {
         self.world.rng.random_max(max)
     }
@@ -2301,13 +2374,14 @@ impl crate::entities::dynamic_explosion::DynamicExplosionContext for SchedulingC
             .run(delay, SimulationTask::Combat(CombatTask::Explosion(task)));
     }
     fn effect(&mut self, name: &str, x: f32, y: f32, rotation: f32) {
-        self.combat.events.push(CombatEvent::Effect {
-            name: name.into(),
+        self.frame.emit_plain_effect(
+            &self.world.timers,
+            name,
             x,
             y,
             rotation,
-            color: crate::arc::graphics::Color::WHITE,
-        });
+            crate::arc::graphics::Color::WHITE,
+        );
     }
     fn shake(&mut self, x: f32, y: f32, intensity: f32, duration: f32) {
         self.combat.events.push(CombatEvent::Shake {
@@ -2369,13 +2443,17 @@ impl crate::entities::lightning::LightningContext for CombatContext<'_, '_, '_, 
         color: crate::arc::graphics::Color,
         lines: Vec<Vec2>,
     ) {
-        self.combat.events.push(CombatEvent::Lightning {
+        self.frame.emit_effect_data(
+            &self.world.timers,
+            "lightning",
             x,
             y,
             rotation,
             color,
-            lines,
-        });
+            Some(std::rc::Rc::new(lines)),
+            None,
+            None,
+        );
     }
 }
 impl damage::TileDamageWorld for CombatContext<'_, '_, '_, '_> {
@@ -2416,5 +2494,28 @@ impl damage::TileDamageWorld for CombatContext<'_, '_, '_, '_> {
             self.detached_building.as_deref_mut(),
             None,
         )
+    }
+}
+
+// FireBulletType's own update creates Fire before its two effect chances.
+impl crate::entities::bullet::fire_bullet_type::FireBulletContext
+    for CombatContext<'_, '_, '_, '_>
+{
+    fn fire_chance_delta(&mut self, chance: f32, delta: f32) -> bool {
+        Mathf::chance_delta(&mut self.world.rng, chance as f64, delta)
+    }
+    fn fire_create(&mut self, x: f32, y: f32) {
+        self.create_fire(x, y);
+    }
+    fn fire_effect(
+        &mut self,
+        name: &str,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        color: crate::arc::graphics::Color,
+    ) {
+        self.frame
+            .emit_plain_effect(&self.world.timers, name, x, y, rotation, color);
     }
 }

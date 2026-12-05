@@ -209,14 +209,19 @@ impl LogicRuntime {
                     return Ok(true);
                 }
                 let target = target.unwrap();
-                let (id, x, y, block_id) =
-                    (target.id, target.tile_x(), target.tile_y(), target.block.clone());
+                let (id, reference, x, y, block_id) = (
+                    target.id,
+                    target.object_ref(),
+                    target.tile_x(),
+                    target.tile_y(),
+                    target.block.clone(),
+                );
                 let auto_reset = world.blocks.resolve(&block_id).auto_reset_enabled;
                 let before = processor.links.len();
                 processor.links.retain_mut(|link| {
                     let remove = world
                         .build(link.x, link.y)
-                        .is_some_and(|building| building.id == id);
+                        .is_some_and(|building| building.object_ref() == reference);
                     if remove {
                         link.try_set(&processor.executor, None);
                     }
@@ -232,9 +237,7 @@ impl LogicRuntime {
                 } else {
                     let mut link =
                         LogicLink::new(x, y, processor.find_link_name(world.blocks.resolve(&block_id)), true);
-                    link.last_build = Some(id);
-                    link.last_block = Some(block_id);
-                    link.try_set(&processor.executor, Some(id));
+                    link.try_set(&processor.executor, Some(reference));
                     processor.links.push(link);
                 }
                 processor.update_links(world);
@@ -523,8 +526,9 @@ fn configure_link(world: &mut World, id: EntityId, position: crate::TilePosition
         return;
     }
     let target = target.unwrap();
-    let (target_id, target_x, target_y, target_block, base_position) = (
+    let (target_id, target_reference, target_x, target_y, target_block, base_position) = (
         target.id,
+        target.object_ref(),
         target.tile_x(),
         target.tile_y(),
         target.block.clone(),
@@ -540,7 +544,7 @@ fn configure_link(world: &mut World, id: EntityId, position: crate::TilePosition
         .map(|link| {
             world
                 .build(link.x, link.y)
-                .is_some_and(|building| building.id == target_id)
+                .is_some_and(|building| building.object_ref() == target_reference)
         })
         .collect();
     let name = processor.find_link_name(world.blocks.resolve(&target_block));
@@ -559,9 +563,7 @@ fn configure_link(world: &mut World, id: EntityId, position: crate::TilePosition
     });
     if !removed {
         let mut link = LogicLink::new(target_x, target_y, name, true);
-        link.last_build = Some(target_id);
-        link.last_block = Some(target_block);
-        link.try_set(&processor.executor, Some(target_id));
+        link.try_set(&processor.executor, Some(target_reference));
         processor.links.push(link);
     } else if auto_reset {
         let target = world.buildings.get_mut(&target_id).unwrap();
@@ -577,7 +579,7 @@ fn configure_link(world: &mut World, id: EntityId, position: crate::TilePosition
             .links
             .iter()
             .filter(|link| link.valid)
-            .map(|link| world.build(link.x, link.y).map(|building| building.id))
+            .map(|link| world.build(link.x, link.y).map(crate::world::Building::object_ref))
             .collect();
         variable.borrow_mut().numval = connections.len() as f64;
         let LogicState::Processor(processor) = world.processors.states.get_mut(&id).unwrap() else {

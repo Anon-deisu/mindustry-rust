@@ -128,7 +128,7 @@ impl CanvasBlock {
             );
         }
     }
-    pub fn plan_blending(&self, block: &Block, plan: &BuildPlan, plans: &[BuildPlan]) -> u8 {
+    pub fn plan_blending(&self, block: &Block, plan: &BuildPlan, plans: &[&BuildPlan]) -> u8 {
         let mut blending = 0;
         for other in plans.iter().filter(|other| other.block.as_ref() == Some(&block.reference())) {
             for (i, direction) in Geometry::D4.iter().enumerate() {
@@ -147,7 +147,7 @@ impl CanvasBlock {
         &self,
         block: &Block,
         plan: &BuildPlan,
-        plans: &[BuildPlan],
+        plans: &[&BuildPlan],
         texture_region: &str,
         regions: &(impl RegionSource + ?Sized),
         draw: &mut DrawList,

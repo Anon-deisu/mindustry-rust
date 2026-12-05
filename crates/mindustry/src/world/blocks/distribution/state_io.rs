@@ -23,6 +23,10 @@ impl LogisticsState {
             }
             Self::Sorter(s) => s.sort_item = s.sort_item.and_then(map),
             Self::Router(s) => s.last_item = s.last_item.and_then(map),
+            Self::LandingPad(s) => {
+                s.config = s.config.and_then(&mut map);
+                s.arriving = s.arriving.and_then(map);
+            }
             Self::Junction(s) => s.buffer.remap_items(map),
             Self::Duct(s) => s.current = s.current.and_then(map),
             Self::DuctRouter(s) => {

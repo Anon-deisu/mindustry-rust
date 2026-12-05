@@ -204,13 +204,14 @@ pub fn overwrote(
                 if let (Some(power), Some(cons)) =
                     (&build.power, &world.resolve_block(&build.block).cons_power)
                 {
-                    if cons.buffered {
-                        let amount = cons.capacity * power.status;
+                    if cons.power().buffered {
+                        let amount = cons.power().capacity * power.status;
                         let capacity = world
                             .resolve_block(&block)
                             .cons_power
                             .as_ref()
                             .unwrap()
+                            .power()
                             .capacity;
                         let target = block_unit_world::resolve_building_mut(
                             world,

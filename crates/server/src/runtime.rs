@@ -214,6 +214,7 @@ impl ServerRuntime {
         asset_cache.load()?;
         let universe = mindustry::game::Universe::new(&settings, logic.world.items.len());
         let simulation_events = mindustry::core::simulation_events::SimulationEventBus::new();
+        mindustry::world::blocks::campaign::landing_runtime::register_reset_listener(&simulation_events);
         mindustry::core::simulation_events::register_logic_play(&simulation_events);
         mindustry::core::simulation_events::register_logic_block_built(&simulation_events);
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
@@ -351,13 +352,9 @@ impl ServerRuntime {
                     messages.push(format!("Connection {connection} exceeded packetSpamLimit; blacklisted addresses: {}", addresses.join(", ")));
                 }
                 NetEvent::Disconnected { connection, .. } => {
-                    self.net_server.disconnected(
-                        &mut self.network,
-                        &mut self.logic,
-                        connection,
-                        &self.settings,
-                        &self.player_units,
-                    )?;
+                    self.with_runtime_services(|logic, services| {
+                        mindustry::core::net_server::NetServer::disconnected(logic, services, connection)
+                    })?;
                 }
                 NetEvent::Rpc { connection, packet } => {
                     let connection = connection.expect("Server packet has a connection");
@@ -503,7 +500,11 @@ impl ServerRuntime {
                         })?;
                     Ok((target, action, mindustry::io::type_io::read_object(input)?))
                 })?;
-                let params = params.resolve_blocks(&self.logic.world.blocks, Some);
+                let params = mindustry::io::type_io::resolve_object_entities(
+                    params.resolve_blocks(&self.logic.world.blocks, Some),
+                    &|position| self.logic.world.build_at(position).map(mindustry::world::Building::object_ref),
+                    &|id| self.logic.units.units.contains_key(&id),
+                );
                 let actor = self.network.connections[&connection].player.unwrap();
                 let target = self
                     .logic

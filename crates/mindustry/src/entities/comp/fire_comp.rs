@@ -153,7 +153,7 @@ impl Fire {
         'fire_component: {
             if !context.network_client {
                 if fire.time >= fire.lifetime || fire.tile.is_none() || fire.lifetime.is_nan() {
-                    Fires::remove_ref(world, &identity);
+                    Fires::remove_ref(world, &identity, frame);
                     break 'fire_component;
                 }
                 let position = fire.tile.unwrap();
@@ -250,6 +250,7 @@ impl Fire {
                             60.0 * 5.0,
                             frame.state.rules.wave_team,
                             None,
+                            frame,
                         );
                     }
                 }
@@ -272,7 +273,7 @@ impl Fire {
             next.min(fire.lifetime)
         };
         if fire.time >= fire.lifetime {
-            Fires::remove_ref(world, &identity);
+            Fires::remove_ref(world, &identity, frame);
         }
         Ok(())
     }

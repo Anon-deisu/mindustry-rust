@@ -71,6 +71,7 @@ impl PowerWorld for CarriedPowerWorld<'_> {
             .cons_power
             .as_ref()
             .unwrap()
+            .power()
             .requested_power(building, values.should_consume.unwrap())
     }
     fn cheating(&self, reference: &BuildingRef) -> bool {
@@ -176,7 +177,7 @@ impl Unit {
                     && block
                         .cons_power
                         .as_ref()
-                        .is_some_and(|power| power.buffered));
+                        .is_some_and(|power| power.power().buffered));
             let produced = if producer {
                 Some(
                     payload
@@ -370,23 +371,26 @@ impl UnitWorld {
     pub fn run_payload_unit_id_task(&mut self, world: &mut World, task: PayloadUnitIdTask) {
         let next = entity_group::next_id();
         let object_id = task.unit.object_id();
+        let controller = self
+            .controller_ref(world, &task.unit)
+            .is_some_and(|controller| controller.bound_unit_object() == Some(object_id))
+            .then(|| self.take_controller_ref(world, &task.unit).unwrap());
         if let Some(key) = self
             .units
             .iter()
             .find_map(|(&key, unit)| (unit.object_id == object_id).then_some(key))
         {
             let mut unit = self.units.remove(&key).unwrap();
-            let previous = unit.id;
             unit.set_id(next);
-            self.unit_group.rename_id(key, next);
-            self.units.insert(next, unit);
-            if let Some(mut controller) = self.ai.controllers.remove(&previous) {
+            // Entityc.id(int) changes the original object, not existing group
+            // IntMap keys. Only this canonical owning slot follows its new ID.
+            self.store_group_unit(unit);
+            if let Some(mut controller) = controller {
                 controller.set_unit(next);
-                self.ai.controllers.insert(next, controller);
+                self.put_controller_ref(world, &task.unit, controller);
             }
             return;
         }
-        let controller = self.take_controller_ref(world, &task.unit);
         self.resolve_ref_mut(world, &task.unit, None).set_id(next);
         if let Some(mut controller) = controller {
             controller.set_unit(next);
@@ -402,7 +406,7 @@ impl UnitWorld {
         mut unit: Unit,
         building: EntityId,
         mut controller: Box<ControllerState>,
-        game: &GameState,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) -> Result<Option<PayloadUnitIdTask>, (PayloadRuntimeError, Unit, Box<ControllerState>)> {
         let block = world.buildings[&building].block.clone();
         if unit.dead || unit.team != world.buildings[&building].team {
@@ -418,7 +422,7 @@ impl UnitWorld {
                 &unit,
                 self.unit_type(unit.type_id),
                 self,
-                game,
+                frame.state,
             ) {
                 Ok(true) => {}
                 Ok(false) => {
@@ -437,27 +441,22 @@ impl UnitWorld {
                 controller,
             ));
         }
-        self.events.push(UnitEvent::Effect {
-            unit: unit.id,
-            name: "spawn".into(),
-            x: unit.x,
-            y: unit.y,
-            rotation: 0.0,
-            color: Color::WHITE,
-            parentize: false,
-        });
-        self.unit_group.remove(unit.id);
-        self.sync_entities
-            .remove(&crate::entities::sync_group::SyncEntity::Unit(
-                unit.unit_ref(),
-            ));
-        self.draw_entities
-            .remove(&crate::entities::draw_group::DrawEntity::Unit(unit.unit_ref()));
-        self.update_count(unit.team, unit.type_id, -1);
-        unit.added = false;
-        self.events.push(UnitEvent::Removed(unit.id));
-        self.remove_carried_payloads(world, &mut unit);
-        controller.removed();
+        let source_position = (unit.x, unit.y);
+        frame.emit_plain_effect(&world.timers, "spawn", unit.x, unit.y, 0.0, Color::WHITE);
+        if unit.added {
+            self.unit_group.remove(&unit.unit_ref());
+            self.sync_entities
+                .remove(&crate::entities::sync_group::SyncEntity::Unit(
+                    unit.unit_ref(),
+                ));
+            self.draw_entities
+                .remove(&crate::entities::draw_group::DrawEntity::Unit(unit.unit_ref()));
+            self.update_count(unit.team, unit.type_id, -1);
+            unit.added = false;
+            self.events.push(UnitEvent::Removed(unit.id));
+            self.remove_carried_payloads(world, &mut unit);
+            controller.removed();
+        }
         let posted = if self.network_client {
             unit.set_id(entity_group::next_id());
             controller.set_unit(unit.id);
@@ -467,21 +466,11 @@ impl UnitWorld {
                 unit: unit.unit_ref(),
             })
         };
-        let (id, x, y) = (unit.id, unit.x, unit.y);
         let mut payload = UnitPayload::new(unit);
         payload.controller_state = Some(controller);
         world
-            .handle_unit_payload(building, Payload::Unit(payload))
+            .handle_unit_payload(building, Payload::Unit(payload), source_position, frame)
             .unwrap();
-        self.events.push(UnitEvent::Effect {
-            unit: id,
-            name: "unitDrop".into(),
-            x,
-            y,
-            rotation: 0.0,
-            color: Color::WHITE,
-            parentize: false,
-        });
         Ok(posted)
     }
     pub fn pickup_build_payload(
@@ -493,10 +482,7 @@ impl UnitWorld {
         combat: &mut crate::entities::CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> Result<(), PayloadRuntimeError> {
-        let (x, y) = {
-            let build = &world.buildings[&building];
-            (build.x, build.y)
-        };
+        let reference = world.buildings[&building].object_ref();
         let payload = if whole_building {
             let block = world.buildings[&building].block.clone();
             let mut access = crate::entities::UnitCombatAccess::new(self);
@@ -516,15 +502,8 @@ impl UnitWorld {
             payload
         };
         carrier.payloads.push(payload);
-        self.events.push(UnitEvent::Effect {
-            unit: building,
-            name: "unitPickup".into(),
-            x,
-            y,
-            rotation: 0.0,
-            color: Color::WHITE,
-            parentize: false,
-        });
+        let build = world.resolve_building_ref_with_detached(self, &reference, &[], &[carrier], &[]);
+        frame.emit_plain_effect(&world.timers, "unitPickup", build.x, build.y, 0.0, Color::WHITE);
         if whole_building {
             self.weapon_events.push(WeaponEvent::Sound {
                 name: "payloadPickup".into(),
@@ -576,15 +555,9 @@ impl UnitWorld {
                 let size = payload.size(&world.blocks);
                 let building =
                     world.resolve_building_ref_with_detached(self, &receiver, &[], &[carrier], &[]);
-                self.events.push(UnitEvent::Effect {
-                    unit: building.id,
-                    name: "unitDrop".into(),
-                    x: building.x,
-                    y: building.y,
-                    rotation: 0.0,
-                    color: Color::WHITE,
-                    parentize: false,
-                });
+                frame.emit_plain_effect(
+                    &world.timers, "unitDrop", building.x, building.y, 0.0, Color::WHITE,
+                );
                 let payload = carrier.payloads.pop().unwrap();
                 world
                     .handle_payload_ref(&receiver, &receiver, payload, self, Some(carrier))
@@ -673,31 +646,24 @@ impl UnitWorld {
                     &[carrier],
                     &[],
                 );
-                let (building_x, building_y) = (building.x, building.y);
+                frame.emit_plain_effect(
+                    &world.timers, "unitDrop", building.x, building.y, 0.0, Color::WHITE,
+                );
                 let on = world.tiles.getn(x, y);
                 let block = world.resolve_block(&on.block);
-                self.events.push(UnitEvent::Effect {
-                    unit: id,
-                    name: "unitDrop".into(),
-                    x: building_x,
-                    y: building_y,
-                    rotation: 0.0,
-                    color: Color::WHITE,
-                    parentize: false,
-                });
-                self.events.push(UnitEvent::Effect {
-                    unit: id,
-                    name: block.place_effect.clone(),
-                    x: on.drawx(block),
-                    y: on.drawy(block),
-                    rotation: block.size as f32,
-                    color: Color::WHITE,
-                    parentize: false,
-                });
+                frame.emit_plain_effect(
+                    &world.timers, &block.place_effect, on.drawx(block), on.drawy(block),
+                    block.size as f32, Color::WHITE,
+                );
+                let on = world.tiles.getn(x, y);
+                let block = world.resolve_block(&on.block);
+                let building = world.resolve_building_ref_with_detached(
+                    self, &reference, &[], &[carrier], &[],
+                );
                 self.weapon_events.push(WeaponEvent::Sound {
                     name: block.place_sound.clone(),
-                    x: building_x,
-                    y: building_y,
+                    x: building.x,
+                    y: building.y,
                     pitch: 1.0,
                     volume: 1.0,
                 });
@@ -723,18 +689,20 @@ impl UnitWorld {
                 controller,
             });
         }
-        self.unit_group.remove(unit.id);
-        self.sync_entities
-            .remove(&crate::entities::sync_group::SyncEntity::Unit(
-                unit.unit_ref(),
-            ));
-        self.draw_entities
-            .remove(&crate::entities::draw_group::DrawEntity::Unit(unit.unit_ref()));
-        self.update_count(unit.team, unit.type_id, -1);
-        unit.added = false;
-        self.events.push(UnitEvent::Removed(unit.id));
-        self.remove_carried_payloads(world, &mut unit);
-        controller.removed();
+        if unit.added {
+            self.unit_group.remove(&unit.unit_ref());
+            self.sync_entities
+                .remove(&crate::entities::sync_group::SyncEntity::Unit(
+                    unit.unit_ref(),
+                ));
+            self.draw_entities
+                .remove(&crate::entities::draw_group::DrawEntity::Unit(unit.unit_ref()));
+            self.update_count(unit.team, unit.type_id, -1);
+            unit.added = false;
+            self.events.push(UnitEvent::Removed(unit.id));
+            self.remove_carried_payloads(world, &mut unit);
+            controller.removed();
+        }
         if let ControllerState::Command(command) = controller.as_mut() {
             if command.command == Some(crate::ai::unit_command::UnitCommand::ENTER_PAYLOAD) {
                 command.clear_commands();
@@ -764,15 +732,9 @@ impl UnitWorld {
             }
         }
         let building_data = world.resolve_building_ref(self, &building, None);
-        self.events.push(UnitEvent::Effect {
-            unit: building_data.id,
-            name: "unitDrop".into(),
-            x: building_data.x,
-            y: building_data.y,
-            rotation: 0.0,
-            color: Color::WHITE,
-            parentize: false,
-        });
+        frame.emit_plain_effect(
+            &world.timers, "unitDrop", building_data.x, building_data.y, 0.0, Color::WHITE,
+        );
         world
             .handle_payload_ref(&building, &building, payload, self, None)
             .map_err(UnitPayloadEnterError::AfterRemoval)?;
@@ -793,33 +755,37 @@ impl UnitWorld {
     ) -> bool {
         carrier.can_pickup_unit_payload(definition, target, self.unit_type(target.type_id), world)
     }
-    /// Moves the exact Unit, its weapons, status components and carried payloads.
-    pub fn pickup_unit_payload(&mut self, world: &mut World, carrier: &mut Unit, target: EntityId) {
-        let target_unit = &self.units[&target];
-        if target_unit.added {
+    /// Moves the selected object, not the current object at its reusable ID.
+    pub fn pickup_unit_payload_ref(
+        &mut self,
+        world: &mut World,
+        carrier: &mut Unit,
+        target: &crate::entities::UnitRef,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        let target_unit = self.resolve_ref(world, target, Some(carrier));
+        let added = target_unit.added;
+        if added {
             self.update_count(target_unit.team, target_unit.type_id, 1);
         }
-        let mut unit = self.remove(target).unwrap();
-        // PayloadComp.remove runs when the picked-up unit leaves Groups.unit.
-        self.remove_carried_payloads(world, &mut unit);
-        self.events.push(UnitEvent::Effect {
-            unit: target,
-            name: "unitPickup".into(),
-            x: unit.x,
-            y: unit.y,
-            rotation: 0.0,
-            color: Color::WHITE,
-            parentize: false,
-        });
+        let mut controller = self.take_controller_ref(world, target);
+        let mut unit = self.remove_group_unit(target);
+        if added {
+            // The generated remove guard covers component removal hooks only.
+            self.remove_carried_payloads(world, &mut unit);
+            if let Some(controller) = &mut controller {
+                controller.removed();
+            }
+        }
+        let id = unit.id;
         let mut payload = UnitPayload::new(unit);
-        payload.controller_state = self.ai.controllers.remove(&target).map(|mut state| {
-            state.removed();
-            Box::new(state)
-        });
+        payload.controller_state = controller;
         carrier.payloads.push(Payload::Unit(payload));
+        let unit = self.resolve_ref(world, target, Some(carrier));
+        frame.emit_plain_effect(&world.timers, "unitPickup", unit.x, unit.y, 0.0, Color::WHITE);
         if self.network_client {
             self.events
-                .push(UnitEvent::Payload(PayloadEvent::ClearRemovedEntity(target)));
+                .push(UnitEvent::Payload(PayloadEvent::ClearRemovedEntity(id)));
         }
         self.weapon_events.push(WeaponEvent::Sound {
             name: "payloadPickup".into(),
@@ -831,7 +797,7 @@ impl UnitWorld {
         self.events
             .push(UnitEvent::Payload(PayloadEvent::PickedUnit {
                 carrier: carrier.id,
-                unit: target,
+                unit: id,
             }));
     }
     /// The source PayloadComp.dropUnit operation. Failure returns the same owned
@@ -863,15 +829,9 @@ impl UnitWorld {
         {
             return Ok(Err(payload));
         }
-        self.events.push(UnitEvent::Effect {
-            unit: carrier.id,
-            name: "unitDrop".into(),
-            x: carrier.x,
-            y: carrier.y,
-            rotation: 0.0,
-            color: Color::WHITE,
-            parentize: false,
-        });
+        frame.emit_plain_effect(
+            &world.timers, "unitDrop", carrier.x, carrier.y, 0.0, Color::WHITE,
+        );
         if frame.services.net.client() {
             self.retire_payload(world, Payload::Unit(payload));
             return Ok(Ok(()));
@@ -893,7 +853,10 @@ impl UnitWorld {
             controller,
             &mut crate::entities::unit_creation::UnitCreateContext { world, frame },
         )?;
-        self.unloaded(id, &mut world.rng);
+        let definition = self.unit_type_ref(self.resolve_ref(world, &reference, None).type_id);
+        self.with_unit_ref_mut(world, &reference, |unit, world| {
+            unit.unloaded(&definition, &mut world.rng);
+        });
         self.events
             .push(UnitEvent::Payload(PayloadEvent::DroppedUnit {
                 carrier: carrier.id,
@@ -1046,12 +1009,15 @@ impl UnitWorld {
             controller.set_unit(payload.unit.id);
         }
         let reference = payload.unit.unit_ref();
-        let id = self.add(
+        self.add(
             *payload.unit,
             controller,
             &mut crate::entities::unit_creation::UnitCreateContext { world, frame },
         )?;
-        self.unloaded(id, &mut world.rng);
+        let definition = self.unit_type_ref(self.resolve_ref(world, &reference, None).type_id);
+        self.with_unit_ref_mut(world, &reference, |unit, world| {
+            unit.unloaded(&definition, &mut world.rng);
+        });
         frame.fire_event(
             world,
             self,

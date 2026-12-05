@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/LaserTurret.java
 use super::{
-    PowerTurret, TurretCoolant,
-    turret::{BulletEntry, TurretEvent},
+    PowerTurret, TurretCoolant, TurretDefinition,
+    turret::BulletEntry,
 };
 use crate::{
     EntityId,
@@ -9,9 +9,9 @@ use crate::{
         graphics::Color,
         math::{Angles, Mathf},
     },
-    core::World,
+    core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, bullet::BulletDefinition},
-    world::{Building, consumers::Consumer},
+    world::{Building, Definition},
 };
 
 #[derive(Debug)]
@@ -51,14 +51,8 @@ impl LaserTurret {
         initialize_block(block);
         if self.coolant.is_none() {
             self.power.coolant = block
-                .consumers
-                .iter()
-                .find_map(|consumer| match consumer {
-                    Consumer::Liquid(c) => Some(TurretCoolant::Liquid(c.clone())),
-                    Consumer::LiquidFilter(c) => Some(TurretCoolant::Filter(c.clone())),
-                    Consumer::Coolant(c) => Some(TurretCoolant::Coolant(c.clone())),
-                    _ => None,
-                });
+                .find_consumer(TurretCoolant::is_liquid_base)
+                .map(TurretCoolant::from_consumer);
         }
     }
     pub fn progress(&self, reload_counter: f32) -> f32 {
@@ -131,14 +125,18 @@ impl LaserState {
     }
     pub fn cool_reload(
         &self,
-        config: &LaserTurret,
+        definition: &Definition<TurretDefinition>,
         building: &mut Building,
         world: &mut World,
         reload_counter: &mut f32,
         delta: f32,
         cheating: bool,
-        events: &mut Vec<TurretEvent>,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) {
+        let config_guard = definition.borrow();
+        let TurretDefinition::Laser(config) = &*config_guard else {
+            unreachable!()
+        };
         if *reload_counter > 0.0 {
             if let Some(coolant) = &config.coolant {
                 let liquid = building.liquids.as_ref().unwrap().current();
@@ -151,15 +149,13 @@ impl LaserState {
                 *reload_counter -=
                     used * world.liquids[liquid as usize].heat_capacity * config.coolant_multiplier;
                 building.liquids.as_mut().unwrap().remove(liquid, used);
-                if Mathf::chance(&mut world.rng, (0.06 * used) as f64) {
+                if Mathf::chance(&mut world.rng, 0.06 * used as f64) {
                     let size = world.resolve_block(&building.block).size;
-                    events.push(TurretEvent::Effect {
-                        name: config.cool_effect.clone(),
-                        x: building.x + world.rng.range(size as f32 * 4.0),
-                        y: building.y + world.rng.range(size as f32 * 4.0),
-                        rotation: 0.0,
-                        color: Color::WHITE,
-                    });
+                    let name = config.cool_effect.clone();
+                    let x = building.x + world.rng.range(size as f32 * 4.0);
+                    let y = building.y + world.rng.range(size as f32 * 4.0);
+                    drop(config_guard);
+                    frame.emit_plain_effect(&world.timers, &name, x, y, 0.0, Color::WHITE);
                 }
             } else {
                 *reload_counter -= building.edelta(delta);

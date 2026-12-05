@@ -76,8 +76,7 @@ impl LandingPad {
     }
     pub fn init(&self, block: &mut Block) {
         block
-            .consumers
-            .push(Consumer::LandingPadLiquid(LandingPadLiquid::new(
+            .add_consumer(Consumer::LandingPadLiquid(LandingPadLiquid::new(
                 self.consume_liquid,
                 self.consume_liquid_amount,
             )));
@@ -86,8 +85,8 @@ impl LandingPad {
     /// anonymous consumer captures outer consumeLiquid for efficiency, while
     /// its inherited liquid/amount continue to drive stats and consumption.
     pub fn prepare_consumption(&self, block: &mut Block) {
-        for consumer in &mut block.consumers {
-            if let Consumer::LandingPadLiquid(consumer) = consumer {
+        for consumer in &block.consumers {
+            if let Consumer::LandingPadLiquid(consumer) = &mut *consumer.borrow_mut() {
                 consumer.efficiency_liquid = self.consume_liquid;
             }
         }
@@ -552,7 +551,7 @@ fn radial_light(draw: &mut DrawList, x: f32, y: f32, radius: f32, alpha: f32) {
     }
 }
 
-pub(super) fn state_for_ref<'a>(
+pub fn state_for_ref<'a>(
     world: &'a World,
     units: &'a UnitWorld,
     reference: &BuildingRef,

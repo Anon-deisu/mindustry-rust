@@ -35,15 +35,18 @@ pub(super) enum PowerBarKind {
     NodeBalance,
     NodeBatteries,
     NodeConnections,
+    DiodeBack,
+    DiodeFront,
 }
 
 impl PowerBarKind {
     /// The supplier-based Bar constructor clamps its initial fraction; the
-    /// String/Color overload used for these three heat/status bars does not.
+    /// String/Color overload used for heat/status and diode bars does not.
     pub(super) fn clamp_initial(self) -> bool {
         !matches!(
             self,
             Self::NuclearHeat | Self::VariableInstability | Self::HeaterHeat
+                | Self::DiodeBack | Self::DiodeFront
         )
     }
 }
@@ -59,6 +62,13 @@ pub(super) fn overrides(
         return Vec::new();
     };
     let mut result = Vec::new();
+    if matches!(&*definition, LogisticsBlock::PowerDiode(_)) {
+        result.extend([
+            ("back".into(), Some(PowerBarKind::DiodeBack)),
+            ("front".into(), Some(PowerBarKind::DiodeFront)),
+        ]);
+        return result;
+    }
     if definition.power_node().is_some() {
         result.extend([
             ("power".into(), Some(PowerBarKind::NodeBalance)),
@@ -162,6 +172,12 @@ pub(super) fn sample(
     bundle: &Bundle,
 ) -> Bar {
     match kind {
+        PowerBarKind::DiodeBack => {
+            super::diode::sample(super::diode::Side::Back, world, units, building, block, bundle)
+        }
+        PowerBarKind::DiodeFront => {
+            super::diode::sample(super::diode::Side::Front, world, units, building, block, bundle)
+        }
         PowerBarKind::NodeBalance => {
             let [(_, power), _] = LogisticsRuntime::node_power_bars(world, building, bundle).unwrap();
             power

@@ -81,10 +81,10 @@ impl RepairFieldAbility {
             ..Self::default()
         }
     }
-    pub fn update(
+    pub fn update<W: AbilityWorld>(
         &mut self,
-        unit: &mut impl AbilityUnit,
-        world: &mut impl AbilityWorld,
+        unit: &mut W::Unit,
+        world: &mut W,
         delta: f32,
     ) {
         self.heal_timer += delta;
@@ -176,12 +176,13 @@ impl RepairFieldAbility {
                             world.heal_unit(&other.reference, amount);
                         }
                         world.effect(
+                            unit,
                             &self.heal_effect,
                             other.x,
                             other.y,
                             0.0,
                             if self.parentize_effects {
-                                Some(other.id)
+                                Some(other.reference.clone())
                             } else {
                                 None
                             },
@@ -191,7 +192,7 @@ impl RepairFieldAbility {
                 }
                 if self.has_healed {
                     self.heal_timer = 0.0;
-                    world.effect(&self.active_effect, x, y, self.range, None);
+                    world.effect(unit, &self.active_effect, x, y, self.range, None);
                     let pitch = 1.0 + world.random_signed(0.1);
                     world.sound(&self.sound, x, y, pitch, self.sound_volume);
                 }

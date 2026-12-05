@@ -3,9 +3,10 @@ use crate::{
     EntityId, TeamId,
     game::{Rules, Team},
     type_::{ControllerFactory, UnitType},
+    world::BuildingRef,
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum UnitControllerKind {
     /// Generated network constructors leave controller null until afterSync/afterRead.
     Uninitialized,
@@ -14,7 +15,7 @@ pub enum UnitControllerKind {
     Ground,
     Command,
     Player(EntityId),
-    Logic(Option<EntityId>),
+    Logic(Option<BuildingRef>),
     Missile {
         shooter: Option<EntityId>,
     },
@@ -29,10 +30,10 @@ impl UnitControllerKind {
             factory => Self::Factory(factory),
         }
     }
-    pub fn projectile_shooter(self, owner: EntityId) -> Option<EntityId> {
+    pub fn projectile_shooter(&self, owner: EntityId) -> Option<EntityId> {
         match self {
             Self::Uninitialized => panic!("Uninitialized unit controller used before afterSync"),
-            Self::Missile { shooter } => shooter,
+            Self::Missile { shooter } => *shooter,
             _ => Some(owner),
         }
     }

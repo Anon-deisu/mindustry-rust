@@ -5,7 +5,7 @@
 //! substitutes efficiency / consumeTriggerValid for the original UI predicate.
 use crate::{
     ContentId, TeamId,
-    core::{Logic, World},
+    core::Logic,
     ctype::ContentValue,
     graphics::draw::{DrawList, FontKind, TextureRegion, align},
     ui::{
@@ -15,7 +15,7 @@ use crate::{
         multi_req_image::MultiReqImage,
         req_image::ReqImage,
     },
-    world::{Building, BuildingRef, consumers::Consumer},
+    world::{Building, BuildingRef, consumers::{Consumer, ConsumerRef, RequirementRef}},
 };
 
 mod dynamic;
@@ -110,6 +110,9 @@ impl ConsumptionGroup {
     pub fn requirements_mut(&mut self) -> &mut [Requirement] { &mut self.requirements }
 
     fn act(&mut self, delta: f32) {
+        // MultiReqImage.super.act visits only the previously visible children
+        // before its own hide-all/select step.
+        for requirement in &mut self.requirements { requirement.image.act(); }
         if let Layout::Cycle { time, active } = &mut self.layout {
             *active = MultiReqImage::active_index(time, delta, self.requirements.len(),
                 |index| self.requirements[index].image.valid());
@@ -176,16 +179,16 @@ struct RequirementLink {
 }
 
 enum Predicate {
-    Items(Vec<(ContentId, i32)>),
-    Liquids(Vec<ContentId>),
-    Liquid(ContentId),
-    LandingPad(ContentId),
+    Items(Vec<RequirementRef<crate::type_::ItemStack>>),
+    Liquids(Vec<RequirementRef<crate::type_::LiquidStack>>),
+    Liquid,
+    LandingPad,
     ItemFilter(Vec<ContentId>),
     LiquidFilter(Vec<ContentId>),
 }
 
 struct StaticGroup {
-    consumer_index: usize,
+    consumer: ConsumerRef,
     predicate: Predicate,
     group: ConsumptionGroup,
 }
@@ -193,6 +196,7 @@ struct StaticGroup {
 #[derive(Default)]
 pub struct BuildingConsumption {
     target: Option<(BuildingRef, TeamId)>,
+    same_team_when_built: bool,
     groups: Vec<StaticGroup>,
     dynamic: dynamic::DynamicConsumption,
     links: Vec<RequirementLink>,
@@ -201,8 +205,13 @@ pub struct BuildingConsumption {
 impl BuildingConsumption {
     pub fn clear(&mut self) {
         self.target = None;
+        self.same_team_when_built = false;
         self.groups.clear();
         self.dynamic = dynamic::DynamicConsumption::default();
+        self.links.clear();
+    }
+
+    pub fn hide(&mut self) {
         self.links.clear();
     }
 
@@ -215,40 +224,56 @@ impl BuildingConsumption {
         }
         let world = &logic.world;
         let building = world.resolve_building_ref(&logic.units, reference, None);
-        if building.team != player_team { return; }
+        if rebuild { self.same_team_when_built = building.team == player_team; }
+        // Building.display decides this once while constructing the Table.
+        // Changing the building's team alone is not a display rebuild.
+        if !self.same_team_when_built { return; }
         self.dynamic.prepare(logic, reference, rebuild, planets, presets);
         let block = world.resolve_block(&building.block);
         if rebuild {
-            for (index, consumer) in block.consumers.iter().enumerate() {
-                if consumer.base().optional && consumer.base().booster { continue; }
-                if let Some(group) = make_static(logic, building, consumer, index) {
+            for reference in &block.consumers {
+                let skip = {
+                    let consumer = reference.base();
+                    consumer.optional && consumer.booster
+                };
+                if skip { continue; }
+                if let Some(group) = make_static(logic, building, reference) {
                     self.groups.push(group);
                 }
             }
         }
         for entry in &mut self.groups {
-            let consumer = &block.consumers[entry.consumer_index];
-            let multiplier = dynamic::consumer_multiplier(logic, reference)
-                .unwrap_or_else(|| consumer.base().multiplier.get(building));
             let requirements = entry.group.requirements_mut();
             match &entry.predicate {
                 Predicate::Items(stacks) => {
-                    for (requirement, &(item, amount)) in requirements.iter_mut().zip(stacks) {
+                    for (requirement, stack) in requirements.iter_mut().zip(stacks) {
+                        let (item, amount) = {
+                            let stack = stack.borrow();
+                            (stack.item, stack.amount)
+                        };
+                        let multiplier = dynamic::consumer_multiplier(logic, reference)
+                            .unwrap_or_else(|| {
+                                let multiplier = entry.consumer.base().multiplier.clone();
+                                multiplier.get(building)
+                            });
                         requirement.image.valid = building.items.as_ref().unwrap()
-                            .has_amount(item, (amount as f32 * multiplier + 0.5).floor() as i32);
+                            .has_amount(item, crate::world::consumers::ConsumeItems::required_amount(amount, multiplier));
                     }
                 }
                 Predicate::Liquids(liquids) => {
-                    for (requirement, &liquid) in requirements.iter_mut().zip(liquids) {
-                        requirement.image.valid = building.liquids.as_ref().unwrap().get(liquid) > 0.0;
+                    for (requirement, stack) in requirements.iter_mut().zip(liquids) {
+                        requirement.image.valid = building.liquids.as_ref().unwrap().get(stack.borrow().liquid) > 0.0;
                     }
                 }
-                Predicate::Liquid(liquid) => {
-                    requirements[0].image.valid = building.liquids.as_ref().unwrap().get(*liquid) > 0.0;
+                Predicate::Liquid => {
+                    let consumer = entry.consumer.borrow();
+                    let Consumer::Liquid(consumer) = &*consumer else { unreachable!("ConsumeLiquid actor") };
+                    requirements[0].image.valid = building.liquids.as_ref().unwrap().get(consumer.liquid) > 0.0;
                 }
-                Predicate::LandingPad(liquid) => {
-                    let Consumer::LandingPadLiquid(consumer) = consumer else { unreachable!("LandingPad consumer actor") };
-                    requirements[0].image.valid = building.liquids.as_ref().unwrap().get(*liquid) >= consumer.liquid.amount;
+                Predicate::LandingPad => {
+                    let consumer = entry.consumer.borrow();
+                    let Consumer::LandingPadLiquid(consumer) = &*consumer else { unreachable!("LandingPad consumer actor") };
+                    requirements[0].image.valid = building.liquids.as_ref().unwrap().get(consumer.liquid.liquid) >= consumer.liquid.amount;
                 }
                 Predicate::ItemFilter(items) => {
                     for (requirement, &item) in requirements.iter_mut().zip(items) {
@@ -256,7 +281,7 @@ impl BuildingConsumption {
                     }
                 }
                 Predicate::LiquidFilter(liquids) => {
-                    let consumed = liquid_consumed(consumer, building, world);
+                    let consumed = entry.consumer.consumed_liquid(building, &world.liquids);
                     for (requirement, &liquid) in requirements.iter_mut().zip(liquids) {
                         requirement.image.valid = consumed == Some(liquid);
                     }
@@ -271,6 +296,8 @@ impl BuildingConsumption {
     fn groups(&self) -> impl Iterator<Item = &ConsumptionGroup> {
         self.dynamic.before.iter().chain(self.groups.iter().map(|entry| &entry.group)).chain(self.dynamic.after.iter())
     }
+
+    pub fn displayed_for_team(&self) -> bool { self.same_team_when_built }
 
     pub fn height(&self, scale: f32, bundle: &Bundle, metrics: &dyn TextMetrics) -> f32 {
         self.groups().map(|group| group.size(scale, bundle, metrics)[1]).fold(0.0, f32::max)
@@ -300,67 +327,67 @@ impl BuildingConsumption {
     }
 }
 
-fn make_static(logic: &Logic, building: &Building, consumer: &Consumer, consumer_index: usize) -> Option<StaticGroup> {
+fn make_static(logic: &Logic, building: &Building, reference: &ConsumerRef) -> Option<StaticGroup> {
     let world = &logic.world;
-    let multiplier = dynamic::consumer_multiplier(logic, &building.reference)
-        .unwrap_or_else(|| consumer.base().multiplier.get(building));
-    let (predicate, group) = match consumer {
-        Consumer::Power(_) => return None,
-        Consumer::Items(consumer) => {
-            let requirements = consumer.items.iter().map(|stack| {
-                let item = &world.items[stack.item as usize];
-                Requirement::new(item.ui_icon.as_ref().unwrap(), Some((stack.amount as f32 * multiplier + 0.5).floor() as i32), false)
+    let (predicate, group) = if reference.is_item_filter() {
+        let ids: Vec<_> = world.items.iter().filter(|item| reference.accepts_item(item)
+            && item.unlocked_now_rules(logic.state.is_campaign(), logic.network_client, &logic.state.rules.researched)
+            && !item.hidden).map(|item| item.id).collect();
+        let requirements = ids.iter().map(|&id| {
+            let item = &world.items[id as usize];
+            Requirement::new(item.ui_icon.as_ref().unwrap(), Some(1), false)
+                .with_content(ContentValue::Other(item.key()), &item.localized_name)
+        }).collect();
+        (Predicate::ItemFilter(ids), ConsumptionGroup::cycle(requirements))
+    } else if reference.is_liquid_filter() {
+        let ids: Vec<_> = world.liquids.iter().filter(|liquid| !liquid.is_hidden() && reference.accepts_liquid(liquid)).map(|liquid| liquid.id).collect();
+        let requirements = ids.iter().map(|&id| Requirement::new(world.liquids[id as usize].ui_icon.as_ref().unwrap(), None, false)).collect();
+        (Predicate::LiquidFilter(ids), ConsumptionGroup::cycle(requirements))
+    } else if matches!(&*reference.borrow(), Consumer::Items(_)) {
+        let stacks = {
+            let consumer = reference.borrow();
+            let Consumer::Items(consumer) = &*consumer else { unreachable!("ConsumeItems actor") };
+            consumer.items.clone()
+        };
+        let mut captured = Vec::new();
+        let requirements = (0..stacks.len()).map(|index| {
+                // Enhanced-for captures each current stack object, not every
+                // array entry before the first multiplier callback.
+                let stack = stacks.borrow()[index].clone();
+                let (item, amount) = {
+                    let stack = stack.borrow();
+                    (stack.item, stack.amount)
+                };
+                let multiplier = dynamic::consumer_multiplier(logic, &building.reference)
+                    .unwrap_or_else(|| {
+                        let multiplier = reference.base().multiplier.clone();
+                        multiplier.get(building)
+                    });
+                captured.push(stack);
+                let item = &world.items[item as usize];
+                Requirement::new(item.ui_icon.as_ref().unwrap(), Some(crate::world::consumers::ConsumeItems::required_amount(amount, multiplier)), false)
                     .with_content(ContentValue::Other(item.key()), &item.localized_name)
             }).collect();
-            (Predicate::Items(consumer.items.iter().map(|stack| (stack.item, stack.amount)).collect()), ConsumptionGroup::grid(requirements))
-        }
+        (Predicate::Items(captured), ConsumptionGroup::grid(requirements))
+    } else {
+        let consumer = reference.borrow();
+        match &*consumer {
+        Consumer::Power(_) => return None,
         Consumer::Liquid(consumer) => {
             let liquid = &world.liquids[consumer.liquid as usize];
-            (Predicate::Liquid(liquid.id), ConsumptionGroup::single(Requirement::new(liquid.ui_icon.as_ref().unwrap(), None, false), true))
+            (Predicate::Liquid, ConsumptionGroup::single(Requirement::new(liquid.ui_icon.as_ref().unwrap(), None, false), true))
         }
         Consumer::LandingPadLiquid(consumer) => {
             let liquid = &world.liquids[consumer.liquid.liquid as usize];
-            (Predicate::LandingPad(liquid.id), ConsumptionGroup::single(Requirement::new(liquid.ui_icon.as_ref().unwrap(), None, false), true))
+            (Predicate::LandingPad, ConsumptionGroup::single(Requirement::new(liquid.ui_icon.as_ref().unwrap(), None, false), true))
         }
         Consumer::Liquids(consumer) => {
-            let ids: Vec<_> = consumer.liquids.iter().map(|stack| stack.liquid).collect();
-            let requirements = ids.iter().map(|&id| Requirement::new(world.liquids[id as usize].ui_icon.as_ref().unwrap(), None, false)).collect();
-            (Predicate::Liquids(ids), ConsumptionGroup::grid(requirements))
-        }
-        consumer if consumer.is_item_filter() => {
-            let ids: Vec<_> = world.items.iter().filter(|item| consumer.accepts_item(item) && !item.hidden
-                && item.unlocked_now_rules(logic.state.is_campaign(), logic.network_client, &logic.state.rules.researched)).map(|item| item.id).collect();
-            let requirements = ids.iter().map(|&id| {
-                let item = &world.items[id as usize];
-                Requirement::new(item.ui_icon.as_ref().unwrap(), Some(1), false)
-                    .with_content(ContentValue::Other(item.key()), &item.localized_name)
-            }).collect();
-            (Predicate::ItemFilter(ids), ConsumptionGroup::cycle(requirements))
-        }
-        consumer if consumer.is_liquid_filter() => {
-            let ids: Vec<_> = world.liquids.iter().filter(|liquid| !liquid.is_hidden() && liquid_filter(consumer, liquid)).map(|liquid| liquid.id).collect();
-            let requirements = ids.iter().map(|&id| Requirement::new(world.liquids[id as usize].ui_icon.as_ref().unwrap(), None, false)).collect();
-            (Predicate::LiquidFilter(ids), ConsumptionGroup::cycle(requirements))
+            let stacks = consumer.liquids.borrow();
+            let requirements = stacks.iter().map(|stack| Requirement::new(world.liquids[stack.borrow().liquid as usize].ui_icon.as_ref().unwrap(), None, false)).collect();
+            (Predicate::Liquids(stacks.iter().cloned().collect()), ConsumptionGroup::grid(requirements))
         }
         _ => unreachable!("all registered Consume.build implementations"),
+        }
     };
-    Some(StaticGroup { consumer_index, predicate, group })
-}
-
-fn liquid_filter(consumer: &Consumer, liquid: &crate::type_::Liquid) -> bool {
-    match consumer {
-        Consumer::LiquidFilter(consumer) => consumer.consumes(liquid),
-        Consumer::LiquidFlammable(consumer) => consumer.consumes(liquid),
-        Consumer::Coolant(consumer) => consumer.consumes(liquid),
-        _ => unreachable!("liquid-filter consumer"),
-    }
-}
-
-fn liquid_consumed(consumer: &Consumer, building: &Building, world: &World) -> Option<ContentId> {
-    match consumer {
-        Consumer::LiquidFilter(consumer) => consumer.get_consumed(building, &world.liquids),
-        Consumer::LiquidFlammable(consumer) => consumer.get_consumed(building, &world.liquids),
-        Consumer::Coolant(consumer) => consumer.get_consumed(building, &world.liquids),
-        _ => unreachable!("liquid-filter consumer"),
-    }
+    Some(StaticGroup { consumer: reference.clone(), predicate, group })
 }

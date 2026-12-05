@@ -53,7 +53,7 @@ impl LogisticsRuntime {
     pub fn draw_plan_region(
         world: &World,
         plan: &BuildPlan,
-        plans: &[BuildPlan],
+        plans: &[&BuildPlan],
         regions: &impl RegionSource,
         draw: &mut DrawList,
         player_team: Option<TeamId>,
@@ -350,7 +350,7 @@ impl LogisticsRuntime {
     pub fn draw_plan_config_top(
         world: &World,
         plan: &BuildPlan,
-        plans: &[BuildPlan],
+        plans: &[&BuildPlan],
         regions: &impl RegionSource,
         draw: &mut DrawList,
         lod: &Lod,
@@ -567,7 +567,7 @@ fn item_bridge_top(
     block: &Block,
     config: &ItemBridge,
     plan: &BuildPlan,
-    plans: &[BuildPlan],
+    plans: &[&BuildPlan],
     regions: &impl RegionSource,
     draw: &mut DrawList,
     opacity: f32,
@@ -581,7 +581,7 @@ fn item_bridge_top(
     {
         return;
     }
-    let other = plans.iter().find(|other| {
+    let other = plans.iter().copied().find(|other| {
         other.block == plan.block
             && !std::ptr::eq(*other, plan)
             && plan.x.wrapping_add(point.x) == other.x
@@ -645,7 +645,7 @@ fn direction_bridge_top(
     block: &Block,
     config: &DirectionBridge,
     plan: &BuildPlan,
-    plans: &[BuildPlan],
+    plans: &[&BuildPlan],
     regions: &impl RegionSource,
     draw: &mut DrawList,
     lod: &Lod,
@@ -654,7 +654,7 @@ fn direction_bridge_top(
     let [dx, dy] = autotiler::direction(plan.rotation);
     let mut other_distance = config.range;
     let mut other_plan = None;
-    for other in plans {
+    for &other in plans {
         if other.block == plan.block
             && !std::ptr::eq(other, plan)
             && (other.x - plan.x).clamp(-1, 1) == dx
@@ -729,7 +729,7 @@ fn power_node_top(
     block: &Block,
     config: &PowerNode,
     plan: &BuildPlan,
-    plans: &[BuildPlan],
+    plans: &[&BuildPlan],
     regions: &impl RegionSource,
     draw: &mut DrawList,
     lod: &Lod,
@@ -748,7 +748,7 @@ fn power_node_top(
     for point in points {
         let target_x = plan.x.wrapping_add(point.x);
         let target_y = plan.y.wrapping_add(point.y);
-        let other = plans.iter().find(|other| {
+        let other = plans.iter().copied().find(|other| {
             let Some(other_block) = other.block.as_ref().map(|reference| world.resolve_block(reference)) else {
                 return false;
             };

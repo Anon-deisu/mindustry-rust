@@ -4,72 +4,70 @@ use crate::{
     type_::Liquid,
     world::{
         Building,
-        consumers::{ConsumeCoolant, ConsumeLiquid, ConsumeLiquidFilter},
+        consumers::{Consumer, ConsumerContext, ConsumerRef, ConsumptionState},
         meta::{BlockFlag, BlockGroup},
     },
 };
 
+/// The same original ConsumeLiquidBase object held by Block's consumer lists.
 #[derive(Clone, Debug)]
-pub enum TurretCoolant {
-    Coolant(ConsumeCoolant),
-    Liquid(ConsumeLiquid),
-    Filter(ConsumeLiquidFilter),
-}
+pub struct TurretCoolant(ConsumerRef);
 impl TurretCoolant {
-    pub fn consumes(&self, liquid: &Liquid) -> bool {
-        match self {
-            Self::Coolant(c) => c.consumes(liquid),
-            Self::Liquid(c) => c.consumes(liquid.id),
-            Self::Filter(c) => c.consumes(liquid),
-        }
+    pub fn from_consumer(consumer: ConsumerRef) -> Self { Self(consumer) }
+    pub fn consumer(&self) -> &ConsumerRef { &self.0 }
+    pub fn is_liquid_base(consumer: &Consumer) -> bool {
+        matches!(consumer,
+            Consumer::Coolant(_) | Consumer::Liquid(_) | Consumer::LandingPadLiquid(_)
+            | Consumer::LiquidFilter(_) | Consumer::LiquidFlammable(_))
     }
-    pub fn prepare(&mut self) {
-        let base = match self {
-            Self::Coolant(c) => &mut c.base,
-            Self::Liquid(c) => &mut c.base,
-            Self::Filter(c) => &mut c.base,
+    pub fn consumes(&self, liquid: &Liquid) -> bool {
+        // A custom filter is a callback. Release the original consumer borrow
+        // before invoking it, so its legitimate mutations address that object.
+        let filter = {
+            let consumer = self.0.borrow();
+            match &*consumer {
+                Consumer::Coolant(c) => return c.consumes(liquid),
+                Consumer::Liquid(c) => return c.consumes(liquid.id),
+                Consumer::LandingPadLiquid(c) => return c.liquid.consumes(liquid.id),
+                Consumer::LiquidFlammable(c) => return c.consumes(liquid),
+                Consumer::LiquidFilter(c) => c.filter,
+                _ => unreachable!("Turret coolant is ConsumeLiquidBase"),
+            }
         };
+        filter(liquid)
+    }
+    pub fn prepare(&self) {
+        let mut base = self.0.base_mut();
         base.update = false;
         base.booster = true;
         base.optional = true;
     }
     pub fn amount(&self) -> f32 {
-        match self {
-            Self::Coolant(c) => c.amount,
-            Self::Liquid(c) => c.amount,
-            Self::Filter(c) => c.amount,
+        match &*self.0.borrow() {
+            Consumer::Coolant(c) => c.amount,
+            Consumer::Liquid(c) => c.amount,
+            Consumer::LandingPadLiquid(c) => c.liquid.amount,
+            Consumer::LiquidFilter(c) => c.amount,
+            Consumer::LiquidFlammable(c) => c.amount,
+            _ => unreachable!("Turret coolant is ConsumeLiquidBase"),
         }
     }
     pub fn efficiency(&self, building: &Building, delta: f32, liquids: &[Liquid]) -> f32 {
-        match self {
-            Self::Coolant(c) => c.efficiency(building, delta, liquids),
-            Self::Liquid(c) => c.efficiency(building, delta, 1.0),
-            Self::Filter(c) => c.efficiency(building, delta, liquids),
-        }
+        self.0.efficiency(building, delta, ConsumptionState::base(building), ConsumerContext { items: &[], liquids })
     }
     pub fn update(&self, building: &mut Building, delta: f32, liquids: &[Liquid]) {
-        match self {
-            Self::Coolant(c) => c.update(building, delta, liquids),
-            Self::Liquid(c) => c.update(building, delta),
-            Self::Filter(c) => c.update(building, delta, liquids),
-        }
+        self.0.update(building, delta, ConsumerContext { items: &[], liquids });
     }
     pub fn heat_capacity(&self, building: &Building, liquids: &[Liquid]) -> f32 {
-        match self {
-            Self::Coolant(c) => {
-                liquids[c.get_consumed(building, liquids).unwrap() as usize].heat_capacity
-            }
-            Self::Filter(c) => {
-                liquids[c.get_consumed(building, liquids).unwrap() as usize].heat_capacity
-            }
-            Self::Liquid(c) => {
-                let current = building.liquids.as_ref().unwrap().current();
-                if c.consumes(current) {
-                    liquids[current as usize].heat_capacity
-                } else {
-                    0.4
-                }
-            }
+        let is_filter = self.0.is_liquid_filter();
+        if is_filter {
+            let liquid = crate::world::consumers::consume_liquid_filter::get_consumed(
+                building, liquids, |liquid| self.consumes(liquid),
+            ).unwrap();
+            liquids[liquid as usize].heat_capacity
+        } else {
+            let current = building.liquids.as_ref().unwrap().current();
+            if self.consumes(&liquids[current as usize]) { liquids[current as usize].heat_capacity } else { 0.4 }
         }
     }
 }
@@ -108,20 +106,11 @@ impl BaseTurret {
         }
     }
     pub fn init(&mut self, block: &mut crate::world::Block) {
-        for consumer in &mut block.consumers {
-            if let crate::world::consumers::Consumer::Coolant(value) = consumer {
-                value.base.update = false;
-                value.base.booster = true;
-                value.base.optional = true;
-                if self.coolant.is_none() {
-                    self.coolant = Some(TurretCoolant::Coolant(value.clone()));
-                }
-            }
+        if self.coolant.is_none() {
+            self.coolant = block.find_consumer(|consumer| matches!(consumer, Consumer::Coolant(_)))
+                .map(TurretCoolant::from_consumer);
         }
-        if let Some(coolant) = &mut self.coolant {
-            coolant.prepare();
-            block.has_liquids = true;
-        }
+        self.check_init_coolant(block);
         if !self.disable_overlap_check {
             block.place_overlap_range = block
                 .place_overlap_range
@@ -131,6 +120,16 @@ impl BaseTurret {
             .fog_radius
             .max((self.range / 8.0 * self.fog_radius_multiplier + 0.5).floor() as i32);
     }
+    /// Source checkInitCoolant; also called before reinitializeConsumers.
+    pub fn check_init_coolant(&self, block: &mut crate::world::Block) {
+        if let Some(coolant) = &self.coolant {
+            coolant.prepare();
+            if !block.has_consumer(coolant.consumer()) {
+                block.add_consumer_ref(coolant.consumer().clone());
+            }
+        }
+    }
+
 }
 
 /// Source subclass fields; the inherited Building stays in the canonical World store.

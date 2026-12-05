@@ -1,16 +1,18 @@
 // Source: core/src/mindustry/entities/units/WeaponMount.java
 use crate::{
     EntityId,
-    arc::{graphics::Color, math::Vec2},
+    arc::math::Vec2,
     audio::SoundLoop,
     type_::Weapon,
+    entities::{UnitRef, entity_pool::EntityHandle},
+    world::BuildingRef,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum WeaponTargetId {
-    Unit(EntityId),
-    Building(EntityId),
-    Bullet(EntityId),
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum WeaponTargetRef {
+    Unit(UnitRef),
+    Building(BuildingRef),
+    Bullet(EntityHandle),
     Position {
         team: crate::TeamId,
         x_bits: u32,
@@ -21,7 +23,7 @@ pub enum WeaponTargetId {
 /// A read-only projection of a canonical unit/building used for target selection.
 #[derive(Clone, Debug)]
 pub struct WeaponTarget {
-    pub id: WeaponTargetId,
+    pub reference: WeaponTargetRef,
     pub team: crate::TeamId,
     pub position: Vec2,
     pub delta: Vec2,
@@ -54,30 +56,6 @@ pub enum WeaponEvent {
         name: String,
         unit: EntityId,
         volume: f32,
-    },
-    Effect {
-        name: String,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        color: Color,
-        parent: Option<EntityId>,
-    },
-    BeamEffect {
-        name: String,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        color: Color,
-        target: Vec2,
-    },
-    BlockEffect {
-        name: String,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        color: Color,
-        block: crate::ctype::ContentRef,
     },
     Shake {
         intensity: f32,
@@ -112,9 +90,7 @@ pub struct WeaponMount {
     pub last_length: f32,
     pub bullet: Option<crate::entities::entity_pool::EntityHandle>,
     pub sound: Option<SoundLoop>,
-    pub target: Option<WeaponTargetId>,
-    /// PointDefenseBulletWeapon retains the selected Bullet allocation, including after removal/reset.
-    pub target_bullet: Option<crate::entities::entity_pool::EntityHandle>,
+    pub target: Option<WeaponTargetRef>,
     pub retarget: f32,
     pub events: Vec<WeaponEvent>,
     pub sound_started: bool,
@@ -146,7 +122,6 @@ impl WeaponMount {
             bullet: None,
             sound: None,
             target: None,
-            target_bullet: None,
             retarget: 0.0,
             events: Vec::new(),
             sound_started: false,

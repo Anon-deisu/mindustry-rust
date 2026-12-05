@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/mod/DataPatcher.java
 use super::{
     data::{ContentAsset, PatchAsset},
-    patch_fields::{Field, Stored, string},
+    patch_fields::{Field, Stored, RequirementFieldIdentity, string},
 };
 use crate::{
     content::ContentRegistry,
@@ -129,11 +129,22 @@ impl PatchContext<'_> {
         &mut self,
         mut target: PatchTarget,
         path: &[String],
+        mut resolved_requirement: impl FnMut(PatchTarget, Vec<String>, Stored),
     ) -> Result<(PatchTarget, Vec<String>, Vec<PatchTarget>), String> {
         let mut local = Vec::new();
         let mut visited = Vec::new();
         for part in path {
-            if let Some(next) = self.with_field(&target, &local, |field| Ok(field.content_target()))? {
+            let (next, reset) = self.with_field(&target, &local, |field| {
+                let reset = if field.requirement_entry() { Some(field.snapshot()?) } else { None };
+                Ok((field.content_target(), reset))
+            })?;
+            // DataPatcher.resolve(array, index) captures the original array
+            // slot even when the final receiver is a stack or its content.
+            // Introspection with_field calls elsewhere have no reset effects.
+            if let Some(previous) = reset {
+                resolved_requirement(target.clone(), local.clone(), previous);
+            }
+            if let Some(next) = next {
                 target = next;
                 local.clear();
                 visited.push(target.clone());
@@ -152,13 +163,20 @@ impl PatchContext<'_> {
             block.size_offset = -((block.size - 1) / 2);
             after_patch_block_consumers(block, &self.world.items[..item_count], &self.world.liquids[..liquid_count]);
             if let Some(definition) = self.world.logistics.definitions.get(&reference.object_id()).cloned() {
-                match &*definition.borrow() {
+                match &mut *definition.borrow_mut() {
                     LogisticsBlock::ConsumeGenerator(generator) => generator.after_patch(block),
                     LogisticsBlock::HeaterGenerator(generator) => generator.after_patch(block),
                     _ => {}
                 }
             }
             self.world.production.after_patch(reference, block);
+            if let Some(definition) = self.world.defense.blocks.get(&reference.object_id()) {
+                if let crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(config) = &*definition.borrow() {
+                    let units = self.units.as_deref_mut().unwrap();
+                    let unit = Arc::get_mut(units.unit_types.get_mut(&config.unit_type.unwrap()).unwrap()).unwrap();
+                    config.after_patch(unit);
+                }
+            }
             return Ok(());
         }
         let PatchTarget::Other(key) = target else { unreachable!() };
@@ -235,6 +253,7 @@ pub struct DataPatcher {
     applied: bool,
     records: Vec<PatchRecord>,
     recorded: HashSet<(PatchTarget, Vec<String>)>,
+    recorded_requirement_fields: HashSet<RequirementFieldIdentity>,
     used_patches: HashSet<PatchTarget>,
     after_callbacks: Vec<PatchTarget>,
     original_registry: Option<ContentRegistry>,
@@ -524,15 +543,18 @@ impl DataPatcher {
         if path.last().is_some_and(String::is_empty) { return Ok(()); }
         let append = path.last().is_some_and(|part| part == "+");
         if append { path.pop(); }
-        let (target, path, visited) = context.canonical_path(target, &path).inspect_err(|error| {
+        let (target, path, visited) = context.canonical_path(target, &path, |content, path, previous| {
+            self.records.push(PatchRecord { content, path, previous });
+        }).inspect_err(|error| {
             if !error.contains("@NoPatch") { report.unimplemented.push(error.clone()); }
         })?;
         for visited in visited {
             if self.used_patches.insert(visited.clone()) { self.after_callbacks.push(visited); }
         }
         let key = target.key();
-        let (content_target, nested, attributes) = context.with_field(&target, &path, |field| {
-            Ok((field.content_target(), field.nested(), matches!(field, Field::Attributes(_))))
+        let (content_target, nested, attributes, requirement_entry) = context.with_field(&target, &path, |field| {
+            Ok((field.content_target(), field.nested(), matches!(field, Field::Attributes(_)),
+                field.requirement_entry()))
         }).inspect_err(|error| {
             if !error.contains("@NoPatch") {
                 report.unimplemented.push(format!("{}#{}.{}: {error}", key.content_type.name(), key.id, path.join(".")));
@@ -543,6 +565,19 @@ impl DataPatcher {
             let error = "Constructing replacement content references requires a concrete ContentParser constructor".to_owned();
             report.unimplemented.push(error.clone());
             return Err(error);
+        }
+        // assign resolves a dotted path to its final receiver before choosing
+        // the array branch. Only a terminal array index copies the parent array;
+        // `items.0.amount` is an ItemStack field and must not replace its array.
+        // This record precedes recursive mutation of an existing entry object.
+        if requirement_entry {
+            let parent_path = path[..path.len() - 1].to_vec();
+            if !self.recorded.contains(&(target.clone(), parent_path.clone())) {
+                let previous = context.with_field(&target, &parent_path,
+                    |field| Ok(field.requirement_parent_snapshot().unwrap()))?;
+                self.recorded.insert((target.clone(), parent_path.clone()));
+                self.records.push(PatchRecord { content: target.clone(), path: parent_path, previous });
+            }
         }
         if !append && !has_constructor {
             if let (Some(next), Jval::Object(values)) = (content_target, value) {
@@ -572,9 +607,34 @@ impl DataPatcher {
         let sound_assets: HashSet<_> = context.world.processors.globals.vars.keys()
             .filter_map(|name| name.strip_prefix("@sfx-").map(str::to_owned)).collect();
         let result = context.with_field(&target, &path, |field| {
-            if !self.recorded.contains(&(target.clone(), path.clone())) {
-                let previous = field.snapshot().inspect_err(|error| report.unimplemented.push(error.clone()))?;
-                self.recorded.insert((target.clone(), path.clone()));
+            let requirement_field = field.requirement_field_identity();
+            let record = if let Some(identity) = requirement_field {
+                !self.recorded_requirement_fields.contains(&identity)
+            } else if field.requirement_entry() {
+                // Array-slot resetters retain each original receiver/setter;
+                // the source does not deduplicate these as reflected fields.
+                true
+            } else {
+                !self.recorded.contains(&(target.clone(), path.clone()))
+            };
+            if record {
+                // The original array '+' branch records copyArray before
+                // constructing its new array, even though neither mutates the
+                // old member sequence. A direct field assignment retains the
+                // old array object itself instead.
+                let previous = if append {
+                    match field.requirement_parent_snapshot() {
+                        Some(previous) => previous,
+                        None => field.snapshot().inspect_err(|error| report.unimplemented.push(error.clone()))?,
+                    }
+                } else {
+                    field.snapshot().inspect_err(|error| report.unimplemented.push(error.clone()))?
+                };
+                if let Some(identity) = requirement_field {
+                    self.recorded_requirement_fields.insert(identity);
+                } else if !field.requirement_entry() {
+                    self.recorded.insert((target.clone(), path.clone()));
+                }
                 self.records.push(PatchRecord { content: target.clone(), path: path.clone(), previous });
             }
             if append {
@@ -635,6 +695,7 @@ impl DataPatcher {
         self.applied = false;
         let reset_registry = context.registry.clone();
         for record in self.records.drain(..).rev() {
+            if record.previous.restore_requirement_receiver() { continue; }
             if let Err(error) = context.with_field(&record.content, &record.path, |field| field.restore(record.previous, &reset_registry)) {
                 eprintln!("Failed to un-apply patch: {error}");
             }
@@ -646,6 +707,7 @@ impl DataPatcher {
         self.after_callbacks.clear();
         self.used_patches.clear();
         self.recorded.clear();
+        self.recorded_requirement_fields.clear();
         self.added_content.clear();
         if reload_content_world { fix_content_arrays(context)?; }
         // Non-Block content retains its pre-existing representation in this migration.

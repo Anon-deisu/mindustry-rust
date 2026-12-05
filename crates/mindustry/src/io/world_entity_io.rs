@@ -62,18 +62,29 @@ pub fn write_entities(
                 plan.config
                     .as_deref()
                     .unwrap_or(&super::type_io::Object::Null),
+                &|reference| logic.world.resolve_building_ref(&logic.units, reference, None).pos(),
             )?;
         }
     }
     let world_entities = world_entity_save::world_entities(&logic.world);
-    let units: Vec<_> = logic
-        .units
-        .unit_group
-        .copy()
-        .into_iter()
-        .filter(|id| unit_filter.is_none_or(|filter| filter(logic, &logic.units.units[id])))
-        .collect();
-    out.write_i32((world_entities.len() + units.len()) as i32)?;
+    let group = logic.units.unit_group.clone();
+    let unit_count = match unit_filter {
+        None => group.size(),
+        Some(filter) => {
+            let mut count = 0;
+            let mut index = 0;
+            while index < group.size() {
+                let reference = group.index(index);
+                index += 1;
+                let unit = logic.units.resolve_ref(&logic.world, &reference, None);
+                if filter(logic, unit) {
+                    count += 1;
+                }
+            }
+            count
+        }
+    };
+    out.write_i32((world_entities.len() + unit_count) as i32)?;
     for (class, reference) in world_entities {
         super::save_file_reader::write_chunk(&mut out, |out| {
             out.write_u8(class)?;
@@ -88,12 +99,21 @@ pub fn write_entities(
 
         fog: logic.state.rules.fog,
     };
-    for id in units {
-        let unit = &logic.units.units[&id];
+    // SaveVersion traverses the original Seq a second time after counting;
+    // retained references do not become a lookup of a later same-ID unit.
+    let mut index = 0;
+    while index < group.size() {
+        let reference = group.index(index);
+        index += 1;
+        let unit = logic.units.resolve_ref(&logic.world, &reference, None);
+        if unit_filter.is_some_and(|filter| !filter(logic, unit)) {
+            continue;
+        }
+        let controller = logic.units.controller_ref(&logic.world, &reference);
         super::save_file_reader::write_chunk(&mut out, |out| {
             out.write_u8(writer.class_id(unit)?)?;
-            out.write_i32(id)?;
-            writer.write_unit(out, unit, logic.units.ai.controllers.get(&id))
+            out.write_i32(unit.id)?;
+            writer.write_unit(out, unit, controller)
         })?;
     }
     Ok(())
@@ -119,10 +139,10 @@ pub fn install_entities(
                 .map_id(registry, ContentType::Block, plan.block)
                 .unwrap_or(0);
             header.map_object(registry, &mut plan.config);
-            let mut config = plan.config.resolve_blocks(&logic.world.blocks, Some);
-            super::type_io::resolve_object_entities(
-                &mut config,
-                &|position| logic.world.build_at(position).is_some(),
+            let config = plan.config.resolve_blocks(&logic.world.blocks, Some);
+            let config = super::type_io::resolve_object_entities(
+                config,
+                &|position| logic.world.build_at(position).map(crate::world::Building::object_ref),
                 &|id| logic.units.units.contains_key(&id),
             );
             target.push_back(
@@ -185,7 +205,7 @@ pub fn install_entities(
             let result = EntityReader {
                 world: &logic.world,
                 power_graphs: &mut power_graphs,
-                units: &logic.units,
+                units: &mut logic.units,
                 registry: registry,
                 header,
 
@@ -242,11 +262,21 @@ pub fn install_entities(
         }
     }
     if decoded.after_read_all {
-        let mut ai = std::mem::take(&mut logic.units.ai);
-        for id in logic.units.unit_group.copy() {
-            ai.after_read_all(id, &logic.units);
+        let group = logic.units.unit_group.clone();
+        group.begin_update();
+        while let Some(reference) = group.next_update() {
+            if let Some(mut controller) = logic
+                .units
+                .take_controller_ref(&mut logic.world, &reference)
+            {
+                if let crate::ai::types::ControllerState::Command(command) = &mut *controller {
+                    command.after_read_units(&logic.units);
+                }
+                logic
+                    .units
+                    .put_controller_ref(&mut logic.world, &reference, controller);
+            }
         }
-        logic.units.ai = ai;
         let mut processors = std::mem::take(&mut logic.world.processors);
         let result = processors.after_read_building_refs(
             &mut logic.world,

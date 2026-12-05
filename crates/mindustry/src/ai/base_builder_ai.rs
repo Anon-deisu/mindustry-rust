@@ -59,7 +59,7 @@ impl BaseBuilderAI {
         sun_id: ContentId,
         bases: &mut BaseRegistry,
         now_ms: u64,
-        effects: &mut Vec<WaveSpawnEvent>,
+        _effects: &mut Vec<WaveSpawnEvent>,
         mut point_config: impl FnMut(
             &ContentRef,
             &Object,
@@ -101,7 +101,7 @@ impl BaseBuilderAI {
         {
             let unit_type = core_unit_type(world, units, &data.cores[0]);
             if !state.is_editor() && data.count_type(unit_type) < data.cores.len() as i32 * 2 {
-                spawn_core_unit(world, units, frame, self.team, unit_type, effects)?;
+                spawn_core_unit(world, units, frame, self.team, unit_type)?;
             }
         }
         let state = &*frame.state;
@@ -162,7 +162,7 @@ impl BaseBuilderAI {
                     PathCost::Ground,
                     now_ms,
                     |building| {
-                        super::types::building_status(world, building, state)
+                        super::types::building_status(world, units, building, state)
                             == BlockStatus::NoInput
                     },
                 );
@@ -408,7 +408,6 @@ pub(crate) fn spawn_core_unit(
     frame: &mut UnitFrameContext<'_, '_>,
     team: TeamId,
     unit_type: ContentId,
-    effects: &mut Vec<WaveSpawnEvent>,
 ) -> std::io::Result<()> {
     let mut detached = units.create_detached(unit_type, team, &frame.state.rules, world)?;
     let cores = &frame.state.teams.get(team).unwrap().cores;
@@ -420,7 +419,7 @@ pub(crate) fn spawn_core_unit(
     units.add_detached(detached, &mut UnitCreateContext { world, frame })?;
     let unit = units.resolve_ref(world, &reference, None);
     let (x, y) = (unit.x, unit.y);
-    effects.push(WaveSpawnEvent::Spawn { x, y });
+    frame.emit_plain_effect(&world.timers, "spawn", x, y, 0.0, crate::arc::graphics::Color::WHITE);
     Ok(())
 }
 fn is_payload_block(class: Option<&str>) -> bool {

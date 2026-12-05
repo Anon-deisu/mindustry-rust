@@ -3,7 +3,10 @@
 use super::{UnitDefinition, UnitProductionEvent, UnitState, unit_assembler::payload_key};
 use crate::{
     EntityId,
-    arc::math::{Angles, Vec2},
+    arc::{
+        graphics::Color,
+        math::{Angles, Vec2},
+    },
     core::World,
     entities::unit_world::UnitWorld,
     world::blocks::payloads::{
@@ -12,12 +15,6 @@ use crate::{
 };
 #[derive(Clone, Debug)]
 pub enum UnitAuxEvent {
-    AssemblerDroneSpawned {
-        building: EntityId,
-        unit: EntityId,
-        x: f32,
-        y: f32,
-    },
     PayloadDeposited {
         building: EntityId,
         content: PayloadContent,
@@ -50,9 +47,9 @@ impl UnitDefinition {
     }
     pub fn assembler_drone_spawned(
         world: &mut World,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         tile: Option<crate::TilePosition>,
         drone: EntityId,
-        network_client: bool,
     ) {
         let Some(building) = tile.and_then(|tile| world.build_at(tile)) else {
             return;
@@ -63,16 +60,9 @@ impl UnitDefinition {
         else {
             return;
         };
-        state.drone_spawned(drone, network_client);
-        world
-            .payloads
-            .events
-            .push(PayloadEvent::UnitAux(UnitAuxEvent::AssemblerDroneSpawned {
-                building: id,
-                unit: drone,
-                x,
-                y,
-            }));
+        // droneSpawned creates its effect before resetting progress or queuing the ID.
+        frame.emit_plain_effect(&world.timers, "spawn", x, y, 0.0, Color::WHITE);
+        state.drone_spawned(drone, frame.services.net.client());
     }
     pub fn unit_block_spawned(
         world: &mut World,
@@ -132,20 +122,66 @@ pub(super) fn add_assembled(
 }
 pub(super) fn record_deposit(
     world: &mut World,
+    units: &UnitWorld,
+    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     building: EntityId,
-    payload: &Payload,
+    payload_owner: &crate::world::BuildingRef,
     target: Vec2,
     sound_position: Vec2,
+    detached: Option<&crate::entities::Unit>,
 ) {
+    // yeetPayload leaves the payload in its original owner until both effects
+    // and the sound call finish; only the caller then clears that payload slot.
+    let payload = crate::world::blocks::payloads::update::payload_state(
+        world, units, payload_owner, detached,
+    )
+    .payload()
+    .unwrap();
+    let x = payload.x();
+    let y = payload.y();
+    let rotation = Angles::angle(target.x - x, target.y - y);
+    frame.emit_plain_effect(
+        &world.timers,
+        "shootPayloadDriver",
+        x,
+        y,
+        rotation,
+        Color::WHITE,
+    );
+    let content = payload_key(payload);
+    let item = match payload {
+        Payload::Build(payload) => {
+            crate::entities::effect::PayloadEffectContent::Block(payload.build.block.clone())
+        }
+        Payload::Unit(payload) => {
+            crate::entities::effect::PayloadEffectContent::UnitType(
+                units.unit_types[&payload.unit.type_id].clone(),
+            )
+        }
+    };
+    frame.emit_effect_data(
+        &world.timers,
+        "payloadDeposit",
+        payload.x(),
+        payload.y(),
+        rotation,
+        Color::WHITE,
+        Some(std::rc::Rc::new(crate::entities::effect::PayloadDepositData {
+            target,
+            item,
+        })),
+        None,
+        None,
+    );
     world
         .payloads
         .events
         .push(PayloadEvent::UnitAux(UnitAuxEvent::PayloadDeposited {
             building,
-            content: payload_key(payload),
-            x: payload.x(),
-            y: payload.y(),
-            rotation: Angles::angle(target.x - payload.x(), target.y - payload.y()),
+            content,
+            x,
+            y,
+            rotation,
             target,
             pitch: 1.0 + world.rng.range(0.1),
             sound_x: sound_position.x,

@@ -4,6 +4,7 @@
 use super::{LAccess, LVar, LogicObject, l_var::LogicData};
 use crate::{
     ContentId, EntityId, TilePosition,
+    world::building_ref::BuildingRef,
     ctype::{ContentRef, ContentType},
     io::{
         data::{Reads, Writes},
@@ -59,7 +60,7 @@ impl SavedValue {
         &self,
         content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
         block: &impl Fn(ContentId) -> Option<ContentRef>,
-        building: &impl Fn(TilePosition) -> Option<EntityId>,
+        building: &impl Fn(TilePosition) -> Option<BuildingRef>,
         unit: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> ResolvedValue {
         match self {
@@ -95,7 +96,7 @@ fn resolve_object(
     object: &WireObject,
     content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
     block: &impl Fn(ContentId) -> Option<ContentRef>,
-    building: &impl Fn(TilePosition) -> Option<EntityId>,
+    building: &impl Fn(TilePosition) -> Option<BuildingRef>,
     unit: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
 ) -> Option<LogicObject> {
     Some(match object {
@@ -138,7 +139,7 @@ fn resolve_object(
 pub fn write_var<W: Write>(
     output: &mut Writes<W>,
     value: &LVar,
-    position: &impl Fn(EntityId) -> Option<TilePosition>,
+    position: &impl Fn(&BuildingRef) -> TilePosition,
 ) -> io::Result<()> {
     if value.isobj {
         write_object(output, value.objval.as_ref(), position)
@@ -150,7 +151,7 @@ pub fn write_var<W: Write>(
 pub fn write_object<W: Write>(
     output: &mut Writes<W>,
     value: Option<&LogicObject>,
-    position: &impl Fn(EntityId) -> Option<TilePosition>,
+    position: &impl Fn(&BuildingRef) -> TilePosition,
 ) -> io::Result<()> {
     match value {
         None | Some(LogicObject::Sequence(_)) => output.write_u8(0),
@@ -159,14 +160,9 @@ pub fn write_object<W: Write>(
             output.write_u8(1)?;
             output.write_utf16(value)
         }
-        Some(LogicObject::Building(id)) => {
+        Some(LogicObject::Building(reference)) => {
             output.write_u8(12)?;
-            output.write_i32(position(*id).ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("Building {id} has no saved tile position"),
-                )
-            })?)
+            output.write_i32(position(reference))
         }
         Some(LogicObject::Unit(reference)) => {
             output.write_u8(17)?;
@@ -194,7 +190,9 @@ pub fn write_object<W: Write>(
             output.write_u8(10)?;
             output.write_bool(*value)
         }
-        Some(LogicObject::Data(data)) => type_io::write_object(output, &data.0),
+        Some(LogicObject::Data(data)) => {
+            type_io::write_object_with_buildings(output, &data.0, &|position| *position)
+        },
         Some(LogicObject::Object(id)) => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("Unknown object type: logic object {id}"),

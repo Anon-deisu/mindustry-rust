@@ -29,6 +29,7 @@ mod map_preview_gpu;
 mod launch_render;
 mod native_building_config;
 mod native_building_selection;
+mod native_builder_plan;
 mod native_campaign;
 mod native_command_selection;
 mod native_file_dialog;
@@ -302,7 +303,7 @@ impl Application {
             Version::custom().build,
             Some(&ui.bundle),
         )?;
-        let loadouts = mindustry::content::Loadouts::load(&loader.registry, &world.blocks)?;
+        let loadouts = mindustry::content::Loadouts::load(&loader.registry, &world)?;
         fs::create_dir_all(data_directory.join("saves"))?;
         fs::create_dir_all(data_directory.join("previews"))?;
         fs::create_dir_all(data_directory.join("schematics"))?;
@@ -427,6 +428,7 @@ impl Application {
         );
         let visual_effects = effects::VisualEffects::new(&mut logic);
         let simulation_events = mindustry::core::simulation_events::SimulationEventBus::new();
+        mindustry::world::blocks::campaign::landing_runtime::register_reset_listener(&simulation_events);
         mindustry::core::simulation_events::register_logic_block_built(&simulation_events);
         mindustry::core::simulation_events::register_logic_play(&simulation_events);
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
@@ -1881,20 +1883,11 @@ impl Application {
             self.fog_renderer.handle_event(event);
         }
         self.ui.sync_game(&self.logic.state);
-        let effect_size = self.native.as_ref().unwrap().window.inner_size();
         self.visual_effects.consume(
             &mut self.logic,
             &mut self.audio,
             &mut self.sound,
-            self.camera.view(effect_size.width, effect_size.height),
             delta * 60.0,
-            self.ui.settings.settings.get_bool("effects"),
-        );
-        self.visual_effects.consume_input(
-            &mut self.desktop_input.handler.events,
-            &mut self.logic,
-            self.camera.view(effect_size.width, effect_size.height),
-            self.ui.settings.settings.get_bool("effects"),
         );
         self.update_audio(delta);
         self.ui.update(delta);
@@ -1909,6 +1902,8 @@ impl Application {
         self.dispatch_ui_actions(actions, event_loop);
         self.draw_list.commands.clear();
         self.draw_list.lights.clear();
+        self.draw_list.builder_plans.clear();
+        let mut builder_plan_textures = Vec::new();
         if self.logic.state.is_game() {
             self.camera.update(delta * 60.0);
         }
@@ -2065,6 +2060,8 @@ impl Application {
                 self.logic.state.is_campaign(),
                 delta * 60.0,
                 self.logic.state.is_paused(),
+                self.logic.state.is_editor(),
+                self.ui.settings.settings.get_bool("animatedwater"),
                 &mut |world, event| {
                     self.visual_effects.emit_environment(
                         event,
@@ -2132,6 +2129,17 @@ impl Application {
                 draw_ui_scale,
                 self.camera.scale,
             );
+            builder_plan_textures = native_builder_plan::draw_building_plans(
+                &self.logic, &self.desktop_input.handler, self.local_player_id,
+                &mut native.renderer,
+                mindustry::graphics::schematic_renderer::PlanRenderOptions {
+                    player_team: Some(self.logic.player_team),
+                    bridge_opacity: self.blocks.bridge_opacity,
+                    laser_opacity: self.blocks.laser_opacity,
+                    lod: self.blocks.lod,
+                },
+                &mut self.draw_list,
+            )?;
             if self.ui.settings.settings.get_bool("drawhitboxes") {
                 self.debug_collision_renderer.draw(
                     &self.logic.world,
@@ -2166,6 +2174,14 @@ impl Application {
                         config.draw_place(
                             world, &access, block, team, x, y, self.blocks.laser_opacity,
                             &native.renderer, &self.blocks.lod, &mut self.draw_list,
+                        );
+                    } else if let Some(mindustry::world::blocks::defense::runtime::DefenseBlock::BuildTurret(config)) = defense.as_deref() {
+                        mindustry::world::blocks::power::beam_placement::draw_potential_links(
+                            world, &access, block, team, x, y, self.blocks.laser_opacity,
+                            &native.renderer, &self.blocks.lod, &mut self.draw_list,
+                        );
+                        mindustry::world::blocks::defense::runtime::DefenseRuntime::draw_build_turret_place(
+                            config, block, x, y, self.logic.state.rules.fog, &mut self.draw_list,
                         );
                     } else if let Some(mindustry::world::blocks::defense::runtime::DefenseBlock::RepairTurret(config)) = defense.as_deref() {
                         mindustry::world::blocks::power::beam_placement::draw_potential_links(
@@ -2211,6 +2227,9 @@ impl Application {
             for id in ids {
                 mindustry::world::blocks::distribution::runtime::LogisticsRuntime::draw_reactor_light(
                     &mut self.logic.world,id,delta*60.0,&native.renderer,&mut self.draw_list,&mut self.lights,&lighting,&self.blocks.lod,
+                );
+                mindustry::world::blocks::distribution::runtime::LogisticsRuntime::draw_campaign_light(
+                    &self.logic.world, &self.logic.world.buildings[&id], &mut self.draw_list,
                 );
             }
         }
@@ -2270,6 +2289,9 @@ impl Application {
                     .map(|frame| (frame, world_view)),
                 pixelator.as_ref().map(|frame| frame.buffer_size),
             )?;
+        }
+        for texture in builder_plan_textures {
+            native.renderer.remove_logic_pixels(&texture);
         }
         self.frames += 1;
         for path in captures {
@@ -2374,7 +2396,7 @@ impl Application {
             .turrets
             .states
             .iter()
-            .map(|(id, turret)| (*id, turret.total_ammo, turret.target))
+            .map(|(id, turret)| (*id, turret.total_ammo, turret.target.as_ref()))
             .collect();
         let units: Vec<_> = self
             .logic

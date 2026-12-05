@@ -6,7 +6,7 @@ use crate::{
     core::World,
     entities::{
         Unit, UnitRef, UnitWorld,
-        units::weapon_mount::{WeaponTarget, WeaponTargetId},
+        units::weapon_mount::{WeaponTarget, WeaponTargetRef},
     },
     type_::UnitEntityKind,
     world::BuildingRef,
@@ -21,67 +21,24 @@ pub enum CommandTarget {
 }
 
 impl CommandTarget {
-    /// Resolve an ID at a live selection/decoding boundary, not after removal.
-    pub fn from_live_id(id: WeaponTargetId, world: &World, units: &UnitWorld) -> Option<Self> {
-        match id {
-            WeaponTargetId::Unit(id) => units.unit_ref(id).map(Self::Unit),
-            WeaponTargetId::Building(id) => world
-                .buildings
-                .get(&id)
-                .map(|building| Self::Building(building.object_ref())),
-            WeaponTargetId::Bullet(_) | WeaponTargetId::Position { .. } => None,
+    /// Teamc conversion retains the selected allocation; no entity-ID lookup.
+    pub fn from_target(reference: &WeaponTargetRef) -> Self {
+        match reference {
+            WeaponTargetRef::Unit(reference) => Self::Unit(reference.clone()),
+            WeaponTargetRef::Building(reference) => Self::Building(reference.clone()),
+            WeaponTargetRef::Bullet(_) | WeaponTargetRef::Position { .. } => unreachable!("CommandAI auto targets are Unit or Building"),
         }
     }
 
-    pub fn id(&self) -> WeaponTargetId {
+    pub fn target_ref(&self) -> WeaponTargetRef {
         match self {
-            Self::Unit(reference) => WeaponTargetId::Unit(reference.id()),
-            Self::Building(reference) => WeaponTargetId::Building(reference.id()),
+            Self::Unit(reference) => WeaponTargetRef::Unit(reference.clone()),
+            Self::Building(reference) => WeaponTargetRef::Building(reference.clone()),
         }
     }
 
     pub fn view(&self, context: &AiContext<'_>, detached: Option<&Unit>) -> WeaponTarget {
-        match self {
-            Self::Unit(reference) => {
-                let unit = context.units.resolve_ref(context.world, reference, detached);
-                WeaponTarget {
-                    id: WeaponTargetId::Unit(unit.id),
-                    team: unit.team,
-                    position: Vec2::new(unit.x, unit.y),
-                    delta: Vec2::new(unit.delta_x, unit.delta_y),
-                    hit_size: unit.hit_size,
-                    priority: context.units.unit_type(unit.type_id).target_priority,
-                    flying: unit.is_flying(),
-                    under_bullets: false,
-                    valid: unit_is_valid(unit, context, detached),
-                }
-            }
-            Self::Building(reference) => {
-                let building = context.world.resolve_building_ref_with_detached(
-                    context.units,
-                    reference,
-                    &[],
-                    detached.as_slice(),
-                    &[],
-                );
-                let block = context.world.resolve_block(&building.block);
-                WeaponTarget {
-                    id: WeaponTargetId::Building(building.id),
-                    team: building.team,
-                    position: Vec2::new(building.x, building.y),
-                    delta: Vec2::ZERO,
-                    hit_size: context
-                        .world
-                        .resolve_block(&context.world.resolve_tile(building.tile_ref()).block)
-                        .size as f32
-                        * 8.0,
-                    priority: block.priority,
-                    flying: false,
-                    under_bullets: block.under_bullets,
-                    valid: context.world.building_is_valid(building),
-                }
-            }
-        }
+        self.target_ref().view(context.world, context.units, context.combat, detached)
     }
 
     pub fn position(&self, context: &AiContext<'_>, detached: Option<&Unit>) -> Vec2 {
@@ -129,7 +86,7 @@ impl CommandTarget {
         match self {
             Self::Unit(reference) => {
                 let unit = context.units.resolve_ref(context.world, reference, detached);
-                unit_is_valid(unit, context, detached)
+                self.view(context, detached).valid
             }
             Self::Building(reference) => {
                 let building = context.world.resolve_building_ref_with_detached(
@@ -150,7 +107,7 @@ impl CommandTarget {
             Self::Unit(reference) => {
                 let target = context.units.resolve_ref(context.world, reference, Some(unit));
                 target.team == unit.team
-                    || !unit_is_valid(target, context, Some(unit))
+                    || !self.view(context, Some(unit)).valid
                     || !target.targetable(context.units.unit_type(target.type_id), unit.team)
             }
             Self::Building(reference) => {
@@ -184,25 +141,3 @@ impl CommandTarget {
     }
 }
 
-fn unit_is_valid(unit: &Unit, context: &AiContext<'_>, detached: Option<&Unit>) -> bool {
-    if unit.entity_kind == UnitEntityKind::Block {
-        let proxy = context
-            .units
-            .block_units
-            .values()
-            .find(|proxy| proxy.unit.reference == unit.reference)
-            .unwrap();
-        proxy.tile.as_ref().is_some_and(|reference| {
-            let building = context.world.resolve_building_ref_with_detached(
-                context.units,
-                reference,
-                &[],
-                detached.as_slice(),
-                &[],
-            );
-            context.world.building_is_valid(building)
-        })
-    } else {
-        unit.is_valid()
-    }
-}

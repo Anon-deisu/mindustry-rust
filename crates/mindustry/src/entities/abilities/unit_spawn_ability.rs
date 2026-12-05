@@ -70,12 +70,13 @@ impl UnitSpawnAbility {
             let x = ux + Angles::trnsx_xy(unit.rotation(), self.spawn_y, -self.spawn_x);
             let y = uy + Angles::trnsy_xy(unit.rotation(), self.spawn_y, -self.spawn_x);
             world.effect(
+                unit,
                 &self.spawn_effect,
                 x,
                 y,
                 0.0,
                 if self.parentize_effects {
-                    Some(unit.id())
+                    Some(unit.unit_ref())
                 } else {
                     None
                 },

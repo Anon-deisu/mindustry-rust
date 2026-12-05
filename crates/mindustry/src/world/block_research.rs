@@ -15,10 +15,23 @@ impl Block {
     }
     pub fn get_dependencies(&self, mut consumer: impl FnMut(ContentKey)) {
         for stack in &self.requirements { consumer(ContentKey { content_type: ContentType::Item, id: stack.item }); }
-        for consume in &self.consumers {
-            if consume.base().optional { continue; }
-            if let Consumer::Items(items) = consume {
-                for stack in &items.items { consumer(ContentKey { content_type: ContentType::Item, id: stack.item }); }
+        for consume in &self.consume_builder {
+            let array = {
+                let consume = consume.borrow();
+                if consume.base().optional { continue; }
+                match &*consume {
+                    Consumer::Items(items) => Some(items.items.clone()),
+                    _ => None,
+                }
+            };
+            if let Some(array) = array {
+                // The content callback may replace an array member. Enhanced-for
+                // captures the original array and reads each current element.
+                let count = array.len();
+                for index in 0..count {
+                    let item = array.borrow()[index].borrow().item;
+                    consumer(ContentKey { content_type: ContentType::Item, id: item });
+                }
             }
         }
     }

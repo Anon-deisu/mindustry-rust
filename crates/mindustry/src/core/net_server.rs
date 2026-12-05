@@ -628,21 +628,18 @@ impl NetServer {
         )
     }
     pub fn disconnected(
-        &mut self,
-        net: &mut Net,
         logic: &mut Logic,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
         connection: ConnectionId,
-        settings: &Settings,
-        resolver: &dyn crate::io::player_serialization::PlayerUnitResolver,
     ) -> io::Result<()> {
-        let Some(player_id) = net.connections[&connection].player else {
-            net.complete_disconnection(connection);
+        let Some(player_id) = services.net.connections[&connection].player else {
+            services.net.complete_disconnection(connection);
             return Ok(());
         };
-        let session = &net.connections[&connection];
+        let session = &services.net.connections[&connection];
         if !session.has_disconnected && session.has_connected {
-            if settings.get_bool_or("showConnectMessages", true)
-                && net.transmits(RpcId::SendMessage)
+            if services.settings.get_bool_or("showConnectMessages", true)
+                && services.net.transmits(RpcId::SendMessage)
             {
                 let message = format!(
                     "[accent]{}[accent] has disconnected.",
@@ -653,12 +650,12 @@ impl NetServer {
                         .as_deref()
                         .unwrap_or("null")
                 );
-                net.send_rpc(&RpcPacket::new(RpcId::SendMessage, |out| {
+                services.net.send_rpc(&RpcPacket::new(RpcId::SendMessage, |out| {
                     type_io::write_string(out, Some(&message))
                 })?)?;
             }
-            if net.transmits(RpcId::PlayerDisconnect) {
-                net.send_rpc(&RpcPacket::new(RpcId::PlayerDisconnect, |out| {
+            if services.net.transmits(RpcId::PlayerDisconnect) {
+                services.net.send_rpc(&RpcPacket::new(RpcId::PlayerDisconnect, |out| {
                     out.write_i32(player_id)
                 })?)?;
             }
@@ -667,7 +664,7 @@ impl NetServer {
         if let Some(reference) = reference {
             let unit = logic.units.resolve_ref(&logic.world, &reference, None);
             if unit.spawned_by_core && !unit.dead {
-                crate::net::call::unit_despawn(net, logic, Some(&reference), resolver)?;
+                crate::net::call::unit_despawn(logic, services, Some(&reference))?;
             }
         }
         logic
@@ -679,11 +676,11 @@ impl NetServer {
                 &logic.state.rules,
             )
             .map_err(|error| io::Error::other(error.to_string()))?;
-        net.connections
+        services.net.connections
             .get_mut(&connection)
             .unwrap()
             .has_disconnected = true;
-        net.complete_disconnection(connection);
+        services.net.complete_disconnection(connection);
         Ok(())
     }
     pub fn sync_build_health(&mut self, net: &mut Net, logic: &Logic) -> io::Result<()> {
@@ -865,7 +862,9 @@ impl NetServer {
                 let packet = RpcPacket::new(RpcId::ClientPlanSnapshotReceived, |output| {
                     output.write_i32(id)?;
                     output.write_i32(group)?;
-                    type_io::write_client_plans(output, plans, &logic.world)
+                    type_io::write_client_plans(output, plans, &logic.world, &|reference| {
+                        logic.world.resolve_building_ref(&logic.units, reference, None).tile
+                    })
                 })?;
                 net.provider.send_selected(&targets, &packet.frame(), false)
             };
@@ -914,13 +913,7 @@ impl NetServer {
                 .map(|session| session.id);
             match connection {
                 Some(id) if services.net.provider.connection_info(id).is_none() => {
-                    services.net_server.disconnected(
-                        services.net,
-                        logic,
-                        id,
-                        services.settings,
-                        services.player_units,
-                    )?
+                    Self::disconnected(logic, services, id)?
                 }
                 None => {
                     logic

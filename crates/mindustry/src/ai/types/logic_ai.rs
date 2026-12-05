@@ -10,11 +10,12 @@ use crate::{
             BuildPlan, BuildPlanRef,
             ai_controller::{AIController, AITargeting},
             unit_controller::UnitController,
-            weapon_mount::WeaponTargetId,
+            weapon_mount::WeaponTargetRef,
         },
     },
     logic::LUnitControl,
     type_::UnitType,
+    world::BuildingRef,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -26,7 +27,7 @@ pub struct LocateCache {
     pub x: f32,
     pub y: f32,
     pub found: bool,
-    pub building: Option<EntityId>,
+    pub building: Option<BuildingRef>,
 }
 #[derive(Clone, Debug)]
 pub enum ExecutionCache {
@@ -42,12 +43,12 @@ pub struct LogicAI {
     pub move_radius: f32,
     pub control_timer: f32,
     pub target_timer: f32,
-    pub controller: Option<EntityId>,
+    pub controller: Option<BuildingRef>,
     pub plan: BuildPlanRef,
     pub execution_cache: HashMap<u64, ExecutionCache>,
     pub aim_control: LUnitControl,
     pub boost: bool,
-    pub main_target: Option<WeaponTargetId>,
+    pub main_target: Option<WeaponTargetRef>,
     pub shoot: bool,
     pub position_target: Vec2,
     radars: HashSet<u64>,
@@ -86,12 +87,12 @@ impl LogicAI {
         context: &AiContext<'_>,
     ) {
         let target = match self.aim_control {
-            LUnitControl::Target => Some(WeaponTargetId::Position {
+            LUnitControl::Target => Some(WeaponTargetRef::Position {
                 team: 0,
                 x_bits: self.position_target.x.to_bits(),
                 y_bits: self.position_target.y.to_bits(),
             }),
-            LUnitControl::Targetp => self.main_target,
+            LUnitControl::Targetp => self.main_target.clone(),
             _ => None,
         };
         let targeting = LogicTargeting {
@@ -127,8 +128,17 @@ impl LogicAI {
         if self.control_timer > 0.0
             && self
                 .controller
-                .and_then(|id| context.world.buildings.get(&id))
-                .is_some_and(|b| !b.dead)
+                .as_ref()
+                .is_some_and(|reference| {
+                    let building = context.world.resolve_building_ref_with_detached(
+                        context.units,
+                        reference,
+                        &[],
+                        &[unit],
+                        &[],
+                    );
+                    context.world.building_is_valid(building)
+                })
         {
             self.control_timer -= context.delta;
         } else {
@@ -273,7 +283,7 @@ impl LogicAI {
     }
 }
 struct LogicTargeting {
-    target: Option<WeaponTargetId>,
+    target: Option<WeaponTargetRef>,
     shoot: bool,
 }
 impl AITargeting for LogicTargeting {
@@ -287,8 +297,8 @@ impl AITargeting for LogicTargeting {
         _range: f32,
         _air: bool,
         _ground: bool,
-    ) -> Option<WeaponTargetId> {
-        self.target
+    ) -> Option<WeaponTargetRef> {
+        self.target.clone()
     }
     fn retarget_override(&self) -> Option<bool> {
         Some(true)
@@ -296,7 +306,7 @@ impl AITargeting for LogicTargeting {
     fn invalid(
         &self,
         _context: &AiContext<'_>,
-        _target: Option<WeaponTargetId>,
+        _target: Option<&WeaponTargetRef>,
         _unit: &Unit,
     ) -> bool {
         false
@@ -304,7 +314,7 @@ impl AITargeting for LogicTargeting {
     fn check_target(
         &self,
         _context: &AiContext<'_>,
-        _target: Option<WeaponTargetId>,
+        _target: Option<&WeaponTargetRef>,
         _unit: &Unit,
         _x: f32,
         _y: f32,

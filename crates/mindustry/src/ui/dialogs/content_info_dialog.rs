@@ -2315,8 +2315,10 @@ impl ContentInfoDialog {
                     margin: 5.0,
                     ..InfoTable::default()
                 };
-                for id in liquids {
-                    let liquid = &world.liquids[*id as usize];
+                for liquid in &world.liquids {
+                    if !liquids.accepts(world, liquid) {
+                        continue;
+                    }
                     let mut panel = InfoTable::panel(false);
                     let rate = if *base_reload { 1.0 } else { 0.0 }
                         + max_used * multiplier * liquid.heat_capacity;
@@ -2645,8 +2647,12 @@ impl ContentInfoDialog {
                     margin: 5.0,
                     ..InfoTable::default()
                 };
-                for id in liquids {
-                    let liquid = &world.liquids[*id as usize];
+                // Original StatValues evaluates its captured predicate at
+                // display time against the current canonical liquid sequence.
+                for liquid in &world.liquids {
+                    if !liquids.accepts(world, liquid) {
+                        continue;
+                    }
                     let mut card = InfoTable::panel(false);
                     let mut row = vec![
                         InfoCell::content(&liquid.unlockable, liquid.is_hidden(), 40.0),
@@ -2718,39 +2724,39 @@ impl ContentInfoDialog {
                 time_period,
             } => {
                 for stack in stacks {
-                    let item = &world.items[stack.item as usize];
-                    let mut table = InfoTable {
-                        gap: 4.0,
-                        ..InfoTable::default()
-                    };
-                    let mut icon = InfoCell::content_tooltip(
-                        &item.unlockable,
-                        item.is_hidden(),
-                        32.0,
-                        !*display_name,
+                    Self::item_stack_cells(stack, world, *display_name, *time_period, bundle, cells);
+                }
+            }
+            StatValue::RequiredItems {
+                stacks,
+                display_name,
+                time_period,
+            } => {
+                for stack in stacks.borrow().iter() {
+                    Self::item_stack_cells(&stack.borrow(), world, *display_name, *time_period, bundle, cells);
+                }
+            }
+            StatValue::RequiredLiquids {
+                stacks,
+                time_period,
+                per_second,
+            } => {
+                for stack in stacks.borrow().iter() {
+                    let stack = stack.borrow();
+                    self.stat_cells(
+                        &StatValue::Liquid {
+                            liquid: stack.liquid,
+                            amount: stack.amount * (60.0 / time_period),
+                            per_second: *per_second,
+                        },
+                        logic,
+                        network_client,
+                        bundle,
+                        icons,
+                        atlas,
+                        path,
+                        cells,
                     );
-                    if let InfoCell::Image { amount, .. } = &mut icon {
-                        *amount = (stack.amount != 0).then(|| {
-                            crate::ui::format::format_amount(i64::from(stack.amount), bundle)
-                        });
-                    }
-                    let mut row = vec![icon];
-                    if let Some(period) = time_period {
-                        row.push(InfoCell::outline(format!(
-                            "{}[lightgray]{}{}",
-                            if *display_name {
-                                format!("{}\n", item.localized_name)
-                            } else {
-                                String::new()
-                            },
-                            auto_fixed(stack.amount as f32 * 60.0 / period, 3),
-                            bundle.get("unit.persecond").unwrap()
-                        )));
-                    } else if *display_name {
-                        row.push(InfoCell::text(&item.localized_name));
-                    }
-                    table.rows.push(row);
-                    cells.push(Cell::Table(table));
                 }
             }
             StatValue::Liquid {
@@ -2851,6 +2857,49 @@ impl ContentInfoDialog {
             }
         }
     }
+    fn item_stack_cells(
+        stack: &crate::type_::ItemStack,
+        world: &crate::core::World,
+        display_name: bool,
+        time_period: Option<f32>,
+        bundle: &Bundle,
+        cells: &mut Vec<Cell>,
+    ) {
+        let item = &world.items[stack.item as usize];
+        let mut table = InfoTable {
+            gap: 4.0,
+            ..InfoTable::default()
+        };
+        let mut icon = InfoCell::content_tooltip(
+            &item.unlockable,
+            item.is_hidden(),
+            32.0,
+            !display_name,
+        );
+        if let InfoCell::Image { amount, .. } = &mut icon {
+            *amount = (stack.amount != 0).then(|| {
+                crate::ui::format::format_amount(i64::from(stack.amount), bundle)
+            });
+        }
+        let mut row = vec![icon];
+        if let Some(period) = time_period {
+            row.push(InfoCell::outline(format!(
+                "{}[lightgray]{}{}",
+                if display_name {
+                    format!("{}\n", item.localized_name)
+                } else {
+                    String::new()
+                },
+                auto_fixed(stack.amount as f32 * 60.0 / period, 3),
+                bundle.get("unit.persecond").unwrap()
+            )));
+        } else if display_name {
+            row.push(InfoCell::text(&item.localized_name));
+        }
+        table.rows.push(row);
+        cells.push(Cell::Table(table));
+    }
+
     fn number_cells(
         value: String,
         unit: &StatUnit,

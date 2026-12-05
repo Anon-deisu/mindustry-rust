@@ -2,13 +2,12 @@
 use crate::{
     EntityId,
     core::World,
-    ctype::ContentRef,
     game::Rules,
     logic::{
         AssembleError, GlobalVars, LAssembler, LExecutor, LVar, LogicObject, VarRef,
     },
     world::{
-        Block, Building,
+        Block, Building, BuildingRef,
         meta::{BlockGroup, env},
     },
 };
@@ -121,7 +120,7 @@ impl LogicBlock {
         let range = self.range + block.size as f32 * 4.0;
         let dx = other.x - base.x;
         let dy = other.y - base.y;
-        !other.dead
+        world.building_is_valid(other)
             && (own.privileged
                 || !block.privileged
                     && other.team == base.team
@@ -138,8 +137,7 @@ pub struct LogicLink {
     pub x: i32,
     pub y: i32,
     pub name: String,
-    pub last_build: Option<EntityId>,
-    pub last_block: Option<ContentRef>,
+    pub last_build: Option<BuildingRef>,
     pub logic_var: Option<VarRef>,
 }
 impl LogicLink {
@@ -150,11 +148,10 @@ impl LogicLink {
             y,
             name,
             last_build: None,
-            last_block: None,
             logic_var: None,
         }
     }
-    pub fn try_set(&mut self, executor: &LExecutor, value: Option<EntityId>) {
+    pub fn try_set(&mut self, executor: &LExecutor, value: Option<BuildingRef>) {
         if self.logic_var.is_none() {
             self.logic_var = executor.optional_var_named(&self.name);
         }
@@ -180,7 +177,7 @@ pub struct LogicBuild {
 }
 pub(super) struct PreparedLogicCode {
     assembler: LAssembler,
-    connections: Vec<Option<EntityId>>,
+    connections: Vec<Option<BuildingRef>>,
     links_var: VarRef,
     old_unit: Option<LogicObject>,
     code: String,
@@ -270,9 +267,11 @@ impl LogicBuild {
             link.valid = definition.valid_link(base, world, target, rules);
             if link.valid {
                 let target = target.unwrap();
-                link.logic_var =
-                    Some(assembler.put_object(&link.name, Some(LogicObject::Building(target.id))));
-                connections.push(Some(target.id));
+                link.logic_var = Some(assembler.put_object(
+                    &link.name,
+                    Some(LogicObject::Building(target.object_ref())),
+                ));
+                connections.push(Some(target.object_ref()));
             }
         }
         let links_var = assembler.put_number("@links", connections.len() as f64);
@@ -296,7 +295,7 @@ impl LogicBuild {
             .get_var("@this")
             .unwrap()
             .borrow_mut()
-            .setconst(Some(LogicObject::Building(base.id)));
+            .setconst(Some(LogicObject::Building(base.object_ref())));
         assembler.put_number("@thisx", World::conv(base.x) as f64);
         assembler.put_number("@thisy", World::conv(base.y) as f64);
         Ok(PreparedLogicCode {
@@ -335,6 +334,7 @@ impl LogicBuild {
         definition: &LogicBlock,
         base: &Building,
         world: &World,
+        units: &crate::entities::UnitWorld,
         rules: &Rules,
     ) {
         if !self.checked_duplicates {
@@ -352,17 +352,17 @@ impl LogicBuild {
             for index in 0..self.links.len() {
                 let current = world.build(self.links[index].x, self.links[index].y);
                 let valid = definition.valid_link(base, world, current, rules);
-                let current_id = current.map(|b| b.id);
-                let last_block = self.links[index].last_block.clone();
+                let current_reference = current.map(Building::object_ref);
+                let last_block = self.links[index].last_build.as_ref().map(|reference| {
+                    world.resolve_building_ref(units, reference, None).block.clone()
+                });
                 if self.links[index].last_build.is_none() {
-                    self.links[index].last_build = current_id;
-                    self.links[index].last_block = current.map(|b| b.block.clone());
+                    self.links[index].last_build = current_reference.clone();
                 }
-                if valid != self.links[index].valid || self.links[index].last_build != current_id {
+                if valid != self.links[index].valid || self.links[index].last_build != current_reference {
                     changed = true;
                     self.links[index].valid = valid;
-                    self.links[index].last_build = current_id;
-                    self.links[index].last_block = current.map(|b| b.block.clone());
+                    self.links[index].last_build = current_reference;
                     self.links[index].try_set(&self.executor, None);
                     if valid {
                         let current = current.unwrap();
@@ -382,20 +382,20 @@ impl LogicBuild {
                             .filter(|other| {
                                 world
                                     .build(other.x, other.y)
-                                    .is_some_and(|b| b.id == current.id)
+                                    .is_some_and(|b| b.object_ref() == current.object_ref())
                             })
                             .count();
                         let mut link = self.links.remove(index);
                         self.links.retain_mut(|other| {
                             let remove = world
                                 .build(other.x, other.y)
-                                .is_some_and(|b| b.id == current.id);
+                                .is_some_and(|b| b.object_ref() == current.object_ref());
                             if remove {
                                 other.try_set(&self.executor, None);
                             }
                             !remove
                         });
-                        link.try_set(&self.executor, Some(current.id));
+                        link.try_set(&self.executor, Some(current.object_ref()));
                         self.links.insert(index - removed_before, link);
                         restart = true;
                         break;
@@ -416,7 +416,7 @@ impl LogicBuild {
                 .links
                 .iter()
                 .filter(|link| link.valid)
-                .map(|link| world.build(link.x, link.y).map(|b| b.id))
+                .map(|link| world.build(link.x, link.y).map(Building::object_ref))
                 .collect();
             var.borrow_mut().numval = self.executor.links.len() as f64;
         }
@@ -433,7 +433,7 @@ impl LogicBuild {
                     self.links
                         .iter()
                         .find(|link| link.name == name && link.valid)
-                        .and_then(|link| link.last_build)
+                        .and_then(|link| link.last_build.clone())
                         .map(LogicObject::Building),
                 );
             }
@@ -445,7 +445,7 @@ impl LogicBuild {
                 self.executor
                     .links
                     .get(index as usize)
-                    .copied()
+                    .cloned()
                     .flatten()
                     .map(LogicObject::Building)
             });
@@ -535,7 +535,7 @@ impl LogicBuild {
         output: &mut crate::io::data::Writes<W>,
         definition: &LogicBlock,
         privileged: bool,
-        position: &impl Fn(EntityId) -> Option<crate::TilePosition>,
+        position: &impl Fn(&BuildingRef) -> crate::TilePosition,
     ) -> io::Result<()> {
         use crate::io::type_io;
         use crate::logic::value_io;
@@ -645,7 +645,7 @@ impl LogicBuild {
                         .resolve(
                             content,
                             &|id| content(crate::ctype::ContentType::Block, id).map(|id| world.block_ref(id)),
-                            &|position| world.build_at(position).map(|b| b.id),
+                            &|position| world.build_at(position).map(Building::object_ref),
                             unit_exists,
                         )
                         .apply(&mut var);

@@ -12,7 +12,7 @@ use crate::{
 
 #[derive(Clone)]
 pub(crate) struct Snapshot {
-    consumers: Vec<Consumer>,
+    consumers: Vec<ConsumerRef>,
     has_items: bool,
     has_liquids: bool,
     has_power: bool,
@@ -22,7 +22,7 @@ pub(crate) struct Snapshot {
 pub(crate) fn snapshot(world: &World, reference: &ContentRef) -> Snapshot {
     let block = world.resolve_block(reference);
     Snapshot {
-        consumers: block.consumers.clone(),
+        consumers: block.consume_builder.clone(),
         has_items: block.has_items,
         has_liquids: block.has_liquids,
         has_power: block.has_power,
@@ -33,8 +33,9 @@ pub(crate) fn restore(world: &mut World, reference: &ContentRef, snapshot: Snaps
     let block = world.blocks.resolve_mut(reference);
     // DataPatcher.java resetCons deliberately leaves data-patch content unchanged.
     if block.content.is_patch_content() { return; }
-    block.consumers = snapshot.consumers;
-    block.reinitialize_consumers(&world.items[..registry.count(ContentType::Item)], &world.liquids[..registry.count(ContentType::Liquid)]);
+    block.consume_builder = snapshot.consumers;
+    reinitialize(world, reference, registry);
+    let block = world.blocks.resolve_mut(reference);
     block.has_items = snapshot.has_items;
     block.has_liquids = snapshot.has_liquids;
     block.has_power = snapshot.has_power;
@@ -56,8 +57,31 @@ pub(crate) fn apply(
         restore(world, reference, previous, registry);
         return Err(error);
     }
-    block.reinitialize_consumers(&world.items[..registry.count(ContentType::Item)], &world.liquids[..registry.count(ContentType::Liquid)]);
+    reinitialize(world, reference, registry);
     Ok(())
+}
+
+/// Preserve BaseTurret's virtual reinitializeConsumers before the base arrays
+/// are rebuilt. Coolant is the same original consumer, even after a patch has
+/// removed it from consumeBuilder.
+fn reinitialize(world: &mut World, reference: &ContentRef, registry: &ContentRegistry) {
+    let block = world.blocks.resolve_mut(reference);
+    let turrets = &world.defense.turrets;
+    if let Some(config) = turrets.blocks.get(&reference.object_id()) {
+        config.borrow().check_init_coolant(block);
+    } else if let Some(config) = turrets.point_blocks.get(&reference.object_id()) {
+        config.borrow().check_init_coolant(block);
+    } else if let Some(config) = turrets.tractor_blocks.get(&reference.object_id()) {
+        config.borrow().check_init_coolant(block);
+    } else if let Some(config) = world.defense.blocks.get(&reference.object_id()) {
+        if let crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(config) = &*config.borrow() {
+            config.base.check_init_coolant(block);
+        }
+    }
+    block.reinitialize_consumers(
+        &world.items[..registry.count(ContentType::Item)],
+        &world.liquids[..registry.count(ContentType::Liquid)],
+    );
 }
 
 pub(crate) fn read(
@@ -107,11 +131,11 @@ pub(crate) fn read_declared(
                         continue;
                     }
                 };
-                block.consumers.retain(|consumer| !family(consumer));
+                block.remove_consumers(family);
             }
             continue;
         }
-        let mut consumer = match name.as_str() {
+        let consumer = match name.as_str() {
             "power" if matches!(value, Jval::Number(_)) => {
                 Consumer::Power(ConsumePower::new(number(value)? as f32, 0.0, false))
             }
@@ -127,12 +151,12 @@ pub(crate) fn read_declared(
                     let Consumer::Items(items) = &mut out else {
                         unreachable!()
                     };
-                    Field::ItemStacks(&mut items.items).assign(value, registry)?;
+                    Field::RequiredItems(&mut items.items).assign(value, registry)?;
                 } else if name == "items" && matches!(value, Jval::String(_)) {
                     let Consumer::Items(items) = &mut out else {
                         unreachable!()
                     };
-                    Field::ItemStacks(&mut items.items)
+                    Field::RequiredItems(&mut items.items)
                         .assign(&Jval::Array(vec![value.clone()]), registry)?;
                 } else {
                     fields(&mut out, value, registry)?;
@@ -165,7 +189,7 @@ pub(crate) fn read_declared(
                     let Consumer::Liquids(liquids) = &mut out else {
                         unreachable!()
                     };
-                    liquids.liquids = stacks.unwrap();
+                    liquids.liquids = RequirementArray::new(stacks.unwrap());
                 } else {
                     fields(&mut out, value, registry)?;
                 }
@@ -211,11 +235,12 @@ pub(crate) fn read_declared(
             }
             name => return Err(format!("Unknown consumption type '{name}'")),
         };
+        let consumer = block.add_consumer(consumer);
         if name == "itemsBoost" || name == "liquidsBoost" {
-            consumer.base_mut().optional = true;
-            consumer.base_mut().booster = true;
+            let mut base = consumer.base_mut();
+            base.optional = true;
+            base.booster = true;
         }
-        block.add_consumer(consumer);
     }
     Ok(warnings)
 }
@@ -322,8 +347,8 @@ impl PatchObject for Consumer {
             (Self::Power(value), "usage") => Field::F32(&mut value.usage),
             (Self::Power(value), "capacity") => Field::F32(&mut value.capacity),
             (Self::Power(value), "buffered") => Field::Bool(&mut value.buffered),
-            (Self::Items(value), "items") => Field::ItemStacks(&mut value.items),
-            (Self::Liquids(value), "liquids") => Field::LiquidStacks(&mut value.liquids),
+            (Self::Items(value), "items") => Field::RequiredItems(&mut value.items),
+            (Self::Liquids(value), "liquids") => Field::RequiredLiquids(&mut value.liquids),
             (Self::Liquid(value), "liquid") => {
                 Field::Content(&mut value.liquid, ContentType::Liquid)
             }

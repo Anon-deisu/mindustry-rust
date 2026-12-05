@@ -1117,18 +1117,23 @@ impl ConstructRuntime {
             }
             if let Some(builder) = &builder {
                 use crate::entities::units::unit_controller::UnitControllerKind;
-                let controller = access
+                let controller = &access
                     .world
                     .resolve_ref(world, builder, detached.as_deref())
                     .controller;
                 let name = match controller {
                     UnitControllerKind::Player(player) => {
-                        Some(frame.players.player(player).colored_name())
+                        Some(frame.players.player(*player).colored_name())
                     }
                     UnitControllerKind::Logic(Some(controller)) => world
-                        .buildings
-                        .get(&controller)
-                        .and_then(|build| build.last_accessed.clone()),
+                        .resolve_building_ref_with_detached(
+                            access.world,
+                            controller,
+                            &[],
+                            detached.as_deref().as_slice(),
+                            &[],
+                        )
+                        .last_accessed.clone(),
                     _ => None,
                 };
                 if let Some(name) = name {

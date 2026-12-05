@@ -24,8 +24,8 @@ pub(crate) fn scan_logic(graph: &mut Graph, owner: Node, state: &LogicState) {
                 scan_variable(graph, owner, variable);
             }
             for link in &processor.links {
-                if let Some(block) = &link.last_block {
-                    graph.block(owner, block);
+                if let Some(building) = &link.last_build {
+                    graph.building(owner, building);
                 }
                 if let Some(variable) = &link.logic_var {
                     scan_variable(graph, owner, variable);
@@ -50,6 +50,14 @@ pub(crate) fn scan_logic(graph: &mut Graph, owner: Node, state: &LogicState) {
 }
 
 fn scan_executor(graph: &mut Graph, owner: Node, executor: &LExecutor) {
+    // The processor and every array slot are distinct Java Building references,
+    // including a link that also occurs in a variable or in another link slot.
+    if let Some(processor) = &executor.processor {
+        graph.building(owner, processor);
+    }
+    for building in executor.links.iter().flatten() {
+        graph.building(owner, building);
+    }
     for variable in &executor.vars {
         scan_variable(graph, owner, variable);
     }
@@ -82,6 +90,7 @@ fn scan_variable(graph: &mut Graph, owner: Node, variable: &VarRef) {
 pub(crate) fn scan_object(graph: &mut Graph, owner: Node, object: &LogicObject) {
     match object {
         LogicObject::Block(reference) => graph.block(owner, reference),
+        LogicObject::Building(reference) => graph.building(owner, reference),
         LogicObject::Unit(reference) => graph.unit(owner, reference),
         LogicObject::Sequence(sequence) => {
             let node = Node::Shared(SEQUENCE, Rc::as_ptr(sequence) as usize);
@@ -94,12 +103,12 @@ pub(crate) fn scan_object(graph: &mut Graph, owner: Node, object: &LogicObject) 
         LogicObject::Data(data) => {
             let node = Node::Shared(DATA, Rc::as_ptr(data) as usize);
             if graph.shared(owner, node, Rc::strong_count(data)) {
-                super::retained_objects::scan_type_io_object(graph, node, &data.0);
+                super::retained_objects::scan_boxed_type_io_object(graph, node, &data.0);
             }
         }
-        // Entity IDs in TypeIO and LogicObject::Building are not strong handles.
+        // The remaining scalar/value objects contain no retained entity handle.
+        // Boxed Data keeps nested BuildingBox positions; its Block handles are scanned above.
         LogicObject::String(_)
-        | LogicObject::Building(_)
         | LogicObject::Team(_)
         | LogicObject::Content { .. }
         | LogicObject::Access(_)

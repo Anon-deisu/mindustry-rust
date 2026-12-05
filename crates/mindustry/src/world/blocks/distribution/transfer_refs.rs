@@ -498,7 +498,7 @@ pub fn handle_item_ref(
     }
     if world
         .production
-        .handle_incineration_at(&mut world.rng, &block, id, x, y, false)
+        .handle_incineration_at(&mut world.rng, &block, id, x, y, false, &world.timers, frame)
     {
         return Ok(());
     }
@@ -552,6 +552,7 @@ pub fn handle_item_ref(
                 super::state_refs::incinerate_effect(
                     world,
                     access,
+                    frame,
                     destination,
                     source,
                     detached_unit.as_deref(),
@@ -687,9 +688,10 @@ pub fn handle_item_ref(
                 )
             };
             let time = world.time;
+            let timers = world.timers.clone();
+            let definition = world.logistics.definitions[&block.object_id()].clone();
             // Mutate the original Building and its original subclass slot together.
-            // None of these per-item operations invokes a synchronous callback.
-            let stack_effect = super::state_refs::with_build_state(
+            super::state_refs::with_build_state(
                 world,
                 access,
                 destination,
@@ -698,7 +700,11 @@ pub fn handle_item_ref(
                 |building, state| {
                     match state.unwrap() {
                         LogisticsState::StackConveyor(state) => {
-                            return state.handle_item(building, item);
+                            state.handle_item(building, item, |building| {
+                                super::state_refs::stack_effect(
+                                    &timers, frame, &definition, building, true,
+                                );
+                            });
                         }
                         LogisticsState::Conveyor(state) => {
                             state.handle_item_building(building, facing, item)
@@ -726,18 +732,8 @@ pub fn handle_item_ref(
                         }
                         _ => building.handle_item(item),
                     }
-                    false
                 },
             );
-            if stack_effect {
-                super::state_refs::stack_load_effect(
-                    world,
-                    access,
-                    destination,
-                    detached_unit.as_deref(),
-                    detached_building.as_deref(),
-                );
-            }
         }
         ItemHandler::Plain => resolve_building_mut(
             world,

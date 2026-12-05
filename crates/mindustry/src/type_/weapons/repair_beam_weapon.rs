@@ -9,7 +9,7 @@ use crate::{
     entities::{
         CombatWorld, UnitCombatAccess,
         comp::unit_comp::Unit,
-        units::weapon_mount::{WeaponEvent, WeaponMount, WeaponTarget, WeaponTargetId},
+        units::weapon_mount::{WeaponMount, WeaponTarget, WeaponTargetRef},
     },
     graphics::{
         Drawf, Layer, Lod, Pal,
@@ -98,7 +98,7 @@ impl RepairBeamWeapon {
             let mut closest = None;
             let mut distance = 0.0;
             for target in units.units.values() {
-                if target.id == unit.id
+                if target.reference == unit.reference
                     || target.team != unit.team
                     || !target.is_valid()
                     || !target.health_comp.damaged()
@@ -109,7 +109,7 @@ impl RepairBeamWeapon {
                 let cost = Mathf::dst2(x, y, target.x, target.y);
                 if closest.is_none() || cost < distance {
                     distance = cost;
-                    closest = Some(unit_target(target));
+                    closest = Some(unit_target(target, world, units, Some(unit)));
                 }
             }
             if closest.is_some() {
@@ -142,16 +142,27 @@ impl RepairBeamWeapon {
     }
     pub fn resolve_target(
         &self,
-        id: WeaponTargetId,
+        reference: &WeaponTargetRef,
         world: &World,
         units: &UnitCombatAccess<'_>,
+        detached: Option<&Unit>,
     ) -> Option<WeaponTarget> {
-        match id {
-            WeaponTargetId::Unit(id) => units.units.get(&id).map(unit_target),
-            WeaponTargetId::Building(id) => world
-                .buildings
-                .get(&id)
-                .map(|build| building_target(build, world)),
+        match reference {
+            WeaponTargetRef::Unit(reference) => {
+                Some(unit_target(
+                    units.resolve_ref(world, reference, detached), world, units, detached,
+                ))
+            }
+            WeaponTargetRef::Building(reference) => {
+                let building = world.resolve_building_ref_with_detached(
+                    units,
+                    reference,
+                    &[],
+                    detached.as_slice(),
+                    &[],
+                );
+                Some(building_target(building, world))
+            }
             _ => None,
         }
     }
@@ -163,15 +174,14 @@ impl RepairBeamWeapon {
         world: &World,
         units: &UnitCombatAccess<'_>,
     ) -> bool {
-        let damaged = match target.id {
-            WeaponTargetId::Unit(id) => units
-                .units
-                .get(&id)
-                .is_some_and(|target| target.health_comp.damaged()),
-            WeaponTargetId::Building(id) => world
-                .buildings
-                .get(&id)
-                .is_some_and(|target| target.damaged()),
+        let damaged = match &target.reference {
+            WeaponTargetRef::Unit(reference) => units
+                .resolve_ref(world, reference, Some(unit))
+                .health_comp
+                .damaged(),
+            WeaponTargetRef::Building(reference) => world
+                .resolve_building_ref_with_detached(units, reference, &[], &[unit], &[])
+                .damaged(),
             _ => false,
         };
         !(Mathf::within(
@@ -187,7 +197,7 @@ impl RepairBeamWeapon {
     pub fn after_update(
         &self,
         base: &Weapon,
-        unit: &Unit,
+        unit: &mut Unit,
         mount: &mut WeaponMount,
         world: &mut World,
         combat: &mut CombatWorld,
@@ -227,7 +237,7 @@ impl RepairBeamWeapon {
                     |x, y| {
                         if let Some(build) = world.build(x, y) {
                             if build.team == unit.team && build.damaged() {
-                                mount.target = Some(WeaponTargetId::Building(build.id));
+                                mount.target = Some(WeaponTargetRef::Building(build.object_ref()));
                                 heal.last_end.set(x as f32 * 8.0, y as f32 * 8.0);
                                 return true;
                             }
@@ -251,58 +261,67 @@ impl RepairBeamWeapon {
             0.2,
             delta,
         );
-        let heal_result = if can_shoot {
-            match mount.target {
-                Some(WeaponTargetId::Building(id)) => {
-                    if let Some(build) = world.buildings.get(&id) {
-                        if build.damaged() {
-                            heal.effect_timer += delta;
-                            if heal.effect_timer >= base.reload {
-                                mount.events.push(WeaponEvent::BlockEffect {
-                                    name: self.heal_effect.clone(),
-                                    x: build.x,
-                                    y: build.y,
-                                    rotation: 0.0,
-                                    color: self.heal_color,
-                                    block: build.block.clone(),
-                                });
-                                heal.effect_timer = 0.0;
-                            }
-                        }
-                        let amount = self.repair_speed * heal.strength * delta
-                            + self.fraction_repair_speed * heal.strength * delta * build.max_health
-                                / 100.0;
-                        let multiplier = if build.was_recently_damaged(world.time) {
-                            self.recent_damage_multiplier
-                        } else {
-                            1.0
-                        };
-                        let reference = build.object_ref();
-                        crate::world::blocks::defense::block_unit_world::heal_building_ref(
-                            world,
-                            combat,
-                            units,
-                            frame,
-                            &reference,
-                            multiplier * amount,
+        if can_shoot {
+            if let Some(WeaponTargetRef::Building(reference)) = mount.target.as_ref() {
+                let build = world.resolve_building_ref_with_detached(
+                    units, reference, &[], &[unit], &[],
+                );
+                if build.damaged() {
+                    heal.effect_timer += delta;
+                    if heal.effect_timer >= base.reload {
+                        frame.emit_effect_data(
+                            &world.timers,
+                            &self.heal_effect,
+                            build.x,
+                            build.y,
+                            0.0,
+                            self.heal_color,
+                            Some(std::rc::Rc::new(crate::entities::effect::BlockEffectData {
+                                block: build.block.clone(),
+                            })),
                             None,
                             None,
-                        )
-                    } else {
-                        Ok(())
+                        );
+                        heal.effect_timer = 0.0;
                     }
                 }
-                Some(WeaponTargetId::Unit(id)) => {
-                    if let Some(target) = units.units.get_mut(&id) {
-                        target.heal(
-                            self.repair_speed * heal.strength * delta
-                                + self.fraction_repair_speed
-                                    * heal.strength
-                                    * delta
-                                    * target.max_health
-                                    / 100.0,
-                        );
-                    }
+            }
+        }
+        let heal_result = if can_shoot {
+            match mount.target.as_ref() {
+                Some(WeaponTargetRef::Building(reference)) => {
+                    let build = world.resolve_building_ref_with_detached(
+                        units, reference, &[], &[unit], &[],
+                    );
+                    let amount = self.repair_speed * heal.strength * delta
+                        + self.fraction_repair_speed * heal.strength * delta * build.max_health
+                            / 100.0;
+                    let multiplier = if build.was_recently_damaged(world.time) {
+                        self.recent_damage_multiplier
+                    } else {
+                        1.0
+                    };
+                    crate::world::blocks::defense::block_unit_world::heal_building_ref(
+                        world,
+                        combat,
+                        units,
+                        frame,
+                        reference,
+                        multiplier * amount,
+                        Some(unit),
+                        None,
+                    )
+                }
+                Some(WeaponTargetRef::Unit(reference)) => {
+                    let target = units.resolve_ref_mut(world, reference, Some(unit));
+                    target.heal(
+                        self.repair_speed * heal.strength * delta
+                            + self.fraction_repair_speed
+                                * heal.strength
+                                * delta
+                                * target.max_health
+                                / 100.0,
+                    );
                     Ok(())
                 }
                 _ => Ok(()),
@@ -442,9 +461,29 @@ pub struct HealBeamTarget {
     pub hit_size: f32,
     pub rotation: f32,
 }
-fn unit_target(unit: &Unit) -> WeaponTarget {
+fn unit_target(
+    unit: &Unit,
+    world: &World,
+    units: &UnitCombatAccess<'_>,
+    detached: Option<&Unit>,
+) -> WeaponTarget {
+    let valid = if unit.entity_kind == crate::type_::UnitEntityKind::Block {
+        let proxy = units
+            .block_units
+            .values()
+            .find(|proxy| proxy.unit.reference == unit.reference)
+            .unwrap();
+        proxy.tile.as_ref().is_some_and(|reference| {
+            let building = world.resolve_building_ref_with_detached(
+                units, reference, &[], detached.as_slice(), &[],
+            );
+            world.building_is_valid(building)
+        })
+    } else {
+        unit.is_valid()
+    };
     WeaponTarget {
-        id: WeaponTargetId::Unit(unit.id),
+        reference: WeaponTargetRef::Unit(unit.unit_ref()),
         team: unit.team,
         position: Vec2::new(unit.x, unit.y),
         delta: Vec2::new(unit.delta_x, unit.delta_y),
@@ -452,19 +491,19 @@ fn unit_target(unit: &Unit) -> WeaponTarget {
         priority: 0.0,
         flying: unit.is_flying(),
         under_bullets: false,
-        valid: unit.is_valid(),
+        valid,
     }
 }
 fn building_target(build: &crate::world::Building, world: &World) -> WeaponTarget {
     WeaponTarget {
-        id: WeaponTargetId::Building(build.id),
+        reference: WeaponTargetRef::Building(build.object_ref()),
         team: build.team,
         position: Vec2::new(build.x, build.y),
         delta: Vec2::ZERO,
-        hit_size: world.resolve_block(&build.block).size as f32 * 8.0,
+        hit_size: world.resolve_block(&world.resolve_tile(build.tile_ref()).block).size as f32 * 8.0,
         priority: 0.0,
         flying: false,
         under_bullets: world.resolve_block(&build.block).under_bullets,
-        valid: !build.dead,
+        valid: world.building_is_valid(build),
     }
 }

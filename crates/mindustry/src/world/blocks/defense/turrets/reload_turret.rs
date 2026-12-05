@@ -54,10 +54,9 @@ impl ReloadTurretBuild {
         mut effect: impl FnMut(&str, f32, f32),
     ) {
         if let Some(coolant) = &config.coolant {
-            let efficiency = coolant.efficiency(building, delta, liquids);
-            if efficiency > 0.0 && building.efficiency > 0.0 {
+            if coolant.efficiency(building, delta, liquids) > 0.0 && building.efficiency > 0.0 {
                 let capacity = coolant.heat_capacity(building, liquids);
-                let amount = coolant.amount() * efficiency;
+                let amount = coolant.amount() * coolant.efficiency(building, delta, liquids);
                 coolant.update(building, delta, liquids);
                 self.reload_counter += amount
                     * building.edelta(delta)
