@@ -50,16 +50,11 @@ struct LiveLaunchContext<'a, 'frame, 'services> {
 }
 impl LaunchPadContext for LiveLaunchContext<'_, '_, '_> {
     fn launch_sound(&mut self, config: &LaunchPad, x: f32, y: f32) {
-        self.events.push(LaunchEvent::Sound {
-            name: config.launch_sound.clone(),
-            x,
-            y,
-            pitch: 1.0
-                + self.random.random(
-                    -config.launch_sound_pitch_rand,
-                    config.launch_sound_pitch_rand,
-                ),
-        });
+        let pitch = 1.0 + self.random.random(
+            -config.launch_sound_pitch_rand,
+            config.launch_sound_pitch_rand,
+        );
+        self.frame.services.sound_at(self.random, &config.launch_sound, x, y, pitch, 1.0);
     }
     fn add_payload(&mut self, payload: LaunchPayload) {
         add_payload(self.payloads, self.group, self.draw_group, payload);

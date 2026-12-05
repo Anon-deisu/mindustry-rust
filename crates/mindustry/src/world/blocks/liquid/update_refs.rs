@@ -68,9 +68,9 @@ pub fn direction_bridge(
     range: i32,
     delta: f32,
 ) -> io::Result<()> {
-    let link = crate::world::blocks::distribution::direction_bridge::DirectionBridge::find_link_with_range(
-        world, resolve_building(world, access, receiver, None, None), range,
-    ).map(|position| world.build_at(position).unwrap().object_ref());
+    let link = crate::world::blocks::distribution::direction_bridge::DirectionBridge::find_link_ref(
+        world, access, receiver, range,
+    );
     bridge_state_mut(world, access, receiver).last_link = link.clone();
     if let Some(target) = link.as_ref() {
         let current = resolve_building(world, access, receiver, None, None)

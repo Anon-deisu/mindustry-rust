@@ -1,0 +1,54 @@
+{
+  "settings": {
+    "file": "target\\verification\\native113b-campaign-profile\\settings.bin",
+    "sha256": "a605360f11f7b4ff1f6e47bf4625c9263c1845c7c74fff54874f80e5ae9acdc0",
+    "values": {
+      "ambientvol": 100,
+      "bloomblur": 2,
+      "bloomintensity": 6,
+      "bridgeopacity": 100,
+      "chatopacity": 100,
+      "fpscap": 240,
+      "lasersopacity": 100,
+      "lastBuild": -1,
+      "lastBuildString": "custom",
+      "maxmagnificationmultiplierpercent": 100,
+      "maxzoomingamemultiplier": 1.0,
+      "minmagnificationmultiplierpercent": 100,
+      "minzoomingamemultiplier": 1.0,
+      "musicvol": 100,
+      "preferredlaseropacity": 100,
+      "saveinterval": 60,
+      "screenshake": 4,
+      "sfxvol": 100,
+      "swapdiagonal": false,
+      "uiEdgePadding": 0,
+      "uiscale": 100,
+      "uiscalechanged": false,
+      "unitlaseropacity": 100
+    }
+  },
+  "save_files": [],
+  "campaign_fields": {
+    "campaignselect": {
+      "present": false,
+      "value": null
+    },
+    "serpulo-last-sector": {
+      "present": false,
+      "value": null
+    },
+    "serpulo-s-170-info": {
+      "present": false,
+      "value": null
+    },
+    "utimei": {
+      "present": false,
+      "value": null
+    },
+    "turn": {
+      "present": false,
+      "value": null
+    }
+  }
+}

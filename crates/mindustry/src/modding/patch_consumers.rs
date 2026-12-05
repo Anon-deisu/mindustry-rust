@@ -1,7 +1,10 @@
 // Source: core/src/mindustry/mod/ContentParser.java (readBlockConsumers)
 //! Typed consumer parsing. The DataPatcher caller owns snapshots and the
 //! subclass reinitializeConsumers dispatch after these source-order edits.
-use super::patch_fields::{Field, PatchObject, number, string};
+use super::{
+    declared_assets::DeclaredReadAssets,
+    patch_fields::{Field, PatchObject, number, string},
+};
 use crate::{
     content::ContentRegistry,
     core::World,
@@ -47,12 +50,32 @@ pub(crate) fn apply(
     value: &Jval,
     registry: &ContentRegistry,
 ) -> Result<(), String> {
+    apply_using(world, reference, value, registry, &mut ScalarFields)
+}
+
+pub(crate) fn apply_with_assets(
+    world: &mut World,
+    reference: &ContentRef,
+    value: &Jval,
+    registry: &ContentRegistry,
+    assets: &mut DeclaredReadAssets<'_>,
+) -> Result<(), String> {
+    apply_using(world, reference, value, registry, assets)
+}
+
+fn apply_using(
+    world: &mut World,
+    reference: &ContentRef,
+    value: &Jval,
+    registry: &ContentRegistry,
+    reader: &mut impl ConsumerFields,
+) -> Result<(), String> {
     let previous = snapshot(world, reference);
     let block = world.blocks.resolve_mut(reference);
     // DataPatcher's special consumes branch resets only this capability before
     // parsing. Consumer.apply or outputsPower restore it in reinitialization.
     block.has_power = false;
-    if let Err(error) = read(block, value, registry) {
+    if let Err(error) = read_using(block, value, registry, reader) {
         // This restoration is the original DataPatcher resetCons exception path.
         restore(world, reference, previous, registry);
         return Err(error);
@@ -89,7 +112,25 @@ pub(crate) fn read(
     value: &Jval,
     registry: &ContentRegistry,
 ) -> Result<(), String> {
-    for warning in read_declared(block, value, registry)? {
+    read_using(block, value, registry, &mut ScalarFields)
+}
+
+pub(crate) fn read_with_assets(
+    block: &mut Block,
+    value: &Jval,
+    registry: &ContentRegistry,
+    assets: &mut DeclaredReadAssets<'_>,
+) -> Result<(), String> {
+    read_using(block, value, registry, assets)
+}
+
+fn read_using(
+    block: &mut Block,
+    value: &Jval,
+    registry: &ContentRegistry,
+    reader: &mut impl ConsumerFields,
+) -> Result<(), String> {
+    for warning in read_declared_using(block, value, registry, reader)? {
         eprintln!("{warning}");
     }
     Ok(())
@@ -99,6 +140,62 @@ pub(crate) fn read_declared(
     block: &mut Block,
     value: &Jval,
     registry: &ContentRegistry,
+) -> Result<Vec<String>, String> {
+    read_declared_using(block, value, registry, &mut ScalarFields)
+}
+
+pub(crate) fn read_declared_with_assets(
+    block: &mut Block,
+    value: &Jval,
+    registry: &ContentRegistry,
+    assets: &mut DeclaredReadAssets<'_>,
+) -> Result<Vec<String>, String> {
+    read_declared_using(block, value, registry, assets)
+}
+
+/// Both entry points execute the same constructor and source-order mutations.
+/// The declaration reader adds real assets; the original scalar entry point
+/// retains its existing Field.assign semantics.
+trait ConsumerFields {
+    fn assign(
+        &mut self,
+        field: Field<'_>,
+        value: &Jval,
+        registry: &ContentRegistry,
+        warnings: &mut Vec<String>,
+    ) -> Result<(), String>;
+}
+
+struct ScalarFields;
+impl ConsumerFields for ScalarFields {
+    fn assign(
+        &mut self,
+        field: Field<'_>,
+        value: &Jval,
+        registry: &ContentRegistry,
+        _warnings: &mut Vec<String>,
+    ) -> Result<(), String> {
+        field.assign(value, registry)
+    }
+}
+
+impl ConsumerFields for DeclaredReadAssets<'_> {
+    fn assign(
+        &mut self,
+        field: Field<'_>,
+        value: &Jval,
+        registry: &ContentRegistry,
+        warnings: &mut Vec<String>,
+    ) -> Result<(), String> {
+        DeclaredReadAssets::assign(self, field, value, registry, warnings)
+    }
+}
+
+fn read_declared_using(
+    block: &mut Block,
+    value: &Jval,
+    registry: &ContentRegistry,
+    reader: &mut impl ConsumerFields,
 ) -> Result<Vec<String>, String> {
     let mut warnings = Vec::new();
     let Jval::Object(entries) = value else {
@@ -142,7 +239,7 @@ pub(crate) fn read_declared(
             "powerBuffered" => Consumer::Power(ConsumePower::new(0.0, number(value)? as f32, true)),
             "power" => {
                 let mut value_out = Consumer::Power(ConsumePower::new(0.0, 0.0, false));
-                fields(&mut value_out, value, registry)?;
+                fields(&mut value_out, value, registry, reader, &mut warnings)?;
                 value_out
             }
             "items" | "itemsBoost" => {
@@ -151,27 +248,31 @@ pub(crate) fn read_declared(
                     let Consumer::Items(items) = &mut out else {
                         unreachable!()
                     };
-                    Field::RequiredItems(&mut items.items).assign(value, registry)?;
+                    reader.assign(Field::RequiredItems(&mut items.items), value, registry, &mut warnings)?;
                 } else if name == "items" && matches!(value, Jval::String(_)) {
                     let Consumer::Items(items) = &mut out else {
                         unreachable!()
                     };
-                    Field::RequiredItems(&mut items.items)
-                        .assign(&Jval::Array(vec![value.clone()]), registry)?;
+                    reader.assign(
+                        Field::RequiredItems(&mut items.items),
+                        &Jval::Array(vec![value.clone()]),
+                        registry,
+                        &mut warnings,
+                    )?;
                 } else {
-                    fields(&mut out, value, registry)?;
+                    fields(&mut out, value, registry, reader, &mut warnings)?;
                 }
                 out
             }
             "liquid" => {
                 let mut stack = None;
                 if matches!(value, Jval::String(_)) {
-                    Field::OptionalLiquidStack(&mut stack).assign(value, registry)?;
+                    reader.assign(Field::OptionalLiquidStack(&mut stack), value, registry, &mut warnings)?;
                     let stack = stack.unwrap();
                     Consumer::Liquid(ConsumeLiquid::new(stack.liquid, stack.amount))
                 } else {
                     let mut out = Consumer::Liquid(ConsumeLiquid::new(-1, 0.0));
-                    fields(&mut out, value, registry)?;
+                    fields(&mut out, value, registry, reader, &mut warnings)?;
                     let Consumer::Liquid(liquid) = &out else {
                         unreachable!()
                     };
@@ -185,53 +286,55 @@ pub(crate) fn read_declared(
                 let mut out = Consumer::Liquids(ConsumeLiquids::new(Vec::new()));
                 if matches!(value, Jval::Array(_)) {
                     let mut stacks = None;
-                    Field::OptionalLiquidStacks(&mut stacks).assign(value, registry)?;
+                    reader.assign(Field::OptionalLiquidStacks(&mut stacks), value, registry, &mut warnings)?;
                     let Consumer::Liquids(liquids) = &mut out else {
                         unreachable!()
                     };
                     liquids.liquids = RequirementArray::new(stacks.unwrap());
                 } else {
-                    fields(&mut out, value, registry)?;
+                    fields(&mut out, value, registry, reader, &mut warnings)?;
                 }
                 out
             }
             "coolant" => {
                 let mut out = Consumer::Coolant(ConsumeCoolant::default());
-                fields(&mut out, value, registry)?;
+                fields(&mut out, value, registry, reader, &mut warnings)?;
                 out
             }
             "liquidFlammable" => {
                 let mut out = Consumer::LiquidFlammable(ConsumeLiquidFlammable::default());
-                fields(&mut out, value, registry)?;
+                fields(&mut out, value, registry, reader, &mut warnings)?;
                 out
             }
             "itemFlammable" => {
                 let mut out = Consumer::ItemFlammable(ConsumeItemFlammable::default());
-                fields(&mut out, value, registry)?;
+                fields(&mut out, value, registry, reader, &mut warnings)?;
                 out
             }
             "itemExplosive" => {
                 let mut out = Consumer::ItemExplosive(ConsumeItemExplosive::default());
-                fields(&mut out, value, registry)?;
+                fields(&mut out, value, registry, reader, &mut warnings)?;
                 out
             }
             "itemRadioactive" => {
                 let mut out = Consumer::ItemRadioactive(ConsumeItemRadioactive::default());
-                fields(&mut out, value, registry)?;
+                fields(&mut out, value, registry, reader, &mut warnings)?;
                 out
             }
             "itemCharged" => {
                 let mut out = Consumer::ItemCharged(ConsumeItemCharged::default());
-                fields(&mut out, value, registry)?;
+                fields(&mut out, value, registry, reader, &mut warnings)?;
                 out
             }
             "itemList" => {
                 let mut out = Consumer::ItemList(ConsumeItemList::default());
-                fields(&mut out, value, registry)?;
+                fields(&mut out, value, registry, reader, &mut warnings)?;
                 out
             }
             "itemExplode" => {
-                return Err(format!("Consume '{name}' constructor is not implemented"));
+                let mut out = Consumer::ItemExplode(ConsumeItemExplode::default());
+                fields(&mut out, value, registry, reader, &mut warnings)?;
+                out
             }
             name => return Err(format!("Unknown consumption type '{name}'")),
         };
@@ -256,6 +359,7 @@ fn remove_family(name: &str) -> Result<fn(&Consumer) -> bool, String> {
             matches!(
                 value,
                 Consumer::ItemFilter(_)
+                    | Consumer::ItemExplode(_)
                     | Consumer::ItemList(_)
                     | Consumer::ItemEfficiency(_)
                     | Consumer::ItemCharged(_)
@@ -276,6 +380,7 @@ fn remove_family(name: &str) -> Result<fn(&Consumer) -> bool, String> {
         },
         "itemFlammable" => |value| matches!(value, Consumer::ItemFlammable(_)),
         "itemExplosive" => |value| matches!(value, Consumer::ItemExplosive(_)),
+        "itemExplode" => |value| matches!(value, Consumer::ItemExplode(_)),
         "itemRadioactive" => |value| matches!(value, Consumer::ItemRadioactive(_)),
         "itemCharged" => |value| matches!(value, Consumer::ItemCharged(_)),
         "itemList" => |value| matches!(value, Consumer::ItemList(_)),
@@ -305,7 +410,13 @@ fn remove_family(name: &str) -> Result<fn(&Consumer) -> bool, String> {
     })
 }
 
-fn fields(consumer: &mut Consumer, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
+fn fields(
+    consumer: &mut Consumer,
+    value: &Jval,
+    registry: &ContentRegistry,
+    reader: &mut impl ConsumerFields,
+    warnings: &mut Vec<String>,
+) -> Result<(), String> {
     let Jval::Object(fields) = value else {
         return Err("Consumer constructor requires an object".into());
     };
@@ -316,8 +427,12 @@ fn fields(consumer: &mut Consumer, value: &Jval, registry: &ContentRegistry) -> 
                     None
                 } else {
                     let mut multipliers = std::collections::BTreeMap::new();
-                    Field::ContentFloatMap(&mut multipliers, ContentType::Item)
-                        .assign(value, registry)?;
+                    reader.assign(
+                        Field::ContentFloatMap(&mut multipliers, ContentType::Item),
+                        value,
+                        registry,
+                        warnings,
+                    )?;
                     Some(multipliers)
                 };
                 continue;
@@ -327,7 +442,7 @@ fn fields(consumer: &mut Consumer, value: &Jval, registry: &ContentRegistry) -> 
         for part in name.split('.') {
             target = target.child(part, registry)?;
         }
-        target.assign(value, registry)?;
+        reader.assign(target, value, registry, warnings)?;
     }
     Ok(())
 }
@@ -373,6 +488,10 @@ impl PatchObject for Consumer {
             (Self::ItemExplosive(value), "minExplosiveness") => {
                 Field::F32(&mut value.min_explosiveness)
             }
+            (Self::ItemExplode(value), "damage") => Field::F32(&mut value.damage),
+            (Self::ItemExplode(value), "threshold") => Field::F32(&mut value.threshold),
+            (Self::ItemExplode(value), "baseChance") => Field::F32(&mut value.base_chance),
+            (Self::ItemExplode(value), "explodeEffect") => Field::EffectName(&mut value.explode_effect),
             (Self::ItemRadioactive(value), "minRadioactivity") => {
                 Field::F32(&mut value.min_radioactivity)
             }

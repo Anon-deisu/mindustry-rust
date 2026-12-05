@@ -272,11 +272,7 @@ impl Unit {
                 continue;
             }
             if !headless {
-                self.builder_events.push(BuilderEvent::BuildSound {
-                    x: tile.worldx(),
-                    y: tile.worldy(),
-                    volume: 1.3,
-                });
+                frame.services.sound_loop_at("loopBuild", tile.worldx(), tile.worldy(), 1.3, 1.0);
             }
             let allow = current.block.as_ref().is_some_and(|reference| {
                 let block = world.resolve_block(reference);

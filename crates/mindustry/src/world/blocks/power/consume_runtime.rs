@@ -11,7 +11,7 @@ use crate::{
     },
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, Unit, UnitCombatAccess},
-    game::event_type::GeneratorPressureExplodeEvent,
+    game::event_type::{GeneratorPressureExplodeEvent, Trigger},
     world::{
         Block, Building, BuildingRef,
         blocks::{
@@ -19,7 +19,7 @@ use crate::{
             distribution::runtime::{LogisticsBlock, LogisticsState},
             liquid::transfer_refs::dump_liquid_ref,
         },
-        consumers::{ConsumerContext, ConsumptionState},
+        consumers::{ConsumeItemExplodeContext, ConsumerContext, ConsumptionState},
     },
 };
 
@@ -91,9 +91,33 @@ pub fn update_payload_ref(
     frame: &mut UnitFrameContext<'_, '_>,
     reference: &BuildingRef,
     delta: f32,
+    detached_unit: Option<&mut Unit>,
+) -> io::Result<()> {
+    update_building_ref(world, combat, access, frame, reference, delta, detached_unit)
+}
+
+/// Complete BuildingComp.update entry for live consume/heater generators.
+pub fn update_live(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    reference: &BuildingRef,
+    delta: f32,
+) -> io::Result<()> {
+    update_building_ref(world, combat, access, frame, reference, delta, None)
+}
+
+fn update_building_ref(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    reference: &BuildingRef,
+    delta: f32,
     mut detached_unit: Option<&mut Unit>,
 ) -> io::Result<()> {
-    let update = with_generator(
+    let consumers = with_generator(
         world,
         access,
         reference,
@@ -103,23 +127,78 @@ pub fn update_payload_ref(
             let mut consumption = ConsumptionState::base(building);
             consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
             consumption.trigger_valid = state.generator.generate_time > 0.0;
-            if building.enabled || consumption.cheating || !block.has_consumers {
-                let filter = config.filter_item.as_ref().or(config.filter_liquid.as_ref());
-                if let Some(filter) = filter {
-                    let multiplier = filter.efficiency_multiplier(building, content);
-                    if multiplier > 0.0 {
-                        state.efficiency_multiplier = multiplier;
+            let update = building.prepare_consumption_with_multiplier(
+                block, delta, consumption, content, |building| {
+                    let filter = config.filter_item.as_ref().or(config.filter_liquid.as_ref());
+                    if let Some(filter) = filter {
+                        let multiplier = filter.efficiency_multiplier(building, content);
+                        if multiplier > 0.0 {
+                            state.efficiency_multiplier = multiplier;
+                        }
                     }
-                }
-            }
-            building.update_consumption(block, delta, consumption, content);
-            building.enabled || !block.no_update_disabled
+                },
+            );
+            // The original array's handles survive synchronous callbacks;
+            // consumer bodies and the receiver remain in their canonical owners.
+            update.then(|| block.update_consumers.clone())
         },
     );
+    if let Some(consumers) = consumers {
+        for consumer in consumers {
+            if consumer.is_item_explode() {
+                consumer.update_item_explode(&mut ExplodeContext {
+                    world, combat, access, frame, reference, delta,
+                    detached_unit: detached_unit.as_deref_mut(),
+                })?;
+            } else {
+                with_generator(world, access, reference, detached_unit.as_deref_mut(),
+                    |building, _, _, _, content, _| consumer.update(building, delta, content));
+            }
+        }
+    }
+    let update = with_generator(world, access, reference, detached_unit.as_deref_mut(),
+        |building, _, block, _, _, _| building.enabled || !block.no_update_disabled);
     if update {
         update_ref(world, combat, access, frame, reference, delta, detached_unit)?;
     }
     Ok(())
+}
+
+struct ExplodeContext<'a, 'units, 'frame, 'services> {
+    world: &'a mut World,
+    combat: &'a mut CombatWorld,
+    access: &'a mut UnitCombatAccess<'units>,
+    frame: &'a mut UnitFrameContext<'frame, 'services>,
+    reference: &'a BuildingRef,
+    delta: f32,
+    detached_unit: Option<&'a mut Unit>,
+}
+impl ConsumeItemExplodeContext for ExplodeContext<'_, '_, '_, '_> {
+    fn building(&self) -> &Building {
+        block_unit_world::resolve_building(
+            self.world, self.access, self.reference, self.detached_unit.as_deref(), None,
+        )
+    }
+    fn items(&self) -> &[crate::type_::Item] { &self.world.items }
+    fn delta(&self) -> f32 { self.building().delta(self.delta) }
+    fn block_size(&self) -> i32 { self.world.resolve_block(&self.building().block).size }
+    fn reactor_explosions(&self) -> bool { self.frame.state.rules.reactor_explosions }
+    fn next_float(&mut self) -> f32 { self.world.rng.next_float() }
+    fn damage(&mut self, amount: f32) -> io::Result<()> {
+        block_unit_world::damage_building_direct_ref(
+            self.world, self.combat, self.access, self.frame, self.reference,
+            amount, self.detached_unit.as_deref_mut(), None,
+        )
+    }
+    fn effect(&mut self, name: &str, x: f32, y: f32) {
+        self.frame.emit_plain_effect(&self.world.timers, name, x, y, 0.0, Color::WHITE);
+    }
+    fn blast_generator(&mut self) -> io::Result<()> {
+        self.frame.fire_trigger_with_detached(
+            self.world, self.access, Trigger::BlastGenerator,
+            self.detached_unit.as_deref_mut(), None,
+        )
+    }
 }
 
 fn update_ref(

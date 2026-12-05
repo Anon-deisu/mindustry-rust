@@ -1,5 +1,11 @@
 // Source: core/src/mindustry/audio/SoundLoop.java
 use super::SoundId;
+use std::{fmt::Debug, rc::Rc};
+
+/// A reference to the original mixer voice, retained by its SoundLoop owner.
+pub trait VoiceStop: Debug {
+    fn stop(&self);
+}
 
 pub trait SoundBackend {
     fn calc_volume(&self, sound: SoundId, x: f32, y: f32) -> f32;
@@ -7,6 +13,7 @@ pub trait SoundBackend {
     fn calc_falloff(&self, sound: SoundId, x: f32, y: f32) -> f32;
     fn loop_sound(&mut self, sound: SoundId, volume: f32, pitch: f32, pan: f32) -> i32;
     fn stop_voice(&mut self, id: i32);
+    fn voice_stop(&self, id: i32) -> Rc<dyn VoiceStop>;
     fn stop_sound(&mut self, sound: SoundId);
     fn set_voice(&mut self, id: i32, pan: f32, volume: f32);
     fn set_pitch(&mut self, id: i32, pitch: f32);
@@ -20,6 +27,7 @@ pub struct SoundLoop {
     id: i32,
     volume: f32,
     pub base_volume: f32,
+    voice: Option<Rc<dyn VoiceStop>>,
 }
 
 impl SoundLoop {
@@ -31,6 +39,7 @@ impl SoundLoop {
             id: -1,
             volume: 0.0,
             base_volume,
+            voice: None,
         }
     }
 
@@ -61,6 +70,9 @@ impl SoundLoop {
                     * volume_scl;
                 self.id =
                     audio.loop_sound(self.sound, volume, 1.0, audio.calc_pan(self.sound, x, y));
+                if self.id >= 0 {
+                    self.voice = Some(audio.voice_stop(self.id));
+                }
             }
         } else {
             if play {
@@ -68,7 +80,7 @@ impl SoundLoop {
             } else {
                 self.volume = (self.volume - Self::FADE_SPEED * delta).clamp(0.0, 1.0);
                 if self.volume <= 0.001 {
-                    audio.stop_voice(self.id);
+                    self.voice.take().unwrap().stop();
                     self.id = -1;
                     return;
                 }
@@ -79,9 +91,13 @@ impl SoundLoop {
         }
     }
 
-    pub fn stop(&mut self, audio: &mut impl SoundBackend) {
+    pub fn stop(&mut self, _audio: &mut impl SoundBackend) {
+        self.stop_local();
+    }
+
+    pub fn stop_local(&mut self) {
         if self.id != -1 {
-            audio.stop_voice(self.id);
+            self.voice.take().unwrap().stop();
             self.id = -1;
             self.volume = 0.0;
         }

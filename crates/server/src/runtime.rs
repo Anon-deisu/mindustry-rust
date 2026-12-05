@@ -150,6 +150,9 @@ impl ServerRuntime {
             &mut logic.world,
             Some(&mut logic.units),
             &mut loader.registry,
+            &mut logic.effects,
+            &logic.declared_sounds,
+            true,
         )?));
         if mods.has_content_errors() {
             return Err(format!(
@@ -214,10 +217,16 @@ impl ServerRuntime {
         asset_cache.load()?;
         let universe = mindustry::game::Universe::new(&settings, logic.world.items.len());
         let simulation_events = mindustry::core::simulation_events::SimulationEventBus::new();
+        mindustry::core::simulation_events::register_tile_lifecycle(&simulation_events);
+        mindustry::core::simulation_events::register_universe_sector_capture(&simulation_events);
         mindustry::world::blocks::campaign::landing_runtime::register_reset_listener(&simulation_events);
         mindustry::core::simulation_events::register_logic_play(&simulation_events);
+        mindustry::core::simulation_events::register_logic_block_destroyed_ghost(&simulation_events);
         mindustry::core::simulation_events::register_logic_block_built(&simulation_events);
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
+        mindustry::core::campaign_capture::register(&simulation_events);
+        mindustry::game::team_cleanup_events::register(&simulation_events);
+        mindustry::core::simulation_events::register_logic_block_destroyed_stats(&simulation_events);
         mindustry::core::simulation_events::register_logic_unit_destroyed(&simulation_events);
         mindustry::core::simulation_events::register_logic_unit_created(&simulation_events);
         let username = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" })?;
@@ -388,6 +397,13 @@ impl ServerRuntime {
     ) -> io::Result<()> {
         use mindustry::net::rpc_schema::RpcId;
         match packet.id {
+            id if mindustry::net::custom_packet_calls::handles_server(id) => {
+                self.with_runtime_services(|logic, services| {
+                    mindustry::net::custom_packet_calls::read_server_packet(
+                        logic, services, connection, packet,
+                    )
+                })
+            }
             RpcId::ConnectConfirm => {
                 packet.read(|_| Ok(()))?;
                 self.with_runtime_services(|logic, services| {
@@ -441,6 +457,22 @@ impl ServerRuntime {
                     &mut logic.combat,
                     connection,
                     packet,
+                )
+            }),
+            RpcId::BuildingControlSelect => self.with_runtime_services(|logic, services| {
+                let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                    state: &mut logic.state,
+                    paths: &mut logic.pathfinder,
+                    fog: &mut logic.fog,
+                    players: &mut logic.players,
+                    effects: &mut logic.effects,
+                    spawner: &mut logic.spawner,
+                    unit_physics: &mut logic.physics,
+                    services,
+                };
+                mindustry::net::building_control_calls::read_call(
+                    &mut frame, &mut logic.world, &mut logic.units, &mut logic.combat,
+                    Some(connection), packet, None,
                 )
             }),
             id if mindustry::net::input_calls::handles(id) => {
@@ -521,7 +553,12 @@ impl ServerRuntime {
                     action,
                     &params,
                     |server, net, logic| {
+                        let declared_sounds = logic.declared_sounds.clone();
+                        let mut sound = mindustry::audio::playback::SilentSoundPlayback::new(
+                            &declared_sounds, true,
+                        );
                         let mut services = mindustry::core::runtime_context::RuntimeServices {
+                            sound: Some(&mut sound),
             announcements: None,
             announcement_text: None,
                             events: self.simulation_events.clone(),
@@ -628,7 +665,7 @@ impl ServerRuntime {
         )
     }
     pub fn update_logic(&mut self, delta: f32) -> io::Result<()> {
-        self.with_runtime_services(|logic, services| logic.update(delta, services))
+        self.with_runtime_services(|logic, services| logic.update(delta, services, None))
     }
     pub fn set_state(&mut self, state: mindustry::game::State) -> io::Result<()> {
         self.with_runtime_services(|logic, services| logic.set_state(state, services))
@@ -640,7 +677,12 @@ impl ServerRuntime {
             &mut mindustry::core::runtime_context::RuntimeServices<'_>,
         ) -> io::Result<T>,
     ) -> io::Result<T> {
+        let declared_sounds = self.logic.declared_sounds.clone();
+        let mut sound = mindustry::audio::playback::SilentSoundPlayback::new(
+            &declared_sounds, true,
+        );
         let mut services = mindustry::core::runtime_context::RuntimeServices {
+            sound: Some(&mut sound),
             announcements: None,
             announcement_text: None,
             events: self.simulation_events.clone(),

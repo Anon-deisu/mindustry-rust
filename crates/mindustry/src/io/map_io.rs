@@ -294,6 +294,24 @@ pub fn generate_preview_tiles(
     image
 }
 
+/// MapIO.writeImage exports the environment palette, not a minimap preview.
+/// Synthetic building data and overlays are deliberately not represented.
+pub fn write_image(world: &World) -> crate::graphics::unit_icons::RgbaImage {
+    let mut image = crate::graphics::unit_icons::RgbaImage::new(
+        world.width() as u32, world.height() as u32,
+    );
+    for tile in &world.tiles {
+        let block = world.resolve_block(&tile.block);
+        let color = if block.has_color && !block.has_building() {
+            block.map_color.rgba()
+        } else {
+            world.resolve_block(&tile.floor).map_color.rgba()
+        };
+        image.set_raw(tile.x as u32, image.height - 1 - tile.y as u32, color.to_be_bytes());
+    }
+    image
+}
+
 fn preview_set(image: &mut crate::graphics::unit_icons::RgbaImage, x: i32, y: i32, rgba: u32) {
     if x >= 0 && y >= 0 && x < image.width as i32 && y < image.height as i32 {
         image.set_raw(x as u32, y as u32, rgba.to_be_bytes());
@@ -365,6 +383,9 @@ pub struct MapPatchContext<'a> {
     pub headless: bool,
     pub random_uuid: &'a mut dyn FnMut() -> String,
     pub planet: Option<&'a str>,
+    pub block_post_init: &'a mut crate::modding::data_patcher::BlockPostInit<'a>,
+    pub effect_reader: &'a dyn Fn(&crate::io::json_reader::Jval, &mut Vec<String>) -> Result<String, String>,
+    pub sounds: crate::modding::declared_sounds::DeclaredSounds,
     pub runtime: Option<&'a mut dyn crate::modding::data_manager::DataAssetRuntime>,
     /// Runtime loads dispatch the original synchronous, mutable-asset event here.
     /// Standalone map tools have no event listeners.
@@ -437,6 +458,9 @@ pub fn apply_document_patches(
         headless: context.headless,
         editor: false,
         planet: context.planet,
+        block_post_init: context.block_post_init,
+        effect_reader: context.effect_reader,
+        sounds: context.sounds,
         world_lifecycle: None,
         content_array_fix: context.state.content_array_fix.clone(),
     };

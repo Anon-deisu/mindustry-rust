@@ -36,7 +36,7 @@ pub struct Accelerator {
     pub launch_block: ContentRef,
     pub power_buffer_requirement: f32,
     pub launch_candidates: Option<Vec<ContentId>>,
-    pub lightning_sounds: Vec<String>,
+    pub lightning_sound: crate::audio::SoundChoice,
     pub lightning_sound_volume: f32,
     pub charge_sound: String,
     pub launch_sound: String,
@@ -75,11 +75,11 @@ impl Accelerator {
             launch_block,
             power_buffer_requirement: 0.0,
             launch_candidates: None,
-            lightning_sounds: vec![
-                "acceleratorLightning1".into(),
-                "acceleratorLightning2".into(),
-                "shootArc".into(),
-            ],
+            lightning_sound: crate::audio::SoundChoice::Random(vec![
+                crate::audio::SoundChoice::Named("acceleratorLightning1".into()),
+                crate::audio::SoundChoice::Named("acceleratorLightning2".into()),
+                crate::audio::SoundChoice::Named("shootArc".into()),
+            ].into()),
             lightning_sound_volume: 0.85,
             charge_sound: "acceleratorCharge".into(),
             launch_sound: "acceleratorLaunch".into(),
@@ -251,7 +251,7 @@ pub trait AcceleratorAnimationContext {
     fn random(&mut self) -> &mut Rand;
     fn effect(&mut self, name: &str, x: f32, y: f32, rotation: f32, color: Color);
     fn sound(&mut self, name: &str, x: f32, y: f32, pitch: f32, volume: f32);
-    fn random_sound(&mut self, names: &[String], x: f32, y: f32, pitch: f32, volume: f32);
+    fn sound_choice(&mut self, sound: &crate::audio::SoundChoice, x: f32, y: f32, pitch: f32, volume: f32);
     fn shake(&mut self, x: f32, y: f32, amount: f32, duration: f32);
     fn lightning(
         &mut self,
@@ -625,9 +625,9 @@ impl AcceleratorBuild {
             let pitch = 1.0 + context.random().range(0.1);
             let (sounds, volume) = {
                 let config = super::accelerator_runtime::borrow_definition(definition);
-                (config.lightning_sounds.clone(), config.lightning_sound_volume)
+                (config.lightning_sound.clone(), config.lightning_sound_volume)
             };
-            context.random_sound(
+            context.sound_choice(
                 &sounds,
                 x,
                 y,

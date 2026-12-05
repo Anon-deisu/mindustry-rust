@@ -1,3 +1,7 @@
+# Latest checkpoint: 114b (source-only)
+
+固定114b源码已通过全工作区检查；未发布114b可执行版本。当前可运行产物仍为112。113c已到战役选择与科技树，但进入零号地区仍缺 `spawnwave`、`setrule`、`cutscene`，正在实现。见 [114b范围与证据](docs/SNAPSHOT114B.md)。
+
 # Mindustry Rust port
 
 **Unfinished full-port project: snapshot112 Windows source checkpoint.**

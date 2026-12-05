@@ -27,6 +27,9 @@ use crate::{
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Control's original save, campaign UI and application-task operations.
+pub type SectorCaptureSave<'a> = dyn super::campaign_capture::CampaignControlHost + 'a;
+
 #[derive(Clone, Debug)]
 pub enum LogicEvent {
     Trigger(Trigger),
@@ -99,6 +102,7 @@ pub struct Logic {
     pub units: UnitWorld,
     pub players: crate::entities::PlayerWorld,
     pub effects: crate::entities::effect::EffectSystem,
+    pub declared_sounds: crate::modding::declared_sounds::DeclaredSounds,
     pub pathfinder: WorldPathfinder,
     pub spawner: WaveSpawner,
     pub weather: WeatherWorld,
@@ -155,6 +159,7 @@ impl Logic {
             world.draw_entities.clone(),
         );
         let effects = crate::entities::effect::EffectSystem::new(world.draw_entities.clone());
+        let declared_sounds = world.declared_sounds.clone();
         Self {
             time: crate::arc::util::Time::default(),
             world,
@@ -163,6 +168,7 @@ impl Logic {
             units,
             players,
             effects,
+            declared_sounds,
             pathfinder,
             spawner: WaveSpawner::new(),
             weather: WeatherWorld::default(),
@@ -547,21 +553,25 @@ impl Logic {
             && self.state.enemies > 0
     }
 
-    fn wave_time_multiplier(&self) -> f32 {
+    fn wave_time_multiplier(&self, services: &RuntimeServices<'_>) -> f32 {
         if self.state.is_campaign() {
-            self.campaign.as_ref().unwrap().wave_time_multiplier
+            services.planets[self.state.get_planet() as usize]
+                .campaign_rules.difficulty.wave_time_multiplier()
         } else {
             1.0
         }
     }
 
-    pub fn run_wave_with(&mut self, host: &mut impl WaveSpawnHost) -> io::Result<()> {
+    pub fn run_wave_with(
+        &mut self,
+        host: &mut impl WaveSpawnHost,
+        services: &mut RuntimeServices<'_>,
+    ) -> io::Result<()> {
         self.spawner
             .spawn_enemies(&mut self.world, &mut self.state, host)?;
         self.state.wave = self.state.wave.wrapping_add(1);
-        self.state.wavetime = self.state.rules.wave_spacing * self.wave_time_multiplier();
-        self.events.push(LogicEvent::Wave);
-        Ok(())
+        self.state.wavetime = self.state.rules.wave_spacing * self.wave_time_multiplier(services);
+        self.fire_wave_event(services)
     }
 
     pub fn run_wave(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
@@ -569,9 +579,6 @@ impl Logic {
         let mut host = UnitWaveSpawnHost::new(
             &mut self.units,
             &self.state.rules,
-            self.campaign
-                .as_ref()
-                .map(|campaign| campaign.enemy_spawn_multiplier),
             &mut self.wave_events,
             WaveFrame {
                 combat: &mut self.combat,
@@ -587,9 +594,29 @@ impl Logic {
             .spawn_enemies(&mut self.world, &mut self.state, &mut host)?;
         self.dispatch_wave_events();
         self.state.wave = self.state.wave.wrapping_add(1);
-        self.state.wavetime = self.state.rules.wave_spacing * self.wave_time_multiplier();
-        self.events.push(LogicEvent::Wave);
-        Ok(())
+        self.state.wavetime = self.state.rules.wave_spacing * self.wave_time_multiplier(services);
+        self.fire_wave_event(services)
+    }
+
+    pub fn fire_wave_event(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
+        UnitFrameContext {
+            state: &mut self.state,
+            paths: &mut self.pathfinder,
+            fog: &mut self.fog,
+            players: &mut self.players,
+            effects: &mut self.effects,
+            spawner: &mut self.spawner,
+            unit_physics: &mut self.physics,
+            services,
+        }.fire_combat_event(
+            &mut self.world,
+            &mut self.units,
+            &mut self.combat,
+            &mut crate::game::event_type::WaveEvent,
+            None,
+            None,
+            None,
+        )
     }
 
     pub fn skip_wave(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
@@ -616,6 +643,7 @@ impl Logic {
         &mut self,
         delta_seconds: f32,
         services: &mut RuntimeServices<'_>,
+        mut capture_save: Option<&mut SectorCaptureSave<'_>>,
     ) -> io::Result<()> {
         crate::game::map_objectives::collect_map_objectives();
         self.network_client = services.net.client();
@@ -629,6 +657,7 @@ impl Logic {
             players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
             unit_physics: &mut self.physics, services,
         }.fire_trigger(&mut self.world, &mut self.units, Trigger::Update)?;
+        services.universe.update_global(services.planets, self.network_client);
         let raw_delta = delta_seconds * 60.0;
         let delta = if raw_delta.is_nan() || raw_delta.is_infinite() {
             1.0
@@ -682,12 +711,24 @@ impl Logic {
                     |event| events.push(event),
                 ));
             }
+            if let Some(sector) = self.state.rules.sector {
+                crate::game::SectorInfo::update_sector_stats(
+                    sector, services.planets, &self.state, self.time.time,
+                    self.network_client, self.world.items.len(),
+                );
+            }
+            if self.state.is_campaign() {
+                super::campaign_runtime::update(self, services, delta)?;
+            }
             self.time.update();
             self.world.time = self.time.time;
             self.combat
                 .set_environment_state(&self.state, delta, self.network_client);
             self.units.rules = self.state.rules.clone();
-            self.run_time_tasks(delta, services)?;
+            self.run_time_tasks(
+                delta, services,
+                capture_save.as_mut().map(|host| &mut **host as &mut dyn super::campaign_capture::CampaignControlHost),
+            )?;
             self.dispatch_unit_statistics();
             self.sync_runtime_rules();
             if !self.network_client && !self.state.is_editor() {
@@ -795,7 +836,7 @@ impl Logic {
                 .push(LogicEvent::Trigger(Trigger::AfterGameUpdate));
         }
         if run_state_check {
-            self.check_game_state();
+            self.check_game_state(services, capture_save)?;
         }
         if self.state.is_playing() {
             self.units.ai.end_avoidance();
@@ -813,7 +854,10 @@ impl Logic {
             .collect();
     }
 
-    fn run_time_tasks(&mut self, delta: f32, services: &mut RuntimeServices<'_>) -> io::Result<()> {
+    fn run_time_tasks(
+        &mut self, delta: f32, services: &mut RuntimeServices<'_>,
+        mut capture_save: Option<&mut SectorCaptureSave<'_>>,
+    ) -> io::Result<()> {
         use crate::entities::simulation_timers::SimulationTask;
         let queue = self.world.timers.clone();
         queue.begin_update(delta);
@@ -829,6 +873,20 @@ impl Logic {
                 services,
             };
             match task {
+                SimulationTask::CampaignComplete(planet) => {
+                    drop(frame);
+                    capture_save.as_deref_mut().unwrap().show_complete(planet, self, services)?;
+                }
+                SimulationTask::TeamCleanup(task) => {
+                    let mut access = crate::entities::UnitCombatAccess::new(&mut self.units);
+                    crate::game::team_cleanup::run_task(
+                        &mut self.world,
+                        &mut self.combat,
+                        &mut access,
+                        &mut frame,
+                        task,
+                    )?;
+                }
                 SimulationTask::ControlLanding(task) => task.run(&mut self.world, &mut self.units, &mut self.combat, &mut frame)?,
                 SimulationTask::Combat(task) => {
                     self.combat
@@ -945,8 +1003,33 @@ impl Logic {
     /// listener updates and before swap, headless before listener updates.
     pub fn run_app_tasks(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
         let queue = self.world.app_tasks.clone();
-        queue.try_run(|task| {
-            match task {
+        queue.try_run(|task| self.run_app_task(task, services, None))
+    }
+
+    /// Executes one task at its original application queue position. The native
+    /// owner applies any UI work posted by that runnable before the next task.
+    pub fn run_app_task(
+        &mut self,
+        task: crate::entities::application_tasks::ApplicationTask,
+        services: &mut RuntimeServices<'_>,
+        capture_save: Option<&mut SectorCaptureSave<'_>>,
+    ) -> io::Result<()> {
+        match task {
+                crate::entities::application_tasks::ApplicationTask::TeamCleanup(task) => {
+                    let mut frame = UnitFrameContext {
+                        state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
+                        players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
+                        unit_physics: &mut self.physics, services,
+                    };
+                    let mut access = crate::entities::UnitCombatAccess::new(&mut self.units);
+                    crate::game::team_cleanup_events::run_task(
+                        &mut self.world, &mut self.combat, &mut access, &mut frame, task,
+                    )?;
+                }
+                crate::entities::application_tasks::ApplicationTask::CampaignAutoUnlock => {
+                    capture_save.unwrap().check_auto_unlocks(self, services)?;
+                }
+                crate::entities::application_tasks::ApplicationTask::Runnable(runnable) => runnable(),
                 crate::entities::application_tasks::ApplicationTask::FinishLaunch { remaining_posts, path, version } => {
                     if remaining_posts > 1 {
                         self.world.app_tasks.post(crate::entities::application_tasks::ApplicationTask::FinishLaunch {
@@ -982,9 +1065,8 @@ impl Logic {
                         None,
                     )?;
                 }
-            }
-            Ok(())
-        })
+        }
+        Ok(())
     }
 
     fn update_pooling(&mut self) {
@@ -1388,6 +1470,21 @@ impl Logic {
                     id,
                     delta,
                 )?;
+            } else if self.world.logistics.definitions.get(&block_object).is_some_and(|definition| {
+                matches!(&*definition.borrow(),
+                    crate::world::blocks::distribution::runtime::LogisticsBlock::ConsumeGenerator(_)
+                        | crate::world::blocks::distribution::runtime::LogisticsBlock::HeaterGenerator(_))
+            }) {
+                let reference = building.object_ref();
+                let mut frame = UnitFrameContext {
+                    state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
+                    players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
+                    unit_physics: &mut self.physics, services,
+                };
+                let mut access = crate::entities::UnitCombatAccess::new(&mut self.units);
+                crate::world::blocks::power::consume_runtime::update_live(
+                    &mut self.world, &mut self.combat, &mut access, &mut frame, &reference, delta,
+                )?;
             } else if self.world.cargo.definitions.contains_key(&block_object) {
                 let body = self.world.cargo.state_ref(&building.object_ref());
                 let building = self.world.buildings.get_mut(&id).unwrap();
@@ -1607,7 +1704,11 @@ impl Logic {
         self.events.push(LogicEvent::GameOver { winner });
     }
 
-    fn check_game_state(&mut self) {
+    fn check_game_state(
+        &mut self,
+        services: &mut RuntimeServices<'_>,
+        capture_save: Option<&mut SectorCaptureSave<'_>>,
+    ) -> io::Result<()> {
         let rules = &self.state.rules;
         let no_player_core = self.state.teams.player_cores(rules).is_empty();
         let wave_complete = self.state.enemies == 0
@@ -1638,8 +1739,20 @@ impl Logic {
                 {
                     self.state.rules.attack_mode = true;
                     self.state.rules.waves = false;
+                    crate::net::call::set_rules(
+                        services.net,
+                        &self.state.rules,
+                        services.registry,
+                        &self.world.blocks,
+                    )?;
                 } else {
-                    self.sector_capture();
+                    self.sector_capture(services, capture_save)?;
+                    if services.net.transmits(crate::net::rpc_schema::RpcId::SectorCapture) {
+                        services.net.send_rpc(&crate::net::rpc::RpcPacket::new(
+                            crate::net::rpc_schema::RpcId::SectorCapture,
+                            |_| Ok(()),
+                        )?)?;
+                    }
                 }
             }
         } else if !rules.attack_mode && no_player_core && !self.state.game_over {
@@ -1666,19 +1779,46 @@ impl Logic {
         } else if !self.state.game_over && rules.waves && wave_complete {
             self.announce_game_over(self.state.rules.default_team);
         }
+        Ok(())
     }
 
-    pub fn sector_capture(&mut self) {
+    pub fn sector_capture(
+        &mut self,
+        services: &mut RuntimeServices<'_>,
+        mut capture_save: Option<&mut SectorCaptureSave<'_>>,
+    ) -> io::Result<()> {
         self.state.rules.waves = false;
-        if self.state.rules.sector.is_none() {
+        let Some(sector) = self.state.rules.sector else {
             self.state.rules.attack_mode = false;
-            return;
-        }
-        self.events.push(LogicEvent::SectorCaptured);
+            return Ok(());
+        };
+        let info = &mut services.planets[sector.planet as usize].sectors[sector.id as usize].info;
+        let initial_capture = !info.was_captured;
+        info.was_captured = true;
+        super::campaign_capture::fire(
+            self,
+            services,
+            &mut crate::game::event_type::SectorCaptureEvent { sector, initial_capture },
+            capture_save.as_mut().map(|host| &mut **host as &mut dyn super::campaign_capture::CampaignControlHost),
+        )?;
         self.state.rules.attack_mode = false;
         self.state.rules.disable_world_processors = true;
         self.state.markers.clear();
-        self.state.rules.objectives.clear();
+        services.net.generated_call(
+            crate::net::rpc_schema::RpcId::ClearObjectives,
+            || {
+                self.state.rules.objectives.clear();
+                Ok(())
+            },
+            || crate::net::rpc::RpcPacket::new(
+                crate::net::rpc_schema::RpcId::ClearObjectives,
+                |_| Ok(()),
+            ),
+        )?;
+        if !services.headless && !services.net.client() {
+            capture_save.unwrap().save(self, services)?;
+        }
+        Ok(())
     }
 }
 

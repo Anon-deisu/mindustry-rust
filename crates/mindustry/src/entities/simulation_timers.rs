@@ -5,6 +5,8 @@ use crate::{ContentId, TeamId};
 
 #[derive(Clone)]
 pub enum SimulationTask {
+    CampaignComplete(ContentId),
+    TeamCleanup(crate::game::team_cleanup::TeamCleanupTask),
     ControlLanding(crate::core::control_landing::LandingTask),
     CoreLanding(crate::world::blocks::storage::core_lifecycle::CoreLandingTask),
     Effect(super::effect::EffectSpawn),

@@ -1,7 +1,8 @@
 // Source: core/src/mindustry/editor/WaveInfoDialog.java
 use super::{WaveGraph, WaveGraphLayout};
 use crate::{
-    ContentId, TilePosition,
+    ContentId,
+    world::TileRef,
     ai::WaveSpawner,
     arc::{
         math::{Mathf, Rand},
@@ -79,6 +80,11 @@ enum UnitChoice {
     Add,
     Change(u64),
 }
+struct SpawnChoice {
+    tile: TileRef,
+    label: String,
+    checked: bool,
+}
 enum Popup {
     Edit,
     Confirm(bool),
@@ -86,7 +92,7 @@ enum Popup {
     Units(UnitChoice),
     Effects(u64),
     Team(u64),
-    Spawn(u64, Vec<TilePosition>, usize),
+    Spawn(u64, Vec<SpawnChoice>, usize, bool),
 }
 
 /// One edited group list: the graph reads the same groups instead of a cloned presentation model.
@@ -594,18 +600,9 @@ impl WaveInfoDialog {
             Popup::Team(_) => std::iter::once(("@none".into(), true))
                 .chain(Team::base_teams().iter().map(|t| (t.name.clone(), true)))
                 .collect(),
-            Popup::Spawn(_, list, _) => list
+            Popup::Spawn(_, list, _, _) => list
                 .iter()
-                .map(|&p| {
-                    (
-                        format!(
-                            "{}, {}",
-                            crate::arc::math::geom::Point2::x(p),
-                            crate::arc::math::geom::Point2::y(p)
-                        ),
-                        true,
-                    )
-                })
+                .map(|choice| (choice.label.clone(), true))
                 .chain((!list.is_empty()).then_some(("@waves.spawn.all".into(), true)))
                 .collect(),
         }
@@ -633,9 +630,8 @@ impl WaveInfoDialog {
                 2 => self.sort == WaveSort::Type,
                 _ => self.reverse,
             },
-            Popup::Spawn(key, list, _) => {
-                self.graph.groups[self.index(*key)].spawn
-                    == if index == list.len() { -1 } else { list[index] }
+            Popup::Spawn(_, list, _, all_checked) => {
+                if index == list.len() { *all_checked } else { list[index].checked }
             }
             Popup::Team(key) => {
                 self.graph.groups[self.index(*key)].team
@@ -1021,11 +1017,17 @@ impl WaveInfoDialog {
                                 spawner.reset(world, &spawn);
                                 self.checked_spawns = true;
                             }
+                            let selected = self.graph.groups[self.index(k)].spawn;
                             let all = spawner.get_spawns();
                             self.open(Popup::Spawn(
                                 k,
-                                all.iter().take(20).copied().collect(),
+                                all.iter().take(20).map(|tile| SpawnChoice {
+                                    tile: tile.clone(),
+                                    label: format!("{}, {}", tile.x(), tile.y()),
+                                    checked: tile.pos() == selected,
+                                }).collect(),
                                 all.len(),
+                                selected == -1,
                             ));
                         }
                         _ => {}
@@ -1157,9 +1159,9 @@ impl WaveInfoDialog {
                     Some(Team::base_teams()[index - 1].id)
                 };
             }
-            Popup::Spawn(k, list, _) => {
+            Popup::Spawn(k, list, _, _) => {
                 let i = self.index(k);
-                self.graph.groups[i].spawn = if index == list.len() { -1 } else { list[index] };
+                self.graph.groups[i].spawn = if index == list.len() { -1 } else { list[index].tile.pos() };
             }
         }
         Ok(())
@@ -1467,7 +1469,7 @@ impl WaveInfoDialog {
                     }
                 }
             }
-            if let Some(Popup::Spawn(_, ref entries, total)) = self.popup {
+            if let Some(Popup::Spawn(_, ref entries, total, _)) = self.popup {
                 if entries.is_empty() {
                     list.color = WHITE;
                     list.text(

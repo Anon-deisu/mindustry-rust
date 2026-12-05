@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/game/Teams.java (TeamData cleanup and destroyPayload)
 // Source: core/src/mindustry/core/Logic.java (AI-core BlockDestroyEvent post)
-use super::{building_events::add_plan, team::DERELICT};
+use super::{building_events::add_plan_ref, team::DERELICT};
 use crate::{
     TeamId, TilePosition,
     arc::math::{Mathf, Rect, geom::Geometry},
@@ -12,8 +12,11 @@ use crate::{
     net::{rpc::RpcPacket, rpc_schema::RpcId},
     world::{
         BuildingRef, TILE_SIZE,
-        blocks::{defense::block_unit_world, payloads::Payload},
-        meta::BlockFlag,
+        blocks::{
+            defense::block_unit_world,
+            distribution::{runtime::LogisticsState, state_refs},
+            payloads::Payload,
+        },
     },
 };
 use std::{cell::RefCell, io};
@@ -85,7 +88,7 @@ pub fn destroy_to_derelict(
         if block.privileged {
             continue;
         }
-        if block.flags.contains(&BlockFlag::Core) {
+        if matches!(state_refs::state(world, units, &reference, None, None), Some(LogisticsState::Core(_))) {
             block_unit_world::kill_building_ref(
                 world, combat, units, frame, &reference, None, None,
             )?;
@@ -96,7 +99,7 @@ pub fn destroy_to_derelict(
     finish_schedule_derelict(world, combat, units, frame)?;
     for unit in &frame.state.teams.get(team).unwrap().units {
         let delay = world.rng.random(0.0, 60.0 * 5.0);
-        world.timers.schedule(
+        world.timers.run(
             delay,
             SimulationTask::TeamCleanup(TeamCleanupTask::UnitKillIfTeam {
                 unit: unit.clone(),
@@ -141,8 +144,7 @@ pub fn time_destroy(
     }
     finish_schedule_derelict(world, combat, units, frame)?;
     if let Some(sector) = frame.state.get_sector() {
-        let planet = &frame.services.planets[sector.planet as usize];
-        if planet
+        if frame.services.planets[sector.planet as usize]
             .sector_capture_replacements
             .keys()
             .any(|block| world.block_indexer.is_block_present(world.resolve_block(block).id))
@@ -158,7 +160,9 @@ pub fn time_destroy(
             );
             for (x, y) in tiles {
                 let tile = world.raw_tile(x, y);
-                if let Some(floor) = planet.sector_capture_replacements.get(&tile.floor) {
+                let replacement = frame.services.planets[sector.planet as usize]
+                    .sector_capture_replacements.get(&tile.floor).cloned();
+                if let Some(floor) = replacement {
                     if !core_within(
                         world,
                         units.world,
@@ -168,7 +172,9 @@ pub fn time_destroy(
                         tile.worldy(),
                         range,
                     ) {
-                        world.set_floor_ref(x, y, floor.clone());
+                        let reference = tile.object_ref();
+                        let floor = world.floor(&floor).map(|_| floor.clone()).unwrap();
+                        world.set_floor_on_tile(&reference, floor, units, frame, None)?;
                     }
                 }
             }
@@ -184,16 +190,22 @@ fn schedule_derelict(
     reference: BuildingRef,
 ) -> io::Result<()> {
     let building = world.resolve_building_ref(units.world, &reference, None);
-    let (id, position) = (building.id, building.pos());
+    let position = building.pos();
     DERELICT_BUFFER.with_borrow_mut(|buffer| buffer.push(position));
-    if matches!(
-        world.building_payload(id).map_err(io::Error::other)?,
-        Some(Payload::Unit(_))
-    ) {
+    let has_unit_payload = {
+        let parts = world.building_ref_parts(units.world);
+        let payload = match parts.find_payload(&reference) {
+            Some(building) => building.payload(world),
+            None => world.building_payload(parts.resolve(&reference, &[], &[], &[]).id),
+        }.map_err(io::Error::other)?;
+        matches!(payload, Some(Payload::Unit(_)))
+    };
+    if has_unit_payload {
         if frame.services.net.invokes_locally(RpcId::DestroyPayload) {
             units.destroy_building_unit_payload(world, frame, &reference)?;
         }
         if frame.services.net.transmits(RpcId::DestroyPayload) {
+            let position = world.resolve_building_ref(units.world, &reference, None).pos();
             let packet =
                 RpcPacket::new(RpcId::DestroyPayload, |output| output.write_i32(position))?;
             frame.services.net.send_rpc(&packet)?;
@@ -201,14 +213,14 @@ fn schedule_derelict(
     }
     if world.rng.chance(0.2) {
         let delay = world.rng.random(0.0, 60.0 * 6.0);
-        world.timers.schedule(
+        world.timers.run(
             delay,
             SimulationTask::TeamCleanup(TeamCleanupTask::BuildingKill(reference.clone())),
         );
     }
     let visibility = crate::core::logic::frame_build_visibility(world, frame);
     let environment = crate::core::logic::frame_build_environment(world, frame, &visibility);
-    add_plan(world, &environment, reference.id(), false, true).map_err(io::Error::other)
+    add_plan_ref(world, &environment, units.world, &reference, false, true).map_err(io::Error::other)
 }
 
 fn finish_schedule_derelict(
@@ -227,7 +239,7 @@ fn finish_schedule_derelict(
             break;
         };
         if frame.services.net.invokes_locally(RpcId::SetTeams) {
-            crate::world::blocks::power::team_change::set_teams(
+            crate::world::blocks::power::team_change::set_teams_runtime(
                 world,
                 combat,
                 units,
@@ -263,5 +275,5 @@ fn core_within(
     })
 }
 fn within(x: f32, y: f32, other_x: f32, other_y: f32, range: f32) -> bool {
-    (x - other_x) * (x - other_x) + (y - other_y) * (y - other_y) <= range * range
+    Mathf::within(x, y, other_x, other_y, range)
 }

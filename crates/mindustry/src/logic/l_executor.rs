@@ -15,6 +15,28 @@ use std::{
 
 #[derive(Clone, Debug)]
 pub enum LInstruction {
+    Spawn {
+        unit_type: VarRef,
+        x: VarRef,
+        y: VarRef,
+        rotation: VarRef,
+        team: VarRef,
+        result: VarRef,
+        effect: VarRef,
+    },
+    Fetch {
+        kind: super::FetchType,
+        result: VarRef,
+        team: VarRef,
+        index: VarRef,
+        extra: VarRef,
+    },
+    Status {
+        clear: bool,
+        effect: VarRef,
+        unit: VarRef,
+        duration: VarRef,
+    },
     Effect { effect: Option<super::EffectEntryRef>, x: VarRef, y: VarRef, rotation: VarRef, color: VarRef, data: VarRef },
     SetFlag {
         flag: VarRef,
@@ -149,6 +171,25 @@ pub struct LogicAccess {
 /// Implemented by the live world. Permission checks here correspond to
 /// LReadable/LWritable/LPrintable/Senseable, not a second simulation model.
 pub trait LogicHost {
+    fn spawn_unit(
+        &mut self,
+        unit_type: &VarRef,
+        x: &VarRef,
+        y: &VarRef,
+        rotation: &VarRef,
+        team: &VarRef,
+        result: &VarRef,
+        effect: &VarRef,
+    ) -> Result<(), LogicExecutionError>;
+    fn fetch(
+        &mut self,
+        kind: super::FetchType,
+        team: TeamId,
+        index: i32,
+        extra: Option<&LogicObject>,
+        result: &mut LVar,
+    );
+    fn status(&mut self, clear: bool, effect: &VarRef, unit: &VarRef, duration: &VarRef);
     fn effect(&mut self, effect: i32, x: f32, y: f32, rotation: f32, color: Color, data: Option<LogicObject>);
     fn set_objective_flag(&mut self, name: &[u16], value: bool) -> Result<(), LogicExecutionError>;
     fn unit_locate(
@@ -363,6 +404,27 @@ impl LExecutor {
         delta: f32,
     ) -> Result<(), LogicExecutionError> {
         match instruction {
+            LInstruction::Spawn { unit_type, x, y, rotation, team, result, effect } => {
+                host.spawn_unit(&unit_type, &x, &y, &rotation, &team, &result, &effect)?;
+            }
+            LInstruction::Fetch { kind, result, team, index, extra } => {
+                let index = index.borrow().numi();
+                let team = team.borrow().team();
+                let Some(team) = team else {
+                    return Ok(());
+                };
+                let extra = match kind {
+                    super::FetchType::Unit | super::FetchType::UnitCount
+                    | super::FetchType::Build | super::FetchType::BuildCount => {
+                        extra.borrow().obj().cloned()
+                    }
+                    _ => None,
+                };
+                host.fetch(kind, team, index, extra.as_ref(), &mut result.borrow_mut());
+            }
+            LInstruction::Status { clear, effect, unit, duration } => {
+                host.status(clear, &effect, &unit, &duration);
+            }
             LInstruction::Effect { effect, x, y, rotation, color, data } => {
                 if let Some(effect) = effect {
                     let effect = effect.borrow();

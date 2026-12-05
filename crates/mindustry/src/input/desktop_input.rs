@@ -285,6 +285,29 @@ impl DesktopInput {
         {
             self.select_units_rect(cursor_world, world, units, frame, player_handle)?;
         }
+        if !mouse_captured && !locked && frame.state.rules.possession_allowed
+            && input.down(bindings, Binding::Control) && input.tap(bindings, Binding::Select)
+        {
+            let player = frame.players.resolve_handle(player_handle);
+            let selected = self.handler.selected_unit(
+                cursor_world.x, cursor_world.y, player, world, units, &frame.state.rules,
+            )?;
+            let building = self.handler.selected_control_build(
+                cursor_world.x, cursor_world.y, player, world, units,
+            );
+            if let Some(unit) = selected {
+                super::remote_control::call_unit_control(
+                    frame, world, units, combat, Some(player_handle.id()), Some(&unit),
+                )?;
+                self.should_shoot = false;
+                self.handler.recent_respawn_timer = 1.0;
+            } else if let Some(building) = building {
+                super::remote_control::call_building_control_select(
+                    frame, world, units, combat, Some(player_handle.id()), Some(&building),
+                )?;
+                self.handler.recent_respawn_timer = 1.0;
+            }
+        }
         let player = frame.players.resolve_handle_mut(player_handle);
         // Placement and unlock queries borrow the canonical Frame only until
         // the synchronous inventory-transfer phase below.

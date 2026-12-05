@@ -103,12 +103,13 @@ impl ExplosionEffect {
             |x, y| {
                 let angle = Mathf::angle(x, y);
                 let length = 1.0 + e.fout() * self.spark_len;
-                draw.line(
-                    [e.x + x, e.y + y],
-                    [
-                        e.x + x + Angles::trnsx(angle, length),
-                        e.y + y + Angles::trnsy(angle, length),
-                    ],
+                super::lines::line_angle(
+                    draw,
+                    e.x + x,
+                    e.y + y,
+                    angle,
+                    length,
+                    true,
                 );
                 lights.add(
                     lighting,

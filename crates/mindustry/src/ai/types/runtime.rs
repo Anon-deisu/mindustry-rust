@@ -90,11 +90,6 @@ impl AiRuntime {
             now_ms,
             Some(Duration::from_millis(12)),
         );
-        self.controllers.retain(|id, controller| {
-            units.units.get(id).is_some_and(|unit| {
-                controller.bound_unit_object() == Some(unit.object_id)
-            })
-        });
         let spawn = world.block_ref(crate::content::Blocks::SPAWN);
         let spawns: Vec<_> = world
             .tiles
@@ -430,6 +425,7 @@ impl AiRuntime {
                 }
             };
         }
+        let mut reset_after_logic = false;
         let radius = match controller {
             ControllerState::Base(base) => {
                 base.update_visuals(unit, definition, &view!());
@@ -456,7 +452,9 @@ impl AiRuntime {
                 missile.base.update_visuals(unit, definition, &view!());
                 missile.update_targeting(unit, definition, &view!());
                 unload!(missile.base);
-                missile.update_movement(unit, definition, &view!());
+                if missile.update_movement(unit, definition, &view!()) {
+                    unit.kill_frame(definition, &mut world.rng, frame.services);
+                }
                 None
             }
             ControllerState::Hug(hug) => {
@@ -473,11 +471,7 @@ impl AiRuntime {
                 logic.base.update_visuals(unit, definition, &view!());
                 logic.update_targeting(unit, definition, &view!());
                 if !logic.update_movement(unit, definition, &view!(), logic_path) {
-                    unit.controller = crate::entities::units::unit_controller::assign_kind(
-                        definition,
-                        unit.team,
-                        &frame.state.rules,
-                    );
+                    reset_after_logic = true;
                 }
                 None
             }
@@ -498,21 +492,22 @@ impl AiRuntime {
                 miner.base.update_visuals(unit, definition, &view!());
                 miner.base.update_targeting(unit, definition, &view!());
                 if let Some(transfer) = miner.update_movement(unit, definition, &view!(), None) {
-                    if let Err(error) = crate::entities::comp::miner_comp::MiningRuntime::transfer_to_building(
-                        unit,
+                    if let Err(error) = crate::net::item_transfer_calls::transfer_item_to(
                         world,
+                        units,
+                        combat,
+                        frame,
+                        unit,
                         transfer.item,
                         transfer.amount,
                         transfer.x,
                         transfer.y,
                         &transfer.building,
-                        combat,
-                        &mut crate::entities::UnitCombatAccess::new(units),
-                        frame,
                     ) {
                         Self::restore_update_controller(unit, units, owned_controller, retired_controller);
                         return Err(error);
                     }
+                    miner.finish_transfer(unit, &transfer.building, &view!());
                 }
                 None
             }
@@ -555,6 +550,23 @@ impl AiRuntime {
                 None
             }
         };
+        if reset_after_logic {
+            let previous_kind = unit.controller.clone();
+            match Self::loaded_controller(
+                unit,
+                definition,
+                &frame.state.rules,
+                world.time,
+                &mut world.rng,
+            ) {
+                Ok(controller) => owned_controller = controller,
+                Err(error) => {
+                    unit.controller = previous_kind;
+                    Self::restore_update_controller(unit, units, owned_controller, retired_controller);
+                    return Err(std::io::Error::other(error));
+                }
+            }
+        }
         if let Some(radius) = radius {
             for reference in units.units_in_rect_with(
                 world,

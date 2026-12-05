@@ -26,6 +26,7 @@ use crate::{
 /// service means it was not activated/registered. A missing atlas is the
 /// source headless branch, not a synthesized texture provider.
 pub struct RuntimeServices<'a> {
+    pub sound: Option<&'a mut dyn crate::audio::playback::SoundPlayback>,
     /// Same UI announcement state, absent only in the headless application.
     pub announcements: Option<crate::ui::announcements::Announcements>,
     pub announcement_text: Option<crate::ui::announcements::AnnouncementText<'a>>,
@@ -387,5 +388,72 @@ impl PlayerUnitResolver for RuntimePlayerUnitResolver {
     ) -> std::io::Result<Option<crate::entities::unit_ref::UnitRef>> {
         let reference = world.buildings[&building].object_ref();
         self.control_block_unit_ref(world, units, &reference, rules, None, None)
+    }
+}
+
+impl RuntimeServices<'_> {
+    fn sound_listener(&self) -> crate::audio::playback::SoundListener {
+        if self.headless {
+            crate::audio::playback::SoundListener {
+                x: 0.0, y: 0.0, width: 1.0, sfx_volume_percent: 0, headless: true,
+            }
+        } else {
+            let view = self.effect_viewport.unwrap();
+            crate::audio::playback::SoundListener {
+                x: view.x, y: view.y, width: view.width,
+                sfx_volume_percent: self.settings.get_int("sfxvol"), headless: false,
+            }
+        }
+    }
+    pub fn sound_at(&mut self, random: &mut crate::arc::math::Rand,
+        name: &str, x: f32, y: f32, pitch: f32, volume: f32) {
+        if self.sound.is_some() {
+            let listener = self.sound_listener();
+            self.sound.as_deref_mut().unwrap().at(random, listener, name, x, y, pitch, volume);
+        }
+    }
+    pub fn sound_random_at(&mut self, random: &mut crate::arc::math::Rand,
+        names: &[String], x: f32, y: f32, pitch: f32, volume: f32) {
+        if self.sound.is_some() {
+            let listener = self.sound_listener();
+            self.sound.as_deref_mut().unwrap().random_at(random, listener, names, x, y, pitch, volume);
+        }
+    }
+    pub fn play_music(&mut self, name: &str, volume: f32, restart: bool) {
+        if let Some(sound) = self.sound.as_deref_mut() { sound.music(name, volume, restart); }
+    }
+    pub fn sound_global(&mut self, random: &mut crate::arc::math::Rand,
+        name: &str, volume: f32, pitch: f32, pan: f32) {
+        if self.sound.is_some() {
+            let listener = self.sound_listener();
+            self.sound.as_deref_mut().unwrap().global(random, listener, name, volume, pitch, pan);
+        }
+    }
+    pub fn sound_loop_at(&mut self, name: &str,
+        x: f32, y: f32, volume: f32, pitch: f32) {
+        if self.sound.is_some() {
+            let listener = self.sound_listener();
+            self.sound.as_deref_mut().unwrap().ambient_loop(listener, name, x, y, volume, pitch);
+        }
+    }
+    pub fn sound_loop_global(&mut self, name: &str, volume: f32, pitch: f32) {
+        if self.sound.is_some() {
+            let listener = self.sound_listener();
+            self.sound.as_deref_mut().unwrap().ambient_loop(listener, name, listener.x, listener.y, volume, pitch);
+        }
+    }
+    pub fn new_sound_loop(&mut self, name: &str, base_volume: f32) -> Option<crate::audio::SoundLoop> {
+        self.sound.as_deref().map(|sound| crate::audio::SoundLoop::new(sound.sound_id(name), base_volume))
+    }
+    pub fn update_sound_loop(&mut self, random: &mut crate::arc::math::Rand,
+        state: &mut crate::audio::SoundLoop, x: f32, y: f32,
+        playing: bool, volume_scale: f32, delta: f32) {
+        if self.sound.is_some() {
+            let listener = self.sound_listener();
+            self.sound.as_deref_mut().unwrap().update_loop(random, listener, state, x, y, playing, volume_scale, delta);
+        }
+    }
+    pub fn stop_sound_loop(&mut self, state: &mut crate::audio::SoundLoop) {
+        if let Some(sound) = self.sound.as_deref_mut() { sound.stop_loop(state); }
     }
 }

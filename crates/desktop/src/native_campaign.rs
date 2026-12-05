@@ -149,6 +149,7 @@ impl super::Application {
                 context.players.add(local);
                 context.set_state(events, State::Playing)
             }));
+        self.initialize_campaign_capture_listener();
         let mut bases = BaseRegistry::new();
         bases.load(
             &self.config.assets,
@@ -318,6 +319,23 @@ impl super::Application {
             }
             PlanetCommand::SaveCampaignRules(planet) => {
                 self.planets.all[planet as usize].save_rules(&mut self.ui.settings.settings)?;
+                if self.logic.state.is_game()
+                    && self.logic.state.is_campaign()
+                    && self.logic.state.get_planet() == planet
+                {
+                    mindustry::core::campaign_runtime::apply_campaign_rules(
+                        &mut self.logic.world,
+                        &mut self.logic.units,
+                        &mut self.logic.state,
+                        &self.planets.all[planet as usize],
+                    )?;
+                    mindustry::net::call::set_rules(
+                        &mut self.net,
+                        &self.logic.state.rules,
+                        &self.content,
+                        &self.logic.world.blocks,
+                    )?;
+                }
             }
             PlanetCommand::RememberPlanet(planet) => self.ui.settings.settings.put(
                 "lastplanet",

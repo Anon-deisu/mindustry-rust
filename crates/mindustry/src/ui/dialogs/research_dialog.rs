@@ -1,14 +1,14 @@
 // Source: core/src/mindustry/ui/dialogs/ResearchDialog.java
 use crate::{
     ContentId,
-    arc::settings::{SettingValue, Settings},
+    arc::{events::EventListener, settings::{SettingValue, Settings}},
     content::{
         ContentRegistry, Planets, SectorPresets,
         tech_tree::{TechNodeId, TechTree},
     },
-    core::{Logic, World},
+    core::{Logic, World, simulation_events::SimulationEvents},
     ctype::{ContentType, ContentValue, RuntimeUnlockContext, UnlockableContent},
-    entities::UnitWorld,
+    entities::{UnitWorld, application_tasks::ApplicationTask},
     game::{
         ObjectiveContext,
         event_type::{ResearchEvent, UnlockEvent},
@@ -25,7 +25,7 @@ use crate::{
         },
     },
 };
-use std::io;
+use std::{cell::Cell, io, rc::Rc};
 
 /// A borrow of application-owned campaign state, shared by the planet and research dialogs.
 pub struct CampaignView<'a> {
@@ -409,6 +409,7 @@ pub struct ResearchDialog {
     pub pan: [f32; 2],
     pub select_tree: bool,
     pub item_display: crate::ui::items_display::ItemsDisplay,
+    item_header: Bounds,
     nodes: Vec<ViewNode>,
     bounds: Bounds,
     viewport: [f32; 2],
@@ -418,6 +419,11 @@ pub struct ResearchDialog {
     dragging: bool,
     moved: bool,
     measured_description: Option<(TechNodeId, f32)>,
+    measured_info_width: Option<(TechNodeId, f32)>,
+    reveal_mobile_info: Option<TechNodeId>,
+    mobile_pans: Vec<(f32, f32)>,
+    needs_rebuild: Rc<Cell<bool>>,
+    rebuild_ready: Rc<Cell<bool>>,
 }
 impl Default for ResearchDialog {
     fn default() -> Self {
@@ -430,6 +436,7 @@ impl Default for ResearchDialog {
             pan: [0.0, -200.0],
             select_tree: false,
             item_display: Default::default(),
+            item_header: Bounds::default(),
             nodes: Vec::new(),
             bounds: Bounds::default(),
             viewport: [0.0; 2],
@@ -439,10 +446,46 @@ impl Default for ResearchDialog {
             dragging: false,
             moved: false,
             measured_description: None,
+            measured_info_width: None,
+            reveal_mobile_info: None,
+            mobile_pans: Vec::new(),
+            needs_rebuild: Rc::new(Cell::new(false)),
+            rebuild_ready: Rc::new(Cell::new(false)),
         }
     }
 }
 impl ResearchDialog {
+    pub fn unlock_listener(&self) -> EventListener<SimulationEvents, UnlockEvent> {
+        let needs_rebuild = self.needs_rebuild.clone();
+        let rebuild_ready = self.rebuild_ready.clone();
+        EventListener::<SimulationEvents, UnlockEvent>::new(move |_, context, _| {
+            if context.net.client() && !needs_rebuild.replace(true) {
+                let ready = rebuild_ready.clone();
+                context.world.app_tasks.post(ApplicationTask::Runnable(Rc::new(move || ready.set(true))));
+            }
+            Ok(())
+        })
+    }
+    pub fn apply_pending_unlock(&mut self, view: &CampaignView<'_>) {
+        if self.rebuild_ready.replace(false) {
+            self.needs_rebuild.set(false);
+            self.hover_node = None;
+            self.reveal_mobile_info = None;
+            self.rebuild_tree(view);
+        }
+    }
+    pub fn update(&mut self, delta_seconds: f32) {
+        if self.shown {
+            self.item_display.update(delta_seconds);
+            for (distance, age) in &mut self.mobile_pans {
+                let next = (*age + delta_seconds / 0.1).min(1.0);
+                let fade = |a: f32| a * a * a * (a * (a * 6.0 - 15.0) + 10.0);
+                self.pan[0] -= *distance * (fade(next) - fade(*age));
+                *age = next;
+            }
+            self.mobile_pans.retain(|(_, age)| *age < 1.0);
+        }
+    }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.viewport = [width, height];
         self.scale = scale;
@@ -455,9 +498,11 @@ impl ResearchDialog {
         self.shown = true;
         self.select_tree = false;
         self.hover_node = None;
+        self.reveal_mobile_info = None;
         if self.last_node != Some(root) {
             self.pan = [0.0, -200.0];
             self.zoom = 1.0;
+            self.mobile_pans.clear();
         }
         self.last_node = Some(root);
         self.refresh(view, None);
@@ -470,6 +515,10 @@ impl ResearchDialog {
             (!view.logic.network_client).then_some(&items),
             shine,
         );
+        self.rebuild_tree(view);
+    }
+    fn rebuild_tree(&mut self, view: &CampaignView<'_>) {
+        let root = *self.last_node.get_or_insert(view.tree.roots[0]);
         self.nodes.clear();
         let mut tree = Tree::default();
         fn add(
@@ -544,7 +593,7 @@ impl ResearchDialog {
         self.clamp();
     }
     fn clamp(&mut self) {
-        let s = self.scale * self.zoom;
+        let s = self.scale;
         self.pan[0] = self.pan[0].clamp(
             -self.bounds.width - self.bounds.x + 60.0 - self.viewport[0] / (2.0 * s),
             self.viewport[0] / (2.0 * s) - 60.0 - self.bounds.x,
@@ -602,26 +651,68 @@ impl ResearchDialog {
         let node = self.nodes.iter().find(|node| node.id == id).unwrap();
         let n = self.node_bounds(node);
         let tech = view.tree.get(id);
-        let lines = if view.node_selectable(id) {
-            tech.requirements.len()
+        let unlocked = view.unlocked(&tech.content);
+        let lines = if unlocked || view.logic.network_client {
+            1
+        } else if view.node_selectable(id) {
+            tech.requirements
+                .iter()
+                .zip(&tech.finished_requirements)
+                .filter(|(required, finished)| required.amount > finished.amount)
+                .count()
+                + usize::from(tech.finished_requirements.iter().any(|stack| stack.amount > 0))
         } else {
             tech.objectives
                 .iter()
                 .filter(|objective| !objective.complete(view))
                 .count()
+                + usize::from(!tech.objectives.is_empty())
         };
-        let height = (92.0 + lines as f32 * 29.0 + if self.mobile { 44.0 } else { 0.0 })
-            * self.scale
-            + self
-                .measured_description
-                .filter(|(node, _)| *node == id)
-                .map_or(0.0, |(_, height)| height);
+        let scale = self.scale * self.zoom;
+        let height = (72.0 + lines as f32 * 29.0
+            + if self.mobile && !unlocked && !view.logic.network_client { 44.0 } else { 0.0 })
+            * scale + self.description_height(id);
         Bounds::new(
             n.x + n.width,
             n.y + n.height - height,
-            300.0 * self.scale,
+            self.measured_info_width.filter(|(node, _)| *node == id)
+                .map_or(300.0 * scale, |(_, width)| width),
             height,
         )
+    }
+    fn description_height(&self, id: TechNodeId) -> f32 {
+        self.measured_description
+            .filter(|(node, _)| *node == id)
+            .map_or(0.0, |(_, height)| height)
+    }
+    fn research_button(&self, view: &CampaignView<'_>, id: TechNodeId) -> Option<Bounds> {
+        (self.mobile && !view.unlocked(&view.tree.get(id).content) && !view.logic.network_client)
+            .then(|| {
+                let info = self.info_bounds(view, id);
+                let scale = self.scale * self.zoom;
+                Bounds::new(
+                    info.x + 8.0 * scale,
+                    info.y + 8.0 * scale + self.description_height(id),
+                    info.width - 16.0 * scale,
+                    44.0 * scale,
+                )
+            })
+    }
+    fn info_button(&self, view: &CampaignView<'_>, id: TechNodeId) -> Bounds {
+        let info = self.info_bounds(view, id);
+        let scale = self.scale * self.zoom;
+        let bottom = self.research_button(view, id)
+            .map_or(info.y + 8.0 * scale + self.description_height(id), |button| button.y + button.height);
+        Bounds::new(info.x + 8.0 * scale, bottom, 50.0 * scale,
+            info.y + info.height - 8.0 * scale - bottom)
+    }
+    fn draw_info_icon(&self, list: &mut DrawList, name: &str, center: [f32; 2]) {
+        let parent_transform = list.transform;
+        let mut image_transform = crate::arc::math::Mat::new();
+        image_transform.set_affine(self.zoom, 0.0, center[0], 0.0, self.zoom, center[1]);
+        list.transform.mul(&image_transform);
+        crate::ui::icon_draw::centered(list, icon_code(name).unwrap(), [0.0, 0.0]);
+        list.transform = parent_transform;
     }
     fn hit(&self, view: &CampaignView<'_>) -> Option<Hit> {
         let [x, y] = self.pointer;
@@ -646,23 +737,17 @@ impl ResearchDialog {
             return Some(Hit::RootSelect);
         }
         if !view.logic.network_client
-            && Bounds::new(
-                12.0 * self.scale,
-                self.viewport[1] - 64.0 * self.scale,
-                220.0 * self.scale,
-                52.0 * self.scale,
-            )
-            .contains(x, y)
+            && self.item_header.contains(x, y)
         {
             return Some(Hit::Items);
         }
         if let Some(id) = self.hover_node {
             let info = self.info_bounds(view, id);
             if info.contains(x, y) {
-                if self.mobile && y < info.y + 44.0 * self.scale {
+                if self.research_button(view, id).is_some_and(|button| button.contains(x, y)) {
                     return Some(Hit::Research(id));
                 }
-                if view.node_selectable(id) && x < info.x + 48.0 * self.scale {
+                if view.node_selectable(id) && self.info_button(view, id).contains(x, y) {
                     return Some(Hit::Info(id));
                 }
                 return None;
@@ -704,6 +789,13 @@ impl ResearchDialog {
             }
             UiInput::PointerDown => {
                 self.pressed = self.hit(view);
+                if self.mobile && self.pressed.is_none() && !self.select_tree
+                    && !self.hover_node.is_some_and(|id| {
+                        self.info_bounds(view, id).contains(self.pointer[0], self.pointer[1])
+                    })
+                {
+                    self.hover_node = None;
+                }
                 self.dragging =
                     self.pressed.is_none() || matches!(self.pressed, Some(Hit::Node(_)));
                 self.moved = false;
@@ -735,18 +827,15 @@ impl ResearchDialog {
                             self.hover_node = None;
                             self.pan = [0.0, -200.0];
                             self.zoom = 1.0;
+                            self.mobile_pans.clear();
                             self.refresh(view, None);
                         }
                         Some(Hit::Info(id)) => {
                             return Some(ResearchCommand::ContentInfo(view.tree.get(id).content.clone()));
                         }
-                        Some(Hit::Node(id)) if self.mobile => {
+                        Some(Hit::Node(id)) if self.mobile && !view.logic.network_client => {
                             self.hover_node = Some(id);
-                            let info = self.info_bounds(view, id);
-                            if info.x + info.width > self.viewport[0] {
-                                self.pan[0] -= (info.x + info.width - self.viewport[0])
-                                    / (self.scale * self.zoom);
-                            }
+                            self.reveal_mobile_info = Some(id);
                         }
                         Some(Hit::Node(id) | Hit::Research(id))
                             if !view.logic.network_client
@@ -778,23 +867,83 @@ impl ResearchDialog {
         if !self.shown {
             return;
         }
+        self.clamp();
+        let items = view.research_items(self.last_node.unwrap());
         self.measured_description = self.hover_node.and_then(|id| {
             let content = view.content(&view.tree.get(id).content);
-            (content.inline_description && view.node_selectable(id))
-                .then_some(content.description.as_deref())
+            (content.description.is_some() && content.inline_description && view.node_selectable(id))
+                .then(|| content.display_description(|name| view.bundle.format("mod.display", &[name])))
                 .flatten()
                 .map(|description| {
+                    let scale = self.scale * self.zoom;
                     (
                         id,
                         metrics.wrapped_height(
-                            description,
+                            &description,
                             FontKind::Default,
-                            self.scale,
-                            270.0 * self.scale,
-                        ) + 12.0 * self.scale,
+                            scale,
+                            270.0 * scale,
+                        ) + 12.0 * scale,
                     )
                 })
         });
+        self.measured_info_width = self.hover_node.map(|id| {
+            let node = view.tree.get(id);
+            let selectable = view.node_selectable(id);
+            let unlocked = view.unlocked(&node.content);
+            let scale = self.scale * self.zoom;
+            let width = |text: &str| metrics.width(text, FontKind::Default, scale);
+            let mut body_width = width(if selectable {
+                &view.content(&node.content).localized_name
+            } else { "[accent]???" });
+            if unlocked || view.logic.network_client {
+                body_width = body_width.max(width(view.bundle.resolve(
+                    if unlocked { "@completed" } else { "@locked" })));
+            } else if selectable {
+                if node.finished_requirements.iter().any(|stack| stack.amount > 0) {
+                    let mut sum = 0.0_f32;
+                    let mut used = 0.0_f32;
+                    for (required, finished) in node.requirements.iter().zip(&node.finished_requirements) {
+                        sum += view.logic.world.items[required.item as usize].cost * required.amount as f32;
+                        used += view.logic.world.items[finished.item as usize].cost * finished.amount as f32;
+                    }
+                    let progress = ((used / sum * 100.0) as i32).min(99);
+                    body_width = body_width.max(width(&view.bundle.format("research.progress", &[&progress.to_string()])));
+                }
+                for (required, finished) in node.requirements.iter().zip(&node.finished_requirements)
+                    .filter(|(required, finished)| required.amount > finished.amount)
+                {
+                    let amount = required.amount - finished.amount;
+                    let available = items.get(required.item).min(amount);
+                    let item = &view.logic.world.items[required.item as usize];
+                    body_width = body_width.max(27.0 * scale + width(&format!("{} {} / {}",
+                        item.localized_name,
+                        crate::ui::format::format_amount(available as i64, view.bundle),
+                        crate::ui::format::format_amount(amount as i64, view.bundle))));
+                }
+            } else if !node.objectives.is_empty() {
+                body_width = body_width.max(width(view.bundle.resolve("@complete")));
+                for objective in node.objectives.iter().filter(|objective| !objective.complete(view)) {
+                    body_width = body_width.max(width(&format!("> {}", objective.display(view))) + 27.0 * scale);
+                }
+            }
+            let mut panel_width = body_width + if selectable { 84.0 } else { 34.0 } * scale;
+            if self.description_height(id) > 0.0 {
+                panel_width = panel_width.max(294.0 * scale);
+            }
+            if self.mobile && !unlocked && !view.logic.network_client {
+                panel_width = panel_width.max(width(view.bundle.resolve("@research")) + 64.0 * scale);
+            }
+            (id, panel_width)
+        });
+        if let Some(id) = self.reveal_mobile_info.take().filter(|id| self.hover_node == Some(*id)) {
+            let info = self.info_bounds(view, id);
+            let right = (info.x + info.width - self.viewport[0] / 2.0) / self.zoom
+                + self.viewport[0] / 2.0;
+            if right > self.viewport[0] {
+                self.mobile_pans.push(((right - self.viewport[0]) / self.scale, 0.0));
+            }
+        }
         styles.drawables["black9"].draw(
             list,
             Bounds::new(0.0, 0.0, self.viewport[0], self.viewport[1]),
@@ -832,7 +981,6 @@ impl ResearchDialog {
                 }
             }
         }
-        let items = view.research_items(self.last_node.unwrap());
         for node in &self.nodes {
             if !node.visible {
                 continue;
@@ -863,12 +1011,14 @@ impl ResearchDialog {
             };
             if selectable {
                 if let Some(icon) = &content.ui_icon {
+                    let fit = (32.0 * self.scale * self.zoom / icon.width)
+                        .min(32.0 * self.scale * self.zoom / icon.height);
                     list.sprite(
                         &icon.name,
                         bounds.x + bounds.width / 2.0,
                         bounds.y + bounds.height / 2.0,
-                        32.0 * self.scale * self.zoom,
-                        32.0 * self.scale * self.zoom,
+                        icon.width * fit,
+                        icon.height * fit,
                         0.0,
                     );
                 }
@@ -900,14 +1050,16 @@ impl ResearchDialog {
         } else {
             0.0
         };
+        let item_bounds = Bounds::new(
+            0.0,
+            self.viewport[1] - 350.0 * self.scale - item_margin,
+            250.0 * self.scale,
+            350.0 * self.scale,
+        );
+        self.item_header = crate::ui::items_display::ItemsDisplay::header_bounds(item_bounds, metrics, self.scale);
         self.item_display.draw(
             list,
-            Bounds::new(
-                0.0,
-                self.viewport[1] - 350.0 * self.scale - item_margin,
-                250.0 * self.scale,
-                350.0 * self.scale,
-            ),
+            item_bounds,
             &view.logic.world.items,
             view.bundle,
             styles,
@@ -956,115 +1108,111 @@ impl ResearchDialog {
             let node = view.tree.get(id);
             let selectable = view.node_selectable(id);
             let unlocked = view.unlocked(&node.content);
+            let scale = self.scale * self.zoom;
+            let text_x = b.x + if selectable { 67.0 } else { 17.0 } * scale;
+            let mut y = b.y + b.height - 56.0 * scale;
             list.color = WHITE;
-            list.nine_patch("button", b.rect(), self.scale);
+            list.nine_patch("button", b.rect(), scale);
             list.text(
                 if selectable {
                     &view.content(&node.content).localized_name
                 } else {
                     "[accent]???"
                 },
-                [b.x + 52.0 * self.scale, b.y + b.height - 24.0 * self.scale],
-                self.scale,
+                [text_x, b.y + b.height - 24.0 * scale],
+                scale,
                 0.0,
                 align::LEFT,
                 FontKind::Default,
             );
             if selectable {
-                crate::ui::icon_draw::centered(
-                    list,
-                    icon_code("info").unwrap(),
-                    [b.x + 24.0 * self.scale, b.y + b.height - 28.0 * self.scale],
-                );
+                let button = self.info_button(view, id);
+                self.draw_info_icon(list, "info", [button.x + button.width / 2.0, button.y + button.height / 2.0]);
             }
-            if unlocked {
+            if unlocked || view.logic.network_client {
+                if !unlocked {
+                    list.color = crate::graphics::Pal::REMOVE;
+                }
                 list.text(
-                    view.bundle.resolve("@completed"),
-                    [b.x + 52.0 * self.scale, b.y + b.height - 56.0 * self.scale],
-                    self.scale,
+                    view.bundle.resolve(if unlocked { "@completed" } else { "@locked" }),
+                    [text_x, y],
+                    scale,
                     0.0,
                     align::LEFT,
                     FontKind::Default,
                 );
             } else if selectable {
-                for (i, (required, finished)) in node
-                    .requirements
-                    .iter()
-                    .zip(&node.finished_requirements)
-                    .filter(|(r, f)| r.amount > f.amount)
-                    .enumerate()
+                if node.finished_requirements.iter().any(|stack| stack.amount > 0) {
+                    let mut sum = 0.0_f32;
+                    let mut used = 0.0_f32;
+                    for (required, finished) in node.requirements.iter().zip(&node.finished_requirements) {
+                        sum += view.logic.world.items[required.item as usize].cost * required.amount as f32;
+                        used += view.logic.world.items[finished.item as usize].cost * finished.amount as f32;
+                    }
+                    let progress = ((used / sum * 100.0) as i32).min(99);
+                    list.color = rgba(0xbfbfbfff);
+                    list.text(
+                        view.bundle.format("research.progress", &[&progress.to_string()]),
+                        [text_x, y], scale, 0.0, align::LEFT, FontKind::Default,
+                    );
+                    y -= 29.0 * scale;
+                }
+                for (required, finished) in node.requirements.iter().zip(&node.finished_requirements)
+                    .filter(|(required, finished)| required.amount > finished.amount)
                 {
                     let amount = required.amount - finished.amount;
                     let item = &view.logic.world.items[required.item as usize];
-                    let y = b.y + b.height - (56.0 + i as f32 * 29.0) * self.scale;
-                    list.color = if items.has(required.item) {
-                        rgba(0xbfbfbfff)
-                    } else {
-                        rgba(0xff341cff)
-                    };
-                    list.text(
-                        format!(
-                            "{}  {} / {}",
-                            item.localized_name,
-                            crate::ui::format::format_amount(
-                                items.get(required.item).min(amount) as i64,
-                                view.bundle
-                            ),
-                            crate::ui::format::format_amount(amount as i64, view.bundle)
-                        ),
-                        [b.x + 12.0 * self.scale, y],
-                        self.scale,
-                        0.0,
-                        align::LEFT,
-                        FontKind::Default,
-                    );
-                }
-            } else {
-                for (i, objective) in node
-                    .objectives
-                    .iter()
-                    .filter(|objective| !objective.complete(view))
-                    .enumerate()
-                {
+                    let icon = item.ui_icon.as_ref().unwrap();
+                    list.color = WHITE;
+                    list.sprite(&icon.name, text_x + 12.0 * scale, y, 24.0 * scale, 24.0 * scale, 0.0);
                     list.color = rgba(0xbfbfbfff);
+                    list.text(&item.localized_name, [text_x + 27.0 * scale, y], scale,
+                        0.0, align::LEFT, FontKind::Default);
+                    list.color = if items.has(required.item) { rgba(0xbfbfbfff) } else { rgba(0xff341cff) };
                     list.text(
-                        format!("> {}", objective.display(view)),
-                        [
-                            b.x + 12.0 * self.scale,
-                            b.y + b.height - (56.0 + i as f32 * 29.0) * self.scale,
-                        ],
-                        self.scale,
-                        0.0,
-                        align::LEFT,
-                        FontKind::Default,
+                        format!(" {} / {}",
+                            crate::ui::format::format_amount(items.get(required.item).min(amount) as i64, view.bundle),
+                            crate::ui::format::format_amount(amount as i64, view.bundle)),
+                        [text_x + 27.0 * scale + metrics.width(&item.localized_name, FontKind::Default, scale), y],
+                        scale, 0.0, align::LEFT, FontKind::Default,
                     );
+                    y -= 29.0 * scale;
+                }
+            } else if !node.objectives.is_empty() {
+                list.text(view.bundle.resolve("@complete"), [text_x, y], scale, 0.0, align::LEFT, FontKind::Default);
+                y -= 29.0 * scale;
+                for objective in node.objectives.iter().filter(|objective| !objective.complete(view)) {
+                    let text = format!("> {}", objective.display(view));
+                    let width = metrics.width(&text, FontKind::Default, scale);
+                    list.color = rgba(0xbfbfbfff);
+                    list.text(text, [text_x, y], scale, 0.0, align::LEFT, FontKind::Default);
+                    list.color = rgba(0xff341cff);
+                    self.draw_info_icon(list, "cancel", [text_x + width + 15.0 * scale, y]);
+                    y -= 29.0 * scale;
                 }
             }
             if let Some((_, height)) = self.measured_description.filter(|(node, _)| *node == id) {
                 list.color = rgba(0xbfbfbfff);
                 list.text_wrapped(
-                    view.content(&node.content).description.as_deref().unwrap(),
-                    [
-                        b.x + 12.0 * self.scale,
-                        b.y + height + if self.mobile { 44.0 * self.scale } else { 0.0 }
-                            - 6.0 * self.scale,
-                    ],
-                    270.0 * self.scale,
-                    self.scale,
-                    align::TOP | align::LEFT,
-                    FontKind::Default,
+                    view.content(&node.content).display_description(|name| view.bundle.format("mod.display", &[name])).unwrap(),
+                    [b.x + 12.0 * scale, b.y + height - 6.0 * scale],
+                    270.0 * scale, scale, align::TOP | align::LEFT, FontKind::Default,
                 );
             }
-            if self.mobile && !unlocked && !view.logic.network_client {
-                list.color = if selectable { WHITE } else { rgba(0x888888ff) };
-                list.text(
-                    view.bundle.resolve("@research"),
-                    [b.x + b.width / 2.0, b.y + 22.0 * self.scale],
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Default,
+            if let Some(button) = self.research_button(view, id) {
+                list.color = WHITE;
+                list.nine_patch(
+                    if !selectable { "button" }
+                    else if self.pressed == Some(Hit::Research(id)) { "button-down" }
+                    else { "button-over" }, button.rect(), scale,
                 );
+                list.color = if selectable { WHITE } else { rgba(0x888888ff) };
+                let label = view.bundle.resolve("@research");
+                let width = metrics.width(label, FontKind::Default, scale);
+                let center = [button.x + button.width / 2.0, button.y + button.height / 2.0];
+                self.draw_info_icon(list, "ok", [center[0] - width / 2.0 - 16.0 * scale, center[1]]);
+                list.text(label, [center[0] + 16.0 * scale, center[1]], scale, 0.0,
+                    align::CENTER, FontKind::Default);
             }
         }
         if self.select_tree {

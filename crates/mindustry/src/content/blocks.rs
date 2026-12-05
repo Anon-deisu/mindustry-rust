@@ -64,7 +64,7 @@ use crate::{
             },
         },
         consumers::{
-            ConsumeCoolant, ConsumeItemExplosive, ConsumeItemFlammable, ConsumeItemRadioactive,
+            ConsumeCoolant, ConsumeItemExplode, ConsumeItemExplosive, ConsumeItemFlammable, ConsumeItemRadioactive,
             ConsumeItems, ConsumeLiquid, ConsumeLiquidFlammable, ConsumeLiquids, ConsumePower,
             Consumer,
         },
@@ -9392,6 +9392,7 @@ impl Blocks {
                 ItemStack::new(Items::LEAD, 15),
             ];
             b.add_consumer(Consumer::ItemFlammable(ConsumeItemFlammable::default()));
+            b.add_consumer(Consumer::ItemExplode(ConsumeItemExplode::default()));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2523:31"));
@@ -9499,6 +9500,7 @@ impl Blocks {
             ];
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::WATER, 0.1)));
             b.add_consumer(Consumer::ItemFlammable(ConsumeItemFlammable::default()));
+            b.add_consumer(Consumer::ItemExplode(ConsumeItemExplode::default()));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2554:26"));
@@ -14411,9 +14413,10 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 150),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(4.0, 0.0, false)));
-            initialize(&mut b, items, liquids);
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6840:21"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LaunchPad(config)));
         }
 
@@ -14443,9 +14446,10 @@ impl Blocks {
                 9.0 / 60.0,
             )));
             b.add_consumer(Consumer::Power(ConsumePower::new(8.0, 0.0, false)));
-            initialize(&mut b, items, liquids);
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6850:29"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LaunchPad(config)));
         }
 
@@ -14468,12 +14472,10 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 100),
                 ItemStack::new(Items::TITANIUM, 100),
             ];
-            config.init(&mut b);
             b.requirements.sort_by_key(|stack| stack.item);
-            // LandingPad's installed Item handler accepts UnlockableContent.
-            b.initialize_content(items, liquids, true);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6862:22"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LandingPad(config)));
         }
 
@@ -14501,11 +14503,10 @@ impl Blocks {
                 ItemStack::new(Items::PHASE_FABRIC, 5000),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(10.0, 0.0, false)));
-            let launch_requirements = &all.resolve(&config.launch_block).requirements;
-            config.init(&mut b, launch_requirements, items.len());
-            initialize(&mut b, items, liquids);
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6873:37"));
             registry.bind_block(reference.clone());
+            logistics.pending_content_initialization.push(reference.clone());
             logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Accelerator(config)));
         }
 
@@ -27345,5 +27346,11 @@ impl Blocks {
             effects.register_radial("landing-pad-cooling", steam, 4, 90.0, 0.0, 9.5, 180.0);
         }
         crate::content::block_missiles::load_effects(effects);
+        crate::entities::effect::payload_transfer::register(
+            effects, "payload-mass-driver-transfer", 11.0,
+        );
+        crate::entities::effect::payload_transfer::register(
+            effects, "large-payload-mass-driver-transfer", 11.0,
+        );
     }
 }

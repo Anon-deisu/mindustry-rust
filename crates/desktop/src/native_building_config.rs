@@ -57,13 +57,15 @@ impl super::Application {
                     sound,
                 } => {
                     self.submit_tile_configuration(building.clone(), value.into_object())?;
-                    let building =
-                        self.logic
-                            .world
+                    let (x, y) = {
+                        let building = self.logic.world
                             .resolve_building_ref(&self.logic.units, &building, None);
-                    if let Some(audio) = &mut self.audio {
-                        audio.play_at(audio.sound_id(&sound), building.x, building.y, 1.0, 1.0);
-                    }
+                        (building.x, building.y)
+                    };
+                    self.with_simulation(|logic, services| {
+                        services.sound_at(&mut logic.world.rng, &sound, x, y, 1.0, 1.0);
+                        Ok(())
+                    })?;
                 }
                 BuildingConfigCommand::AcceptMessage { building, text } => {
                     self.submit_tile_configuration(building, Object::from_utf16(text))?;
@@ -99,10 +101,14 @@ impl super::Application {
                     self.ui.show_light_color(building, color);
                 }
                 BuildingConfigCommand::PlaySound { building, sound } => {
-                    let building = &self.logic.world.buildings[&building];
-                    if let Some(audio) = &mut self.audio {
-                        audio.play_at(audio.sound_id(&sound), building.x, building.y, 1.0, 1.0);
-                    }
+                    let (x, y) = {
+                        let building = &self.logic.world.buildings[&building];
+                        (building.x, building.y)
+                    };
+                    self.with_simulation(|logic, services| {
+                        services.sound_at(&mut logic.world.rng, &sound, x, y, 1.0, 1.0);
+                        Ok(())
+                    })?;
                 }
                 command @ BuildingConfigCommand::Campaign { .. } => {
                     return Ok(Some(UiAction::BuildingConfig(command)));

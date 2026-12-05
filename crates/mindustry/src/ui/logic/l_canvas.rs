@@ -696,7 +696,8 @@ impl LCanvas {
             UiInput::KeyF5
             | UiInput::KeyBindingEvent(_)
             | UiInput::PointerRightDown
-            | UiInput::PointerRightUp => {}
+            | UiInput::PointerRightUp
+            | UiInput::PointerMiddleUp => {}
             UiInput::KeyEscape => self.clear_interaction(),
             UiInput::Scroll { amount } => {
                 let pane = self.selection_pane();

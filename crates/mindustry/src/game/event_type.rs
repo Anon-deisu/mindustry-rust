@@ -295,16 +295,51 @@ impl BulletCreateEvent {
 }
 reusable_event!(TilePreChangeEvent { tile: crate::world::TileRef });
 reusable_event!(TileChangeEvent { tile: crate::world::TileRef });
-reusable_event!(TileFloorChangeEvent {
-    tile: TilePosition,
-    previous: ContentId,
-    floor: ContentId
-});
-reusable_event!(TileOverlayChangeEvent {
-    tile: TilePosition,
-    previous: ContentId,
-    overlay: ContentId
-});
+// Tile keeps one floor event and one overlay event and reuses them through
+// nested dispatch. A handle clone shares their fields; no RefCell guard crosses
+// Events.fire or a listener. The application's unique World owns these handles.
+macro_rules! terrain_event {
+    ($name:ident, $data:ident, $current:ident) => {
+        #[derive(Debug, Default)]
+        struct $data {
+            tile: Option<crate::world::TileRef>,
+            previous: Option<crate::ctype::ContentRef>,
+            $current: Option<crate::ctype::ContentRef>,
+        }
+        #[derive(Clone, Debug, Default)]
+        pub struct $name {
+            data: std::rc::Rc<std::cell::RefCell<$data>>,
+        }
+        impl $name {
+            pub fn set(
+                &mut self,
+                tile: crate::world::TileRef,
+                previous: crate::ctype::ContentRef,
+                $current: crate::ctype::ContentRef,
+            ) -> &mut Self {
+                {
+                    let mut data = self.data.borrow_mut();
+                    data.tile = Some(tile);
+                    data.previous = Some(previous);
+                    data.$current = Some($current);
+                }
+                self
+            }
+            pub fn tile(&self) -> Option<crate::world::TileRef> {
+                self.data.borrow().tile.clone()
+            }
+            pub fn previous(&self) -> Option<crate::ctype::ContentRef> {
+                self.data.borrow().previous.clone()
+            }
+            pub fn $current(&self) -> Option<crate::ctype::ContentRef> {
+                self.data.borrow().$current.clone()
+            }
+        }
+    };
+}
+terrain_event!(TileFloorChangeEvent, TileFloorChangeData, floor);
+terrain_event!(TileOverlayChangeEvent, TileOverlayChangeData, overlay);
+
 reusable_event!(BuildTeamChangeEvent {
     previous: TeamId,
     build: BuildingRef

@@ -10,7 +10,7 @@ use crate::{
     core::World,
     entities::{
         BulletSpawn, CombatWorld, UnitWorld,
-        fires::{FireContext, FireEvent, Fires},
+        fires::{FireContext, Fires},
         puddles::Puddles,
     },
     graphics::{DrawList, Drawf, Layer, Pal},
@@ -141,11 +141,9 @@ impl Fire {
         fire.warmup += context.delta;
         let sound_position = (fire.x, fire.y);
         if !context.headless {
-            world.fires.events.push(FireEvent::SoundLoop {
-                x: sound_position.0,
-                y: sound_position.1,
-                volume: 0.07,
-            });
+            frame.services.sound_loop_at(
+                "loopFire", sound_position.0, sound_position.1, 0.07, 1.0,
+            );
         }
         let speed = 1.0 + Mathf::max_zero(context.environment_water * 10.0);
         let fire = world.fires.resolve_mut(&identity);

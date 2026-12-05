@@ -9,6 +9,7 @@ pub struct Fracker {
 impl Fracker {
     pub fn new(block: &mut Block, pump: SolidPump) -> Self {
         block.has_items = true;
+        block.ambient_sound = "loopDrill".into();
         block.ambient_sound_volume = 0.03;
         block.env_required |= crate::world::meta::env::GROUND_OIL;
         Self {

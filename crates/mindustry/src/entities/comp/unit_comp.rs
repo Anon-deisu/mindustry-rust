@@ -928,20 +928,49 @@ impl Unit {
             self.events.push(UnitEvent::ShieldBreak(self.id));
         }
     }
+    pub(crate) fn process_damage_frame(
+        &mut self,
+        result: ShieldDamage,
+        def: &UnitType,
+        random: &mut Rand,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+    ) {
+        if result.health_event == HealthEvent::Killed {
+            self.killed_frame(def, random, services);
+        }
+        if result.shield_broken {
+            self.events.push(UnitEvent::ShieldBreak(self.id));
+        }
+    }
+    pub fn kill_frame(
+        &mut self,
+        def: &UnitType,
+        random: &mut Rand,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+    ) {
+        if !self.dead && def.killable {
+            let _ = self.health_comp.kill();
+            self.killed_frame(def, random, services);
+        }
+    }
     pub fn kill(&mut self, def: &UnitType) {
         if !self.dead && def.killable {
             let _ = self.health_comp.kill();
             self.killed(def);
         }
     }
-    pub fn killed(&mut self, def: &UnitType) {
+    fn mark_killed(&mut self, def: &UnitType) {
         self.was_player = self.local;
         self.health = self.health.min(0.0);
         self.dead = true;
         self.events.push(UnitEvent::Killed(self.id));
         if !def.flying || !def.create_wreck {
             self.pending_destroy = true;
-        } else {
+        }
+    }
+    pub fn killed(&mut self, def: &UnitType) {
+        self.mark_killed(def);
+        if def.flying && def.create_wreck {
             self.events.push(UnitEvent::Sound {
                 unit: self.id,
                 name: def.wreck_sound.clone(),
@@ -949,6 +978,17 @@ impl Unit {
                 y: self.y,
                 volume: def.wreck_sound_volume,
             });
+        }
+    }
+    pub fn killed_frame(
+        &mut self,
+        def: &UnitType,
+        random: &mut Rand,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+    ) {
+        self.mark_killed(def);
+        if def.flying && def.create_wreck {
+            services.sound_at(random, &def.wreck_sound, self.x, self.y, 1.0, def.wreck_sound_volume);
         }
     }
     pub fn heal(&mut self, amount: f32) {

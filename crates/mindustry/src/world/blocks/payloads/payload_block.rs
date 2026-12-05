@@ -70,6 +70,9 @@ impl Default for PayloadBlockState {
     }
 }
 impl PayloadBlockState {
+    pub fn draw_team_top(&mut self) {
+        self.carried = false;
+    }
     pub fn accept_payload(&self) -> bool {
         self.payload.is_none()
     }

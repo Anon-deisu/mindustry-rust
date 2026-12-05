@@ -1,0 +1,12 @@
+{
+  "completed_utc": "2026-12-05T04:51:27.411596+00:00",
+  "snapshot": "diagnostic114a-src",
+  "manifest_sha256": "9faf1317c0aa5614270619cbbdbd58a44df0c7f193e6fc45acfad6de9531217c",
+  "exit_code": 101,
+  "errors": 2,
+  "source_hashes_unchanged_after_check": true,
+  "desktop_build_deferred_until_real_spawnwave_repair": true,
+  "ran_tests": false,
+  "ran_native": false,
+  "ran_git": false
+}

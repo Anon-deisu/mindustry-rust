@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/world/consumers/ConsumeItemExplode.java
-use super::{Consume, consume_item_filter::get_consumed};
+use super::{Consume, Consumer, ConsumerRef, consume_item_filter::get_consumed};
 use crate::{
     ContentId,
     arc::math::Mathf,
@@ -55,31 +55,6 @@ impl ConsumeItemExplode {
         get_consumed(building, items, |item| self.consumes(item))
     }
 
-    pub fn update(&self, context: &mut impl ConsumeItemExplodeContext) -> io::Result<()> {
-        if let Some(item) = self.get_consumed(context.building(), context.items()) {
-            if context.reactor_explosions() {
-                let chance = context.delta()
-                    * self.base_chance
-                    * Mathf::clamp(context.items()[item as usize].explosiveness - self.threshold);
-                // Mathf.chance uses nextFloat, unlike Rand.chance's nextDouble.
-                if chance as f64 >= 1.0 || (context.next_float() as f64) < chance as f64 {
-                    context.damage(self.damage)?;
-
-                    // The source reads the building again after synchronous damage and each RNG call.
-                    let x = context.building().x;
-                    let range_x = context.block_size() as f32 * TILE_SIZE / 2.0;
-                    let x = x + (-range_x + context.next_float() * (range_x - -range_x));
-                    let y = context.building().y;
-                    let range_y = context.block_size() as f32 * TILE_SIZE / 2.0;
-                    let y = y + (-range_y + context.next_float() * (range_y - -range_y));
-                    context.effect(&self.explode_effect, x, y);
-                    context.blast_generator()?;
-                }
-            }
-        }
-        Ok(())
-    }
-
     // These are the source class's intentional non-consuming overrides.
     pub fn apply(&self, _block: &mut Block) {}
 
@@ -100,5 +75,47 @@ impl ConsumeItemExplode {
         } else {
             0.0
         }
+    }
+}
+
+impl ConsumerRef {
+    fn read_item_explode<R>(&self, read: impl FnOnce(&ConsumeItemExplode) -> R) -> R {
+        let consumer = self.borrow();
+        let Consumer::ItemExplode(consumer) = &*consumer else {
+            unreachable!("item-explode update receives its original consumer");
+        };
+        read(consumer)
+    }
+
+    /// Called at this consumer's position in BuildingComp.updateConsumption.
+    /// Each field read borrows the original consumer only for that expression;
+    /// synchronous damage and event callbacks may patch it before later reads.
+    pub fn update_item_explode(&self, context: &mut impl ConsumeItemExplodeContext) -> io::Result<()> {
+        if let Some(item) = self.consumed_item(context.building(), context.items()) {
+            if context.reactor_explosions() {
+                let chance = context.delta()
+                    * self.read_item_explode(|consumer| consumer.base_chance)
+                    * Mathf::clamp(context.items()[item as usize].explosiveness
+                        - self.read_item_explode(|consumer| consumer.threshold));
+                // Mathf.chance uses nextFloat, unlike Rand.chance's nextDouble.
+                if chance as f64 >= 1.0 || (context.next_float() as f64) < chance as f64 {
+                    let damage = self.read_item_explode(|consumer| consumer.damage);
+                    context.damage(damage)?;
+
+                    // Java resolves the effect receiver before evaluating its
+                    // coordinates, and resolves the building again after damage.
+                    let effect = self.read_item_explode(|consumer| consumer.explode_effect.clone());
+                    let x = context.building().x;
+                    let range_x = context.block_size() as f32 * TILE_SIZE / 2.0;
+                    let x = x + (-range_x + context.next_float() * (range_x - -range_x));
+                    let y = context.building().y;
+                    let range_y = context.block_size() as f32 * TILE_SIZE / 2.0;
+                    let y = y + (-range_y + context.next_float() * (range_y - -range_y));
+                    context.effect(&effect, x, y);
+                    context.blast_generator()?;
+                }
+            }
+        }
+        Ok(())
     }
 }

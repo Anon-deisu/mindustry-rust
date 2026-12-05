@@ -7,7 +7,7 @@ use mindustry::{
         World,
         runtime_context::{RuntimeServices, UnitFrameContext},
     },
-    ctype::ContentType,
+    ctype::{ContentRef, ContentType},
     entities::{CombatWorld, UnitCombatAccess, UnitWorld},
     modding::{
         data::PatchAsset,
@@ -17,6 +17,12 @@ use mindustry::{
     world::TileRef,
 };
 use std::io;
+
+enum NativeTileMutation {
+    Remove,
+    Floor(ContentRef),
+    Overlay(ContentRef),
+}
 
 struct NativePatchWorldLifecycle<F>(F);
 
@@ -28,6 +34,7 @@ where
         &mut CombatWorld,
         &ContentRegistry,
         &TileRef,
+        NativeTileMutation,
     ) -> io::Result<()>,
 {
     fn remove_tile(
@@ -38,7 +45,29 @@ where
         registry: &ContentRegistry,
         tile: &TileRef,
     ) -> io::Result<()> {
-        (self.0)(world, units, combat, registry, tile)
+        (self.0)(world, units, combat, registry, tile, NativeTileMutation::Remove)
+    }
+    fn set_floor(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        registry: &ContentRegistry,
+        tile: &TileRef,
+        floor: ContentRef,
+    ) -> io::Result<()> {
+        (self.0)(world, units, combat, registry, tile, NativeTileMutation::Floor(floor))
+    }
+    fn set_overlay(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        registry: &ContentRegistry,
+        tile: &TileRef,
+        overlay: ContentRef,
+    ) -> io::Result<()> {
+        (self.0)(world, units, combat, registry, tile, NativeTileMutation::Overlay(overlay))
     }
 }
 
@@ -77,6 +106,7 @@ impl super::Application {
             .name(ContentType::Planet, self.logic.state.rules.planet)
             .map(str::to_owned);
         let editor = self.ui.editor.shown;
+        let map_editor = &mut self.ui.editor.editor;
         let local_player_id = self.local_player_id;
         let command_selection = self.desktop_input.handler.command_units.clone();
 
@@ -87,14 +117,19 @@ impl super::Application {
         let paths = &mut self.logic.pathfinder;
         let fog = &mut self.logic.fog;
         let players = &mut self.logic.players;
-        let effects = &mut self.logic.effects;
+        let effects = std::cell::RefCell::new(&mut self.logic.effects);
+        let effect_reader = |value: &mindustry::io::json_reader::Jval, warnings: &mut Vec<String>| {
+            mindustry::modding::content_parser::ContentParser::read_effect(
+                value, &mut **effects.borrow_mut(), warnings, false,
+            )
+        };
         let spawner = &mut self.logic.spawner;
         let unit_physics = &mut self.logic.physics;
         let events = &self.simulation_events;
         let net = &mut self.net;
         let net_server = &mut self.net_server;
         let net_client = &mut self.net_client;
-        let planets = &mut self.planets.all;
+        let planets = std::cell::RefCell::new(&mut self.planets.all);
         let presets = &self.sector_presets.all;
         let universe = &mut self.universe;
         let settings = &mut self.ui.settings.settings;
@@ -106,13 +141,20 @@ impl super::Application {
         let announcements = &self.ui.announcements;
         let bundle = &self.ui.bundle;
 
+        let declared_sounds = self.logic.declared_sounds.clone();
+        let mut sound = crate::native_audio_host::NativeSoundHost::new(
+            &mut self.audio, &mut self.sound, &declared_sounds,
+        );
         let mut lifecycle = NativePatchWorldLifecycle(
             |world: &mut World,
              units: &mut UnitWorld,
              combat: &mut CombatWorld,
              registry: &ContentRegistry,
-             tile: &TileRef| {
+             tile: &TileRef,
+             mutation: NativeTileMutation| {
+                let mut planets = planets.borrow_mut();
                 let mut services = RuntimeServices {
+                    sound: Some(&mut sound),
                     announcements: Some(announcements.clone()),
                     announcement_text: Some(mindustry::ui::announcements::AnnouncementText {
                         bundle,
@@ -122,7 +164,7 @@ impl super::Application {
                     net: &mut *net,
                     net_server: &mut *net_server,
                     net_client: Some(&mut *net_client),
-                    planets: &mut *planets,
+                    planets: &mut **planets,
                     presets,
                     universe: &mut *universe,
                     registry,
@@ -142,27 +184,53 @@ impl super::Application {
                     headless: false,
                     effect_viewport: Some(viewport),
                 };
+                let mut effect_owner = effects.borrow_mut();
                 let mut frame = UnitFrameContext {
                     state: &mut *state,
                     paths: &mut *paths,
                     fog: &mut *fog,
                     players: &mut *players,
-                    effects: &mut *effects,
+                    effects: &mut **effect_owner,
                     spawner: &mut *spawner,
                     unit_physics: &mut *unit_physics,
                     services: &mut services,
                 };
-                let air = world.block_ref(Blocks::AIR);
-                world.set_block_on_tile(
-                    tile,
-                    air,
-                    mindustry::game::team::DERELICT,
-                    0,
-                    combat,
-                    &mut UnitCombatAccess::new(units),
-                    &mut frame,
-                    None,
-                )?;
+                let mut access = UnitCombatAccess::new(units);
+                match mutation {
+                    NativeTileMutation::Remove => {
+                        let air = world.block_ref(Blocks::AIR);
+                        world.set_block_on_tile(
+                            tile,
+                            air,
+                            mindustry::game::team::DERELICT,
+                            0,
+                            combat,
+                            &mut access,
+                            &mut frame,
+                            None,
+                        )?;
+                    }
+                    NativeTileMutation::Floor(floor) => {
+                        if world.resolve_tile(tile).is_editor_tile() {
+                            let in_game = frame.state.is_game();
+                            mindustry::editor::EditorTile::set_floor_ref(
+                                map_editor, world, tile, floor, in_game, &mut access, &mut frame,
+                            )?;
+                        } else {
+                            world.set_floor_on_tile(tile, floor, &mut access, &mut frame, None)?;
+                        }
+                    }
+                    NativeTileMutation::Overlay(overlay) => {
+                        if world.resolve_tile(tile).is_editor_tile() {
+                            let in_game = frame.state.is_game();
+                            mindustry::editor::EditorTile::set_overlay_ref(
+                                map_editor, world, tile, overlay, in_game, &mut access, &mut frame,
+                            )?;
+                        } else {
+                            world.set_overlay_on_tile(tile, overlay, &mut access, &mut frame, None)?;
+                        }
+                    }
+                }
                 Ok(())
             },
         );
@@ -174,6 +242,11 @@ impl super::Application {
             headless: false,
             editor,
             planet: planet.as_deref(),
+            block_post_init: &mut |block, items| {
+                block.post_init(items, &planets.borrow(), mindustry::content::Planets::SUN);
+            },
+            effect_reader: &effect_reader,
+            sounds: self.logic.declared_sounds.clone(),
             world_lifecycle: Some(&mut lifecycle),
             content_array_fix,
         };

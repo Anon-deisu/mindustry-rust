@@ -107,13 +107,15 @@ impl Unit {
                     );
                 }
             }
-            events.push(WeaponEvent::Sound {
-                name: definition.step_sound.clone(),
+            let pitch = definition.step_sound_pitch + world.rng.range(0.1);
+            frame.services.sound_at(
+                &mut world.rng,
+                &definition.step_sound,
                 x,
                 y,
-                pitch: definition.step_sound_pitch + world.rng.range(0.1),
-                volume: definition.step_sound_volume,
-            });
+                pitch,
+                definition.step_sound_volume,
+            );
         }
         self.walk_extension = scaled;
         events

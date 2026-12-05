@@ -8,7 +8,7 @@ use crate::{
     entities::{
         CombatWorld, UnitCombatAccess,
         comp::unit_comp::Unit,
-        units::weapon_mount::{WeaponEvent, WeaponMount, WeaponTarget, WeaponTargetRef},
+        units::weapon_mount::{WeaponMount, WeaponTarget, WeaponTargetRef},
     },
     type_::Weapon,
 };
@@ -149,13 +149,8 @@ impl PointDefenseWeapon {
             0.0,
             self.color,
         );
-        mount.events.push(WeaponEvent::Sound {
-            name: base.shoot_sound.clone(),
-            x,
-            y,
-            pitch: world.rng.random(0.9, 1.1),
-            volume: 1.0,
-        });
+        let pitch = world.rng.random(0.9, 1.1);
+        frame.services.sound_at(&mut world.rng, &base.shoot_sound, x, y, pitch, 1.0);
         mount.recoil = 1.0;
         mount.heat = 1.0;
         Ok(())

@@ -266,23 +266,32 @@ impl SectorInfo {
         network_client: bool,
         item_count: usize,
     ) {
-        let planet = &planets[destination.planet as usize];
-        let rates = match &planet.sectors[destination.id as usize]
-            .info
-            .import_rate_cache
-        {
-            Some(rates) => rates.clone(),
-            None => Self::calculate_import_rates(destination, planet, state, item_count),
-        };
-        let info = &mut planets[destination.planet as usize].sectors[destination.id as usize].info;
-        let mut used = false;
+        let (before, current_and_after) = planets[destination.planet as usize]
+            .sectors
+            .split_at_mut(destination.id as usize);
+        let (current, after) = current_and_after.split_first_mut().unwrap();
+        let info = &mut current.info;
+        // The original getImportRate initializes the cache only when a timed
+        // refresh actually encounters an import. Keep the same allocation;
+        // moving its owner here permits borrowing the other sectors directly.
+        let mut rates = info.import_rate_cache.take();
         info.update(time, network_client, item_count, |item| {
-            used = true;
-            rates[item as usize]
+            rates.get_or_insert_with(|| {
+                let mut rates = vec![0.0; item_count];
+                for source in before.iter().chain(after.iter()) {
+                    if source.has_base(state)
+                        && source.info.destination == Some(destination)
+                        && source.info.any_exports()
+                    {
+                        for (&item, stat) in &source.info.export {
+                            rates[item as usize] += stat.mean;
+                        }
+                    }
+                }
+                rates
+            })[item as usize]
         });
-        if used && info.import_rate_cache.is_none() {
-            info.import_rate_cache = Some(rates);
-        }
+        info.import_rate_cache = rates;
     }
     fn calculate_import_rates(
         destination: SectorId,

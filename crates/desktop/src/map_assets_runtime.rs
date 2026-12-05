@@ -18,7 +18,7 @@ impl super::Application {
             &mut DataManager,
             &mut World,
             &DataAssetCache,
-            &mut NativeAssetRuntime<'_>,
+            &mut NativeAssetRuntime<'_, '_>,
         ) -> Result<T, String>,
     ) -> io::Result<T> {
         let owner = self.logic.state.data.clone();
@@ -26,7 +26,7 @@ impl super::Application {
         let mut runtime = NativeAssetRuntime {
             owner: owner.clone(),
             renderer: &mut self.native.as_mut().unwrap().renderer,
-            audio: self.audio.as_mut(),
+            audio: crate::native_audio_host::NativeAudioAccess::new(&mut self.audio),
             bundle: &mut self.ui.bundle,
             state: &mut self.native_assets,
             linear,

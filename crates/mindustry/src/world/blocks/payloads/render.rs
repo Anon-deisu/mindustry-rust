@@ -156,11 +156,13 @@ impl PayloadRuntime {
                 draw,
                 payload_draw,
             ),
-            (PayloadDefinition::Block(_), PayloadState::Block(_)) => {
-                draw_base(building, block, regions, draw)
+            (PayloadDefinition::Block(_), PayloadState::Block(state)) => {
+                draw_base(building, block, regions, draw);
+                state.draw_team_top();
             }
             (PayloadDefinition::Conveyor(config), PayloadState::Conveyor(state)) => {
                 draw_base(building, block, regions, draw);
+                BlockRenderer::draw_team_top(building, block, regions, draw);
                 let fraction = state.fract(config);
                 draw.mix = Team::get(building.team as i32).color;
                 draw.mix.a = ((0.8 - (fraction - 0.5).abs() * 2.0) / 0.8).max(0.0);
@@ -398,7 +400,6 @@ fn draw_base(building: &Building, block: &Block, regions: &impl RegionSource, dr
             0.0
         },
     );
-    BlockRenderer::draw_team_top(building, block, regions, draw);
 }
 fn draw_existing_payload(
     payload: &mut Payload,

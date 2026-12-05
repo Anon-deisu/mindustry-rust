@@ -74,12 +74,10 @@ pub type ConfigureCallback<'a, E> = dyn FnMut(
         &UnitFrameContext<'_, '_>,
     ) -> Result<(), E>
     + 'a;
-pub type PlacedCallback<'a, E> = dyn FnMut(&mut World, EntityId) -> Result<(), E> + 'a;
 
 pub struct BaseGeneratorCallbacks<'a, E> {
     pub point_config: &'a mut PointConfigCallback<'a, E>,
     pub configure: &'a mut ConfigureCallback<'a, E>,
-    pub placed: &'a mut PlacedCallback<'a, E>,
 }
 
 #[derive(Default)]
@@ -159,7 +157,7 @@ impl BaseGenerator {
         let wall_large = Self::get_difficulty_wall(world, 2, difficulty, environment);
 
         for &(x, y) in cores {
-            world.set_overlay(x, y, Blocks::AIR);
+            world.set_overlay(x, y, Blocks::AIR, access, frame)?;
             let fraction = (difficulty + world.rng.range(0.4)) / 1.4;
             let part = get_frac(&bases.cores, fraction).unwrap();
             Schematics::place_loadout(
@@ -394,41 +392,49 @@ impl BaseGenerator {
         Ok(())
     }
 
-    pub fn post_generate<E>(
+    pub fn post_generate(
         &self,
         world: &mut World,
-        access: &UnitCombatAccess<'_>,
-        frame: &UnitFrameContext<'_, '_>,
-        callbacks: &mut BaseGeneratorCallbacks<'_, E>,
-    ) -> Result<(), E> {
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
         if !self.initialized {
             return Ok(());
         }
         for index in 0..world.tiles.array.len() {
-            let tile = world.tiles.geti(index);
-            let Some(id) = tile.build_id() else {
+            let tile = world.tiles.geti(index).object_ref();
+            let Some(receiver) = world.tile_build_ref(&tile) else {
                 continue;
             };
-            let building = &world.buildings[&id];
-            if building.tile != tile.pos() || building.team != frame.state.rules.wave_team {
+            let building = world.resolve_building_ref(access.world, &receiver, None);
+            if building.tile_ref() != &tile || building.team != frame.state.rules.wave_team {
                 continue;
             }
-            let block = world.resolve_block(&tile.block);
-            if matches!(
-                block.subclass.as_deref(),
-                Some("PowerNode" | "LongPowerNode" | "PowerSource")
-            ) {
-                (callbacks.configure)(world, id, &Object::Point2Array(Vec::new()), access, frame)?;
-                (callbacks.placed)(world, id)?;
-            } else if block.subclass.as_deref() == Some("Battery") {
-                world
-                    .buildings
-                    .get_mut(&id)
-                    .unwrap()
-                    .power
-                    .as_mut()
-                    .unwrap()
-                    .status = 1.0;
+            let block = world.resolve_tile(&tile).block.clone();
+            let definition = world.logistics.definitions.get(&block.object_id());
+            let is_node = definition.is_some_and(|definition| definition.borrow().power_node().is_some());
+            let is_battery = definition.is_some_and(|definition| matches!(
+                &*definition.borrow(),
+                crate::world::blocks::distribution::runtime::LogisticsBlock::Battery(_)
+            ));
+            if is_node {
+                crate::net::input_calls::building_configure_any(
+                    frame,
+                    world,
+                    access.world,
+                    combat,
+                    &receiver,
+                    &Object::Point2Array(Vec::new()),
+                )?;
+                // Java evaluates tile.build again after synchronous ConfigEvent callbacks.
+                let receiver = world.tile_build_ref(&tile).unwrap();
+                crate::world::blocks::construction_lifecycle::placed(
+                    world, combat, access, frame, &receiver, None,
+                )?;
+            } else if is_battery {
+                world.resolve_building_ref_mut(access.world, &receiver, None)
+                    .power.as_mut().unwrap().status = 1.0;
             }
         }
         Ok(())
@@ -463,7 +469,14 @@ impl BaseGenerator {
         darkness: &impl Fn(&World, i32, i32) -> f32,
         callbacks: &mut BaseGeneratorCallbacks<'_, E>,
         mut position_callback: Option<
-            &mut dyn FnMut(&mut World, &mut GenerationRandom<'_>, i32, i32),
+            &mut dyn FnMut(
+                &mut World,
+                &mut GenerationRandom<'_>,
+                i32,
+                i32,
+                &mut UnitCombatAccess<'_>,
+                &mut UnitFrameContext<'_, '_>,
+            ) -> Result<(), E>,
         >,
     ) -> Result<bool, E> {
         let rotation = random.with(world, |random| random.range_int(2));
@@ -501,7 +514,7 @@ impl BaseGenerator {
         }
         if let Some(callback) = position_callback.as_mut() {
             for tile in &result.tiles {
-                callback(world, random, tile.x as i32 + cx, tile.y as i32 + cy);
+                callback(world, random, tile.x as i32 + cx, tile.y as i32 + cy, access, frame)?;
             }
         }
         if let Some(ContentKey {
@@ -528,7 +541,7 @@ impl BaseGenerator {
                                 .unwrap()
                                 .has_surface(world.resolve_block(&placed.floor))
                             {
-                                set_resource(world, bases, ex, ey, item);
+                                set_resource(world, bases, ex, ey, item, access, frame)?;
                             }
                             let rx = ex + random.with(world, |random| random.range_int(1));
                             let ry = ey + random.with(world, |random| random.range_int(1));
@@ -540,7 +553,7 @@ impl BaseGenerator {
                                 .unwrap()
                                 .has_surface(world.resolve_block(&floor))
                             {
-                                set_resource(world, bases, rx, ry, item);
+                                set_resource(world, bases, rx, ry, item, access, frame)?;
                             }
                         }
                     }
@@ -673,14 +686,23 @@ fn within_tiles(world: &World, from: (i32, i32), to: (i32, i32), radius: f32) ->
     let (from, to) = (tile_position(world, from), tile_position(world, to));
     Mathf::within(from.x, from.y, to.x, to.y, radius)
 }
-fn set_resource(world: &mut World, bases: &BaseRegistry, x: i32, y: i32, item: ContentId) {
+fn set_resource(
+    world: &mut World,
+    bases: &BaseRegistry,
+    x: i32,
+    y: i32,
+    item: ContentId,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+) -> std::io::Result<()> {
     if let Some(ore) = bases.ores.get(&item) {
         let tile = world.tiles.getn(x, y).object_ref();
-        world.set_overlay_on_tile(&tile, ore.clone());
+        world.set_overlay_on_tile(&tile, ore.clone(), access, frame, None)?;
     } else if let Some(floor) = bases.ore_floors.get(&item) {
         let tile = world.tiles.getn(x, y).object_ref();
-        world.set_floor_on_tile(&tile, floor.clone());
+        world.set_floor_on_tile(&tile, floor.clone(), access, frame, None)?;
     }
+    Ok(())
 }
 fn sum_oil(world: &World, block: &Block, x: i32, y: i32) -> f32 {
     if world.tile(x, y).is_none() {

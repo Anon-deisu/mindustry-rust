@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/graphics/g3d/PlanetRenderer.java
+// Source: core/src/mindustry/graphics/g3d/MeshBuilder.java
 // Source: core/src/mindustry/graphics/CubemapMesh.java
 // Source: core/src/mindustry/graphics/Shaders.java
 // Source: core/assets/shaders/planet.vert
@@ -52,32 +53,29 @@ impl GpuMesh {
             };
             gl.bind_vertex_array(Some(vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(vertices));
-            for (index, count, offset) in [(0, 3, 0), (1, 3, 12), (2, 4, 24), (3, 4, 40)] {
+            for (index, count, kind, normalized, offset) in [
+                (0, 3, glow::FLOAT, false, 0),
+                (1, 4, glow::INT_2_10_10_10_REV, true, 12),
+                (2, 4, glow::UNSIGNED_BYTE, true, 16),
+                (3, 4, glow::UNSIGNED_BYTE, true, 20),
+            ] {
                 gl.enable_vertex_attrib_array(index);
-                gl.vertex_attrib_pointer_f32(index, count, glow::FLOAT, false, 56, offset);
+                gl.vertex_attrib_pointer_f32(index, count, kind, normalized, 24, offset);
             }
             result.upload(gl, mesh, glow::STATIC_DRAW);
             Ok(result)
         }
     }
     fn upload(&mut self, gl: &glow::Context, mesh: &MeshData, usage: u32) {
-        let mut data = Vec::with_capacity(mesh.vertices.len() * 14);
+        let mut data = Vec::<u32>::with_capacity(mesh.vertices.len() * 6);
         for v in &mesh.vertices {
             data.extend([
-                v.position.x,
-                v.position.y,
-                v.position.z,
-                v.normal.x,
-                v.normal.y,
-                v.normal.z,
-                v.color.r,
-                v.color.g,
-                v.color.b,
-                v.color.a,
-                v.emissive.r,
-                v.emissive.g,
-                v.emissive.b,
-                v.emissive.a,
+                v.position.x.to_bits(),
+                v.position.y.to_bits(),
+                v.position.z.to_bits(),
+                pack_normal(v.normal),
+                v.color.to_float_bits().to_bits(),
+                v.emissive.to_float_bits().to_bits(),
             ]);
         }
         self.indexed = !mesh.indices.is_empty();
@@ -318,10 +316,8 @@ pub struct PlanetGpu {
     atmosphere_program: glow::Program,
     sky_program: glow::Program,
     threshold: glow::Program,
-    alpha_threshold: glow::Program,
     blur: glow::Program,
     composite: glow::Program,
-    alpha_composite: glow::Program,
     atmosphere: GpuMesh,
     sky: GpuMesh,
     overlay: GpuMesh,
@@ -360,10 +356,8 @@ impl PlanetGpu {
         let atmosphere_program = shader("atmosphere.vert", "atmosphere.frag")?;
         let sky_program = shader("cubemap.vert", "cubemap.frag")?;
         let threshold = bloom("screenspace.vert", "threshold.frag")?;
-        let alpha_threshold = bloom("screenspace.vert", "alpha_threshold.frag")?;
-        let blur = bloom("blurspace.vert", "alpha_gaussian.frag")?;
+        let blur = bloom("blurspace.vert", "gaussian.frag")?;
         let composite = bloom("screenspace.vert", "bloom.frag")?;
-        let alpha_composite = bloom("screenspace.vert", "alpha_bloom.frag")?;
         let atmosphere = GpuMesh::new(gl, &build_solid_hex(Color::WHITE, 2, 1.5))?;
         let mut sky_mesh = MeshData::new(MeshPrimitive::Triangles);
         for p in SKY_VERTICES.chunks_exact(3) {
@@ -428,10 +422,8 @@ impl PlanetGpu {
             atmosphere_program,
             sky_program,
             threshold,
-            alpha_threshold,
             blur,
             composite,
-            alpha_composite,
             atmosphere,
             sky,
             overlay,
@@ -542,7 +534,12 @@ impl PlanetGpu {
             gl.front_face(glow::CCW);
             gl.enable(glow::BLEND);
             gl.blend_equation(glow::FUNC_ADD);
-            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            gl.blend_func_separate(
+                glow::SRC_ALPHA,
+                glow::ONE_MINUS_SRC_ALPHA,
+                glow::ONE,
+                glow::ONE_MINUS_SRC_ALPHA,
+            );
             gl.clear_color(0., 0., 0., 0.);
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
             if scene.draw_skybox {
@@ -585,11 +582,9 @@ impl PlanetGpu {
         }
         let bloom_size = [size[0] / 4, size[1] / 4];
         self.blur_a.bind(gl, bloom_size)?;
-        let threshold = if scene.draw_skybox {
-            self.threshold
-        } else {
-            self.alpha_threshold
-        };
+        // PlanetRenderer constructs Bloom with useBlending=false. Its later
+        // blending flag changes GL composition, not the selected shader family.
+        let threshold = self.threshold;
         self.screen(gl, threshold, self.scene.texture);
         unsafe {
             gl.uniform_2_f32(
@@ -625,16 +620,12 @@ impl PlanetGpu {
                 gl.enable(glow::BLEND);
                 gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
             }
-            let composite = if scene.draw_skybox {
-                self.composite
-            } else {
-                self.alpha_composite
-            };
+            let composite = self.composite;
             self.screen(gl, composite, self.scene.texture);
             gl.active_texture(glow::TEXTURE1);
             gl.bind_texture(glow::TEXTURE_2D, Some(self.blur_a.texture));
             integer(gl, composite, "u_texture1", 1);
-            scalar(gl, composite, "BloomIntensity", 1.);
+            scalar(gl, composite, "BloomIntensity", 2.5);
             scalar(gl, composite, "OriginalIntensity", 1.);
             gl.draw_arrays(glow::TRIANGLES, 0, 6);
             gl.active_texture(glow::TEXTURE0);
@@ -682,7 +673,12 @@ impl PlanetGpu {
             vector(gl, program, "u_mouse", scene.grid_mouse);
             if atmosphere {
                 gl.depth_mask(false);
-                gl.blend_func(glow::SRC_ALPHA, glow::ONE);
+                gl.blend_func_separate(
+                    glow::SRC_ALPHA,
+                    glow::ONE,
+                    glow::ONE,
+                    glow::ONE_MINUS_SRC_ALPHA,
+                );
                 matrix(gl, program, "u_projection", &scene.camera.combined);
                 matrix(gl, program, "u_model", &draw.transform);
                 vector(
@@ -701,7 +697,12 @@ impl PlanetGpu {
                 scalar(gl, program, "u_innerRadius", draw.atmosphere[0]);
                 scalar(gl, program, "u_outerRadius", draw.atmosphere[1]);
                 self.atmosphere.draw(gl);
-                gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+                gl.blend_func_separate(
+                    glow::SRC_ALPHA,
+                    glow::ONE_MINUS_SRC_ALPHA,
+                    glow::ONE,
+                    glow::ONE_MINUS_SRC_ALPHA,
+                );
                 gl.depth_mask(true);
             } else {
                 let allocated = &self.meshes[&draw.planet];
@@ -757,10 +758,8 @@ impl PlanetGpu {
                 self.atmosphere_program,
                 self.sky_program,
                 self.threshold,
-                self.alpha_threshold,
                 self.blur,
                 self.composite,
-                self.alpha_composite,
             ] {
                 gl.delete_program(program);
             }
@@ -769,6 +768,19 @@ impl PlanetGpu {
             gl.delete_buffer(self.quad_vertices);
         }
     }
+}
+
+// Source MeshBuilder.packNormals, used by its OpenGL 3.3 packed-normal layout.
+fn pack_normal(normal: Vec3) -> u32 {
+    let xs = i32::from(normal.x < -1.0 / 512.0);
+    let ys = i32::from(normal.y < -1.0 / 512.0);
+    let zs = i32::from(normal.z < -1.0 / 512.0);
+    (zs << 29
+        | ((normal.z * 511.0 + (zs << 9) as f32) as i32 & 511) << 20
+        | ys << 19
+        | ((normal.y * 511.0 + (ys << 9) as f32) as i32 & 511) << 10
+        | xs << 9
+        | ((normal.x * 511.0 + (xs << 9) as f32) as i32 & 511)) as u32
 }
 
 fn bytes<T>(slice: &[T]) -> &[u8] {

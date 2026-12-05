@@ -14,7 +14,7 @@ use crate::{
     type_::{ItemSeq, ItemStack, SectorId},
     ui::{
         Styles, UiInput,
-        element::{Bounds, WHITE, rgba},
+        element::{Bounds, TextMetrics, WHITE, rgba},
     },
     world::meta::BlockFlag,
 };
@@ -70,6 +70,9 @@ pub struct LaunchLoadoutDialog {
     pointer: [f32; 2],
     pressed: Option<Hit>,
     scroll: f32,
+    resources_scroll: f32,
+    description_scroll: f32,
+    description_height: f32,
 }
 impl Default for LaunchLoadoutDialog {
     fn default() -> Self {
@@ -96,6 +99,9 @@ impl Default for LaunchLoadoutDialog {
             pointer: [0.0; 2],
             pressed: None,
             scroll: 0.0,
+            resources_scroll: 0.0,
+            description_scroll: 0.0,
+            description_height: 0.0,
         }
     }
 }
@@ -104,6 +110,7 @@ impl LaunchLoadoutDialog {
         self.viewport = [width, height];
         self.scale = scale;
         self.loadout.resize(width, height, scale);
+        self.clamp_scroll();
     }
     fn allow_resources(&self, view: &CampaignView<'_>) -> bool {
         let sector = view.sector(self.destination.unwrap());
@@ -132,6 +139,10 @@ impl LaunchLoadoutDialog {
         self.destination = Some(to);
         self.core = Some(core.clone());
         self.scroll = 0.0;
+        self.resources_scroll = 0.0;
+        self.description_scroll = 0.0;
+        self.description_height = 0.0;
+        self.pressed = None;
         self.loadout.shown = false;
         let source = view.sector(from);
         let planet = &view.planets.all[from.planet as usize];
@@ -211,6 +222,7 @@ impl LaunchLoadoutDialog {
                 * view.logic.world.resolve_block(&core).item_capacity as f32) as i32;
         self.schematic_items =
             selected.requirements(&view.logic.world.blocks, view.logic.world.item_count);
+        drop(selected);
         let mut resources = services
             .universe
             .get_launch_resources(services.settings, services.registry)
@@ -244,6 +256,7 @@ impl LaunchLoadoutDialog {
         self.total = self.schematic_items.copy();
         self.total.add_seq(&self.resources);
         self.valid = self.available.has_seq(&self.total);
+        self.clamp_scroll();
         Ok(())
     }
     pub fn launch_completed(&mut self) {
@@ -262,6 +275,29 @@ impl LaunchLoadoutDialog {
             self.viewport[0] - 16.0 * self.scale,
             self.viewport[1] - 355.0 * self.scale,
         )
+    }
+    fn resources_pane(&self) -> Bounds {
+        let bottom = if self.rows() { 171.0 } else { 115.0 } * self.scale;
+        Bounds::new(
+            8.0 * self.scale,
+            bottom,
+            self.viewport[0] - 16.0 * self.scale,
+            213.0 * self.scale - bottom,
+        )
+    }
+    fn clamp_scroll(&mut self) {
+        let schematics_height =
+            self.choices.len().div_ceil(self.columns()) as f32 * 208.0 * self.scale;
+        self.scroll = self
+            .scroll
+            .clamp(0.0, (schematics_height - self.pane().height).max(0.0));
+        let resources_height = self.total.to_seq().len().div_ceil(4) as f32 * 30.0 * self.scale;
+        self.resources_scroll = self
+            .resources_scroll
+            .clamp(0.0, (resources_height - self.resources_pane().height).max(0.0));
+        self.description_scroll = self
+            .description_scroll
+            .clamp(0.0, (self.description_height - self.pane().height).max(0.0));
     }
     fn card(&self, index: usize) -> Bounds {
         let p = self.pane();
@@ -431,25 +467,45 @@ impl LaunchLoadoutDialog {
                 return Ok(Some(LaunchLoadoutCommand::Closed));
             }
             UiInput::Scroll { amount } => {
-                let h = self.choices.len().div_ceil(self.columns()) as f32 * 208.0 * self.scale;
-                self.scroll = (self.scroll + amount * 40.0 * self.scale)
-                    .clamp(0.0, (h - self.pane().height).max(0.0));
+                let [x, y] = self.pointer;
+                if self.resources_pane().contains(x, y) {
+                    self.resources_scroll += amount * 40.0 * self.scale;
+                } else if self.allow_schematics(view) && self.pane().contains(x, y) {
+                    self.scroll += amount * 40.0 * self.scale;
+                } else if self.pane().contains(x, y) {
+                    self.description_scroll += amount * 40.0 * self.scale;
+                }
+                self.clamp_scroll();
             }
             _ => {}
         }
         Ok(None)
     }
     pub fn draw(
-        &self,
+        &mut self,
         list: &mut DrawList,
         view: &CampaignView<'_>,
         settings: &Settings,
         styles: &Styles,
+        metrics: &impl TextMetrics,
         render_preview: &mut impl FnMut(&Schematic, &mut DrawList, Bounds),
     ) {
         if !self.shown {
             return;
         }
+        let description = view
+            .sector(self.destination.unwrap())
+            .preset
+            .and_then(|id| view.presets.all[id as usize].description.as_deref());
+        self.description_height = description.map_or(0.0, |description| {
+            metrics.wrapped_height(
+                description,
+                FontKind::Default,
+                self.scale,
+                self.pane().width - 20.0 * self.scale,
+            )
+        });
+        self.clamp_scroll();
         styles.drawables["black9"].draw(
             list,
             Bounds::new(0.0, 0.0, self.viewport[0], self.viewport[1]),
@@ -508,28 +564,31 @@ impl LaunchLoadoutDialog {
                 align::CENTER,
                 FontKind::Default,
             );
-        } else if let Some(description) = view
-            .sector(self.destination.unwrap())
-            .preset
-            .and_then(|id| view.presets.all[id as usize].description.as_deref())
-        {
+        } else if let Some(description) = description {
             let p = self.pane();
+            list.push_clip(p.rect());
             list.color = WHITE;
             list.text_wrapped(
                 description,
-                [self.viewport[0] / 2.0, p.y + p.height],
+                [
+                    self.viewport[0] / 2.0,
+                    p.y + p.height + self.description_scroll,
+                ],
                 p.width - 20.0 * self.scale,
                 self.scale,
                 align::TOP | align::CENTER,
                 FontKind::Default,
             );
+            list.pop_clip();
         }
         let allow = self.allow_resources(view);
         let values = self.total.to_seq();
+        list.push_clip(self.resources_pane().rect());
         for (index, stack) in values.iter().enumerate() {
             let x = self.viewport[0] / 2.0 - 310.0 * self.scale
                 + (index % 4) as f32 * 155.0 * self.scale;
-            let y = 198.0 * self.scale - (index / 4) as f32 * 30.0 * self.scale;
+            let y = 198.0 * self.scale - (index / 4) as f32 * 30.0 * self.scale
+                + self.resources_scroll;
             let item = &view.logic.world.items[stack.item as usize];
             if let Some(icon) = &item.ui_icon {
                 list.color = WHITE;
@@ -563,6 +622,7 @@ impl LaunchLoadoutDialog {
                 FontKind::Default,
             );
         }
+        list.pop_clip();
         if !self.valid {
             list.color = rgba(0xff341cff);
             list.text(

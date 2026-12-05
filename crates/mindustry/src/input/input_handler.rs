@@ -156,6 +156,77 @@ impl InputHandler {
         }
     }
 
+    /// InputHandler.selectedUnit preserves the team tree's query order for ties.
+    pub fn selected_unit(
+        &self,
+        x: f32,
+        y: f32,
+        player: &Player,
+        world: &mut World,
+        units: &mut UnitWorld,
+        rules: &crate::game::Rules,
+    ) -> std::io::Result<Option<crate::entities::unit_ref::UnitRef>> {
+        let mut closest = None;
+        let mut closest_distance = 0.0;
+        for reference in units.units_in_rect(
+            world, Some(player.team), crate::arc::math::Rect::new(x - 40.0, y - 40.0, 80.0, 80.0),
+        ) {
+            let unit = units.resolve_ref(world, &reference, None);
+            if !unit.within(x, y, 40.0 + unit.hit_size / 2.0)
+                || !unit.is_valid() || !unit.is_ai()
+                || !super::remote_control::player_controllable(world, units, &reference)
+            {
+                continue;
+            }
+            let distance = (unit.x - x).powi(2) + (unit.y - y).powi(2);
+            if closest.is_none() || distance < closest_distance {
+                closest = Some(reference);
+                closest_distance = distance;
+            }
+        }
+        if let Some(reference) = closest {
+            let unit = units.resolve_ref(world, &reference, None);
+            if unit.hitbox.hitbox(unit.x, unit.y).grow(6.0).contains(x, y) {
+                return Ok(Some(reference));
+            }
+        }
+        if let Some(building) = world.build_world(x, y)
+            .filter(|build| build.team == player.team).map(|build| build.id)
+        {
+            let unit = crate::core::runtime_context::RuntimePlayerUnitResolver
+                .controllable_block_unit(world, units, building, rules)?;
+            if let Some(unit) = unit {
+                if player.unit.as_ref() != Some(&unit)
+                    && units.resolve_ref(world, &unit, None).is_ai()
+                {
+                    return Ok(Some(unit));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn selected_control_build(
+        &self,
+        x: f32,
+        y: f32,
+        player: &Player,
+        world: &World,
+        units: &UnitWorld,
+    ) -> Option<crate::world::BuildingRef> {
+        let building = world.build_world(x, y)?;
+        if !player.dead(world, units)
+            && super::remote_control::can_control_select(
+                world, units, &building.reference, player.unit.as_ref().unwrap(),
+            )
+            && building.team == player.team
+        {
+            Some(building.reference.clone())
+        } else {
+            None
+        }
+    }
+
     /// SaveLoadEvent checks the loaded controlled type against canonical groups.
     pub fn check_unit(
         controlled_type: Option<ContentId>,

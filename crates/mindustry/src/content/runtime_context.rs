@@ -9,7 +9,7 @@
 // Source: core/src/mindustry/core/Logic.java
 use super::{
     ContentRegistry, ErekirTechTree, Planets, SectorPresets, SerpuloTechTree, TechTree,
-    TechTreeContext,
+    TechTreeContext, tech_tree::TechNodeSaveContext,
 };
 use crate::{
     ContentId,
@@ -17,7 +17,7 @@ use crate::{
     core::{Logic, World, logic::CampaignSimulation},
     ctype::{ContentKey, ContentRef, ContentType, ContentValue, UnlockableContent},
     entities::UnitWorld,
-    type_::{ItemStack, UnitProductionRecipe, UnitRequirementSource, UnitType, Weather},
+    type_::{ItemStack, Planet, SectorPreset, UnitProductionRecipe, UnitRequirementSource, UnitType, Weather},
     ui::Bundle,
     world::blocks::{
         defense::turrets::TurretDefinition, distribution::runtime::LogisticsBlock, units::content,
@@ -37,6 +37,33 @@ pub struct RuntimeTechContext<'a> {
     pub bundle: Option<&'a Bundle>,
 }
 
+/// SaveVersion's TechNode pass needs only the original read-only content views.
+pub struct RuntimeTechSaveContext<'a> {
+    pub world: &'a World,
+    pub units: &'a UnitWorld,
+    pub weathers: &'a [Weather],
+    pub planets: &'a [Planet],
+    pub presets: &'a [SectorPreset],
+    pub settings: &'a mut Settings,
+}
+
+impl TechNodeSaveContext for RuntimeTechSaveContext<'_> {
+    fn save_content_name(&self, content: &ContentValue) -> &str {
+        &unlockable_content_value_slices(
+            self.world, self.units, self.weathers, self.planets, self.presets, content,
+        ).name
+    }
+    fn save_item_name(&self, item: ContentId) -> &str {
+        &self.world.items[item as usize].name
+    }
+    fn save_setting_int(&self, key: &str) -> Option<i32> {
+        self.settings.get(key).map(|_| self.settings.get_int(key))
+    }
+    fn save_set_setting_int(&mut self, key: &str, value: i32) {
+        self.settings.put(key, SettingValue::Int(value));
+    }
+}
+
 /// The production graph needs no mutable gameplay or progression state.
 pub struct RuntimeUnitRequirements<'a> {
     pub world: &'a World,
@@ -53,6 +80,17 @@ pub fn unlockable_content<'a>(
     presets: &'a SectorPresets,
     key: ContentKey,
 ) -> &'a UnlockableContent {
+    unlockable_content_slices(world, units, weathers, &planets.all, &presets.all, key)
+}
+
+fn unlockable_content_slices<'a>(
+    world: &'a World,
+    units: &'a UnitWorld,
+    weathers: &'a [Weather],
+    planets: &'a [Planet],
+    presets: &'a [SectorPreset],
+    key: ContentKey,
+) -> &'a UnlockableContent {
     match key.content_type {
         ContentType::Block => &world.blocks[key.id as usize].content,
         ContentType::Item => &world.items[key.id as usize].unlockable,
@@ -60,8 +98,8 @@ pub fn unlockable_content<'a>(
         ContentType::Unit => &units.unit_type(key.id).unlockable,
         ContentType::Status => &units.status_effects[key.id as usize].unlockable,
         ContentType::Weather => &weathers[key.id as usize].unlockable,
-        ContentType::Planet => &planets.all[key.id as usize].unlockable,
-        ContentType::Sector => &presets.all[key.id as usize].unlockable,
+        ContentType::Planet => &planets[key.id as usize].unlockable,
+        ContentType::Sector => &presets[key.id as usize].unlockable,
         kind => panic!("{kind} is not registered unlockable content"),
     }
 }
@@ -75,10 +113,21 @@ pub fn unlockable_content_value<'a>(
     presets: &'a SectorPresets,
     content: &ContentValue,
 ) -> &'a UnlockableContent {
+    unlockable_content_value_slices(world, units, weathers, &planets.all, &presets.all, content)
+}
+
+pub fn unlockable_content_value_slices<'a>(
+    world: &'a World,
+    units: &'a UnitWorld,
+    weathers: &'a [Weather],
+    planets: &'a [Planet],
+    presets: &'a [SectorPreset],
+    content: &ContentValue,
+) -> &'a UnlockableContent {
     match content {
         ContentValue::Block(reference) => &world.resolve_block(reference).content,
         ContentValue::Other(key) => {
-            unlockable_content(world, units, weathers, planets, presets, *key)
+            unlockable_content_slices(world, units, weathers, planets, presets, *key)
         }
     }
 }
@@ -401,22 +450,7 @@ pub fn initialize_progression(
     }
     let items = &logic.world.items;
     logic.world.blocks.for_each_active_mut(|block| {
-        if !block.requirements.is_empty() && block.shown_planets.is_empty() {
-            for planet in &planets.all {
-                if planet.is_landable()
-                    && block.requirements.iter().all(|stack| {
-                        items[stack.item as usize]
-                            .is_on_planet(Some(planet.id), Planets::SUN)
-                    })
-                {
-                    block.shown_planets.insert(planet.id);
-                }
-            }
-        }
-        if block.database_tag.as_deref().is_none_or(str::is_empty) {
-            block.database_tag = Some(block.category.name().to_owned());
-        }
-        block.content.post_init();
+        block.post_init(items, &planets.all, Planets::SUN);
     });
     for liquid in &mut logic.world.liquids {
         liquid.unlockable.post_init();
@@ -440,7 +474,7 @@ pub fn initialize_progression(
 }
 
 /// SaveVersion.writeMeta saves every live TechTree node before writing the metadata tags.
-pub fn flush_tech_nodes(tree: &TechTree, context: &mut RuntimeTechContext<'_>) {
+pub fn flush_tech_nodes<C: TechNodeSaveContext + ?Sized>(tree: &TechTree, context: &mut C) {
     for &id in &tree.all {
         tree.get(id).save(context);
     }
@@ -455,12 +489,22 @@ pub fn prepare_campaign(
     presets: &SectorPresets,
     settings: &mut Settings,
 ) -> io::Result<()> {
+    prepare_campaign_slices(logic, registry, &mut planets.all, &presets.all, settings)
+}
+
+pub fn prepare_campaign_slices(
+    logic: &mut Logic,
+    registry: &ContentRegistry,
+    planets: &mut [Planet],
+    presets: &[SectorPreset],
+    settings: &mut Settings,
+) -> io::Result<()> {
     let key = logic.state.rules.sector.unwrap();
-    let planet = &mut planets.all[key.planet as usize];
+    let planet = &mut planets[key.planet as usize];
     let sector = &mut planet.sectors[key.id as usize];
     let preset_name = sector
         .preset
-        .map(|id| presets.all[id as usize].name.as_str());
+        .map(|id| presets[id as usize].name.as_str());
     let team_buildings = logic
         .state
         .teams

@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/world/blocks/units/UnitAssembler.java
 // Source: core/src/mindustry/world/blocks/units/UnitAssemblerModule.java
-use super::{UnitDefinition, UnitProductionEvent, UnitState, unit_assembler::payload_key};
+use super::{UnitDefinition, UnitProductionEvent, UnitState};
 use crate::{
     EntityId,
     arc::{
@@ -10,7 +10,7 @@ use crate::{
     core::World,
     entities::unit_world::UnitWorld,
     world::blocks::payloads::{
-        Payload, PayloadContent, PayloadDefinition, PayloadRuntimeError, PayloadState, update::PayloadEvent,
+        Payload, PayloadContent, PayloadDefinition, PayloadRuntimeError, PayloadState,
     },
 };
 #[derive(Clone, Debug)]
@@ -124,7 +124,7 @@ pub(super) fn record_deposit(
     world: &mut World,
     units: &UnitWorld,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    building: EntityId,
+    _building: EntityId,
     payload_owner: &crate::world::BuildingRef,
     target: Vec2,
     sound_position: Vec2,
@@ -148,7 +148,6 @@ pub(super) fn record_deposit(
         rotation,
         Color::WHITE,
     );
-    let content = payload_key(payload);
     let item = match payload {
         Payload::Build(payload) => {
             crate::entities::effect::PayloadEffectContent::Block(payload.build.block.clone())
@@ -173,18 +172,8 @@ pub(super) fn record_deposit(
         None,
         None,
     );
-    world
-        .payloads
-        .events
-        .push(PayloadEvent::UnitAux(UnitAuxEvent::PayloadDeposited {
-            building,
-            content,
-            x,
-            y,
-            rotation,
-            target,
-            pitch: 1.0 + world.rng.range(0.1),
-            sound_x: sound_position.x,
-            sound_y: sound_position.y,
-        }));
+    let pitch = 1.0 + world.rng.range(0.1);
+    frame.services.sound_at(
+        &mut world.rng, "shootPayload", sound_position.x, sound_position.y, pitch, 1.0,
+    );
 }

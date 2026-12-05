@@ -125,7 +125,8 @@ impl WeaponMount {
             retarget: 0.0,
             events: Vec::new(),
             sound_started: false,
-            heal: None,
+            heal: matches!(&weapon.behavior, crate::type_::weapon::WeaponBehavior::RepairBeam(_))
+                .then(crate::type_::weapons::repair_beam_weapon::HealBeamMount::default),
         }
     }
 }

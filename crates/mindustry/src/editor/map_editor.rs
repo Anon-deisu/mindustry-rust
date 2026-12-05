@@ -153,9 +153,9 @@ impl MapEditor {
                 continue;
             }
             if definition.is_overlay() {
-                EditorTile::set_overlay(self, world, x, y, block, false);
+                EditorTile::set_overlay(self, world, x, y, block, false, access, frame)?;
             } else if definition.is_floor() {
-                EditorTile::set_floor(self, world, x, y, block, false);
+                EditorTile::set_floor(self, world, x, y, block, false, access, frame)?;
             } else {
                 // Both original setBlock overloads use Team.derelict and rotation zero.
                 EditorTile::set_block(
@@ -183,7 +183,9 @@ impl MapEditor {
                     index as i32 / width,
                     stone,
                     false,
-                );
+                    access,
+                    frame,
+                )?;
             }
         }
         self.loading = false;
@@ -426,7 +428,7 @@ impl MapEditor {
         mut y: i32,
         square: bool,
         force_overlay: bool,
-        mut tester: impl FnMut(&World, &Tile) -> bool,
+        mut tester: impl FnMut(&mut World, &crate::world::TileRef) -> bool,
         mut place_ended: impl FnMut(
             &mut World,
             i32,
@@ -466,12 +468,13 @@ impl MapEditor {
                     continue;
                 }
                 let (wx, wy) = (x + rx, y + ry);
-                let Some(tile) = world.tile(wx, wy) else {
+                let Some(tile_ref) = world.tile(wx, wy).map(Tile::object_ref) else {
                     continue;
                 };
-                if !tester(world, tile) {
+                if !tester(world, &tile_ref) {
                     continue;
                 }
+                let tile = world.resolve_tile(&tile_ref);
                 let old_data = TileOpData::get(tile.data, tile.floor_data, tile.overlay_data);
                 let old_extra_data = tile.extra_data;
                 let record_data = world.resolve_block(&self.draw_block).save_data
@@ -492,20 +495,20 @@ impl MapEditor {
                 if is_floor {
                     if force_overlay {
                         let reference = self.draw_block.clone();
-                        EditorTile::set_overlay(self, world, wx, wy, reference, false);
+                        EditorTile::set_overlay(self, world, wx, wy, reference, false, access, frame)?;
                         changed = true;
                     } else if !(world.floor(&self.draw_block).unwrap().wall_ore
                         && !world.resolve_block(&world.tiles.getn(wx, wy).block).solid)
                     {
                         let reference = self.draw_block.clone();
-                        EditorTile::set_floor(self, world, wx, wy, reference, false);
+                        EditorTile::set_floor(self, world, wx, wy, reference, false, access, frame)?;
                         if !world
                             .resolve_block(&world.tiles.getn(wx, wy).overlay)
                             .is_overlay()
                             && !world.floor(&self.draw_block).unwrap().supports_overlay
                         {
                             let air = world.block_ref(crate::content::Blocks::AIR);
-                            EditorTile::set_overlay(self, world, wx, wy, air, false);
+                            EditorTile::set_overlay(self, world, wx, wy, air, false, access, frame)?;
                         }
                         changed = true;
                     }
@@ -670,6 +673,7 @@ impl MapEditor {
             access,
             frame,
             invalidations: &mut self.invalidations,
+            loading: &mut self.loading,
         })?;
         Ok(())
     }
@@ -687,6 +691,7 @@ impl MapEditor {
             access,
             frame,
             invalidations: &mut self.invalidations,
+            loading: &mut self.loading,
         })?;
         Ok(())
     }

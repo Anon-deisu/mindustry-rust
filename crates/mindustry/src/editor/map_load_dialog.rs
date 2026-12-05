@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/editor/MapLoadDialog.java
-// Source: core/src/mindustry/editor/MapEditorDialog.java (createDialog/import choices)
+// Source: core/src/mindustry/editor/MapEditorDialog.java (createDialog/import and export choices)
 use crate::{
     graphics::draw::{DrawList, FontKind, TextureRegion, align},
     maps::{Map, map::MapRef},
@@ -19,10 +19,17 @@ pub enum MapImportChoice {
     Image,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapExportChoice {
+    File,
+    Image,
+}
+
 #[derive(Default)]
 pub struct MapLoadDialog {
     pub shown: bool,
     pub import_shown: bool,
+    pub export_shown: bool,
     frame: DialogFrame,
     selected: Option<usize>,
     scroll: f32,
@@ -30,6 +37,12 @@ pub struct MapLoadDialog {
 impl MapLoadDialog {
     pub fn show_import(&mut self) {
         self.import_shown = true;
+        self.export_shown = false;
+        self.frame.pressed = None;
+    }
+    pub fn show_export(&mut self) {
+        self.export_shown = true;
+        self.import_shown = false;
         self.frame.pressed = None;
     }
     pub fn show(&mut self) {
@@ -81,7 +94,8 @@ impl MapLoadDialog {
         let s = self.frame.scale;
         Bounds::new(
             (self.frame.width - 360. * s) / 2.,
-            self.frame.height / 2. + (47.5 - index as f32 * 95.) * s,
+            self.frame.height / 2.
+                + (47.5 * (self.choice_count() as f32 - 2.) - index as f32 * 95.) * s,
             360. * s,
             90. * s,
         )
@@ -103,15 +117,21 @@ impl MapLoadDialog {
         }
         None
     }
-    pub fn input_import(&mut self, event: UiInput) -> Option<MapImportChoice> {
+    fn choice_count(&self) -> usize {
+        if self.export_shown { 2 } else { 3 }
+    }
+    fn hide_choice(&mut self) {
+        self.import_shown = false;
+        self.export_shown = false;
+        self.frame.pressed = None;
+    }
+    fn input_choice(&mut self, event: UiInput) -> Option<usize> {
+        let count = self.choice_count();
         match event {
             UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
-            UiInput::KeyEscape => {
-                self.import_shown = false;
-                self.frame.pressed = None;
-            }
+            UiInput::KeyEscape => self.hide_choice(),
             UiInput::PointerDown => {
-                self.frame.pressed = (0..3).find(|&i| {
+                self.frame.pressed = (0..count).find(|&i| {
                     self.choice(i)
                         .contains(self.frame.pointer[0], self.frame.pointer[1])
                 });
@@ -120,36 +140,40 @@ impl MapLoadDialog {
                     .footer(0, 1)
                     .contains(self.frame.pointer[0], self.frame.pointer[1])
                 {
-                    self.frame.pressed = Some(3);
+                    self.frame.pressed = Some(count);
                 }
             }
             UiInput::PointerUp => {
                 if let Some(i) = self.frame.pressed.take() {
-                    if i == 3
+                    if i == count
                         && self
                             .frame
                             .footer(0, 1)
                             .contains(self.frame.pointer[0], self.frame.pointer[1])
                     {
-                        self.import_shown = false;
-                    } else if i < 3
+                        self.hide_choice();
+                    } else if i < count
                         && self
                             .choice(i)
                             .contains(self.frame.pointer[0], self.frame.pointer[1])
                     {
-                        return Some(
-                            [
-                                MapImportChoice::Map,
-                                MapImportChoice::File,
-                                MapImportChoice::Image,
-                            ][i],
-                        );
+                        return Some(i);
                     }
                 }
             }
             _ => {}
         }
         None
+    }
+    pub fn input_import(&mut self, event: UiInput) -> Option<MapImportChoice> {
+        self.input_choice(event).map(|index| {
+            [MapImportChoice::Map, MapImportChoice::File, MapImportChoice::Image][index]
+        })
+    }
+    pub fn input_export(&mut self, event: UiInput) -> Option<MapExportChoice> {
+        self.input_choice(event).map(|index| {
+            [MapExportChoice::File, MapExportChoice::Image][index]
+        })
     }
     /// Returns the canonical catalog index. The caller invokes loader before hide,
     /// matching the source callback order; this component owns no copied Maps.
@@ -190,10 +214,15 @@ impl MapLoadDialog {
         styles: &Styles,
     ) {
         let s = self.frame.scale;
-        if self.import_shown {
-            self.frame
-                .background(list, bundle, styles, "@editor.import");
-            for (i, (name, description, icon)) in [
+        if self.import_shown || self.export_shown {
+            self.frame.background(list, bundle, styles,
+                if self.export_shown { "@editor.export" } else { "@editor.import" });
+            let choices: &[(&str, &str, &str)] = if self.export_shown {
+                &[
+                    ("@editor.exportfile", "@editor.exportfile.description", "file"),
+                    ("@editor.exportimage", "@editor.exportimage.description", "fileImage"),
+                ]
+            } else { &[
                 (
                     "@editor.importmap",
                     "@editor.importmap.description",
@@ -209,10 +238,8 @@ impl MapLoadDialog {
                     "@editor.importimage.description",
                     "fileImage",
                 ),
-            ]
-            .into_iter()
-            .enumerate()
-            {
+            ] };
+            for (i, &(name, description, icon)) in choices.iter().enumerate() {
                 let b = self.choice(i);
                 let state = if self.frame.pressed == Some(i) {
                     "down"
@@ -254,7 +281,7 @@ impl MapLoadDialog {
                 list,
                 bundle,
                 styles,
-                3,
+                self.choice_count(),
                 self.frame.footer(0, 1),
                 "@back",
                 true,

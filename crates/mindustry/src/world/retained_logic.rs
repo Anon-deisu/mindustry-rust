@@ -41,11 +41,11 @@ pub(crate) fn scan_logic(graph: &mut Graph, owner: Node, state: &LogicState) {
                 }
             }
         }
+        LogicState::Display(display) => graph.building(owner, &display.root),
+        LogicState::TileableDisplay(display) => graph.building(owner, &display.display.root),
         LogicState::Canvas(_)
-        | LogicState::TileableDisplay(_)
         | LogicState::Light(_)
-        | LogicState::Message(_)
-        | LogicState::Display(_) => {}
+        | LogicState::Message(_) => {}
     }
 }
 
@@ -135,6 +135,21 @@ fn scan_instruction(graph: &mut Graph, owner: Node, instruction: &LInstruction) 
         } => {
             // EffectEntry contains metadata and a definition ID, no entity handles.
             for variable in [x, y, rotation, color, data] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::Spawn { unit_type, x, y, rotation, team, result, effect } => {
+            for variable in [unit_type, x, y, rotation, team, result, effect] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::Fetch { kind: _, result, team, index, extra } => {
+            for variable in [result, team, index, extra] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::Status { clear: _, effect, unit, duration } => {
+            for variable in [effect, unit, duration] {
                 scan_variable(graph, owner, variable);
             }
         }

@@ -1,0 +1,32 @@
+# Existing native71-sandbox Play entry, followed by original UI bounds.
+# native113b-campaign is replaced by the final successful immutable build's native tag.
+20 move 307.5 262.5
+21 left down
+22 left up
+35 move 652.5 262.5
+36 left down
+37 left up
+55 capture target/verification/native113b-campaign-choice.png
+55 trace campaign-choice
+65 move 435 375
+66 left down
+67 left up
+75 move 675 990
+76 left down
+77 left up
+95 capture target/verification/native113b-campaign-sector-selected.png
+110 move 1197 1006.5
+111 left down
+112 left up
+130 capture target/verification/native113b-campaign-research.png
+130 trace campaign-research
+145 key escape down
+146 key escape up
+170 move 675 1006.5
+171 left down
+172 left up
+230 trace campaign-landing
+280 capture target/verification/native113b-campaign-landed.png
+280 trace campaign-landed
+400 trace campaign-running
+550 trace campaign-running-late

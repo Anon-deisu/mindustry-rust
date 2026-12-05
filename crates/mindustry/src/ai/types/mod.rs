@@ -1,5 +1,6 @@
 pub mod assembler_ai;
 pub mod boost_ai;
+pub mod builder_ai;
 pub mod cargo_ai;
 pub mod command_ai;
 pub mod command_runtime;

@@ -160,12 +160,23 @@ impl PlanetScene {
 
 /// One CPU mesh owner. Jobs capture visual data, build off-thread, and are
 /// installed here on the application thread before the GPU provider uploads them.
-#[derive(Default)]
 pub struct PlanetRenderer {
     pub meshes: BTreeMap<ContentId, PlanetMeshes>,
     pending: Vec<(ContentId, u64, JoinHandle<PlanetMeshes>)>,
     next_revision: u64,
     grid_mouse: Vec3,
+    camera_direction: Vec3,
+}
+impl Default for PlanetRenderer {
+    fn default() -> Self {
+        Self {
+            meshes: BTreeMap::new(),
+            pending: Vec::new(),
+            next_revision: 0,
+            grid_mouse: Vec3::ZERO,
+            camera_direction: Vec3::new(0.0, 0.0, -1.0),
+        }
+    }
 }
 impl PlanetRenderer {
     pub fn new() -> Self {
@@ -277,7 +288,10 @@ impl PlanetRenderer {
             .map(|mut p| *p.lerp(planet.position, params.other_cam_alpha))
             .unwrap_or(planet.position);
         position.add(params.cam_pos);
-        let camera = Camera3D::new(position, planet.position, viewport);
+        let camera = Camera3D::new_with_direction(
+            position, planet.position, viewport, self.camera_direction,
+        );
+        self.camera_direction = camera.direction;
         params.cam_up = camera.up;
         params.cam_dir = camera.direction;
         let mut scene = PlanetScene {

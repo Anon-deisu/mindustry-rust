@@ -220,7 +220,7 @@ pub enum LiquidEvent {
 #[derive(Debug, Default)]
 pub struct LogisticsRuntime {
     pub definitions: BTreeMap<u64, Definition<LogisticsBlock>>,
-    /// Built-in transport bases whose init waits for all content declarations
+    /// Built-in transport/campaign bases whose init waits for all content declarations
     /// and mod field assignments, just like ContentLoader's global init pass.
     pub(crate) pending_content_initialization: Vec<crate::ctype::ContentRef>,
     pub mass_driver_bullets: BTreeMap<u64, ContentId>,

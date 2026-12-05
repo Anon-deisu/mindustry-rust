@@ -67,6 +67,58 @@ impl CoreBlock {
     pub const THRUSTER_SIZES: [f32; 14] = [
         0.0, 0.0, 0.0, 0.0, 0.3, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0,
     ];
+    pub fn can_control_select(
+        world: &crate::core::World,
+        units: &crate::entities::UnitWorld,
+        _core: &crate::world::BuildingRef,
+        unit: &crate::entities::UnitRef,
+    ) -> bool {
+        units.resolve_ref(world, unit, None).is_player()
+    }
+
+    pub fn on_control_select(
+        world: &mut crate::core::World,
+        units: &mut crate::entities::UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        core: &crate::world::BuildingRef,
+        unit: &crate::entities::UnitRef,
+        controlled_type: Option<&mut Option<ContentId>>,
+    ) -> io::Result<()> {
+        let selected = units.resolve_ref(world, unit, None);
+        let crate::entities::units::UnitControllerKind::Player(player) = selected.controller else {
+            return Ok(());
+        };
+        let building = world.resolve_building_ref(units, core, None);
+        let allow_spawn = {
+            let definition = world.logistics.definitions[&building.block.object_id()].borrow();
+            let crate::world::blocks::distribution::runtime::LogisticsBlock::Core(config) =
+                &*definition
+            else {
+                unreachable!("CoreBuild.onControlSelect requires its CoreBlock definition")
+            };
+            config.allow_spawn
+        };
+        if !allow_spawn {
+            return Ok(());
+        }
+        let player = frame.players.player(player).reference.clone();
+        let actor = frame.players.resolve_handle(&player);
+        let (x, y) = (actor.x, actor.y);
+        frame.emit_position_effect(world, "spawn", x, y, 0.0, crate::arc::graphics::Color::WHITE);
+        if frame.services.net.client()
+            && frame.services.local_player_id.is_some_and(|id| {
+                frame.players.player(id).reference.ptr_eq(&player)
+            })
+        {
+            *controlled_type.unwrap() = None;
+        }
+        frame.set_player_unit(world, units, &player, None)?;
+        frame.players.resolve_handle_mut(&player).death_timer =
+            crate::entities::comp::Player::DEATH_DELAY + 1.0;
+        Self::request_spawn(world, units, combat, frame, core, &player)
+    }
+
     pub fn request_spawn(
         world: &mut crate::core::World,
         units: &mut crate::entities::UnitWorld,

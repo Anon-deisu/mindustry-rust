@@ -33,19 +33,20 @@ use mindustry::{
     modding::data::Asset,
     net::Net,
     service::AchievementContext,
-    type_::SectorId,
+    type_::{Planet, SectorId, SectorPreset},
     ui::WorldUiReset,
 };
 use std::io;
 
 // Expanding the field borrows here lets event handlers retain disjoint Control fields.
 macro_rules! borrow_services {
-    ($hooks:ident, $registry:expr, $resources:expr) => {{
+    ($hooks:ident, $registry:expr, $resources:expr, $sound:expr) => {{
         let (regions, minimap, announcement_text) = match $resources {
             Some((regions, minimap, text)) => (Some(regions), Some(minimap), Some(text)),
             None => (None, None, None),
         };
         RuntimeServices {
+            sound: Some($sound),
             announcements: Some($hooks.world_ui.announcements.clone()),
             announcement_text,
             events: $hooks.runtime_events.clone(),
@@ -90,6 +91,61 @@ pub struct CampaignEvents {
     pub data_patch_load: Vec<Box<dyn for<'a> FnMut(&mut DataPatchLoadEvent<'a>) -> io::Result<()>>>,
 }
 
+/// The same synchronous SaveWriteEvent handlers used by full saves and capture saves.
+pub(super) fn save_write_in_frame(
+    logic: &mut Logic,
+    services: &mut RuntimeServices<'_>,
+    landing_buildings: &mut LandingBuildings,
+    events: &mut CampaignEvents,
+) -> io::Result<()> {
+    if !logic.network_client && logic.state.is_campaign() {
+        let planet = &services.planets[logic.state.rules.sector.unwrap().planet as usize];
+        planet.save_stats(
+            services.planets,
+            services.settings,
+            services.registry,
+            &logic.world.blocks,
+        )?;
+    }
+    landing_buildings.force_place_all(logic, services)?;
+    for listener in &mut events.save_write {
+        listener(logic)?;
+    }
+    Ok(())
+}
+
+/// SectorInfo preparation and the generator callback stay before metadata serialization.
+pub(super) fn prepare_campaign_save(
+    logic: &mut Logic,
+    registry: &ContentRegistry,
+    planets: &mut [Planet],
+    presets: &[SectorPreset],
+    settings: &mut Settings,
+    planet_renderer: &mut PlanetRenderer,
+) -> io::Result<()> {
+    runtime_context::prepare_campaign_slices(logic, registry, planets, presets, settings)?;
+    let key = logic.state.rules.sector.unwrap();
+    let planet = &planets[key.planet as usize];
+    if let Some(kind) = &planet.generator {
+        let mut result = Ok(());
+        PlanetGeneratorRuntime::before_save_write_kind(
+            kind,
+            &planet.sectors[key.id as usize],
+            |_| {
+                result = planet_renderer.reload_mesh_async(
+                    planet,
+                    &logic.state,
+                    presets,
+                    &logic.world,
+                    logic.network_client,
+                );
+            },
+        );
+        result?;
+    }
+    Ok(())
+}
+
 /// Control's WorldLoadEvent listeners shared by local saves and NetworkIO.
 pub fn world_loaded(
     logic: &mut Logic,
@@ -121,7 +177,10 @@ pub fn world_loaded(
 }
 
 /// SaveRuntime owns Logic and ContentRegistry; the remaining authoritative owners are borrowed here.
-pub struct DesktopCampaignHooks<'a> {
+pub struct DesktopCampaignHooks<'audio, 'a> {
+    pub audio: crate::native_audio_host::NativeAudioAccess<'audio>,
+    pub sound: &'a mut mindustry::audio::SoundControl,
+    pub declared_sounds: mindustry::modding::declared_sounds::DeclaredSounds,
     pub planets: &'a mut Planets,
     pub presets: &'a mut SectorPresets,
     pub tech_tree: &'a TechTree,
@@ -146,7 +205,7 @@ pub struct DesktopCampaignHooks<'a> {
     pub effect_viewport: Option<mindustry::graphics::Viewport>,
 }
 
-impl CampaignRuntimeHooks for DesktopCampaignHooks<'_> {
+impl CampaignRuntimeHooks for DesktopCampaignHooks<'_, '_> {
     fn campaign_resources(&mut self) -> CampaignResources<'_> {
         CampaignResources {
             planets: &mut self.planets.all,
@@ -157,7 +216,7 @@ impl CampaignRuntimeHooks for DesktopCampaignHooks<'_> {
     }
 }
 
-impl MetaWriteHooks for DesktopCampaignHooks<'_> {
+impl MetaWriteHooks for DesktopCampaignHooks<'_, '_> {
     fn save_playtime(&self) -> i64 {
         self.saves.get_total_playtime()
     }
@@ -167,33 +226,14 @@ impl MetaWriteHooks for DesktopCampaignHooks<'_> {
         logic: &mut Logic,
         registry: &ContentRegistry,
     ) -> io::Result<()> {
-        runtime_context::prepare_campaign(
+        prepare_campaign_save(
             logic,
             registry,
-            self.planets,
-            self.presets,
+            &mut self.planets.all,
+            &self.presets.all,
             self.settings,
-        )?;
-        let key = logic.state.rules.sector.unwrap();
-        let planet = &self.planets.all[key.planet as usize];
-        if let Some(kind) = &planet.generator {
-            let mut result = Ok(());
-            PlanetGeneratorRuntime::before_save_write_kind(
-                kind,
-                &planet.sectors[key.id as usize],
-                |_| {
-                    result = self.planet_renderer.reload_mesh_async(
-                        planet,
-                        &logic.state,
-                        &self.presets.all,
-                        &logic.world,
-                        logic.network_client,
-                    );
-                },
-            );
-            result?;
-        }
-        Ok(())
+            self.planet_renderer,
+        )
     }
     fn flush_tech_nodes(
         &mut self,
@@ -216,7 +256,11 @@ impl MetaWriteHooks for DesktopCampaignHooks<'_> {
     }
 }
 
-impl SaveRuntimeHooks for DesktopCampaignHooks<'_> {
+impl SaveRuntimeHooks for DesktopCampaignHooks<'_, '_> {
+    fn block_post_init(&self, block: &mut mindustry::world::Block, items: &[mindustry::type_::Item]) {
+        block.post_init(items, &self.planets.all, mindustry::content::Planets::SUN);
+    }
+
     fn world_load_event(
         &mut self,
         logic: &mut Logic,
@@ -234,7 +278,10 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_> {
         resources: MapRuntimeResources<'_>,
         action: &mut dyn FnMut(&mut Logic, &mut RuntimeServices<'_>) -> io::Result<()>,
     ) -> io::Result<()> {
-        let mut services = borrow_services!(self, registry, resources);
+        let mut sound = crate::native_audio_host::NativeSoundHost::with_access(
+            self.audio.clone(), &mut *self.sound, &self.declared_sounds,
+        );
+        let mut services = borrow_services!(self, registry, resources, &mut sound);
         action(logic, &mut services)
     }
 
@@ -279,17 +326,11 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_> {
         registry: &ContentRegistry,
         resources: MapRuntimeResources<'_>,
     ) -> io::Result<()> {
-        if !logic.network_client && logic.state.is_campaign() {
-            let planet = &self.planets.all[logic.state.rules.sector.unwrap().planet as usize];
-            planet.save_stats(&self.planets.all, self.settings, registry, &logic.world.blocks)?;
-        }
-        let mut services = borrow_services!(self, registry, resources);
-        self.landing_buildings
-            .force_place_all(logic, &mut services)?;
-        for listener in &mut self.events.save_write {
-            listener(logic)?;
-        }
-        Ok(())
+        let mut sound = crate::native_audio_host::NativeSoundHost::with_access(
+            self.audio.clone(), &mut *self.sound, &self.declared_sounds,
+        );
+        let mut services = borrow_services!(self, registry, resources, &mut sound);
+        save_write_in_frame(logic, &mut services, self.landing_buildings, self.events)
     }
     fn save_load_event(
         &mut self,
@@ -309,7 +350,10 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_> {
         )?;
         if let Some(client) = client {
             let player = logic.players.player(client.player_id).reference.clone();
-            let mut services = borrow_services!(self, registry, resources);
+            let mut sound = crate::native_audio_host::NativeSoundHost::with_access(
+                self.audio.clone(), &mut *self.sound, &self.declared_sounds,
+            );
+            let mut services = borrow_services!(self, registry, resources, &mut sound);
             let mut frame = UnitFrameContext {
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,

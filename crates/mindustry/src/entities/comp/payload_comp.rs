@@ -2,7 +2,7 @@
 // Source: core/src/mindustry/world/blocks/payloads/UnitPayload.java
 use super::unit_comp::{Unit, UnitEvent};
 use crate::ai::types::ControllerState;
-use crate::core::runtime_context::UnitFrameContext;
+use crate::core::runtime_context::{RuntimeServices, UnitFrameContext};
 use crate::world::blocks::payloads::{BuildPayload, runtime::PayloadRuntimeError};
 use crate::world::blocks::power::{PowerGraph, PowerWorld};
 use crate::world::BuildingRef;
@@ -14,7 +14,7 @@ use crate::{
         math::{Rect, Vec2},
     },
     core::World,
-    entities::{entity_group, unit_world::UnitWorld, units::weapon_mount::WeaponEvent},
+    entities::{entity_group, unit_world::UnitWorld},
     game::{GameState, Rules, Team},
     type_::UnitType,
     world::blocks::payloads::{Payload, UnitPayload},
@@ -351,11 +351,11 @@ impl UnitWorld {
         let reference = payload.unit.unit_ref();
         let definition = self.unit_type_ref(payload.unit.type_id);
         match self.dump_unit_payload(world, frame, payload)? {
-            Ok(()) => self
-                .resolve_ref_mut(world, &reference, None)
-                .killed(&definition),
+            Ok(()) => self.with_unit_ref_mut(world, &reference, |unit, world| {
+                unit.killed_frame(&definition, &mut world.rng, frame.services);
+            }),
             Err(mut payload) => {
-                payload.unit.killed(&definition);
+                payload.unit.killed_frame(&definition, &mut world.rng, frame.services);
                 self.retire_payload(world, Payload::Unit(payload));
             }
         }
@@ -456,6 +456,11 @@ impl UnitWorld {
             self.events.push(UnitEvent::Removed(unit.id));
             self.remove_carried_payloads(world, &mut unit);
             controller.removed();
+            for mount in &mut unit.mounts {
+                if let Some(sound) = &mut mount.sound {
+                    sound.stop_local();
+                }
+            }
         }
         let posted = if self.network_client {
             unit.set_id(entity_group::next_id());
@@ -492,31 +497,37 @@ impl UnitWorld {
             let Some(payload) = world.take_payload(building)? else {
                 return Ok(());
             };
-            self.weapon_events.push(WeaponEvent::Sound {
-                name: "payloadPickup".into(),
-                x: carrier.x,
-                y: carrier.y,
-                pitch: world.rng.random(0.9, 1.1),
-                volume: 1.0,
-            });
+            let pitch = world.rng.random(0.9, 1.1);
+            frame.services.sound_at(
+                &mut world.rng, "payloadPickup", carrier.x, carrier.y, pitch, 1.0,
+            );
             payload
         };
         carrier.payloads.push(payload);
         let build = world.resolve_building_ref_with_detached(self, &reference, &[], &[carrier], &[]);
+        let block = build.block.id();
         frame.emit_plain_effect(&world.timers, "unitPickup", build.x, build.y, 0.0, Color::WHITE);
         if whole_building {
-            self.weapon_events.push(WeaponEvent::Sound {
-                name: "payloadPickup".into(),
-                x: carrier.x,
-                y: carrier.y,
-                pitch: 1.0,
-                volume: 1.0,
-            });
+            frame.services.sound_at(
+                &mut world.rng, "payloadPickup", carrier.x, carrier.y, 1.0, 1.0,
+            );
             self.events
                 .push(UnitEvent::Payload(PayloadEvent::PickedBuilding {
                     carrier: carrier.id,
                     building,
                 }));
+            frame.fire_event(
+                world,
+                self,
+                &mut crate::game::event_type::PickupEvent::new(
+                    carrier.unit_ref(), None, Some(reference),
+                ),
+                Some(carrier),
+                None,
+            ).map_err(|error| PayloadRuntimeError::Event {
+                block,
+                error: error.to_string(),
+            })?;
         }
         Ok(())
     }
@@ -573,7 +584,7 @@ impl UnitWorld {
                     Some(carrier),
                 )
                 .map_err(std::io::Error::other)?;
-                self.payload_drop_sound(world, carrier, size);
+                self.payload_drop_sound(world, carrier, size, frame);
                 return Ok(true);
             }
         }
@@ -660,13 +671,9 @@ impl UnitWorld {
                 let building = world.resolve_building_ref_with_detached(
                     self, &reference, &[], &[carrier], &[],
                 );
-                self.weapon_events.push(WeaponEvent::Sound {
-                    name: block.place_sound.clone(),
-                    x: building.x,
-                    y: building.y,
-                    pitch: 1.0,
-                    volume: 1.0,
-                });
+                let sound = block.place_sound.clone();
+                let (x, y) = (building.x, building.y);
+                frame.services.sound_at(&mut world.rng, &sound, x, y, 1.0, 1.0);
                 Ok(true)
             }
         }
@@ -702,6 +709,11 @@ impl UnitWorld {
             self.events.push(UnitEvent::Removed(unit.id));
             self.remove_carried_payloads(world, &mut unit);
             controller.removed();
+            for mount in &mut unit.mounts {
+                if let Some(sound) = &mut mount.sound {
+                    sound.stop_local();
+                }
+            }
         }
         if let ControllerState::Command(command) = controller.as_mut() {
             if command.command == Some(crate::ai::unit_command::UnitCommand::ENTER_PAYLOAD) {
@@ -762,7 +774,7 @@ impl UnitWorld {
         carrier: &mut Unit,
         target: &crate::entities::UnitRef,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) {
+    ) -> std::io::Result<()> {
         let target_unit = self.resolve_ref(world, target, Some(carrier));
         let added = target_unit.added;
         if added {
@@ -776,6 +788,11 @@ impl UnitWorld {
             if let Some(controller) = &mut controller {
                 controller.removed();
             }
+            for mount in &mut unit.mounts {
+                if let Some(sound) = &mut mount.sound {
+                    sound.stop_local();
+                }
+            }
         }
         let id = unit.id;
         let mut payload = UnitPayload::new(unit);
@@ -783,22 +800,34 @@ impl UnitWorld {
         carrier.payloads.push(Payload::Unit(payload));
         let unit = self.resolve_ref(world, target, Some(carrier));
         frame.emit_plain_effect(&world.timers, "unitPickup", unit.x, unit.y, 0.0, Color::WHITE);
-        if self.network_client {
+        if frame.services.net.client() {
+            frame
+                .services
+                .net_client
+                .as_deref_mut()
+                .unwrap()
+                .clear_removed_entity(id);
             self.events
                 .push(UnitEvent::Payload(PayloadEvent::ClearRemovedEntity(id)));
         }
-        self.weapon_events.push(WeaponEvent::Sound {
-            name: "payloadPickup".into(),
-            x: carrier.x,
-            y: carrier.y,
-            pitch: world.rng.random(0.9, 1.1),
-            volume: 1.0,
-        });
+        let pitch = world.rng.random(0.9, 1.1);
+        frame.services.sound_at(
+            &mut world.rng, "payloadPickup", carrier.x, carrier.y, pitch, 1.0,
+        );
         self.events
             .push(UnitEvent::Payload(PayloadEvent::PickedUnit {
                 carrier: carrier.id,
                 unit: id,
             }));
+        frame.fire_event(
+            world,
+            self,
+            &mut crate::game::event_type::PickupEvent::new(
+                carrier.unit_ref(), Some(target.clone()), None,
+            ),
+            Some(carrier),
+            None,
+        )
     }
     /// The source PayloadComp.dropUnit operation. Failure returns the same owned
     /// payload so its caller leaves the last carried payload untouched.
@@ -874,10 +903,16 @@ impl UnitWorld {
             None,
         )?;
         let size = self.resolve_ref(world, &reference, Some(carrier)).hit_size;
-        self.payload_drop_sound(world, carrier, size);
+        self.payload_drop_sound(world, carrier, size, frame);
         Ok(Ok(()))
     }
-    pub fn payload_drop_sound(&mut self, world: &mut World, carrier: &Unit, size: f32) {
+    pub fn payload_drop_sound(
+        &mut self,
+        world: &mut World,
+        carrier: &Unit,
+        size: f32,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
         let sound = if size <= 12.0 {
             "payloadDrop1"
         } else if size <= 20.0 {
@@ -885,13 +920,10 @@ impl UnitWorld {
         } else {
             "payloadDrop3"
         };
-        self.weapon_events.push(WeaponEvent::Sound {
-            name: sound.into(),
-            x: carrier.x,
-            y: carrier.y,
-            pitch: world.rng.random(0.9, 1.1),
-            volume: 1.0,
-        });
+        let pitch = world.rng.random(0.9, 1.1);
+        frame.services.sound_at(
+            &mut world.rng, sound, carrier.x, carrier.y, pitch, 1.0,
+        );
     }
     fn count_units_in_square(
         &self,
@@ -952,8 +984,9 @@ impl UnitWorld {
     ) -> bool {
         let definition = self.unit_type(payload.unit.type_id);
         if !self.can_create_payload_unit(state, payload.unit.team, payload.unit.type_id) {
-            payload.overlay_time = 1.0;
-            payload.overlay_region = None;
+            let mut overlay = payload.overlay.borrow_mut();
+            overlay.time = 1.0;
+            overlay.region = None;
             return false;
         }
         let next = Vec2::new(

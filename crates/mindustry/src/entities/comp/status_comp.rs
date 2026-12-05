@@ -208,7 +208,7 @@ struct UnitStatusTarget<'a, 'frame, 'services> {
     frame: &'a mut UnitFrameContext<'frame, 'services>,
 }
 impl StatusTarget for UnitStatusTarget<'_, '_, '_> {
-    fn damage_continuous_pierce(&mut self, amount: f32, delta: f32) {
+    fn damage_continuous_pierce(&mut self, amount: f32, delta: f32, random: &mut Rand) {
         let effect = self.unit.hit_time <= -20.0 + super::HealthComp::HIT_DURATION;
         let result = self.unit.shield_comp.damage_pierce(
             &mut self.unit.health_comp,
@@ -218,9 +218,9 @@ impl StatusTarget for UnitStatusTarget<'_, '_, '_> {
             self.def.killable,
             effect,
         );
-        self.unit.process_damage(result, self.def);
+        self.unit.process_damage_frame(result, self.def, random, self.frame.services);
     }
-    fn damage_pierce(&mut self, amount: f32) {
+    fn damage_pierce(&mut self, amount: f32, random: &mut Rand) {
         let result = self.unit.shield_comp.damage_pierce(
             &mut self.unit.health_comp,
             amount,
@@ -229,9 +229,9 @@ impl StatusTarget for UnitStatusTarget<'_, '_, '_> {
             self.def.killable,
             true,
         );
-        self.unit.process_damage(result, self.def);
+        self.unit.process_damage_frame(result, self.def, random, self.frame.services);
     }
-    fn damage(&mut self, amount: f32) {
+    fn damage(&mut self, amount: f32, random: &mut Rand) {
         let result = self.unit.shield_comp.damage(
             &mut self.unit.health_comp,
             amount,
@@ -240,7 +240,7 @@ impl StatusTarget for UnitStatusTarget<'_, '_, '_> {
             self.unit.rule_health_multiplier,
             self.def.killable,
         );
-        self.unit.process_damage(result, self.def);
+        self.unit.process_damage_frame(result, self.def, random, self.frame.services);
     }
     fn heal(&mut self, amount: f32) {
         self.unit.heal(amount);

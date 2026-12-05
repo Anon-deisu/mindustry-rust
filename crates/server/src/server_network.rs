@@ -43,6 +43,7 @@ impl ChatContext<'_> {
         self.events.fire(
             &mut SimulationEventContext {
                 control: None,
+            capture: None,
                 world: &mut logic.world,
                 units: mindustry::entities::UnitCombatAccess::new(&mut logic.units),
                 combat: Some(CombatEventScope {
@@ -51,10 +52,12 @@ impl ChatContext<'_> {
                 }),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
+                spawner: &mut logic.spawner,
                 fog: &mut logic.fog,
                 players: &mut logic.players,
                 local_player_id: None,
                 planets: &mut self.planets.all,
+                presets: &self.presets.all,
                 net,
                 settings,
                 service: None,

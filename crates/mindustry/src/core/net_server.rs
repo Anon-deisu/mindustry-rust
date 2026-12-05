@@ -27,10 +27,40 @@ use crate::{
 };
 use flate2::{Compression, write::ZlibEncoder};
 use std::{
-    collections::HashSet,
+    cell::RefCell,
+    collections::{HashMap, HashSet},
     fs,
     io::{self, Write},
+    rc::Rc,
 };
+
+pub type ServerPacketHandler = Rc<
+    dyn for<'a> Fn(
+        &mut Logic,
+        &mut crate::core::runtime_context::RuntimeServices<'a>,
+        &crate::entities::entity_pool::EntityHandle,
+        Option<&str>,
+    ) -> io::Result<()>,
+>;
+pub type ServerBinaryPacketHandler = Rc<
+    dyn for<'a> Fn(
+        &mut Logic,
+        &mut crate::core::runtime_context::RuntimeServices<'a>,
+        &crate::entities::entity_pool::EntityHandle,
+        &Rc<RefCell<Vec<u8>>>,
+    ) -> io::Result<()>,
+>;
+pub type ClientLogicDataHandler = Rc<
+    dyn for<'a> Fn(
+        &mut Logic,
+        &mut crate::core::runtime_context::RuntimeServices<'a>,
+        &crate::entities::entity_pool::EntityHandle,
+        &Rc<RefCell<type_io::Object>>,
+    ) -> io::Result<()>,
+>;
+pub type ServerPacketHandlers = Rc<RefCell<Vec<ServerPacketHandler>>>;
+pub type ServerBinaryPacketHandlers = Rc<RefCell<Vec<ServerBinaryPacketHandler>>>;
+pub type ClientLogicDataHandlers = Rc<RefCell<Vec<ClientLogicDataHandler>>>;
 
 pub struct NetServer {
     pub admins: Administration,
@@ -44,6 +74,9 @@ pub struct NetServer {
     last_plan_sync: i64,
     pvp_auto_paused: bool,
     player_limit_cache: i32,
+    custom_packet_handlers: HashMap<String, ServerPacketHandlers>,
+    custom_binary_packet_handlers: HashMap<String, ServerBinaryPacketHandlers>,
+    logic_client_data_handlers: HashMap<String, ClientLogicDataHandlers>,
 }
 pub enum AdminRequestResult {
     Denied,
@@ -68,7 +101,70 @@ impl NetServer {
             last_plan_sync: 0,
             pvp_auto_paused: true,
             player_limit_cache: if headless { 30 } else { 0 },
+            custom_packet_handlers: HashMap::new(),
+            custom_binary_packet_handlers: HashMap::new(),
+            logic_client_data_handlers: HashMap::new(),
         }
+    }
+    pub fn add_packet_handler(&mut self, packet_type: &str, handler: ServerPacketHandler) {
+        self.get_packet_handlers(packet_type).borrow_mut().push(handler);
+    }
+    pub fn get_packet_handlers(&mut self, packet_type: &str) -> ServerPacketHandlers {
+        self.custom_packet_handlers.entry(packet_type.into()).or_default().clone()
+    }
+    pub fn add_binary_packet_handler(
+        &mut self,
+        packet_type: &str,
+        handler: ServerBinaryPacketHandler,
+    ) {
+        self.get_binary_packet_handlers(packet_type).borrow_mut().push(handler);
+    }
+    pub fn get_binary_packet_handlers(&mut self, packet_type: &str) -> ServerBinaryPacketHandlers {
+        self.custom_binary_packet_handlers.entry(packet_type.into()).or_default().clone()
+    }
+    pub fn add_logic_data_handler(&mut self, channel: &str, handler: ClientLogicDataHandler) {
+        self.logic_client_data_handlers.entry(channel.into()).or_default().borrow_mut().push(handler);
+    }
+    /// Reliable and unreliable packets call the same synchronous source handler.
+    /// The sender is bound once at delivery, before any listener changes Groups.player.
+    pub fn server_packet(
+        logic: &mut Logic,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+        player: &crate::entities::entity_pool::EntityHandle,
+        packet_type: &str,
+        contents: Option<&str>,
+    ) -> io::Result<()> {
+        let handlers = services.net_server.custom_packet_handlers.get(packet_type).cloned();
+        if let Some(handlers) = handlers {
+            dispatch_packet_handlers(&handlers, |handler| handler(logic, services, player, contents))?;
+        }
+        Ok(())
+    }
+    pub fn server_binary_packet(
+        logic: &mut Logic,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+        player: &crate::entities::entity_pool::EntityHandle,
+        packet_type: &str,
+        contents: &Rc<RefCell<Vec<u8>>>,
+    ) -> io::Result<()> {
+        let handlers = services.net_server.custom_binary_packet_handlers.get(packet_type).cloned();
+        if let Some(handlers) = handlers {
+            dispatch_packet_handlers(&handlers, |handler| handler(logic, services, player, contents))?;
+        }
+        Ok(())
+    }
+    pub fn client_logic_data(
+        logic: &mut Logic,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+        player: &crate::entities::entity_pool::EntityHandle,
+        channel: &str,
+        value: &Rc<RefCell<type_io::Object>>,
+    ) -> io::Result<()> {
+        let handlers = services.net_server.logic_client_data_handlers.get(channel).cloned();
+        if let Some(handlers) = handlers {
+            dispatch_packet_handlers(&handlers, |handler| handler(logic, services, player, value))?;
+        }
+        Ok(())
     }
     pub fn connected(&mut self, net: &mut Net, connection: ConnectionId) -> io::Result<()> {
         let address = &net.connections[&connection].address;
@@ -627,6 +723,27 @@ impl NetServer {
             &RpcPacket::new(RpcId::PingResponse, |out| out.write_i64(time))?,
         )
     }
+    pub fn request_debug_status(
+        &mut self,
+        net: &mut Net,
+        logic: &Logic,
+        connection: ConnectionId,
+    ) -> io::Result<()> {
+        let session = &net.connections[&connection];
+        let player = logic.players.player(session.player.unwrap());
+        let flags = i32::from(session.has_disconnected)
+            | (i32::from(session.has_connected) << 1)
+            | (i32::from(player.added) << 2)
+            | (i32::from(session.has_begun_connecting) << 3);
+        let last_snapshot = session.last_received_client_snapshot;
+        for id in [RpcId::DebugStatusClient, RpcId::DebugStatusClientUnreliable] {
+            net.send_rpc_to(connection, &RpcPacket::new(id, |output| {
+                output.write_i32(flags)?;
+                output.write_i32(last_snapshot)
+            })?)?;
+        }
+        Ok(())
+    }
     pub fn disconnected(
         logic: &mut Logic,
         services: &mut crate::core::runtime_context::RuntimeServices<'_>,
@@ -747,6 +864,24 @@ impl NetServer {
             out.write_i64(random.seed1)?;
             type_io::write_bytes(out, &cores)
         })?)
+    }
+    pub fn sync_building(
+        &mut self,
+        net: &mut Net,
+        building: &crate::world::Building,
+        write_sync: impl FnOnce(&mut Writes<Vec<u8>>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut data = Writes::new(Vec::new());
+        data.write_i32(building.pos())?;
+        data.write_i16(building.block.id())?;
+        write_sync(&mut data)?;
+        if net.transmits(RpcId::BlockSnapshot) {
+            net.send_rpc(&RpcPacket::new(RpcId::BlockSnapshot, |out| {
+                out.write_i16(1)?;
+                type_io::write_bytes(out, data.get_ref())
+            })?)?;
+        }
+        Ok(())
     }
     pub fn write_block_snapshots(
         &mut self,
@@ -1320,6 +1455,22 @@ impl NetServer {
             })?)?;
         }
         Ok(Some(chat))
+    }
+}
+
+/// Arc Seq.iterator observes the live size and reads each handler at next().
+/// Release its array borrow before calling, so mutation and nested dispatch act
+/// on this same handler sequence instead of a copied list of callbacks.
+fn dispatch_packet_handlers<H: ?Sized>(
+    handlers: &Rc<RefCell<Vec<Rc<H>>>>,
+    mut call: impl FnMut(&H) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut index = 0;
+    loop {
+        let handler = handlers.borrow().get(index).cloned();
+        let Some(handler) = handler else { return Ok(()); };
+        index += 1;
+        call(handler.as_ref())?;
     }
 }
 

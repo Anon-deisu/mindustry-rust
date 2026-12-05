@@ -90,7 +90,6 @@ macro_rules! scalar_fields {
             always_play_music => "alwaysPlayMusic",
             disable_music => "disableMusic",
             music_volume => "musicVolume",
-            objective_flags => "objectiveFlags",
             fog => "fog",
             static_fog => "staticFog",
             static_color => "staticColor",
@@ -196,7 +195,7 @@ impl Rules {
         ] {
             object.insert(
                 field.into(),
-                Value::Array(
+                object_set_json(
                     values
                         .iter()
                         .map(|reference| Value::from(blocks.resolve(reference).name.as_str()))
@@ -206,7 +205,7 @@ impl Rules {
         }
         object.insert(
             "bannedUnits".into(),
-            Value::Array(
+            object_set_json(
                 self.banned_units
                     .iter()
                     .map(|&id| name(registry, ContentType::Unit, id).map(Value::from))
@@ -215,7 +214,7 @@ impl Rules {
         );
         object.insert(
             "researched".into(),
-            Value::Array(
+            object_set_json(
                 self.researched
                     .iter()
                     .map(|value| match value {
@@ -228,6 +227,10 @@ impl Rules {
                     })
                     .collect::<Result<_, _>>()?,
             ),
+        );
+        object.insert(
+            "objectiveFlags".into(),
+            object_set_json(self.objective_flags.iter().cloned().map(Value::String).collect()),
         );
         let mut limits = Map::new();
         for (block, &limit) in &self.block_limits {
@@ -380,8 +383,7 @@ impl Rules {
                 read_content_set(value, "bannedUnits", ContentType::Unit, registry)?;
         }
         if let Some(value) = object.get("researched") {
-            rules.researched = array(value, "researched")?
-                .iter()
+            rules.researched = object_set_values(value, "researched")?
                 .map(|value| {
                     let value = value
                         .as_str()
@@ -391,6 +393,13 @@ impl Rules {
                         .ok_or_else(|| format!("Unknown research content {value}"))
                 })
                 .collect::<Result<HashSet<ContentValue>, String>>()?;
+        }
+        if let Some(value) = object.get("objectiveFlags") {
+            rules.objective_flags = object_set_values(value, "objectiveFlags")?
+                .map(|value| serde_json::from_value(value.clone()).map_err(|error| {
+                    format!("Rules.objectiveFlags: {error}")
+                }))
+                .collect::<Result<_, _>>()?;
         }
         if let Some(value) = object.get("blockLimits") {
             let entries = value
@@ -452,14 +461,37 @@ fn array<'a>(value: &'a Value, field: &str) -> Result<&'a Vec<Value>, String> {
         .as_array()
         .ok_or_else(|| format!("Rules.{field} must be an array"))
 }
+// Arc Json.writeValue(ObjectSet) writes an object with a values child array.
+fn object_set_json(values: Vec<Value>) -> Value {
+    let mut object = Map::new();
+    object.insert("values".into(), Value::Array(values));
+    Value::Object(object)
+}
+
+// Json.readValue(ObjectSet) also accepts a bare array. The object branch uses
+// JsonValue.getChild("values"): iterate its children, including object members;
+// an absent/scalar values member has no children. A bare scalar is not a set.
+fn object_set_values<'a>(
+    value: &'a Value,
+    field: &str,
+) -> Result<impl Iterator<Item = &'a Value>, String> {
+    let children = match value {
+        Value::Array(_) => Some(value),
+        Value::Object(fields) => fields.get("values"),
+        _ => return Err(format!("Rules.{field} must be an ObjectSet object or array")),
+    };
+    Ok(children.and_then(Value::as_array).into_iter().flatten().chain(
+        children.and_then(Value::as_object).into_iter().flat_map(|fields| fields.values()),
+    ))
+}
+
 fn read_content_set(
     value: &Value,
     field: &str,
     kind: ContentType,
     registry: &ContentRegistry,
 ) -> Result<HashSet<ContentId>, String> {
-    array(value, field)?
-        .iter()
+    object_set_values(value, field)?
         .map(|value| {
             let name = value
                 .as_str()
@@ -473,8 +505,7 @@ fn read_block_set(
     field: &str,
     registry: &ContentRegistry,
 ) -> Result<HashSet<ContentRef>, String> {
-    array(value, field)?
-        .iter()
+    object_set_values(value, field)?
         .map(|value| {
             let name = value
                 .as_str()

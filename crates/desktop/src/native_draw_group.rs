@@ -32,7 +32,10 @@ pub fn draw_entities(
     settings: &Settings,
     ui_scale: f32,
     display_scale: f32,
-) {
+    random: &mut mindustry::arc::math::Rand,
+    bundle: &mindustry::ui::Bundle,
+    screen_size: [u32; 2],
+) -> Result<(), String> {
     let viewport = Rect::new(
         view.x - view.width / 2.0,
         view.y - view.height / 2.0,
@@ -47,6 +50,7 @@ pub fn draw_entities(
     let time = logic.world.time;
     let delta = logic.time.delta;
     let admin_icon = renderer.icon_region("adminSmall");
+    let mut render_result = Ok(());
 
     group.each(|entity| {
         let (x, y, clip) = entity_clip(logic, &entity, editor);
@@ -62,7 +66,8 @@ pub fn draw_entities(
                         .type_id,
                 );
                 let rules = &logic.state.rules;
-                logic
+                let game = &logic.state;
+                let result = logic
                     .units
                     .with_unit_ref_mut_access(&mut logic.world, &reference, |unit, world, units| {
                         let context = UnitDrawContext {
@@ -79,27 +84,33 @@ pub fn draw_entities(
                             unit_laser_opacity: settings.get_int("unitlaseropacity") as f32 / 100.0,
                             animate_shields,
                         };
-                        UnitRenderer::draw(unit, &definition, &context, renderer, draw);
+                        let result = crate::native_payload_draw::draw_unit_body(
+                            unit, &definition, context, game, renderer, random, settings,
+                            bundle, screen_size, draw,
+                        );
                         UnitRenderer::draw_components(unit, &definition, &context, draw);
+                        result
                     });
+                let result = result.and_then(|()| renderer
+                    .flush_logic_payloads(&mut logic.world, &mut logic.units, draw, screen_size)
+                    .map_err(|error| error.to_string()));
+                if render_result.is_ok() { render_result = result; }
             }
             DrawEntity::Bullet(reference) => {
                 logic
                     .combat
                     .draw_ref(&reference, draw, renderer, lod, &logic.world, &logic.units)
             }
-            DrawEntity::Effect(reference) => logic.effects.draw_ref(
-                &reference,
-                &logic.world,
-                &logic.units,
-                renderer,
-                draw,
-                lights,
-                lighting,
-                delta,
-                paused,
-                animate_shields,
-            ),
+            DrawEntity::Effect(reference) => {
+                logic.effects.draw_ref(
+                    &reference, &logic.world, &logic.units, renderer, draw, lights,
+                    lighting, delta, paused, animate_shields,
+                );
+                let result = crate::native_payload_draw::draw_effect_transfers(
+                    logic, renderer, lod, random, settings, bundle, ui_scale, screen_size, draw,
+                );
+                if render_result.is_ok() { render_result = result; }
+            }
             DrawEntity::Player(reference) => {
                 let context = PlayerDrawContext {
                     world: &logic.world,
@@ -166,6 +177,7 @@ pub fn draw_entities(
             }
         }
     });
+    render_result
 }
 
 fn entity_clip(logic: &Logic, entity: &DrawEntity, editor: bool) -> (f32, f32, f32) {

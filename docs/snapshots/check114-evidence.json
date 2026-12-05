@@ -1,0 +1,12 @@
+{
+  "completed_utc": "2026-12-05T04:47:40.211712+00:00",
+  "snapshot": "wave114-candidate-src",
+  "manifest_sha256": "9dd2f3f234fc11880b9de44fde30cae108a4ee1f445be0c991c6f77c581b7665",
+  "exit_code": 101,
+  "errors": 7,
+  "source_hashes_unchanged_after_check": true,
+  "desktop_build_deferred_until_real_spawnwave_repair": true,
+  "ran_tests": false,
+  "ran_native": false,
+  "ran_git": false
+}

@@ -5,6 +5,9 @@ use super::comp::payload_comp::PayloadUnitIdTask;
 
 #[derive(Clone)]
 pub enum ApplicationTask {
+    TeamCleanup(crate::game::team_cleanup_events::TeamCleanupAppTask),
+    CampaignAutoUnlock,
+    Runnable(std::rc::Rc<dyn Fn()>),
     FinishLaunch { remaining_posts: u8, path: std::path::PathBuf, version: crate::core::Version },
     PayloadUnitId(PayloadUnitIdTask),
     SetState(crate::game::State),

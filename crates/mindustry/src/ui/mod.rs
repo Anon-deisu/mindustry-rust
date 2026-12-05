@@ -119,6 +119,7 @@ pub enum UiInput {
     PointerRightDown,
     PointerRightUp,
     PointerMiddleDown,
+    PointerMiddleUp,
     Scroll { amount: f32 },
     Text(String),
     KeyBackspace,
@@ -146,6 +147,19 @@ pub struct ModalPauseInput {
 }
 
 impl ModalPauseState {
+    /// BaseDialog.shown runs in the timer callback that opens this dialog.
+    pub fn campaign_complete_shown(
+        &mut self,
+        logic: &mut crate::core::Logic,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+    ) -> std::io::Result<()> {
+        if logic.state.is_game() && !services.net.active() {
+            self.dialogs[5].was_paused = logic.state.is_paused();
+            logic.set_state(crate::game::State::Paused, services)?;
+        }
+        self.dialogs[5].shown = true;
+        Ok(())
+    }
     pub fn sync(
         &mut self,
         input: ModalPauseInput,
@@ -217,6 +231,8 @@ impl WorldUiReset<'_> {
 }
 
 pub struct Ui {
+    pub tooltips: crate::arc::scene::ui::tooltip_manager::TooltipManager,
+    pub hand_cursor: crate::arc::scene::event::HandCursorListener,
     pub announcements: announcements::Announcements,
     pub bundle: Bundle,
     pub styles: Styles,
@@ -521,9 +537,10 @@ impl Ui {
             .collect())
     }
     pub fn draw_launch_loadout(
-        &self,
+        &mut self,
         list: &mut DrawList,
         context: &LaunchUiContext<'_>,
+        metrics: &impl element::TextMetrics,
         render_preview: &mut impl FnMut(&crate::game::Schematic, &mut DrawList, element::Bounds),
     ) {
         if self.planet_dialog.loadouts.shown {
@@ -540,6 +557,7 @@ impl Ui {
                 &view,
                 &self.settings.settings,
                 &self.styles,
+                metrics,
                 render_preview,
             );
         }
@@ -851,9 +869,15 @@ impl Ui {
             "locale",
             crate::arc::settings::SettingValue::String("default".into()),
         );
+        let styles = Styles::load();
+        let mut tooltips = crate::arc::scene::ui::tooltip_manager::TooltipManager::default();
+        tooltips.text_background = Some(styles.drawables["black8"].clone());
+        tooltips.text_margin = 4.0;
         Self {
+            tooltips,
+            hand_cursor: Default::default(),
             bundle,
-            styles: Styles::load(),
+            styles,
             announcements: announcements::Announcements::default(),
             menu: MenuFragment::new(version),
             menus: menus::Menus::default(),
@@ -917,6 +941,8 @@ impl Ui {
         }
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
+        self.tooltips.resize([width, height], scale);
+        self.tooltips.offset_y = 19.0 + if self.menu.platform.mobile { 60.0 * scale } else { 0.0 };
         self.menu.resize(width, height, scale);
         self.menus.resize(width, height, scale);
         self.hud.resize(width, height, scale);
@@ -1559,9 +1585,11 @@ impl Ui {
         actions
     }
     pub fn update(&mut self, delta_seconds: f32) {
+        self.tooltips.update(delta_seconds);
         self.announcements.update(delta_seconds, self.hud.shown);
         self.restart.update(delta_seconds);
         self.campaign_complete.update(delta_seconds);
+        self.research_dialog.update(delta_seconds);
         self.loading.update(delta_seconds);
         self.logic_dialog.update(delta_seconds * 60.0);
         self.pending_actions.extend(

@@ -272,7 +272,9 @@ fn lightning(e: &mut EffectContainer, draw: &mut DrawList, _: &mut LightRenderer
     draw.stroke = 3.0 * e.fout();
     draw.color = lerp(e.color, Color::WHITE, e.fin());
     for pair in lines.windows(2) {
-        draw.line([pair[0].x, pair[0].y], [pair[1].x, pair[1].y]);
+        crate::entities::effect::lines::line(
+            draw, pair[0].x, pair[0].y, pair[1].x, pair[1].y, false,
+        );
     }
     for point in lines {
         circle(draw, point.x, point.y, draw.stroke / 2.0);
@@ -625,13 +627,7 @@ fn square(d: &mut DrawList, x: f32, y: f32, radius: f32, rotation: f32) {
     );
 }
 fn line_angle(d: &mut DrawList, x: f32, y: f32, angle: f32, length: f32) {
-    d.line(
-        [x, y],
-        [
-            x + Mathf::cos_deg(angle) * length,
-            y + Mathf::sin_deg(angle) * length,
-        ],
-    );
+    crate::entities::effect::lines::line_angle(d, x, y, angle, length, true);
 }
 fn ring(d: &mut DrawList, x: f32, y: f32, radius: f32) {
     let count = 11 + (radius * 0.4) as i32;

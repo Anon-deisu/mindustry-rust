@@ -195,17 +195,21 @@ pub fn begin_launch(
 }
 pub fn finish_begin_launch(
     world: &mut World,
-    combat: &mut CombatWorld,
     access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
 ) {
     let config = definition(world, access.world, source);
     let building = world.resolve_building_ref(access.world, source, None);
     let (x, y) = (building.x, building.y);
-    sound(combat, &config.charge_sound, x, y, 1.0, 1.0);
-    sound(combat, &config.construct_sound, x, y, 1.0, 1.0);
-    let charge_duration = config.charge_duration;
+    let charge_sound = config.charge_sound.clone();
     drop(config);
+    frame.services.sound_at(&mut world.rng, &charge_sound, x, y, 1.0, 1.0);
+    let config = definition(world, access.world, source);
+    let construct_sound = config.construct_sound.clone();
+    drop(config);
+    frame.services.sound_at(&mut world.rng, &construct_sound, x, y, 1.0, 1.0);
+    let charge_duration = definition(world, access.world, source).charge_duration;
     world.timers.run(
         charge_duration,
         SimulationTask::AcceleratorCharge(AcceleratorCharge {
@@ -245,8 +249,9 @@ pub fn run_charge(
         intensity: 10.0,
         duration: 14.0,
     });
-    sound(combat, &config.launch_sound, x, y, 1.0, 1.0);
+    let launch_sound = config.launch_sound.clone();
     drop(config);
+    frame.services.sound_at(&mut world.rng, &launch_sound, x, y, 1.0, 1.0);
     let mut index = 0;
     while index < definition(world, access.world, &task.source).launch_lightning {
         let angle = world.rng.random_max(360.0);
@@ -302,7 +307,7 @@ pub fn update_launch(
     source: &BuildingRef,
     land_time_in: f32,
     delta: f32,
-    mut random_sound: impl FnMut(&mut Rand, &[String], f32, f32, f32, f32),
+    mut sound_choice: impl FnMut(&mut Rand, &crate::audio::SoundChoice, f32, f32, f32, f32),
 ) -> io::Result<()> {
     let duration = definition(world, access.world, source).launch_duration();
     let remaining = land_time_in * duration;
@@ -328,11 +333,11 @@ pub fn update_launch(
         let (x, y) = (building.x, building.y);
         let (sounds, volume) = {
             let config = definition(world, access.world, source);
-            (config.lightning_sounds.clone(), config.lightning_sound_volume)
+            (config.lightning_sound.clone(), config.lightning_sound_volume)
         };
         // Sound.at applies its real camera falloff/SFX-volume discard before
         // RandomSound.play chooses a child. The audio caller executes it now.
-        random_sound(
+        sound_choice(
             &mut world.rng,
             &sounds,
             x,
@@ -451,13 +456,4 @@ fn with_build<R>(
         };
         action(building, build)
     })
-}
-fn sound(combat: &mut CombatWorld, name: &str, x: f32, y: f32, pitch: f32, volume: f32) {
-    combat.events.push(CombatEvent::Sound {
-        name: name.into(),
-        x,
-        y,
-        pitch,
-        volume,
-    });
 }

@@ -12,6 +12,7 @@ pub struct WorldOperationTarget<'a, 'units, 'frame, 'services> {
     pub access: &'a mut UnitCombatAccess<'units>,
     pub frame: &'a mut UnitFrameContext<'frame, 'services>,
     pub invalidations: &'a mut EditorInvalidations,
+    pub loading: &'a mut bool,
 }
 
 impl EditorInvalidations {
@@ -52,11 +53,12 @@ impl EditorOperationTarget for WorldOperationTarget<'_, '_, '_, '_> {
             OperationType::Floor => self.world.resolve_block(&tile.floor).id as i32,
             OperationType::Block => self.world.resolve_block(&tile.block).id as i32,
             OperationType::Overlay => self.world.resolve_block(&tile.overlay).id as i32,
-            OperationType::Rotation => self
-                .world
-                .build(x, y)
-                .map_or(0, |build| build.rotation as i8 as i32),
-            OperationType::Team => self.world.build(x, y).map_or(0, |build| build.team as i32),
+            OperationType::Rotation => tile.build.as_ref().map_or(0, |reference| {
+                self.world.resolve_building_ref(self.access.world, reference, None).rotation as i8 as i32
+            }),
+            OperationType::Team => tile.build.as_ref().map_or(0, |reference| {
+                self.world.resolve_building_ref(self.access.world, reference, None).team as i32
+            }),
             OperationType::Data => TileOpData::get(tile.data, tile.floor_data, tile.overlay_data),
             OperationType::DataExtra => tile.extra_data,
         }
@@ -69,70 +71,74 @@ impl EditorOperationTarget for WorldOperationTarget<'_, '_, '_, '_> {
         operation: OperationType,
         value: i32,
     ) -> std::io::Result<()> {
+        let tile_ref = self.world.tiles.getn(x, y).object_ref();
         let linked = matches!(
             operation,
             OperationType::Block | OperationType::Team | OperationType::Rotation
         );
         if linked {
-            self.invalidations.invalidate_linked(self.world, x, y);
+            self.invalidations.invalidate_linked_ref(self.world, &tile_ref);
         } else {
             self.invalidations
                 .static_tiles
-                .insert(self.world.tiles.getn(x, y).pos());
+                .insert(self.world.resolve_tile(&tile_ref).pos());
         }
+        *self.loading = true;
         match operation {
             OperationType::Floor => {
                 let floor = self.world.block_ref(value as i16);
                 if self.world.resolve_block(&floor).is_floor() {
-                    self.world.set_floor_ref(x, y, floor);
+                    self.world.set_floor_on_tile(&tile_ref, floor, self.access, self.frame, None)?;
                 }
             }
             OperationType::Overlay => {
                 let overlay = self.world.block_ref(value as i16);
                 if self.world.resolve_block(&overlay).is_floor() {
-                    self.world.set_overlay_ref(x, y, overlay);
+                    self.world.set_overlay_on_tile(&tile_ref, overlay, self.access, self.frame, None)?;
                 }
             }
             OperationType::Block => {
                 let block = self.world.block_ref(value as i16);
-                let (team, rotation) = self
-                    .world
-                    .build(x, y)
-                    .map_or((0, 0), |build| (build.team, build.rotation));
-                self.world.set_block_ref(
-                    x,
-                    y,
+                let (team, rotation) = self.world.resolve_tile(&tile_ref).build.as_ref()
+                    .map_or((0, 0), |reference| {
+                        let building = self.world.resolve_building_ref(self.access.world, reference, None);
+                        (building.team, building.rotation)
+                    });
+                self.world.set_block_on_tile(
+                    &tile_ref,
                     block,
                     team,
                     rotation,
                     self.combat,
                     self.access,
                     self.frame,
+                    None,
                 )?;
-                if let Some(building) = self.world.build_mut(x, y) {
-                    building.enabled = true;
+                if let Some(reference) = self.world.resolve_tile(&tile_ref).build.clone() {
+                    self.world.resolve_building_ref_mut(self.access.world, &reference, None).enabled = true;
                 }
             }
             OperationType::Rotation => {
-                if let Some(building) = self.world.build_mut(x, y) {
-                    building.rotation = value;
+                if let Some(reference) = self.world.resolve_tile(&tile_ref).build.clone() {
+                    self.world.resolve_building_ref_mut(self.access.world, &reference, None).rotation = value;
                 }
             }
             OperationType::Team => {
-                if let Some(building) = self.world.build_mut(x, y) {
-                    building.team = value as u8;
+                if let Some(reference) = self.world.resolve_tile(&tile_ref).build.clone() {
+                    self.world.resolve_building_ref_mut(self.access.world, &reference, None).team = value as u8;
                 }
             }
             OperationType::Data => {
-                let tile = self.world.tiles.getn_mut(x, y);
+                let tile = self.world.resolve_tile_mut(&tile_ref);
                 tile.data = TileOpData::data(value);
                 tile.floor_data = TileOpData::floor_data(value);
                 tile.overlay_data = TileOpData::overlay_data(value);
             }
-            OperationType::DataExtra => self.world.tiles.getn_mut(x, y).extra_data = value,
+            OperationType::DataExtra => self.world.resolve_tile_mut(&tile_ref).extra_data = value,
         }
+        *self.loading = false;
         if linked {
-            self.invalidations.invalidate_linked(self.world, x, y);
+            self.invalidations.invalidate_linked_ref(self.world, &tile_ref);
         }
         Ok(())
     }

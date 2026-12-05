@@ -1,0 +1,97 @@
+{
+  "created_utc": "2026-12-05T04:45:43.332796+00:00",
+  "accepted": false,
+  "status": "campaign_sector_load_unported_spawnwave",
+  "actual_error_text": "Instruction not yet ported: spawnwave",
+  "actual_error_line": "Error: \"Instruction not yet ported: spawnwave\"",
+  "partial_observed_success": {
+    "prior_rules_objectset_error_cleared": true,
+    "campaign_choice_rendered": true,
+    "serpulo_groundzero_selected": true,
+    "research_dialog_rendered": true
+  },
+  "unreached_acceptance": {
+    "landed_sector": false,
+    "campaign_runtime_tick_progress": false,
+    "universe_campaign_progress": false,
+    "sector_save_created": false
+  },
+  "failure_position": "After original Launch click frames170-172, before first campaign-landing trace at230.",
+  "source_snapshot": "diagnostic113c-src",
+  "source_manifest_sha256": "d5c9d11ca5d580c1fb4f120b272dd3b9c449fe1353387a69892d06a8c554467b",
+  "executable_sha256": "6c237972d9948a7be77e7ac1103e23c3504d088d64acce3e25c77630048da8ed",
+  "build_evidence_sha256": "69796400fa1e31bc26ce900f820b43fbbb69bd4b1c5b2054a60260d847e86377",
+  "source_changes_from113b": [
+    "crates/mindustry/src/game/rules_json.rs"
+  ],
+  "input_actions_unchanged_from113b": true,
+  "prior_failure_evidence_sha256": "099984dba51901e81c2e3436a9a8c22f2a28a836e0e8e6ab5be0fa6a623928fc",
+  "game_process_count": 1,
+  "run_record": "native113c-campaign-run.json",
+  "run_record_sha256": "333d50f0e7dbd375b6f5ac81e87fcac55368173e898a5a26faa3ba7045289cbe",
+  "pid": 47840,
+  "start_utc": "2026-12-05T04:43:40.492124+00:00",
+  "end_utc": "2026-12-05T04:43:50.649926+00:00",
+  "exit_code": 1,
+  "termination": "natural_exit",
+  "input_sha256": "a9941a372c9da2abf7843078b84fc648cd112316c3501508f88ab121590bd73e",
+  "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stderr_sha256": "231300c571ba9d7bb818b98cb374ba0386fa9452961622ff0805c6d5c1ca5763",
+  "captures": {
+    "native113c-campaign-choice.png": "d1f9c9a1b2a70d766799a0c901cfbb6000a1043cc109f3c8941f6296588524cb",
+    "native113c-campaign-research.png": "1f3b984b21ff8ad301606ed1a2e4eba981f32a5a3cdf60a4851295bd3ee3d479",
+    "native113c-campaign-sector-selected.png": "695163ee5e8b599e8170b28d8b18d73b199d13bdddb6e55bdfca8caa1ce35e8b"
+  },
+  "missing_expected_captures": [
+    "native113c-campaign-landed.png",
+    "native113c-campaign-final.png"
+  ],
+  "actual_trace_lines": [
+    "[InputTrace] label=\"campaign-choice\" frame=55 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]",
+    "[UiTrace] label=\"campaign-choice\" frame=55 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "[InputTrace] label=\"campaign-research\" frame=130 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]",
+    "[UiTrace] label=\"campaign-research\" frame=130 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+  ],
+  "profile_state_file": "native113c-campaign-profile-state.json",
+  "profile_state_sha256": "18d2b98837d812f03f1fc7e309a34658cf91acbafe84ade002b6f3bd5665adc2",
+  "actual_save_files": [],
+  "actual_campaign_settings": {
+    "campaignselect": {
+      "present": true,
+      "value": true
+    },
+    "serpulo-last-sector": {
+      "present": true,
+      "value": 170
+    },
+    "serpulo-s-170-info": {
+      "present": true,
+      "value": {
+        "binary_hex": "7b690f73746f7261676543617061636974794c00000000000000006907686173436f726554690e6c6173745072657365744e616d655a69096c61737457696474684c0000000000000000690a6c6173744865696768744c0000000000000000690b7761734361707475726564466905776176657354690661747461636b466909686173537061776e73546908617474656d7074734c00000000000000006904776176654c0000000000000001690777696e576176654cffffffffffffffff690b7761766553706163696e674440bc200000000000690d737061776e506f736974696f6e4c0000000000000000690f6d696e757465734361707475726564440000000000000000690d6c69676874436f76657261676544000000000000000069046e616d655a690469636f6e5a690b7761766556657273696f6e4cffffffffffffffff690573686f776e46690a70726f64756374696f6e7b7d690d72617750726f64756374696f6e7b7d69066578706f72747b7d6907696d706f7274737b7d69056974656d737b7d690c62657374436f72655479706553690a636f72652d736861726469066f726967696e5a690b64657374696e6174696f6e5a69097265736f75726365735b5d690b636f6e74656e7449636f6e5a6914696d706f7274436f6f6c646f776e54696d6572737b7d7d"
+      }
+    },
+    "utimei": {
+      "present": false,
+      "value": null
+    },
+    "turn": {
+      "present": false,
+      "value": null
+    }
+  },
+  "visual_observations": [
+    "Frame55: actual Serpulo/Erekir campaign-choice planets rendered; no old Rules error dialog.",
+    "Frame95: actual Serpulo selected, GroundZero/zero-area sector panel with Launch action.",
+    "Frame130: actual Serpulo research tree and planet-items header rendered."
+  ],
+  "native_slot_released": true,
+  "root_exe_unchanged": true,
+  "operations": {
+    "source_modified": false,
+    "cargo_or_tests_run_by_runner": false,
+    "git_used": false,
+    "root_executable_replaced": false,
+    "game_state_injected": false,
+    "repeat_attempts_on_this_build": 0
+  }
+}

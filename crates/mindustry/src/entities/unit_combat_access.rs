@@ -109,7 +109,7 @@ impl<'a> UnitCombatAccess<'a> {
         with_effect: bool,
         mut detached: Option<&mut Unit>,
     ) -> std::io::Result<()> {
-        use crate::entities::comp::{HealthEvent, unit_comp::UnitEvent};
+        use crate::entities::comp::HealthEvent;
         let unit = self.resolve_ref(world, reference, detached.as_deref());
         let definition = self.world.unit_type_ref(unit.type_id);
         let previous_hit_time = unit.hit_time;
@@ -186,10 +186,27 @@ impl<'a> UnitCombatAccess<'a> {
             && had_shields
             && unit.shield_comp.shield <= 0.0001;
         if result.shield_broken {
-            unit.events.push(UnitEvent::ShieldBreak(unit.id));
+            let unit = self.resolve_ref(world, reference, detached.as_deref());
+            let color = self.world.unit_type(unit.type_id).shield_color
+                .unwrap_or(crate::game::Team::get(unit.team.into()).color);
+            let data: crate::entities::effect::EffectData =
+                std::rc::Rc::new(reference.clone());
+            frame.emit_effect_data_with_parent(
+                &world.timers,
+                "unitShieldBreak",
+                unit.x,
+                unit.y,
+                0.0,
+                color,
+                Some(data.clone()),
+                Some(unit.id),
+                |_| crate::entities::effect::strong_position_parent(
+                    &data, world, self.world, detached.as_deref(),
+                ),
+            );
         }
         if !with_effect {
-            unit.hit_time = previous_hit_time;
+            self.resolve_ref_mut(world, reference, detached.as_deref_mut()).hit_time = previous_hit_time;
         }
         Ok(())
     }

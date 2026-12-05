@@ -51,4 +51,10 @@ impl PayloadRouterState {
             self.matches = !self.matches;
         }
     }
+    pub fn control_rotation(&mut self, building: &mut crate::world::Building, value: f64) -> bool {
+        let previous = building.rotation;
+        building.rotation = (value as i32).rem_euclid(4);
+        self.control_time = 60.0 * 6.0;
+        previous != building.rotation
+    }
 }

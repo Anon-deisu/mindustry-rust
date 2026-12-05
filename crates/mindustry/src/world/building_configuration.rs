@@ -488,6 +488,35 @@ pub fn configured_parts_detached(
     value: &Object,
     mut detached: Option<&mut crate::entities::Unit>,
 ) -> io::Result<()> {
+    let block = world.resolve_building_ref_with_detached(
+        units, reference, &[], detached.as_deref().as_slice(), &[],
+    ).block.clone();
+    let recache = definition_matches(
+        world.logistics.definitions.get(&block.object_id()),
+        |definition| matches!(definition, LogisticsBlock::ItemSource(_) | LogisticsBlock::Unloader(_)),
+    );
+    configured_base_parts_detached(
+        world, units, combat, frame, reference, builder, value, detached.as_deref_mut(),
+    )?;
+    if recache {
+        let building = world.resolve_building_ref_with_detached(
+            units, reference, &[], detached.as_deref().as_slice(), &[],
+        );
+        frame.recache_building(world, building);
+    }
+    Ok(())
+}
+
+fn configured_base_parts_detached(
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
+    reference: &BuildingRef,
+    builder: Option<&UnitRef>,
+    value: &Object,
+    mut detached: Option<&mut crate::entities::Unit>,
+) -> io::Result<()> {
     if let Some(builder) = builder {
         if let crate::entities::units::unit_controller::UnitControllerKind::Player(player) =
             units.resolve_ref(world, builder, detached.as_deref()).controller
@@ -538,10 +567,6 @@ pub fn configured_parts_detached(
     }
 
     if configure_logistics_reference(world, units, frame, reference, value, detached.as_deref_mut()) {
-        if definition_matches(world.logistics.definitions.get(&block.object_id()), |definition| matches!(definition, LogisticsBlock::ItemSource(_))) {
-            let building = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_deref().as_slice(), &[]);
-            frame.recache_building(world, building);
-        }
         return Ok(());
     }
     if configure_payload_reference(world, units, frame, reference, value, detached.as_deref_mut()) {

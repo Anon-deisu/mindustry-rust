@@ -353,11 +353,12 @@ impl TurretRuntime {
     }
     fn update_tractor(
         world: &mut World,
+        combat: &mut CombatWorld,
         units: &mut UnitWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         id: EntityId,
         delta: f32,
-    ) {
+    ) -> std::io::Result<()> {
         let mut building = world.buildings.remove(&id).unwrap();
         let config = world.defense.turrets.tractor_blocks[&building.block.object_id()].clone();
         let mut state = world.defense.turrets.tractor_states.remove(&id).unwrap();
@@ -375,20 +376,24 @@ impl TurretRuntime {
             },
         );
         let mut events = Vec::new();
-        if building.enabled || !world.resolve_block(&building.block).no_update_disabled {
+        let result = if building.enabled || !world.resolve_block(&building.block).no_update_disabled {
             state.update_tile(
                 &config,
                 &mut building,
                 world,
+                combat,
                 units,
                 frame,
                 delta,
                 &mut events,
-            );
-        }
+            )
+        } else {
+            Ok(())
+        };
         world.defense.turrets.events.append(&mut events);
         world.defense.turrets.tractor_states.insert(id, state);
         super::super::runtime::finish_building_update(world, building);
+        result
     }
     pub fn control_shoot_target(
         world: &mut World,
@@ -649,14 +654,14 @@ impl TurretRuntime {
         self.point_states.remove(&id);
         self.tractor_states.remove(&id);
     }
-    pub fn initialize_new_state(&mut self, building: &Building, block: &Block) {
+    pub fn initialize_new_state(&mut self, building: &mut Building, block: &Block, sounds: &crate::modding::declared_sounds::DeclaredSounds) {
         let object_id = building.block.object_id();
         if self.tractor_blocks.contains_key(&object_id) {
             self.tractor_states.insert(building.id, super::TractorBeamBuild::default());
         } else if self.point_blocks.contains_key(&object_id) {
             self.point_states.insert(building.id, PointDefenseBuild::default());
         } else if let Some(definition) = self.blocks.get(&object_id) {
-            self.states.insert(building.id, TurretBuild::new(&definition.borrow(), block));
+            self.states.insert(building.id, TurretBuild::new(&definition.borrow(), block, sounds, building));
         }
     }
     /// Subclass continuation after the original Building.placed callback.
@@ -890,16 +895,16 @@ impl TurretRuntime {
     ) -> std::io::Result<bool> {
         let object_id = block.reference().object_id();
         if self.tractor_blocks.contains_key(&object_id) {
-            self.tractor_states.entry(id).or_default().read_state(input)?;
+            self.tractor_states.get_mut(&id).unwrap().read_state(input)?;
             return Ok(true);
         }
         if self.point_blocks.contains_key(&object_id) {
-            self.point_states.entry(id).or_default().read_state(input)?;
+            self.point_states.get_mut(&id).unwrap().read_state(input)?;
             return Ok(true);
         }
         let Some(definition) = self.blocks.get(&object_id) else { return Ok(false); };
         let config = &*definition.borrow();
-        let state = self.states.entry(id).or_insert_with(|| TurretBuild::new(config, block));
+        let state = self.states.get_mut(&id).unwrap();
         state.read_state_mapped(config, input, revision, resolve_item, resolve_payload)?;
         Ok(true)
     }
@@ -960,14 +965,14 @@ impl TurretRuntime {
             .tractor_blocks
             .contains_key(&world.buildings[&id].block.object_id())
         {
-            Self::update_tractor(
+            return Self::update_tractor(
                 world,
+                combat,
                 units,
                 frame,
                 id,
                 delta,
             );
-            return Ok(());
         }
         if world
             .defense
@@ -1630,35 +1635,32 @@ impl TurretBuild {
                 .unit
                 .ammo = ammo;
         }
-        if definition.borrow().loop_sound != "none" {
-            self.events.push(TurretEvent::Loop {
-                building: building.id,
-                name: definition.borrow().loop_sound.clone(),
-                x: building.x,
-                y: building.y,
-                playing: if matches!(
-                    &*definition.borrow(),
-                    TurretDefinition::Liquid(_) | TurretDefinition::ContinuousLiquid(_)
-                ) {
-                    self.was_shooting && building.enabled
-                } else {
-                    match &self.special {
-                        TurretSpecialState::Continuous(state) => state.should_active_sound(),
-                        TurretSpecialState::Laser(state) => state.should_active_sound(),
-                        _ => self.shoot_warmup > 0.01,
-                    }
-                },
-                volume: if matches!(
-                    &self.special,
-                    TurretSpecialState::Continuous(_)
-                        | TurretSpecialState::ContinuousLiquid(_)
-                        | TurretSpecialState::Laser(_)
-                ) {
-                    definition.borrow().loop_sound_volume
-                } else {
-                    self.shoot_warmup * definition.borrow().loop_sound_volume
-                },
-            });
+        if let Some(sound) = &mut building.sound_loop {
+            let playing = if matches!(
+                &*definition.borrow(),
+                TurretDefinition::Liquid(_) | TurretDefinition::ContinuousLiquid(_)
+            ) {
+                self.was_shooting && building.enabled
+            } else {
+                match &self.special {
+                    TurretSpecialState::Continuous(state) => state.should_active_sound(),
+                    TurretSpecialState::Laser(state) => state.should_active_sound(),
+                    _ => self.shoot_warmup > 0.01 && definition.borrow().loop_sound != "none",
+                }
+            };
+            let volume = if matches!(
+                &self.special,
+                TurretSpecialState::Continuous(_)
+                    | TurretSpecialState::ContinuousLiquid(_)
+                    | TurretSpecialState::Laser(_)
+            ) {
+                1.0
+            } else {
+                self.shoot_warmup
+            };
+            context.frame.services.update_sound_loop(
+                &mut context.world.rng, sound, building.x, building.y, playing, volume, delta,
+            );
         }
         let mut warmup_target = if (self.is_shooting
             && self.can_consume(&definition.borrow(), building, context.combat))
@@ -1957,16 +1959,10 @@ impl TurretBuild {
         );
         let definition = context.combat.bullet_types[bullet as usize].clone();
         if config.shoot.base().first_shot_delay > 0.0 {
-            self.events.push(TurretEvent::Sound {
-                name: config.charge_sound.clone(),
-                x,
-                y,
-                pitch: context
-                    .world
-                    .rng
-                    .random(config.sound_pitch_min, config.sound_pitch_max),
-                volume: 1.0,
-            });
+            let pitch = context.world.rng.random(config.sound_pitch_min, config.sound_pitch_max);
+            context.frame.services.sound_at(
+                &mut context.world.rng, &config.charge_sound, x, y, pitch, 1.0,
+            );
             drop(config_guard);
             context.frame.emit_plain_effect(
                 &context.world.timers,
@@ -2174,19 +2170,13 @@ impl TurretBuild {
         );
         let config_guard = config_handle.borrow();
         let config = &*config_guard;
-        self.events.push(TurretEvent::Sound {
-            name: if definition.shoot_sound != "none" {
-                definition.shoot_sound.clone()
-            } else {
-                config.shoot_sound.clone()
-            },
-            x,
-            y,
-            pitch: world
-                .rng
-                .random(config.sound_pitch_min, config.sound_pitch_max),
-            volume: config.shoot_sound_volume,
-        });
+        let sound = if definition.shoot_sound != "none" {
+            &definition.shoot_sound
+        } else {
+            &config.shoot_sound
+        };
+        let pitch = world.rng.random(config.sound_pitch_min, config.sound_pitch_max);
+        frame.services.sound_at(&mut world.rng, sound, x, y, pitch, config.shoot_sound_volume);
         let effect = config.ammo_use_effect.clone();
         let eject_x = building.x - Angles::trnsx(self.rotation, config.ammo_eject_back);
         let eject_y = building.y - Angles::trnsy(self.rotation, config.ammo_eject_back);

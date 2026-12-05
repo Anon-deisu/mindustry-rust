@@ -1,4 +1,4 @@
-// Source: core/src/mindustry/input/InputHandler.java:unitControl,unitClear
+// Source: core/src/mindustry/input/InputHandler.java:unitControl,unitClear,buildingControlSelect,unitBuildingControlSelect
 // Source: core/src/mindustry/entities/comp/UnitComp.java:playerControllable
 // Source: core/src/mindustry/entities/Effect.java:at,create
 // Source: annotations/src/main/java/mindustry/annotations/remote/CallGenerator.java
@@ -6,7 +6,7 @@
 //! Local remote-method bodies and their generated Call adapters share the one
 //! canonical frame. The incoming dispatcher forwards only after body success.
 use crate::{
-    EntityId,
+    ContentId, EntityId, TilePosition,
     ai::types::ControllerState,
     arc::{graphics::Color, math::Angles},
     core::{World, runtime_context::UnitFrameContext},
@@ -28,7 +28,7 @@ use crate::{
         rpc_schema::RpcId,
         validate_exception::ValidateException,
     },
-    world::blocks::distribution::runtime::LogisticsBlock,
+    world::{BuildingRef, blocks::{distribution::runtime::LogisticsBlock, storage::CoreBlock}},
 };
 use std::{io, rc::Rc};
 
@@ -78,6 +78,178 @@ pub fn player_controllable(world: &World, units: &UnitWorld, reference: &UnitRef
         }
     }
     true
+}
+
+/// BuildingComp's default selection predicate, with CoreBuild's override.
+pub fn can_control_select(
+    world: &World,
+    units: &UnitWorld,
+    building: &BuildingRef,
+    unit: &UnitRef,
+) -> bool {
+    let block = &world.resolve_building_ref(units, building, None).block;
+    if world.logistics.definitions.get(&block.object_id()).is_some_and(|definition| {
+        matches!(&*definition.borrow(), LogisticsBlock::Core(_))
+    }) {
+        CoreBlock::can_control_select(world, units, building, unit)
+    } else {
+        false
+    }
+}
+
+pub fn call_building_control_select(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    player: Option<EntityId>,
+    building: Option<&BuildingRef>,
+) -> io::Result<()> {
+    let player = player.map(|id| frame.players.player(id).reference.clone());
+    if frame.services.net.invokes_locally(RpcId::BuildingControlSelect) {
+        building_control_select(
+            world, units, combat, frame, player.as_ref().map(EntityHandle::id), building,
+        )?;
+    }
+    if frame.services.net.transmits(RpcId::BuildingControlSelect) {
+        let packet = encode_building_control_select(
+            frame, world, units, player.as_ref().map(EntityHandle::id), building,
+            frame.services.net.server(),
+        )?;
+        frame.services.net.send_rpc(&packet)?;
+    }
+    Ok(())
+}
+
+pub fn call_unit_building_control_select(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    unit: Option<&UnitRef>,
+    building: Option<&BuildingRef>,
+    controlled_type: Option<&mut Option<ContentId>>,
+) -> io::Result<()> {
+    if frame.services.net.invokes_locally(RpcId::UnitBuildingControlSelect) {
+        unit_building_control_select(
+            world, units, combat, frame, unit, building, controlled_type,
+        )?;
+    }
+    if frame.services.net.transmits(RpcId::UnitBuildingControlSelect) {
+        let packet = encode_unit_building_control_select(frame, world, units, unit, building)?;
+        frame.services.net.send_rpc(&packet)?;
+    }
+    Ok(())
+}
+
+pub fn encode_building_control_select(
+    _frame: &UnitFrameContext<'_, '_>,
+    world: &World,
+    units: &UnitWorld,
+    player: Option<EntityId>,
+    building: Option<&BuildingRef>,
+    sending_server: bool,
+) -> io::Result<RpcPacket> {
+    RpcPacket::new(RpcId::BuildingControlSelect, |output| {
+        if sending_server {
+            output.write_i32(player.unwrap_or(-1))?;
+        }
+        output.write_i32(building.map_or(-1, |reference| {
+            world.resolve_building_ref(units, reference, None).pos()
+        }))
+    })
+}
+
+pub fn encode_unit_building_control_select(
+    frame: &UnitFrameContext<'_, '_>,
+    world: &World,
+    units: &UnitWorld,
+    unit: Option<&UnitRef>,
+    building: Option<&BuildingRef>,
+) -> io::Result<RpcPacket> {
+    RpcPacket::new(RpcId::UnitBuildingControlSelect, |output| {
+        crate::io::player_serialization::write_unit_reference(
+            output, unit, world, units, frame.services.player_units,
+        )?;
+        output.write_i32(building.map_or(-1, |reference| {
+            world.resolve_building_ref(units, reference, None).pos()
+        }))
+    })
+}
+
+pub fn building_control_select(
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
+    player: Option<EntityId>,
+    building: Option<&BuildingRef>,
+) -> io::Result<()> {
+    let (Some(player), Some(building)) = (player, building) else {
+        return Ok(());
+    };
+    let player = frame.players.player(player).reference.clone();
+    if frame.players.resolve_handle(&player).dead(world, units) {
+        return Ok(());
+    }
+    if frame.services.net.server()
+        && ((!frame.state.rules.possession_allowed
+            && frame.players.resolve_handle(&player).best_core(frame.state, world, units).as_ref()
+                != Some(building))
+            || !allow_action(
+                world, frame, &player, ActionType::BuildSelect, None,
+                Some(world.resolve_building_ref(units, building, None).pos()),
+            )?)
+    {
+        return Err(ValidateException::io(player.id(), "Player cannot control a building."));
+    }
+    let actor = frame.players.resolve_handle(&player);
+    let unit = actor.unit.as_ref().unwrap();
+    if actor.team == world.resolve_building_ref(units, building, None).team
+        && can_control_select(world, units, building, unit)
+    {
+        let before = unit.clone();
+        call_unit_building_control_select(frame, world, units, combat, Some(&before), Some(building), None)?;
+        let previous = units.resolve_ref(world, &before, None);
+        if !previous.dead && previous.spawned_by_core && !previous.is_player() {
+            crate::net::call::unit_despawn_parts(
+                world, units, combat, frame, Some(&before), None,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub fn unit_building_control_select(
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
+    unit: Option<&UnitRef>,
+    building: Option<&BuildingRef>,
+    controlled_type: Option<&mut Option<ContentId>>,
+) -> io::Result<()> {
+    let Some(unit) = unit else {
+        return Ok(());
+    };
+    let body = units.resolve_ref(world, unit, None);
+    if body.dead {
+        return Ok(());
+    }
+    let building = building.unwrap();
+    if body.team == world.resolve_building_ref(units, building, None).team
+        && (frame.services.net.client() || can_control_select(world, units, building, unit))
+    {
+        let block = &world.resolve_building_ref(units, building, None).block;
+        if world.logistics.definitions.get(&block.object_id()).is_some_and(|definition| {
+            matches!(&*definition.borrow(), LogisticsBlock::Core(_))
+        }) {
+            CoreBlock::on_control_select(
+                world, units, combat, frame, building, unit, controlled_type,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// CallGenerator executes the source body before examining the sending side.
@@ -198,7 +370,7 @@ pub fn unit_control(
     let player = frame.players.player(player).reference.clone();
     if frame.services.net.server()
         && (!frame.state.rules.possession_allowed
-            || !allow_action(world, frame, &player, ActionType::Control, unit)?)
+            || !allow_action(world, frame, &player, ActionType::Control, unit, None)?)
     {
         return Err(ValidateException::io(
             player.id(),
@@ -295,7 +467,7 @@ pub fn unit_clear(
     };
     let player = frame.players.player(player).reference.clone();
     if frame.services.net.server()
-        && !allow_action(world, frame, &player, ActionType::Respawn, None)?
+        && !allow_action(world, frame, &player, ActionType::Respawn, None, None)?
     {
         return Err(ValidateException::io(player.id(), "Player cannot respawn."));
     }
@@ -363,6 +535,7 @@ fn allow_action(
     player: &EntityHandle,
     action_type: ActionType,
     unit: Option<&UnitRef>,
+    tile: Option<TilePosition>,
 ) -> io::Result<bool> {
     let actor = frame.players.resolve_handle(player);
     let connection = frame
@@ -378,7 +551,7 @@ fn allow_action(
     let action = PlayerAction {
         player: Some(actor.id),
         action_type,
-        tile: None,
+        tile,
         block: None,
         rotation: 0,
         config: None,

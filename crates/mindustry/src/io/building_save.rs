@@ -265,7 +265,7 @@ pub fn read_payload(
     );
     payload.defense = world
         .defense
-        .create_payload_state(&mut payload.build, block, reader.time, reader.random, reader.units)
+        .create_payload_state(&mut payload.build, block, reader.time, reader.random, reader.units, &world.declared_sounds)
         .map(Box::new);
     payload.logistics = world
         .logistics
@@ -322,7 +322,7 @@ pub fn read_payload(
         {
             let definition = handle.borrow();
             let mut state = definition.new_saved_state(
-                payload.build.id,
+                payload.build.object_ref(),
                 block.privileged,
                 &world.processors.globals,
             );

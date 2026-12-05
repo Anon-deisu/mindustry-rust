@@ -40,6 +40,8 @@ pub enum EditorCommand {
     ImportImage,
     LoadMap(usize),
     Export,
+    ExportFile,
+    ExportImage,
     EditInGame,
     Playtest,
     Exit,
@@ -93,7 +95,6 @@ pub struct MapEditorDialog {
     pub saved: bool,
     pub menu_shown: bool,
     pub tool: EditorTool,
-    pub mode: i32,
     pub color_picker: ColorPicker,
     pub zoom: f32,
     pub offset: [f32; 2],
@@ -104,7 +105,8 @@ pub struct MapEditorDialog {
     pointer: [f32; 2],
     pressed: Option<Hit>,
     drawing: bool,
-    last_tool: Option<(EditorTool, i32)>,
+    last_tool: Option<EditorTool>,
+    tool_modes: [i32; EditorTool::ALL.len()],
     last_saved_rules: Option<Rules>,
     start: (i32, i32),
     last: (i32, i32),
@@ -132,7 +134,6 @@ impl MapEditorDialog {
             saved: true,
             menu_shown: false,
             tool: EditorTool::Zoom,
-            mode: -1,
             color_picker: ColorPicker::default(),
             zoom: 1.0,
             offset: [0.0; 2],
@@ -144,6 +145,7 @@ impl MapEditorDialog {
             pressed: None,
             drawing: false,
             last_tool: None,
+            tool_modes: [-1; EditorTool::ALL.len()],
             last_saved_rules: None,
             start: (0, 0),
             last: (0, 0),
@@ -203,7 +205,6 @@ impl MapEditorDialog {
     pub fn begin_edit(&mut self, world: &mut World) {
         let stone = world.block_ref(Blocks::STONE);
         self.editor.begin_edit(world, 200, 200, stone);
-        self.center();
         self.show();
     }
     pub fn begin_edit_map(
@@ -218,13 +219,17 @@ impl MapEditorDialog {
         let stone = world.block_ref(Blocks::STONE);
         self.editor
             .begin_edit_map(world, registry, map, stone, combat, access, frame)?;
-        self.center();
         self.show();
         Ok(())
     }
     pub fn center(&mut self) {
         self.offset = [0.0; 2];
-        self.zoom = 1.0;
+    }
+    pub fn set_tool(&mut self, tool: EditorTool) {
+        self.tool = tool;
+    }
+    pub fn mode(&self) -> i32 {
+        self.tool_modes[self.tool as usize]
     }
     pub fn hide_completed(&mut self) {
         self.editor.clear_op();
@@ -326,7 +331,7 @@ impl MapEditorDialog {
                 block.in_editor
                     && block
                         .content
-                        .full_icon
+                        .ui_icon
                         .as_ref()
                         .is_some_and(|icon| icon.name != "error")
                     && (search.is_empty()
@@ -540,7 +545,7 @@ impl MapEditorDialog {
                                 world,
                                 x,
                                 y,
-                                self.mode,
+                                &self.tool_modes,
                                 combat,
                                 access,
                                 frame,
@@ -576,16 +581,19 @@ impl MapEditorDialog {
                 _ => {}
             },
             UiInput::KeyEnter => self.focused = None,
-            UiInput::PointerRightDown => {
+            event @ (UiInput::PointerRightDown | UiInput::PointerMiddleDown) => {
                 if !self.menu_shown
                     && self
                         .view_bounds()
                         .contains(self.pointer[0], self.pointer[1])
                     && self.hit(world).is_none()
                 {
-                    self.last_tool = Some((self.tool, self.mode));
-                    self.tool = EditorTool::Eraser;
-                    self.mode = -1;
+                    self.last_tool = Some(self.tool);
+                    self.set_tool(if matches!(event, UiInput::PointerRightDown) {
+                        EditorTool::Eraser
+                    } else {
+                        EditorTool::Zoom
+                    });
                     return self.input(UiInput::PointerDown, world, combat, access, frame);
                 }
             }
@@ -610,7 +618,7 @@ impl MapEditorDialog {
                         world,
                         self.start.0,
                         self.start.1,
-                        self.mode,
+                        &self.tool_modes,
                         combat,
                         access,
                         frame,
@@ -620,19 +628,15 @@ impl MapEditorDialog {
                     }
                 }
             }
-            UiInput::PointerRightUp => {
-                if let Some((tool, mode)) = self.last_tool.take() {
+            UiInput::PointerRightUp | UiInput::PointerMiddleUp => {
+                if let Some(tool) = self.last_tool.take() {
                     self.drawing = false;
                     self.editor.flush_op();
-                    self.tool = tool;
-                    self.mode = mode;
+                    self.set_tool(tool);
                     self.pressed = None;
                 }
             }
             UiInput::PointerUp => {
-                if self.last_tool.is_some() {
-                    return Ok(commands);
-                }
                 if self.drawing {
                     self.drawing = false;
                     if self.tool == EditorTool::Line {
@@ -642,7 +646,7 @@ impl MapEditorDialog {
                             world,
                             self.start,
                             end,
-                            self.mode,
+                            self.tool_modes[self.tool as usize],
                             combat,
                             access,
                             frame,
@@ -683,10 +687,9 @@ impl MapEditorDialog {
                         self.saved = false;
                     }
                     Some(Hit::Tool(tool)) => {
-                        self.tool = tool;
-                        self.mode = -1;
+                        self.set_tool(tool);
                     }
-                    Some(Hit::Mode(mode)) => self.mode = mode,
+                    Some(Hit::Mode(mode)) => self.tool_modes[self.tool as usize] = mode,
                     Some(Hit::Brush(index)) => {
                         self.editor.brush_size = MapEditor::BRUSH_SIZES[index]
                     }
@@ -805,7 +808,7 @@ impl MapEditorDialog {
         for (hit, bounds, label) in self.controls(world) {
             let checked = match &hit {
                 Hit::Tool(tool) => self.tool == *tool,
-                Hit::Mode(mode) => self.mode == *mode,
+                Hit::Mode(mode) => self.mode() == *mode,
                 Hit::Brush(index) => self.editor.brush_size == MapEditor::BRUSH_SIZES[*index],
                 Hit::Team(team) => self.editor.draw_team == *team,
                 Hit::Block(block) => &self.editor.draw_block == block,
@@ -827,13 +830,24 @@ impl MapEditorDialog {
             list.color = WHITE;
             match hit {
                 Hit::Block(block) => {
-                    if let Some(icon) = &world.resolve_block(&block).content.full_icon {
+                    if let Some(icon) = &world.resolve_block(&block).content.ui_icon {
+                        let size = 32.0 * self.scale;
+                        let [x, y, width, height] = crate::graphics::draw::glyph_drawable_rect(
+                            [
+                                bounds.x + (bounds.width - size) / 2.0,
+                                bounds.y + (bounds.height - size) / 2.0,
+                                size,
+                                size,
+                            ],
+                            [icon.width, icon.height],
+                            true,
+                        );
                         list.sprite(
                             &icon.name,
-                            bounds.x + bounds.width / 2.0,
-                            bounds.y + bounds.height / 2.0,
-                            32.0 * self.scale,
-                            32.0 * self.scale,
+                            x + width / 2.0,
+                            y + height / 2.0,
+                            width,
+                            height,
                             0.0,
                         );
                     }

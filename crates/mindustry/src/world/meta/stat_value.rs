@@ -82,6 +82,14 @@ pub enum StatValue {
         strength: bool,
         liquids: SpeedBoosterLiquids,
     },
+    /// StatValues.itemBoosters captures the original ConsumeItems ItemStack[].
+    ItemBoosters {
+        unit: String,
+        time_period: f32,
+        speed_boost: f32,
+        range_boost: f32,
+        stacks: RequirementArray<ItemStack>,
+    },
     Number {
         value: f32,
         unit: StatUnit,

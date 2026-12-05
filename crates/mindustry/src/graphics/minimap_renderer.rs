@@ -446,8 +446,8 @@ impl MinimapRenderer {
         draw.color.lerp(bright, Mathf::absin(context.time, 16.0, 1.0));
         let radius = rules.drop_zone_radius;
         let curve = Mathf::curve(context.time % 240.0, 120.0, 240.0);
-        for position in logic.spawner.get_spawns() {
-            let tile = logic.world.tile_at(*position).unwrap();
+        for reference in logic.spawner.get_spawns() {
+            let tile = logic.world.resolve_tile(reference);
             let (x, y) = (tile.worldx(), tile.worldy());
             let icon = context.spawn_icon;
             draw.sprite(&icon.name, x, y, icon.width, icon.height, 0.0);

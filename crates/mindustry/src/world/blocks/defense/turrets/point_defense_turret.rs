@@ -108,7 +108,7 @@ impl PointDefenseBuild {
         units: &mut UnitWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
-        events: &mut Vec<TurretEvent>,
+        _events: &mut Vec<TurretEvent>,
     ) -> std::io::Result<()> {
         let mut config = definition.borrow();
         if building.timer(
@@ -234,13 +234,11 @@ impl PointDefenseBuild {
                     drop(config);
                     frame.emit_plain_effect(&world.timers, &name, x, y, 0.0, color);
                     config = definition.borrow();
-                    events.push(TurretEvent::Sound {
-                        name: config.shoot_sound.clone(),
-                        x: building.x + offset.x,
-                        y: building.y + offset.y,
-                        pitch: world.rng.random(0.9, 1.1),
-                        volume: 1.0,
-                    });
+                    let pitch = world.rng.random(0.9, 1.1);
+                    frame.services.sound_at(
+                        &mut world.rng, &config.shoot_sound,
+                        building.x + offset.x, building.y + offset.y, pitch, 1.0,
+                    );
                     self.reload_counter = 0.0;
                 }
             }

@@ -31,7 +31,7 @@ pub struct Block {
     pub destroy_bullet: Option<ContentId>,
     pub destroy_effect: String,
     pub destroy_sound: String,
-    pub destroy_sound_choices: Vec<String>,
+    pub destroy_sound_choices: std::rc::Rc<[String]>,
     pub break_effect: String,
     pub place_effect: String,
     pub ambient_sound: String,
@@ -228,7 +228,7 @@ impl Block {
             destroy_bullet: None,
             destroy_effect: "dynamicExplosion".into(),
             destroy_sound: "unset".into(),
-            destroy_sound_choices: Vec::new(),
+            destroy_sound_choices: Vec::new().into(),
             break_effect: "breakBlock".into(),
             place_effect: "placeBlock".into(),
             ambient_sound: "none".into(),
@@ -532,6 +532,29 @@ impl Block {
             self.hide_details = false;
         }
     }
+    /// Source: Block.postInit; called only after the complete content init pass.
+    pub fn post_init(
+        &mut self,
+        items: &[crate::type_::Item],
+        planets: &[crate::type_::Planet],
+        sun: ContentId,
+    ) {
+        if !self.requirements.is_empty() && self.shown_planets.is_empty() {
+            for planet in planets {
+                if planet.is_landable()
+                    && self.requirements.iter().all(|stack| {
+                        items[stack.item as usize].is_on_planet(Some(planet.id), sun)
+                    })
+                {
+                    self.shown_planets.insert(planet.id);
+                }
+            }
+        }
+        if self.database_tag.as_deref().is_none_or(str::is_empty) {
+            self.database_tag = Some(self.category.name().to_owned());
+        }
+        self.content.post_init();
+    }
     /// Original checkContentArrayCapacity is only an array resize, not init.
     pub fn check_content_array_capacity(&mut self, items: usize, liquids: usize) {
         self.item_filter.resize(items, false);
@@ -748,7 +771,7 @@ impl Block {
                 self.destroy_sound_choices = vec![
                     format!("blockExplode{level}"),
                     format!("blockExplode{level}Alt"),
-                ];
+                ].into();
             }
         }
         if self.place_sound == "unset" {

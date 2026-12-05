@@ -117,13 +117,15 @@ pub(super) struct NativeLaunchState {
     overlays: Vec<LaunchOverlay>,
 }
 impl NativeLaunchState {
-    pub(super) fn show_core_landing(&mut self,world:&mut mindustry::core::World,units:&mut mindustry::entities::UnitWorld,frame:&mut UnitFrameContext<'_, '_>,source:&BuildingRef,camera:&mut crate::camera::Camera,audio:&mut Option<crate::audio_backend::NativeAudio>,ui_scale:f32) {
+    pub(super) fn show_core_landing(&mut self,world:&mut mindustry::core::World,units:&mut mindustry::entities::UnitWorld,frame:&mut UnitFrameContext<'_, '_>,source:&BuildingRef,camera:&mut crate::camera::Camera,ui_scale:f32) {
         let duration=launch_renderer::core_definition(world,units,source).land_duration;
         self.renderer.show(source.clone(),duration,false);
         launch_renderer::core_begin_launch(world,units,frame,source,false);
         let config=launch_renderer::core_definition(world,units,source);
-        if let Some(audio)=audio { audio.play_at(audio.sound_id(&config.land_sound),camera.x,camera.y,1.0,config.land_sound_volume); }
+        let sound = config.land_sound.clone();
+        let volume = config.land_sound_volume;
         drop(config);
+        frame.services.sound_at(&mut world.rng, &sound, camera.x, camera.y, 1.0, volume);
         self.overlays.push(LaunchOverlay::landing());
         world.timers.run(duration,mindustry::entities::simulation_timers::SimulationTask::CoreLanding(mindustry::world::blocks::storage::core_lifecycle::CoreLandingTask{source:source.clone()}));
         let config=launch_renderer::core_definition(world,units,source);
@@ -209,16 +211,13 @@ impl super::Application {
                 } else {
                     (&config.land_sound, config.land_sound_volume)
                 };
-                if let Some(audio) = &mut self.audio {
-                    audio.play_at(
-                        audio.sound_id(name),
-                        self.camera.x,
-                        self.camera.y,
-                        1.0,
-                        volume,
-                    );
-                }
+                let name = name.clone();
                 drop(config);
+                let (x, y) = (self.camera.x, self.camera.y);
+                self.with_simulation(|logic, services| {
+                    services.sound_at(&mut logic.world.rng, &name, x, y, 1.0, volume);
+                    Ok(())
+                })?;
                 self.native_launch.overlays.push(if launching {
                     LaunchOverlay::launch((duration - 30.0) / 60.0, 30.0 / 60.0, 6.0 / 60.0)
                 } else {
@@ -262,12 +261,21 @@ impl super::Application {
                         overlay.fade_seconds,
                         overlay.removal_delay_seconds,
                     ));
-                    accelerator_runtime::finish_begin_launch(
-                        &mut self.logic.world,
-                        &mut self.logic.combat,
-                        &mut UnitCombatAccess::new(&mut self.logic.units),
-                        &source,
-                    );
+                    self.with_simulation(|logic, services| {
+                        let mut frame = UnitFrameContext {
+                            state: &mut logic.state, paths: &mut logic.pathfinder,
+                            fog: &mut logic.fog, players: &mut logic.players,
+                            effects: &mut logic.effects, spawner: &mut logic.spawner,
+                            unit_physics: &mut logic.physics, services,
+                        };
+                        accelerator_runtime::finish_begin_launch(
+                            &mut logic.world,
+                            &mut UnitCombatAccess::new(&mut logic.units),
+                            &mut frame,
+                            &source,
+                        );
+                        Ok(())
+                    })?;
                 }
         }
         Ok(())
@@ -333,9 +341,9 @@ impl super::Application {
                             source,
                             fin,
                             delta_ticks,
-                            |random, names, x, y, pitch, volume| {
+                            |random, sound, x, y, pitch, volume| {
                                 if let Some(audio) = &mut audio {
-                                    audio.play_random_at(random, names, x, y, pitch, volume);
+                                    audio.play_sound_choice_at(random, sound, x, y, pitch, volume);
                                 }
                             },
                         )

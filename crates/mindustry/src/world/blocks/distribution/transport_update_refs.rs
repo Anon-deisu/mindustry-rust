@@ -884,9 +884,7 @@ pub fn item_bridge(
         let valid = {
             let view = transfer_refs::TransferView::new(world, access, None, None);
             config().link_valid_view(&view, view.capture(source), incoming, false)
-                && super::super::item_bridge::ItemBridge::state(world, incoming)
-                    .unwrap()
-                    .link
+                && bridge_state(world, access, &world.current_build_ref(incoming).unwrap()).link
                     == position
         };
         if valid {
@@ -923,7 +921,7 @@ pub fn item_bridge(
         bridge_state_mut(world, access, source).warmup = 0.0;
         return Ok(());
     }
-    let other = world.build_at(link).unwrap().object_ref();
+    let other = world.current_build_ref(link).unwrap();
     let incoming = &mut bridge_state_mut(world, access, &other).incoming;
     if !incoming.contains(&position) {
         incoming.push(position);
@@ -1055,9 +1053,9 @@ pub fn duct_bridge(
             _ => unreachable!("Original logistics definition matches its building subtype"),
         });
 
-    let link = config().bridge
-        .find_link_building(world, building(world, access, source))
-        .map(|tile| world.build_at(tile).unwrap().object_ref());
+    let link = super::super::DirectionBridge::find_link_ref(
+        world, access, source, config().bridge.range,
+    );
     duct_bridge_state_mut(world, access, source)
         .bridge
         .last_link = link.clone();

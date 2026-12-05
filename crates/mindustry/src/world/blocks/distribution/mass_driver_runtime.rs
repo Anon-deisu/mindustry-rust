@@ -98,13 +98,7 @@ impl MassDriverFireContext for LiveMassDriverContext<'_, '_, '_, '_> {
         let name = config.shoot_sound.clone();
         let volume = config.shoot_sound_volume;
         let pitch = 1.0 + world.rng.range(0.2);
-        self.combat.events.push(CombatEvent::Sound {
-            name,
-            x,
-            y,
-            pitch,
-            volume,
-        });
+        self.frame.services.sound_at(&mut world.rng, &name, x, y, pitch, volume);
         Ok(())
     }
     fn schedule_release(&mut self, world: &mut World, delay: f32, release: DriverRelease) {
@@ -386,12 +380,11 @@ pub fn receive(
             &world.timers, &config().receive_effect, bullet_position[0], bullet_position[1],
             0.0, Color::WHITE,
         );
-        combat.events.push(CombatEvent::Sound {
-            name: config().receive_sound.clone(),
-            x: building.x,
-            y: building.y,
-            pitch: 1.0 + world.rng.range(0.2),
-            volume: config().shoot_sound_volume,
-        });
+        let name = config().receive_sound.clone();
+        let pitch = 1.0 + world.rng.range(0.2);
+        let volume = config().shoot_sound_volume;
+        frame.services.sound_at(
+            &mut world.rng, &name, building.x, building.y, pitch, volume,
+        );
     });
 }

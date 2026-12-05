@@ -3,7 +3,7 @@ use super::{GameState, Schematic, Stile};
 use crate::{
     ContentId, TeamId,
     arc::{
-        math::{Mathf, Rand, Vec3},
+        math::{Mathf, Vec3},
         settings::{SettingValue, Settings},
     },
     content::ContentRegistry,
@@ -20,6 +20,16 @@ pub enum UniverseEvent {
     Turn,
     RulesChanged,
     ResetTeamControllers(TeamId),
+}
+
+/// Short borrows of the original campaign owners at a synchronous event point.
+pub struct UniverseEventScope<'a> {
+    pub universe: &'a mut Universe,
+    pub planets: &'a mut [Planet],
+    pub state: &'a mut GameState,
+    pub world: &'a mut crate::core::World,
+    pub units: &'a mut crate::entities::UnitWorld,
+    pub settings: &'a mut Settings,
 }
 
 /// Persistent campaign clock and turn state. Planet/Sector objects remain in Planets.
@@ -207,10 +217,9 @@ impl Universe {
         units: &mut crate::entities::UnitWorld,
         settings: &mut Settings,
         registry: &ContentRegistry,
-        random: &mut Rand,
         network_client: bool,
         network_server: bool,
-        mut event: impl FnMut(UniverseEvent, &mut GameState),
+        mut event: impl FnMut(UniverseEvent, UniverseEventScope<'_>) -> io::Result<()>,
     ) -> io::Result<()> {
         if !network_client {
             self.second_counter += delta / 60.0;
@@ -225,7 +234,6 @@ impl Universe {
                     units,
                     settings,
                     registry,
-                    random,
                     network_client,
                     network_server,
                     &mut event,
@@ -272,10 +280,9 @@ impl Universe {
         units: &mut crate::entities::UnitWorld,
         settings: &mut Settings,
         registry: &ContentRegistry,
-        random: &mut Rand,
         network_client: bool,
         network_server: bool,
-        mut event: impl FnMut(UniverseEvent, &mut GameState),
+        mut event: impl FnMut(UniverseEvent, UniverseEventScope<'_>) -> io::Result<()>,
     ) -> io::Result<()> {
         self.turn = self.turn.wrapping_add(1);
         let new_seconds_passed = (Self::TURN_DURATION / 60.0) as i32;
@@ -398,7 +405,7 @@ impl Universe {
                         })
                         .count();
                     if count > 0
-                        && random.chance(
+                        && world.rng.chance(
                             (Self::BASE_INVASION_CHANCE * (0.8 + (count - 1) as f32 * 0.3)) as f64,
                         )
                     {
@@ -412,24 +419,47 @@ impl Universe {
                             } else {
                                 sector.info.wave
                             })
-                            .wrapping_add(random.random_int(2, 4) * 5);
+                            .wrapping_add(world.rng.random_int(2, 4) * 5);
                         if playing {
                             state.rules.win_wave = wave_max;
                             state.rules.waves = true;
                             state.rules.attack_mode = false;
-                            let mut reset_team = None;
                             let is_game = state.is_game();
-                            planets[planet_id].campaign_rules.apply(
-                                planets[planet_id].show_rts_ai_rule,
-                                &mut state.rules,
-                                is_game,
-                                |team| reset_team = Some(team),
-                            );
+                            let reset_team = planets[planet_id]
+                                .campaign_rules
+                                .apply_before_controller_reset(
+                                    planets[planet_id].show_rts_ai_rule,
+                                    &mut state.rules,
+                                    is_game,
+                                );
                             if let Some(team) = reset_team {
-                                event(UniverseEvent::ResetTeamControllers(team), state);
+                                event(
+                                    UniverseEvent::ResetTeamControllers(team),
+                                    UniverseEventScope {
+                                        universe: self,
+                                        planets,
+                                        state,
+                                        world,
+                                        units,
+                                        settings,
+                                    },
+                                )?;
                             }
+                            planets[planet_id]
+                                .campaign_rules
+                                .apply_after_controller_reset(&mut state.rules);
                             if network_server {
-                                event(UniverseEvent::RulesChanged, state);
+                                event(
+                                    UniverseEvent::RulesChanged,
+                                    UniverseEventScope {
+                                        universe: self,
+                                        planets,
+                                        state,
+                                        world,
+                                        units,
+                                        settings,
+                                    },
+                                )?;
                             }
                         } else {
                             let sector = &mut planets[planet_id].sectors[index];
@@ -438,12 +468,32 @@ impl Universe {
                             sector.info.attack = false;
                             save_info(sector, registry, settings, &world.blocks)?;
                         }
-                        event(UniverseEvent::SectorInvasion(key), state);
+                        event(
+                            UniverseEvent::SectorInvasion(key),
+                            UniverseEventScope {
+                                universe: self,
+                                planets,
+                                state,
+                                world,
+                                units,
+                                settings,
+                            },
+                        )?;
                     }
                 }
             }
         }
-        event(UniverseEvent::Turn, state);
+        event(
+            UniverseEvent::Turn,
+            UniverseEventScope {
+                universe: self,
+                planets,
+                state,
+                world,
+                units,
+                settings,
+            },
+        )?;
         self.save(settings);
         Ok(())
     }

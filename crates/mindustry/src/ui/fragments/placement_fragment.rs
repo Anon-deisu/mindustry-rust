@@ -464,6 +464,24 @@ impl PlacementFragment {
                 .info_bounds(selected, context)
                 .is_some_and(|bounds| bounds.contains(point[0], point[1]))
     }
+
+    pub fn consumption_tooltip_targets(&self) -> Vec<crate::arc::scene::ui::tooltip::TooltipTarget> {
+        if self.hovered_bounds.is_some() {
+            self.building_consumption.tooltip_targets()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub fn consumption_hand_cursor_at<U: UnlockContext>(
+        &self,
+        point: [f32; 2],
+        selected: Option<&ContentRef>,
+        context: &PlacementContext<'_, U>,
+    ) -> bool {
+        matches!(self.hit_at(point, selected, context), Some(Hit::Consumption(_)))
+    }
+
     fn hit<U: UnlockContext>(
         &self,
         selected: Option<&ContentRef>,

@@ -505,6 +505,25 @@ impl UnitWorld {
                 .filter(|controller| controller.bound_unit_object() == Some(reference.object_id()))
         }
     }
+    pub fn controller_ref_mut_with_detached<'a>(
+        &'a mut self,
+        world: &'a mut World,
+        reference: &UnitRef,
+        detached: Option<&'a mut Unit>,
+    ) -> Option<&'a mut ControllerState> {
+        if let Some(unit) = detached {
+            if unit.payloads.iter().any(|payload| find_unit_payload(payload, reference).is_some()) {
+                return unit.payloads.iter_mut()
+                    .find_map(|payload| find_unit_payload_mut(payload, reference))
+                    .unwrap()
+                    .controller_state
+                    .as_deref_mut();
+            }
+            self.controller_ref_mut(world, reference, Some(unit))
+        } else {
+            self.controller_ref_mut(world, reference, None)
+        }
+    }
     pub fn take_controller_ref(
         &mut self,
         world: &mut World,

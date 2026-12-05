@@ -415,13 +415,9 @@ impl ShockwaveContext for LeafRuntimeContext<'_, '_, '_, '_> {
         self.core.world.rng.range(range)
     }
     fn sound(&mut self, name: &str, x: f32, y: f32, pitch: f32, volume: f32) {
-        self.core.combat.events.push(CombatEvent::Sound {
-            name: name.into(),
-            x,
-            y,
-            pitch,
-            volume,
-        });
+        self.core.frame.services.sound_at(
+            &mut self.core.world.rng, name, x, y, pitch, volume,
+        );
     }
     fn shake(&mut self, building: &Building, amount: f32) {
         self.core.combat.events.push(CombatEvent::Shake {

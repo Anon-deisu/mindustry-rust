@@ -419,13 +419,10 @@ fn update_driver(
             intensity: driver_config(definition).shake,
             duration: driver_config(definition).shake,
         }));
-        events.push(PayloadExtraEvent::Driver(PayloadDriverEvent::Sound {
-            sound: driver_config(definition).receive_sound.clone(),
-            x,
-            y,
-            pitch: 1.0 + world.rng.range(0.2),
-            volume: driver_config(definition).shoot_sound_volume,
-        }));
+        let sound = driver_config(definition).receive_sound.clone();
+        let pitch = 1.0 + world.rng.range(0.2);
+        let volume = driver_config(definition).shoot_sound_volume;
+        frame.services.sound_at(&mut world.rng, &sound, x, y, pitch, volume);
     }
     let link_position = link
         .as_ref()
@@ -751,36 +748,50 @@ fn fire_driver(
         intensity: driver_config(definition).shake,
         duration: driver_config(definition).shake,
     }));
-    events.push(PayloadExtraEvent::Driver(PayloadDriverEvent::Sound {
-        sound: driver_config(definition).shoot_sound.clone(),
-        x,
-        y,
-        pitch: world.rng.random(0.9, 1.1),
-        volume: driver_config(definition).shoot_sound_volume,
-    }));
-    let reference = match driver(world, units, receiver, detached.as_deref())
+    let sound = driver_config(definition).shoot_sound.clone();
+    let pitch = world.rng.random(0.9, 1.1);
+    let volume = driver_config(definition).shoot_sound_volume;
+    frame.services.sound_at(&mut world.rng, &sound, x, y, pitch, volume);
+    let (reference, unit_overlay) = match driver(world, units, receiver, detached.as_deref())
         .base
         .payload
         .as_ref()
         .unwrap()
     {
-        Payload::Unit(payload) => PayloadDriverReference::Unit(payload.unit.unit_ref()),
-        Payload::Build(payload) => PayloadDriverReference::Build(payload.build.object_ref()),
+        Payload::Unit(payload) => (
+            PayloadDriverReference::Unit(payload.unit.unit_ref()),
+            Some(payload.overlay.clone()),
+        ),
+        Payload::Build(payload) => (
+            PayloadDriverReference::Build(payload.build.object_ref()),
+            None,
+        ),
     };
     let other = resolve_payload_build(world, units, target, detached.as_deref());
-    events.push(PayloadExtraEvent::Driver(PayloadDriverEvent::Transfer(
-        PayloadMassDriverData {
-            x: x + cx,
-            y: y + cy,
-            ox: other.x - cx,
-            oy: other.y - cy,
-            rotation,
-            payload: reference.clone(),
-        },
-    )));
+    let data = std::rc::Rc::new(PayloadMassDriverData {
+        x: x + cx,
+        y: y + cy,
+        ox: other.x - cx,
+        oy: other.y - cy,
+        payload: reference.clone(),
+        unit_overlay,
+    });
+    let effect = driver_config(definition).transfer_effect.clone();
+    frame.emit_effect_data(
+        &world.timers,
+        &effect,
+        x + cx,
+        y + cy,
+        rotation,
+        Color::WHITE,
+        Some(data),
+        None,
+        None,
+    );
+    let transfer_lifetime = frame.effects.find(&effect).unwrap().lifetime;
     with_driver(world, units, target, detached.as_deref_mut(), |_, state| {
         state.rec_payload = Some(reference);
-        state.effect_delay_timer = driver_config(definition).transfer_lifetime;
+        state.effect_delay_timer = transfer_lifetime;
     });
     let payload = with_driver(
         world,

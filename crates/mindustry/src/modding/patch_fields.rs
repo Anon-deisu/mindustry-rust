@@ -36,6 +36,8 @@ pub(crate) enum Field<'a> {
     AiController(&'a mut Option<ControllerFactory>),
     Text(&'a mut String),
     SoundName(&'a mut String),
+    SoundChoice(&'a mut crate::audio::SoundChoice),
+    BlockDestroySound(&'a mut String, &'a mut std::rc::Rc<[String]>),
     EffectName(&'a mut String),
     OptionalEffectName(&'a mut Option<String>),
     OptionalText(&'a mut Option<String>),
@@ -98,6 +100,8 @@ pub(crate) enum Stored {
     Controller(ControllerSelection),
     AiController(Option<ControllerFactory>),
     Text(String),
+    SoundChoice(crate::audio::SoundChoice),
+    BlockDestroySound(String, std::rc::Rc<[String]>),
     OptionalText(Option<String>),
     Color(Color),
     Colors(Vec<Color>),
@@ -213,6 +217,35 @@ impl<'a> Field<'a> {
                         return Ok(Some(format!("Sound not found: {name}")));
                     }
                     *target = name;
+                }
+            }
+            Self::BlockDestroySound(target, choices) => {
+                let mut name = String::new();
+                let warning = Field::SoundName(&mut name).assign_with_assets(
+                    value, registry, bullets, sound_assets, headless,
+                )?;
+                *target = name;
+                *choices = Vec::new().into();
+                return Ok(warning);
+            }
+            Self::SoundChoice(target) => {
+                let mut warnings = Vec::new();
+                *target = read_sound_choice(value, &mut |value| {
+                    if headless {
+                        return Ok("none".into());
+                    }
+                    let name = string(value)?;
+                    if !super::patch_assets::VANILLA_SOUNDS.contains(&name.as_str())
+                        && !sound_assets.contains(&name)
+                    {
+                        warnings.push(format!("Sound not found: {name}"));
+                        Ok("none".into())
+                    } else {
+                        Ok(name)
+                    }
+                })?;
+                if !warnings.is_empty() {
+                    return Ok(Some(warnings.join("\n")));
                 }
             }
             Self::Content(target, ContentType::Bullet) => {
@@ -495,6 +528,8 @@ impl<'a> Field<'a> {
             Self::AiController(v) => Stored::AiController(**v),
             Self::Text(v) => Stored::Text((**v).clone()),
             Self::SoundName(v) => Stored::Text((**v).clone()),
+            Self::SoundChoice(v) => Stored::SoundChoice((**v).clone()),
+            Self::BlockDestroySound(name, choices) => Stored::BlockDestroySound((**name).clone(), (**choices).clone()),
             Self::EffectName(v) => Stored::Text((**v).clone()),
             Self::OptionalEffectName(v) => Stored::OptionalText((**v).clone()),
             Self::OptionalText(v) => Stored::OptionalText((**v).clone()),
@@ -567,6 +602,11 @@ impl<'a> Field<'a> {
             (Self::AiController(v), Stored::AiController(p)) => *v = p,
             (Self::Text(v), Stored::Text(p)) => *v = p,
             (Self::SoundName(v), Stored::Text(p)) => *v = p,
+            (Self::SoundChoice(v), Stored::SoundChoice(p)) => *v = p,
+            (Self::BlockDestroySound(name, choices), Stored::BlockDestroySound(previous, array)) => {
+                *name = previous;
+                *choices = array;
+            }
             (Self::EffectName(v), Stored::Text(p)) => *v = p,
             (Self::OptionalEffectName(v), Stored::OptionalText(p)) => *v = p,
             (Self::OptionalText(v), Stored::OptionalText(p)) => *v = p,
@@ -651,6 +691,21 @@ impl<'a> Field<'a> {
                 } else {
                     Some(effect_name(value)?)
                 };
+            }
+            Self::BlockDestroySound(name, choices) => {
+                let mut sound = String::new();
+                Field::SoundName(&mut sound).assign(value, registry)?;
+                *name = sound;
+                *choices = Vec::new().into();
+            }
+            Self::SoundChoice(v) => {
+                *v = read_sound_choice(value, &mut |value| {
+                    let name = string(value)?;
+                    if !super::patch_assets::VANILLA_SOUNDS.contains(&name.as_str()) {
+                        return Err(format!("Sound asset '{name}' requires a declared or loaded audio asset"));
+                    }
+                    Ok(name)
+                })?;
             }
             Self::SoundName(v) => {
                 let name = string(value)?;
@@ -977,7 +1032,7 @@ pub(crate) fn number(value: &Jval) -> Result<f64, String> {
         _ => Err("Expected number".into()),
     }
 }
-fn integer(value: &Jval) -> Result<i32, String> {
+pub(super) fn integer(value: &Jval) -> Result<i32, String> {
     match value {
         Jval::Number(value) => Ok(value.as_i64().map_or_else(
             || number(&Jval::Number(value.clone())).map(|n| n as i32),
@@ -989,7 +1044,7 @@ fn integer(value: &Jval) -> Result<i32, String> {
         _ => Err("Expected integer".into()),
     }
 }
-fn boolean(value: &Jval) -> Result<bool, String> {
+pub(super) fn boolean(value: &Jval) -> Result<bool, String> {
     match value {
         Jval::Bool(value) => Ok(*value),
         Jval::String(value) => Ok(value.eq_ignore_ascii_case("true")),
@@ -1051,7 +1106,7 @@ pub(crate) fn string(value: &Jval) -> Result<String, String> {
         _ => Err("Expected scalar string".into()),
     }
 }
-fn color(value: &Jval) -> Result<Color, String> {
+pub(super) fn color(value: &Jval) -> Result<Color, String> {
     Color::from_hex(&string(value)?).map_err(|error| format!("Invalid color: {error}"))
 }
 fn effect_name(value: &Jval) -> Result<String, String> {
@@ -1141,7 +1196,7 @@ pub(super) fn unlockable(name: &str, registry: &ContentRegistry) -> Result<Conte
     }
     Err(format!("No UnlockableContent found with name '{name}'"))
 }
-fn array(value: &Jval) -> Result<&[Jval], String> {
+pub(super) fn array(value: &Jval) -> Result<&[Jval], String> {
     match value {
         Jval::Array(values) => Ok(values),
         _ => Err("Expected array".into()),
@@ -1180,7 +1235,19 @@ fn liquid_stack(value: &Jval, registry: &ContentRegistry) -> Result<LiquidStack,
     Ok(stack)
 }
 fn weapon(value: &Jval, registry: &ContentRegistry) -> Result<Weapon, String> {
-    use crate::type_::weapons::{PointDefenseBulletWeapon, PointDefenseWeapon, RepairBeamWeapon};
+    weapon_with(value, registry, &mut |field, value| field.assign(value, registry))
+}
+pub(crate) fn weapon_with_assets(
+    value: &Jval, registry: &ContentRegistry,
+    assets: &mut super::declared_assets::DeclaredReadAssets<'_>, warnings: &mut Vec<String>,
+) -> Result<Weapon, String> {
+    weapon_with(value, registry, &mut |field, value| assets.assign(field, value, registry, warnings))
+}
+fn weapon_with(
+    value: &Jval, registry: &ContentRegistry,
+    assign: &mut impl for<'field> FnMut(Field<'field>, &Jval) -> Result<(), String>,
+) -> Result<Weapon, String> {
+    use crate::type_::weapons::{RepairBeamWeapon, PointDefenseWeapon, PointDefenseBulletWeapon};
     let Jval::Object(fields) = value else {
         return Err("Weapon constructor requires an object".into());
     };
@@ -1217,7 +1284,7 @@ fn weapon(value: &Jval, registry: &ContentRegistry) -> Result<Weapon, String> {
         for segment in name.split('.') {
             field = field.child(segment, registry)?;
         }
-        field.assign(value, registry)?;
+        assign(field, value)?;
     }
     // ContentParser constructs and reads fields only. UnitType.init/load own
     // weapon initialization and region-part loading after all fields are read.
@@ -1394,7 +1461,7 @@ fn interpolation(value: &Jval) -> Result<fn(f32) -> f32, String> {
     })
 }
 
-fn interpolation_value(value: &Jval) -> Result<crate::arc::math::Interp, String> {
+pub(super) fn interpolation_value(value: &Jval) -> Result<crate::arc::math::Interp, String> {
     use crate::arc::math::Interp;
     Ok(match string(value)?.as_str() {
         "linear" => Interp::LINEAR,
@@ -1448,5 +1515,22 @@ fn interpolation_value(value: &Jval) -> Result<crate::arc::math::Interp, String>
         "bounceIn" => Interp::BOUNCE_IN,
         "bounceOut" => Interp::BOUNCE_OUT,
         name => return Err(format!("Unknown Interp field '{name}'")),
+    })
+}
+
+// ContentParser's array rule runs before the headless scalar rule, including
+// nested arrays. The array allocation is the actual RandomSound child list.
+fn read_sound_choice(
+    value: &Jval,
+    scalar: &mut impl FnMut(&Jval) -> Result<String, String>,
+) -> Result<crate::audio::SoundChoice, String> {
+    Ok(if let Jval::Array(values) = value {
+        let mut children = Vec::with_capacity(values.len());
+        for value in values {
+            children.push(read_sound_choice(value, scalar)?);
+        }
+        crate::audio::SoundChoice::Random(children.into())
+    } else {
+        crate::audio::SoundChoice::Named(scalar(value)?)
     })
 }

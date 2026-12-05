@@ -78,6 +78,26 @@ pub(crate) fn construct(
                 crate::world::blocks::power::HeaterGenerator::default(),
             )),
         ),
+        BlockClass::LaunchPad => (
+            "LaunchPad",
+            Some(LogisticsBlock::LaunchPad(
+                crate::world::blocks::campaign::LaunchPad::default(),
+            )),
+        ),
+        BlockClass::LandingPad => (
+            "LandingPad",
+            Some(LogisticsBlock::LandingPad(
+                crate::world::blocks::campaign::LandingPad::default(),
+            )),
+        ),
+        BlockClass::Accelerator => (
+            "Accelerator",
+            Some(LogisticsBlock::Accelerator(
+                crate::world::blocks::campaign::Accelerator::new(
+                    world.block_ref(crate::content::Blocks::CORE_NUCLEUS),
+                ),
+            )),
+        ),
         BlockClass::Conveyor | BlockClass::ArmoredConveyor => unreachable!("handled above"),
         BlockClass::LiquidBlock | BlockClass::Conduit | BlockClass::ArmoredConduit
         | BlockClass::LiquidRouter | BlockClass::LiquidJunction => unreachable!("handled above"),
@@ -102,6 +122,9 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
     let class = if let Some(definition) = world.logistics.definitions.get(&reference.object_id()) {
         match &*definition.borrow() {
             LogisticsBlock::HeaterGenerator(_) => BlockClass::HeaterGenerator,
+            LogisticsBlock::LaunchPad(_) => BlockClass::LaunchPad,
+            LogisticsBlock::LandingPad(_) => BlockClass::LandingPad,
+            LogisticsBlock::Accelerator(_) => BlockClass::Accelerator,
             LogisticsBlock::LongPowerNode(_) => BlockClass::LongPowerNode,
             LogisticsBlock::LiquidBlock => BlockClass::LiquidBlock,
             LogisticsBlock::Conduit(_) => BlockClass::Conduit,
@@ -123,6 +146,10 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
     } else {
         world.blocks.class(reference)
     };
+    if matches!(class, BlockClass::LaunchPad | BlockClass::LandingPad | BlockClass::Accelerator) {
+        crate::world::blocks::campaign::content_init::initialize(world, reference);
+        return Ok(());
+    }
     if class == BlockClass::HeaterGenerator {
         let definition = world.logistics.definitions[&reference.object_id()].clone();
         let mut definition = definition.borrow_mut();

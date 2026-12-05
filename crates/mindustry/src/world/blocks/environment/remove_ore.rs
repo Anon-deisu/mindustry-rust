@@ -23,12 +23,25 @@ impl RemoveOre {
     pub fn can_replace(&self) -> bool {
         true
     }
-    pub fn place_ended(&self, world: &mut World, x: i32, y: i32) {
+    pub fn place_ended(
+        &self,
+        world: &mut World,
+        x: i32,
+        y: i32,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
         let tile = world.tiles.getn(x, y).object_ref();
-        Self::place_ended_on_tile(world, &tile);
+        Self::place_ended_on_tile(world, &tile, access, frame, None)
     }
-    pub fn place_ended_on_tile(world: &mut World, tile: &crate::world::TileRef) {
+    pub fn place_ended_on_tile(
+        world: &mut World,
+        tile: &crate::world::TileRef,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        detached_unit: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<()> {
         let air = world.block_ref(crate::content::Blocks::AIR);
-        world.set_overlay_on_tile(tile, air);
+        world.set_overlay_on_tile(tile, air, access, frame, detached_unit)
     }
 }

@@ -96,6 +96,7 @@ impl UnitLocateInstruction {
                 LLocate::Ore => match self.ore.borrow().obj() {
                     Some(LogicObject::Content { kind: 0, id }) => {
                         world.block_indexer.find_closest_ore(world, x, y, *id)
+                            .map(|position| world.tile_at(position).unwrap().object_ref())
                     }
                     _ => None,
                 },
@@ -112,7 +113,7 @@ impl UnitLocateInstruction {
                         let building = &world.buildings[&candidate];
                         let value = Mathf::dst2(x, y, building.x, building.y);
                         if closest.is_none() || value < distance {
-                            closest = Some(building.tile);
+                            closest = Some(building.tile_ref().clone());
                             distance = value;
                         }
                     }
@@ -121,11 +122,11 @@ impl UnitLocateInstruction {
                 LLocate::Spawn => {
                     let mut closest = None;
                     let mut distance = 0.0;
-                    for &position in spawner.get_spawns() {
-                        let tile = world.tile_at(position).unwrap();
+                    for reference in spawner.get_spawns() {
+                        let tile = world.resolve_tile(reference);
                         let value = Mathf::dst2(x, y, tile.worldx(), tile.worldy());
                         if closest.is_none() || value < distance {
-                            closest = Some(position);
+                            closest = Some(tile.object_ref());
                             distance = value;
                         }
                     }
@@ -136,10 +137,10 @@ impl UnitLocateInstruction {
                     world
                         .block_indexer
                         .find_damaged(world, team, x, y)
-                        .map(|id| world.buildings[&id].tile)
+                        .map(|id| world.buildings[&id].tile_ref().clone())
                 }
             };
-            let tile = result.map(|position| world.tile_at(position).unwrap());
+            let tile = result.as_ref().map(|reference| world.resolve_tile(reference));
             let building = tile.and_then(|tile| tile.build_id().map(|id| &world.buildings[&id]));
             if let Some(tile) = tile.filter(|_| !building_result || building.is_some()) {
                 let (x, y) = if building_result {

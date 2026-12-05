@@ -556,6 +556,7 @@ pub fn killed(
         }
         building.added = false;
     }
+    building.stop_sound_loop();
     after_destroyed(
         world,
         combat,
@@ -663,27 +664,10 @@ pub fn on_destroyed(
         detached_unit.as_deref_mut(),
         detached_building.as_deref_mut(),
     )?;
-    let building = resolve_building(
-        world,
-        units,
-        reference,
-        detached_unit.as_deref(),
-        detached_building.as_deref(),
-    );
-    let stop_loop = world.defense.turrets.blocks.get(&building.block.object_id()).and_then(|definition| {
-        let config = definition.borrow();
-        (config.loop_sound != "none").then(|| super::turrets::turret::TurretEvent::Loop {
-                building: building.id,
-                name: config.loop_sound.clone(),
-                x: building.x,
-                y: building.y,
-                playing: false,
-                volume: 0.0,
-        })
-    });
-    if let Some(event) = stop_loop {
-        world.defense.turrets.events.push(event);
-    }
+    resolve_building_mut(
+        world, units, reference,
+        detached_unit.as_deref_mut(), detached_building.as_deref_mut(),
+    ).stop_sound_loop();
     Ok(())
 }
 pub fn after_destroyed(
@@ -863,7 +847,7 @@ pub fn on_destroyed_base(
         if let Some(sound) = additional {
             extra_destroy_sound(
                 world,
-                combat,
+                frame,
                 units,
                 reference,
                 &block_reference,
@@ -875,7 +859,7 @@ pub fn on_destroyed_base(
         if power > 30000.0 {
             extra_destroy_sound(
                 world,
-                combat,
+                frame,
                 units,
                 reference,
                 &block_reference,
@@ -886,7 +870,7 @@ pub fn on_destroyed_base(
         } else if power > 2000.0 {
             extra_destroy_sound(
                 world,
-                combat,
+                frame,
                 units,
                 reference,
                 &block_reference,
@@ -917,7 +901,7 @@ impl crate::graphics::draw::RegionSource for BorrowedRegions<'_> {
 }
 fn extra_destroy_sound(
     world: &mut World,
-    combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
     units: &UnitCombatAccess<'_>,
     reference: &BuildingRef,
     block: &ContentRef,
@@ -931,15 +915,7 @@ fn extra_destroy_sound(
     );
     let block = world.blocks.resolve(block);
     let pitch = world.rng.random(block.destroy_pitch_min, block.destroy_pitch_max);
-    combat
-        .events
-        .push(crate::entities::combat_world::CombatEvent::Sound {
-            name: sound.into(),
-            x,
-            y,
-            pitch,
-            volume: block.destroy_sound_volume,
-        });
+    frame.services.sound_at(&mut world.rng, sound, x, y, pitch, block.destroy_sound_volume);
 }
 pub fn play_destroy_sound(
     world: &mut World,
@@ -982,8 +958,8 @@ pub fn play_destroy_sound(
 }
 pub fn play_destroy_sound_base(
     world: &mut World,
-    combat: &mut CombatWorld,
-    _frame: &mut UnitFrameContext<'_, '_>,
+    _combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
     reference: &BuildingRef,
     units: &mut UnitCombatAccess<'_>,
     detached_unit: Option<&mut Unit>,
@@ -998,20 +974,18 @@ pub fn play_destroy_sound_base(
     );
     let (x, y) = sound_position(world, building);
     let block_reference = building.block.clone();
-    let block = world.blocks.resolve(&block_reference);
-    let pitch = world
-        .rng
-        .random(block.destroy_pitch_min, block.destroy_pitch_max);
-    let name = block.destroy_sound(&mut world.rng).to_owned();
-    combat
-        .events
-        .push(crate::entities::combat_world::CombatEvent::Sound {
-            name,
-            x,
-            y,
-            pitch,
-            volume: block.destroy_sound_volume,
-        });
+    let (name, choices, pitch, volume) = {
+        let block = world.blocks.resolve(&block_reference);
+        let name = block.destroy_sound.clone();
+        let choices = std::rc::Rc::clone(&block.destroy_sound_choices);
+        let pitch = world.rng.random(block.destroy_pitch_min, block.destroy_pitch_max);
+        (name, choices, pitch, block.destroy_sound_volume)
+    };
+    if choices.is_empty() {
+        frame.services.sound_at(&mut world.rng, &name, x, y, pitch, volume);
+    } else {
+        frame.services.sound_random_at(&mut world.rng, &choices, x, y, pitch, volume);
+    }
     Ok(())
 }
 pub fn after_destroyed_base(

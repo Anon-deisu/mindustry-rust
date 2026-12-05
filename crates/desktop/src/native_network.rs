@@ -107,7 +107,10 @@ struct ConnectAttempt {
     port: u16,
 }
 
-struct DesktopReadHooks<'a> {
+struct DesktopReadHooks<'audio, 'a> {
+    audio: crate::native_audio_host::NativeAudioAccess<'audio>,
+    sound: &'a mut mindustry::audio::SoundControl,
+    declared_sounds: mindustry::modding::declared_sounds::DeclaredSounds,
     announcements: mindustry::ui::announcements::Announcements,
     events: &'a mut CampaignEvents,
     simulation_events: &'a SimulationEventBus,
@@ -126,7 +129,11 @@ struct DesktopReadHooks<'a> {
     input: &'a mut mindustry::input::InputHandler,
     frame_size: [u32; 2],
 }
-impl NetworkReadHooks for DesktopReadHooks<'_> {
+impl NetworkReadHooks for DesktopReadHooks<'_, '_> {
+    fn block_post_init(&self, block: &mut mindustry::world::Block, items: &[mindustry::type_::Item]) {
+        block.post_init(items, &self.planets.all, mindustry::content::Planets::SUN);
+    }
+
     fn random_uuid(&mut self) -> String {
         mindustry::service::random_uuid()
     }
@@ -154,7 +161,11 @@ impl NetworkReadHooks for DesktopReadHooks<'_> {
             Some((regions, minimap, text)) => (Some(regions), Some(minimap), Some(text)),
             None => (None, None, None),
         };
+        let mut sound = crate::native_audio_host::NativeSoundHost::with_access(
+            self.audio.clone(), &mut *self.sound, &self.declared_sounds,
+        );
         let mut services = RuntimeServices {
+            sound: Some(&mut sound),
             announcements: Some(self.announcements.clone()),
             announcement_text,
             events: self.simulation_events.clone(),
@@ -216,6 +227,8 @@ impl NetworkReadHooks for DesktopReadHooks<'_> {
 /// context is used first by NetworkIO and then by Net's queued RPC delivery.
 struct DesktopClientContext<'a> {
     registry: &'a mut ContentRegistry,
+    entity_mapping: &'a std::collections::BTreeMap<i16, String>,
+    mods: &'a mindustry::modding::Mods,
     cache: &'a mut DataAssetCache,
     chunks: &'a mut CustomChunks,
     maps: PathBuf,
@@ -224,7 +237,8 @@ struct DesktopClientContext<'a> {
     events: &'a mut CampaignEvents,
     ui: &'a mut Ui,
     native: Option<&'a mut NativeWindow>,
-    audio: Option<&'a mut NativeAudio>,
+    audio: crate::native_audio_host::NativeAudioAccess<'a>,
+    sound: &'a mut mindustry::audio::SoundControl,
     assets: &'a mut NativeAssetState,
     camera: &'a mut Camera,
     render_dirty: &'a mut bool,
@@ -279,6 +293,7 @@ impl DesktopServerChatContext<'_> {
         self.events.fire(
             &mut mindustry::core::simulation_events::SimulationEventContext {
                 control: None,
+            capture: None,
                 world: &mut logic.world,
                 units: mindustry::entities::UnitCombatAccess::new(&mut logic.units),
                 combat: Some(mindustry::core::simulation_events::CombatEventScope {
@@ -287,10 +302,12 @@ impl DesktopServerChatContext<'_> {
                 }),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
+                spawner: &mut logic.spawner,
                 fog: &mut logic.fog,
                 players: &mut logic.players,
                 local_player_id: Some(self.local_player),
                 planets: &mut self.planets.all,
+                presets: &self.presets.all,
                 net,
                 settings,
                 service: self.service.as_deref_mut(),
@@ -307,6 +324,67 @@ impl DesktopServerChatContext<'_> {
 }
 
 impl DesktopClientContext<'_> {
+    fn sector_capture(
+        &mut self,
+        client: &mut NetClient,
+        logic: &mut Logic,
+        net: &mut Net,
+    ) -> io::Result<()> {
+        let size = self.native.as_deref().unwrap().window.inner_size();
+        let viewport = self.camera.view(size.width, size.height);
+        let (regions, minimap) = self.native.as_deref_mut().unwrap().renderer.runtime_region_parts();
+        let declared_sounds = logic.declared_sounds.clone();
+        let mut sound = crate::native_audio_host::NativeSoundHost::with_access(
+            self.audio.clone(), &mut *self.sound, &declared_sounds,
+        );
+        let mut services = RuntimeServices {
+            sound: Some(&mut sound),
+            announcements: Some(self.ui.announcements.clone()),
+            announcement_text: Some(mindustry::ui::announcements::AnnouncementText {
+                bundle: &self.ui.bundle, icons: regions.content_icons,
+            }),
+            events: self.simulation_events.clone(),
+            net,
+            net_server: self.server,
+            net_client: Some(client),
+            planets: &mut self.planets.all,
+            presets: &self.presets.all,
+            universe: self.universe,
+            registry: self.registry,
+            settings: &mut self.ui.settings.settings,
+            service: self.service.as_deref_mut(),
+            achievement: mindustry::service::AchievementContext {
+                console_shown: false, username: self.username,
+            },
+            regions: Some(&regions),
+            blocks: Some(self.blocks),
+            fog_renderer: Some(self.fog_renderer),
+            minimap: Some(minimap),
+            player_units: self.player_units,
+            local_player_id: Some(*self.local_player),
+            command_selection: Some(self.input.command_units.clone()),
+            headless: false,
+            effect_viewport: Some(viewport),
+        };
+        let mut host = crate::capture_save::CaptureSaveHost {
+            modal_pause: &mut self.ui.modal_pause,
+            campaign_complete: &mut self.ui.campaign_complete,
+            saves: self.saves,
+            landing_buildings: self.landing_buildings,
+            events: self.events,
+            planet_renderer: self.planet_renderer,
+            tech_tree: self.tech_tree,
+            asset_cache: self.cache,
+            custom_chunks: self.chunks,
+            entity_mapping: self.entity_mapping,
+            maps: &self.ui.custom.list.maps,
+            mods: self.mods,
+            input: self.input,
+            player_id: *self.local_player,
+        };
+        logic.sector_capture(&mut services, Some(&mut host))
+    }
+
     fn menu_choice(
         &mut self,
         client: &mut NetClient,
@@ -399,11 +477,12 @@ impl DesktopClientContext<'_> {
         let mut runtime = self.native.as_deref_mut().map(|native| NativeAssetRuntime {
             owner: logic.state.data.clone(),
             renderer: &mut native.renderer,
-            audio: self.audio.as_deref_mut(),
+            audio: self.audio.clone(),
             bundle: &mut self.ui.bundle,
             state: self.assets,
             linear,
         });
+        let declared_sounds = logic.declared_sounds.clone();
         network_io::read_world(
             logic,
             input,
@@ -418,6 +497,9 @@ impl DesktopClientContext<'_> {
                 local_player: self.local_player,
                 player_units: self.player_units,
                 hooks: &mut DesktopReadHooks {
+                    audio: self.audio.clone(),
+                    sound: &mut *self.sound,
+                    declared_sounds: declared_sounds.clone(),
                     announcements: self.ui.announcements.clone(),
                     events: self.events,
                     simulation_events: &self.simulation_events,
@@ -456,12 +538,15 @@ impl DesktopClientContext<'_> {
         let mut runtime = self.native.as_deref_mut().map(|native| NativeAssetRuntime {
             owner: logic.state.data.clone(),
             renderer: &mut native.renderer,
-            audio: self.audio.as_deref_mut(),
+            audio: self.audio.clone(),
             bundle: &mut self.ui.bundle,
             state: self.assets,
             linear,
         });
         let mut hooks = DesktopCampaignHooks {
+            audio: self.audio.clone(),
+            sound: &mut *self.sound,
+            declared_sounds: logic.declared_sounds.clone(),
             planets: self.planets,
             presets: self.presets,
             tech_tree: self.tech_tree,
@@ -542,15 +627,15 @@ impl DesktopClientContext<'_> {
                 player,
                 message: message.clone(),
             });
-        present_chat(
+        self.audio.with(|audio| present_chat(
             &mut self.ui.chat,
-            self.audio.as_deref_mut(),
+            audio.as_mut(),
             logic,
             formatted,
             raw,
             sender,
             true,
-        );
+        ));
         if let Some(event) = &mut event {
             self.with_frame(client, logic, net, |world, units, combat, frame| {
                 frame.fire_combat_event(world, units, combat, event, None, None, None)
@@ -614,6 +699,39 @@ impl DesktopClientContext<'_> {
             &mut mindustry::editor::MapEditor,
         ) -> io::Result<T>,
     ) -> io::Result<T> {
+        self.with_editor_input_services(client, logic, net, |logic, services, editor, _| {
+            run(logic, services, editor)
+        })
+    }
+
+    fn with_input_services<T>(
+        &mut self,
+        client: &mut NetClient,
+        logic: &mut Logic,
+        net: &mut Net,
+        run: impl FnOnce(
+            &mut Logic,
+            &mut RuntimeServices<'_>,
+            &mut mindustry::input::InputHandler,
+        ) -> io::Result<T>,
+    ) -> io::Result<T> {
+        self.with_editor_input_services(client, logic, net, |logic, services, _, input| {
+            run(logic, services, input)
+        })
+    }
+
+    fn with_editor_input_services<T>(
+        &mut self,
+        client: &mut NetClient,
+        logic: &mut Logic,
+        net: &mut Net,
+        run: impl FnOnce(
+            &mut Logic,
+            &mut RuntimeServices<'_>,
+            &mut mindustry::editor::MapEditor,
+            &mut mindustry::input::InputHandler,
+        ) -> io::Result<T>,
+    ) -> io::Result<T> {
         let size = self.native.as_deref().unwrap().window.inner_size();
         let viewport = self.camera.view(size.width, size.height);
         let (regions, minimap) = self
@@ -622,7 +740,12 @@ impl DesktopClientContext<'_> {
             .unwrap()
             .renderer
             .runtime_region_parts();
+        let declared_sounds = logic.declared_sounds.clone();
+        let mut sound = crate::native_audio_host::NativeSoundHost::with_access(
+            self.audio.clone(), &mut *self.sound, &declared_sounds,
+        );
         let mut services = RuntimeServices {
+            sound: Some(&mut sound),
             announcements: Some(self.ui.announcements.clone()),
             announcement_text: Some(mindustry::ui::announcements::AnnouncementText { bundle: &self.ui.bundle, icons: regions.content_icons }),
             events: self.simulation_events.clone(),
@@ -649,7 +772,7 @@ impl DesktopClientContext<'_> {
             headless: false,
             effect_viewport: Some(viewport),
         };
-        run(logic, &mut services, &mut self.ui.editor.editor)
+        run(logic, &mut services, &mut self.ui.editor.editor, self.input)
     }
 }
 
@@ -917,7 +1040,12 @@ impl super::Application {
                                 .unwrap()
                                 .renderer
                                 .runtime_region_parts();
+                            let declared_sounds = logic.declared_sounds.clone();
+                            let mut sound = crate::native_audio_host::NativeSoundHost::new(
+                                &mut self.audio, &mut self.sound, &declared_sounds,
+                            );
                             let mut services = RuntimeServices {
+                                sound: Some(&mut sound),
             announcements: Some(self.ui.announcements.clone()),
             announcement_text: Some(mindustry::ui::announcements::AnnouncementText { bundle: &self.ui.bundle, icons: regions.content_icons }),
                                 events: self.simulation_events.clone(),
@@ -1096,12 +1224,15 @@ impl super::Application {
         ) -> io::Result<T>,
     ) -> io::Result<T> {
         let maps = self.ui.settings.settings.get_data_directory().join("maps");
+        let audio = crate::native_audio_host::NativeAudioAccess::new(&mut self.audio);
         run(
             &mut self.net_client,
             &mut self.logic,
             &mut self.net,
             &mut DesktopClientContext {
                 registry: &mut self.content,
+                entity_mapping: &self.entity_mapping,
+                mods: &self.mods,
                 cache: &mut self.asset_cache,
                 chunks: &mut self.custom_chunks,
                 maps,
@@ -1110,7 +1241,8 @@ impl super::Application {
                 events: &mut self.campaign_events,
                 ui: &mut self.ui,
                 native: self.native.as_mut(),
-                audio: self.audio.as_mut(),
+                audio,
+                sound: &mut self.sound,
                 assets: &mut self.native_assets,
                 camera: &mut self.camera,
                 render_dirty: &mut self.map_render_dirty,
@@ -1295,7 +1427,7 @@ impl super::Application {
             let mut runtime = NativeAssetRuntime {
                 owner: self.logic.state.data.clone(),
                 renderer: &mut self.native.as_mut().unwrap().renderer,
-                audio: self.audio.as_mut(),
+                audio: crate::native_audio_host::NativeAudioAccess::new(&mut self.audio),
                 bundle: &mut self.ui.bundle,
                 state: &mut self.native_assets,
                 linear: self.ui.settings.settings.get_bool("linear"),
@@ -1357,6 +1489,13 @@ impl super::Application {
         packet: RpcPacket,
     ) -> io::Result<()> {
         match packet.id {
+            id if mindustry::net::custom_packet_calls::handles_server(id) => {
+                self.with_simulation(|logic, services| {
+                    mindustry::net::custom_packet_calls::read_server_packet(
+                        logic, services, connection, &packet,
+                    )
+                })
+            }
             RpcId::ConnectConfirm => {
                 packet.read(|_| Ok(()))?;
                 self.with_simulation(|logic, services| {
@@ -1390,6 +1529,11 @@ impl super::Application {
                     )
                 })
             }),
+            RpcId::BuildingControlSelect => {
+                self.with_simulation(|logic, services| {
+                    receive_building_control_rpc(logic, services, Some(connection), &packet, None)
+                })
+            }
             id if mindustry::net::input_calls::handles(id) => {
                 self.with_simulation(|logic, services| {
                     receive_input_rpc(logic, services, Some(connection), &packet)
@@ -1730,6 +1874,7 @@ fn admin_request(
     params: &Object,
 ) -> io::Result<AdminRequestResult> {
     let RuntimeServices {
+        sound,
         announcements,
         announcement_text,
         events,
@@ -1762,6 +1907,7 @@ fn admin_request(
         params,
         |server, net, logic| {
             let mut services = RuntimeServices {
+                sound: sound.as_mut().map(|sound| &mut **sound as &mut dyn mindustry::audio::playback::SoundPlayback),
             announcements: announcements.clone(),
                 announcement_text: *announcement_text,
                 events: events.clone(),
@@ -1835,6 +1981,29 @@ fn present_command(
 
 /// Both native server and client dispatch reach the generated input-call reader.
 /// It owns caller decoding, the original body, then the schema's reliable forward.
+fn receive_building_control_rpc(
+    logic: &mut Logic,
+    services: &mut RuntimeServices<'_>,
+    connection: Option<ConnectionId>,
+    packet: &RpcPacket,
+    controlled_type: Option<&mut Option<mindustry::ContentId>>,
+) -> io::Result<()> {
+    let mut frame = UnitFrameContext {
+        state: &mut logic.state,
+        paths: &mut logic.pathfinder,
+        fog: &mut logic.fog,
+        players: &mut logic.players,
+        effects: &mut logic.effects,
+        spawner: &mut logic.spawner,
+        unit_physics: &mut logic.physics,
+        services,
+    };
+    mindustry::net::building_control_calls::read_call(
+        &mut frame, &mut logic.world, &mut logic.units, &mut logic.combat,
+        connection, packet, controlled_type,
+    )
+}
+
 fn receive_input_rpc(
     logic: &mut Logic,
     services: &mut RuntimeServices<'_>,
@@ -1897,6 +2066,65 @@ fn receive_client_rpc(
             .map(UiAction::MenuCommand),
     );
     match packet.id {
+        RpcId::ClientPacketReliable | RpcId::ClientPacketUnreliable => {
+            let (packet_type, contents) = packet.read(|input| {
+                Ok((type_io::read_string(input)?, type_io::read_string(input)?))
+            })?;
+            client.client_packet(
+                logic, net,
+                mindustry::net::custom_packet_calls::packet_key(packet_type.as_deref())?,
+                contents.as_deref(),
+            )?;
+        }
+        RpcId::ClientBinaryPacketReliable | RpcId::ClientBinaryPacketUnreliable => {
+            let (packet_type, contents) = packet.read(|input| {
+                Ok((type_io::read_string(input)?, type_io::read_bytes(input)?))
+            })?;
+            client.client_binary_packet(
+                logic, net,
+                mindustry::net::custom_packet_calls::packet_key(packet_type.as_deref())?,
+                contents,
+            )?;
+        }
+        RpcId::DebugStatusClient | RpcId::DebugStatusClientUnreliable => {
+            let (value, last_snapshot) = packet.read(|input| {
+                Ok((input.read_i32()?, input.read_i32()?))
+            })?;
+            eprintln!(
+                "[{}] Debug status received. disconnected = {}, connected = {}, added = {}, begunConnecting = {} lastClientSnapshot = {}",
+                if packet.id == RpcId::DebugStatusClient { "RELIABLE" } else { "UNRELIABLE" },
+                value & 1 != 0, value & 2 != 0, value & 4 != 0, value & 8 != 0, last_snapshot,
+            );
+        }
+        RpcId::SectorCapture => {
+            packet.read(|_| Ok(()))?;
+            context.sector_capture(client, logic, net)?;
+        }
+        RpcId::ClearObjectives => {
+            packet.read(|_| Ok(()))?;
+            logic.state.rules.objectives.clear();
+        }
+        RpcId::SetTeams => {
+            let (positions, team) = packet.read(|input| {
+                Ok((type_io::read_ints(input)?, input.read_u8()?))
+            })?;
+            context.with_frame(client, logic, net, |world, units, combat, frame| {
+                let mut access = mindustry::entities::UnitCombatAccess::new(units);
+                mindustry::world::blocks::power::team_change::set_teams_runtime(
+                    world, combat, &mut access, frame, Some(&positions), team,
+                )
+            })?;
+        }
+        RpcId::DestroyPayload => {
+            let building = packet.read(|input| {
+                Ok(logic.world.current_build_ref(input.read_i32()?))
+            })?;
+            if let Some(building) = building {
+                context.with_frame(client, logic, net, |world, units, _combat, frame| {
+                    units.destroy_building_unit_payload(world, frame, &building)
+                })?;
+            }
+        }
         RpcId::SetTile => {
             context.with_editor_services(client, logic, net, |logic, services, editor| {
                 let mut frame = UnitFrameContext {
@@ -2217,6 +2445,13 @@ fn receive_client_rpc(
                     frame,
                     (position != -1).then_some(position),
                     player.as_ref(),
+                )
+            })?;
+        }
+        RpcId::BuildingControlSelect | RpcId::UnitBuildingControlSelect => {
+            context.with_input_services(client, logic, net, |logic, services, input| {
+                receive_building_control_rpc(
+                    logic, services, None, &packet, Some(&mut input.controlled_type),
                 )
             })?;
         }

@@ -756,13 +756,8 @@ impl super::wall::WallPostContext for WallPostRuntimeContext<'_, '_, '_, '_> {
     fn sound(&mut self, name: &str) {
         let building = self.building();
         let (x, y) = (building.x, building.y);
-        self.world.defense.events.push(DefenseEvent::Sound {
-            name: name.into(),
-            x,
-            y,
-            pitch: self.world.rng.random(0.9, 1.1),
-            volume: 1.0,
-        });
+        let pitch = self.world.rng.random(0.9, 1.1);
+        self.frame.services.sound_at(&mut self.world.rng, name, x, y, pitch, 1.0);
     }
 }
 pub(super) fn neighbor_bits(world: &World, building: &Building, size: i32) -> [bool; 8] {

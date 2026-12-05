@@ -239,12 +239,16 @@ pub enum ProductionState {
     SolidPump {
         warmup: f32,
         pump_time: f32,
+        boost: f32,
+        valid_tiles: f32,
         last_pump: f32,
         liquid_drop: Option<ContentId>,
     },
     Fracker {
         warmup: f32,
         pump_time: f32,
+        boost: f32,
+        valid_tiles: f32,
         last_pump: f32,
         accumulator: f32,
         liquid_drop: Option<ContentId>,
@@ -306,6 +310,46 @@ impl Default for ProductionRuntime {
     }
 }
 impl ProductionRuntime {
+    pub fn sense_state(
+        &self,
+        building: &Building,
+        state: Option<&ProductionState>,
+        block: &Block,
+        access: crate::logic::LAccess,
+    ) -> Option<f64> {
+        use crate::logic::LAccess;
+        let definition = self.blocks.get(&building.block.object_id())?.borrow();
+        match (&*definition, state?, access) {
+            (
+                ProductionBlock::Pump(_),
+                ProductionState::Pump { liquid_drop, .. },
+                LAccess::Efficiency,
+            ) => Some(if liquid_drop.is_some_and(|liquid| {
+                building.liquids.as_ref().unwrap().get(liquid) < block.liquid_capacity - 0.01
+                    && building.enabled
+            }) {
+                building.efficiency as f64
+            } else {
+                0.0
+            }),
+            (
+                ProductionBlock::SolidPump(_) | ProductionBlock::Fracker(_),
+                ProductionState::SolidPump { boost, valid_tiles, .. }
+                | ProductionState::Fracker { boost, valid_tiles, .. },
+                LAccess::Efficiency,
+            ) => Some(((valid_tiles + boost) * building.efficiency) as f64),
+            (
+                ProductionBlock::Pump(_) | ProductionBlock::SolidPump(_) | ProductionBlock::Fracker(_),
+                ProductionState::Pump { liquid_drop, .. }
+                | ProductionState::SolidPump { liquid_drop, .. }
+                | ProductionState::Fracker { liquid_drop, .. },
+                LAccess::TotalLiquids,
+            ) => Some(liquid_drop.map_or(0.0, |liquid| {
+                building.liquids.as_ref().unwrap().get(liquid) as f64
+            })),
+            _ => None,
+        }
+    }
     pub fn outputs_items(&self, id: &ContentRef) -> Option<bool> {
         let definition = self.blocks.get(&id.object_id())?.borrow();
         if let Some(config) = definition.crafter() {
@@ -683,6 +727,14 @@ impl ProductionRuntime {
                 *attrsum = 0.0;
             }
         }
+        match &mut payload.state {
+            ProductionState::SolidPump { boost, valid_tiles, .. }
+            | ProductionState::Fracker { boost, valid_tiles, .. } => {
+                *boost = 0.0;
+                *valid_tiles = 0.0;
+            }
+            _ => {}
+        }
         Some(payload)
     }
     pub(crate) fn detach_payload_state(&mut self, id: EntityId) -> Option<ProductionPayloadState> {
@@ -1043,6 +1095,7 @@ impl ProductionRuntime {
             Attribute(f32),
             Drill(i32),
             Pump(Option<ContentId>),
+            SolidPump { boost: f32, valid_tiles: f32 },
             Beam(super::beam_drill::BeamFacing),
         }
         // These calculations perform no lifecycle callback. End their shared
@@ -1066,6 +1119,18 @@ impl ProductionRuntime {
                 linked_tiles(world, building, base).into_iter()
                     .filter_map(|tile| world.floor(&tile.floor).unwrap().liquid_drop).last(),
             ),
+            ProductionBlock::SolidPump(pump)
+            | ProductionBlock::Fracker(Fracker { pump, .. }) => {
+                let boost = attribute_sum(world, building, base, pump.attribute)
+                    / base.size as f32 / base.size as f32;
+                let mut valid_tiles = 0.0;
+                for tile in linked_tiles(world, building, base) {
+                    if !world.floor(&tile.floor).unwrap().is_liquid {
+                        valid_tiles += pump.base_efficiency / (base.size * base.size) as f32;
+                    }
+                }
+                Update::SolidPump { boost, valid_tiles }
+            }
             ProductionBlock::BeamDrill(beam) => Update::Beam(beam.scan(
                 base, world, building.tile_x(), building.tile_y(), building.rotation,
             )),
@@ -1086,6 +1151,12 @@ impl ProductionRuntime {
             (Update::Drill(count), ProductionState::Drill { dominant_items, .. }
                 | ProductionState::BurstDrill { dominant_items, .. }) => *dominant_items = count,
             (Update::Pump(drop), ProductionState::Pump { liquid_drop, .. }) => *liquid_drop = drop,
+            (Update::SolidPump { boost: value, valid_tiles: valid },
+                ProductionState::SolidPump { boost, valid_tiles, .. }
+                | ProductionState::Fracker { boost, valid_tiles, .. }) => {
+                *boost = value;
+                *valid_tiles = valid;
+            }
             (Update::Beam(facing), ProductionState::BeamDrill(state)) => state.facing = facing,
             _ => unreachable!("production definition owns its original subtype state"),
         }
@@ -1631,50 +1702,43 @@ impl ProductionRuntime {
                     ProductionBlock::Fracker(fracker) => &fracker.pump,
                     _ => unreachable!(),
                 };
-                let attrsum = attribute_sum(world, &base, canonical, block.attribute);
-                let mut solid_tiles = 0;
-                let offset = -(canonical.size - 1) / 2;
-                for dx in 0..canonical.size {
-                    for dy in 0..canonical.size {
-                        if let Some(tile) =
-                            world.tile(base.tile_x() + offset + dx, base.tile_y() + offset + dy)
-                        {
-                            if !world.floor(&tile.floor).unwrap().is_liquid {
-                                solid_tiles += 1;
-                            }
-                        }
-                    }
-                }
                 let mut build = SolidPumpBuild::new(base);
                 let mut accumulator = 0.0;
                 match previous {
                     Some(ProductionState::SolidPump {
                         warmup,
                         pump_time,
+                        boost,
+                        valid_tiles,
                         last_pump,
                         liquid_drop,
                     }) => {
                         build.warmup = warmup;
                         build.pump_time = pump_time;
+                        build.boost = boost;
+                        build.valid_tiles = valid_tiles;
                         build.last_pump = last_pump;
                         build.pump.liquid_drop = liquid_drop;
                     }
                     Some(ProductionState::Fracker {
                         warmup,
                         pump_time,
+                        boost,
+                        valid_tiles,
                         last_pump,
                         accumulator: stored,
                         liquid_drop,
                     }) => {
                         build.warmup = warmup;
                         build.pump_time = pump_time;
+                        build.boost = boost;
+                        build.valid_tiles = valid_tiles;
                         build.last_pump = last_pump;
                         accumulator = stored;
                         build.pump.liquid_drop = liquid_drop;
                     }
                     _ => unreachable!(),
                 }
-                build.on_proximity_update(block, canonical, attrsum, solid_tiles);
                 let mut consumption = ConsumptionState::base(&build.pump.base);
                 consumption.cheating = frame.state.rules.teams.get(build.pump.base.team).cheat;
                 consumption.should_consume = build.should_consume(block, canonical);
@@ -1704,6 +1768,8 @@ impl ProductionRuntime {
                     pump,
                     warmup,
                     pump_time,
+                    boost,
+                    valid_tiles,
                     last_pump,
                     ..
                 } = build;
@@ -1711,6 +1777,8 @@ impl ProductionRuntime {
                     ProductionState::Fracker {
                         warmup,
                         pump_time,
+                        boost,
+                        valid_tiles,
                         last_pump,
                         accumulator,
                         liquid_drop: pump.liquid_drop,
@@ -1719,6 +1787,8 @@ impl ProductionRuntime {
                     ProductionState::SolidPump {
                         warmup,
                         pump_time,
+                        boost,
+                        valid_tiles,
                         last_pump,
                         liquid_drop: pump.liquid_drop,
                     }
@@ -2031,13 +2101,6 @@ impl ProductionContext for WorldProductionContext<'_, '_, '_, '_> {
         item: ContentId,
     ) {
         let pitch = 1.0 + self.world.rng.range(pitch_range);
-        let effect_x = building.x + self.world.rng.range(spread);
-        let effect_y = building.y + self.world.rng.range(spread);
-        let effect_name = self
-            .world
-            .production
-            .effect_name(&building.block, ProductionEffect::Drill)
-            .to_owned();
         let sound_name = {
             let definition = self.world.production.blocks[&building.block.object_id()].borrow();
             let ProductionBlock::BurstDrill(block) = &*definition else {
@@ -2050,13 +2113,20 @@ impl ProductionContext for WorldProductionContext<'_, '_, '_, '_> {
             .events
             .push(ProductionEvent::BurstDrill {
                 building: building.id,
-                sound_name,
+                sound_name: sound_name.clone(),
                 x: building.x,
                 y: building.y,
                 shake,
                 pitch,
                 volume,
             });
+        self.frame.services.sound_at(
+            &mut self.world.rng, &sound_name, building.x, building.y, pitch, volume,
+        );
+        let effect_x = building.x + self.world.rng.range(spread);
+        let effect_y = building.y + self.world.rng.range(spread);
+        let effect_name = self.world.production
+            .effect_name(&building.block, ProductionEffect::Drill).to_owned();
         self.frame.emit_plain_effect(
             &self.world.timers, &effect_name, effect_x, effect_y, 0.0,
             self.world.items[item as usize].color,
@@ -2165,12 +2235,16 @@ fn initial_state(definition: &ProductionBlock) -> ProductionState {
         ProductionBlock::SolidPump(_) => ProductionState::SolidPump {
             warmup: 0.0,
             pump_time: 0.0,
+            boost: 0.0,
+            valid_tiles: 0.0,
             last_pump: 0.0,
             liquid_drop: None,
         },
         ProductionBlock::Fracker(_) => ProductionState::Fracker {
             warmup: 0.0,
             pump_time: 0.0,
+            boost: 0.0,
+            valid_tiles: 0.0,
             last_pump: 0.0,
             accumulator: 0.0,
             liquid_drop: None,

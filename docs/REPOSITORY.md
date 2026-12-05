@@ -1,3 +1,5 @@
+> 最新114b仅为源码进度检查点：workspace check通过，未build/native；根EXE与内嵌版保持112。具体新范围、历史失败和脚本缺口见 [SNAPSHOT114B](SNAPSHOT114B.md)。以下旧记录保留原时间及范围。
+
 # 仓库重建与同步
 
 目标：<https://github.com/Anon-deisu/mindustry-rust>，默认分支 `main`。

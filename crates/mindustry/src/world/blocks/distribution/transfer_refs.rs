@@ -13,7 +13,7 @@ use crate::{
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, Unit, UnitCombatAccess},
     world::{
-        Block, Building, BuildingRef, ItemContext, Tile,
+        Block, Building, BuildingRef, ItemContext,
         blocks::{
             defense::{
                 block_unit_world::{self, resolve_building, resolve_building_mut},
@@ -100,8 +100,8 @@ impl<'a, 'units> TransferView<'a, 'units> {
     }
     pub fn tile_key(&self, tile: TilePosition) -> Option<RefKey> {
         self.world
-            .build_at(tile)
-            .map(|building| self.capture(&building.object_ref()))
+            .current_build_ref(tile)
+            .map(|reference| self.capture(&reference))
     }
     pub fn nearby_key(&self, key: RefKey, direction: i32) -> Option<RefKey> {
         let building = self.building(key);
@@ -113,22 +113,17 @@ impl<'a, 'units> TransferView<'a, 'units> {
             _ => (0, -(size + 1) / 2),
         };
         self.world
-            .build(building.tile_x() + dx, building.tile_y() + dy)
-            .map(|building| self.capture(&building.object_ref()))
+            .tile(building.tile_x() + dx, building.tile_y() + dy)
+            .and_then(|tile| tile.build.as_ref())
+            .map(|reference| self.capture(reference))
     }
     pub fn relative_direction(&self, source: RefKey, destination: RefKey) -> i32 {
-        let source = self.building(source);
-        let destination = self.building(destination);
-        let offset = if self.world.resolve_block(&source.block).size % 2 == 1 {
-            0.0
-        } else {
-            0.5
-        };
-        Tile::relative_float(
-            source.tile_x() as f32 + offset,
-            source.tile_y() as f32 + offset,
-            destination.tile_x() as f32,
-            destination.tile_y() as f32,
+        let source = self.world.resolve_tile(self.building(source).tile_ref());
+        let destination = self.world.resolve_tile(self.building(destination).tile_ref());
+        source.absolute_relative_to(
+            destination.x as i32,
+            destination.y as i32,
+            self.world.resolve_block(&source.block).size,
         ) as i32
     }
     pub fn source_is_unloader(&self, source: RefKey) -> bool {
@@ -166,12 +161,13 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
         }
     }
     fn same_at(&self, key: RefKey, tile: TilePosition) -> bool {
-        self.world
-            .build_at(tile)
-            .is_some_and(|building| building.reference == self.reference(key))
+        self.world.current_build_ref(tile).as_ref() == Some(&self.reference(key))
     }
     fn nearby(&self, key: RefKey, direction: i32) -> Option<RefKey> {
         self.nearby_key(key, direction)
+    }
+    fn relative_direction(&self, source: RefKey, destination: RefKey) -> i32 {
+        TransferView::relative_direction(self, source, destination)
     }
     fn proximity(&self, key: RefKey) -> Vec<RefKey> {
         self.building(key)
@@ -674,7 +670,7 @@ pub fn handle_item_ref(
             }
         }
         ItemHandler::State => {
-            let (facing, source_tile) = {
+            let (facing, relative, source_tile) = {
                 let view = TransferView::new(
                     world,
                     access,
@@ -684,6 +680,7 @@ pub fn handle_item_ref(
                 let from = view.capture(source);
                 (
                     view.facing_direction(from, view.capture(destination)),
+                    view.relative_direction(from, view.capture(destination)),
                     view.building(from).tile,
                 )
             };
@@ -722,13 +719,13 @@ pub fn handle_item_ref(
                             state.router.handle_item_building(building, item)
                         }
                         LogisticsState::DuctJunction(state) => {
-                            state.handle_item_building(building, facing, item)
+                            state.handle_item_building(building, relative, item)
                         }
                         LogisticsState::OverflowDuct(state) => {
                             state.handle_item_building(building, item)
                         }
                         LogisticsState::Junction(state) => {
-                            state.handle_item_direction(facing, item, time)
+                            state.handle_item_direction(relative, item, time)
                         }
                         _ => building.handle_item(item),
                     }

@@ -92,12 +92,16 @@ impl DefenseRuntime {
         let mut core = BlockUnitWorldContext { world, combat, units, frame };
         let result = turret.update_tile(&reference, &definition, delta,
             &mut BuildTurretRuntimeContext { core: &mut core, delta, detached_building: None, detached_unit: None });
-        if world.buildings.get(&id).is_some_and(|building| building.reference == reference) {
-            world.defense.states.insert(id, state);
-        } else {
-            world.retired_buildings.get_mut(&reference.object_id()).unwrap()
-                .defense.as_mut().unwrap().defense = Some(state);
-        }
+        crate::world::building_ref::with_building_ref(world, units, &reference, |target, world, _| {
+            match target {
+                crate::world::building_ref::BuildingRefTarget::Live(id) => {
+                    world.defense.states.insert(id, state);
+                }
+                crate::world::building_ref::BuildingRefTarget::Payload(payload) => {
+                    payload.defense.as_mut().unwrap().defense = Some(state);
+                }
+            }
+        });
         result
     }
 }

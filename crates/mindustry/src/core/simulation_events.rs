@@ -17,7 +17,7 @@ use crate::{
     game::{FogControl, GameState, State, StateChangeEvent, event_type::{BlockDestroyEvent, BuildingBulletDestroyEvent, PlayEvent, Trigger, UnitCreateEvent, UnitDestroyEvent, UnitDrownEvent, WorldLoadEvent}},
     net::Net,
     service::{Achievement, AchievementContext, GameService, ServiceRuntime},
-    type_::Planet,
+    type_::{Planet, SectorPreset},
     world::{Building, building_ref::{BuildingRef, BuildingRefParts}},
 };
 pub use super::runtime_context::UnitFrameContext;
@@ -56,6 +56,7 @@ pub struct ControlEventScope<'a> {
     pub units: &'a mut UnitWorld,
     pub combat: &'a mut CombatWorld,
     pub state: &'a mut GameState,
+    pub spawner: &'a mut crate::ai::WaveSpawner,
     pub paths: &'a mut WorldPathfinder,
     pub fog: &'a mut FogControl,
     pub players: &'a mut PlayerWorld,
@@ -74,7 +75,7 @@ pub fn register_native_control(events: &SimulationEventBus) {
 fn dispatch_control(events:&SimulationEventBus,context:&mut SimulationEventContext<'_>,hosting:bool)->io::Result<()> {
     context.control.as_deref_mut().unwrap().handle(ControlEventScope {
         events, world:context.world, units:context.units.world,
-        combat:context.combat.as_mut().unwrap().combat,state:context.state,paths:context.paths,
+        combat:context.combat.as_mut().unwrap().combat,state:context.state,paths:context.paths,spawner:context.spawner,
         fog:context.fog,players:context.players,local_player_id:context.local_player_id.unwrap(),
         planets:context.planets,net:context.net,settings:context.settings,service:context.service.as_deref_mut(),
         achievement:AchievementContext {console_shown:context.achievement.console_shown,username:context.achievement.username},
@@ -85,15 +86,18 @@ fn dispatch_control(events:&SimulationEventBus,context:&mut SimulationEventConte
 /// detached objects being updated/created. The vectors contain only borrowed owners.
 pub struct SimulationEventContext<'a> {
     pub control: Option<&'a mut dyn ControlEventHandler>,
+    pub capture: Option<&'a mut dyn super::campaign_capture::CaptureEventHandler>,
     pub world: &'a mut World,
     pub units: UnitCombatAccess<'a>,
     pub combat: Option<CombatEventScope<'a>>,
     pub state: &'a mut GameState,
+    pub spawner: &'a mut crate::ai::WaveSpawner,
     pub paths: &'a mut WorldPathfinder,
     pub fog: &'a mut FogControl,
     pub players: &'a mut PlayerWorld,
     pub local_player_id: Option<EntityId>,
     pub planets: &'a mut [Planet],
+    pub presets: &'a [SectorPreset],
     pub net: &'a mut Net,
     pub settings: &'a mut Settings,
     pub service: Option<&'a mut ActiveGameService>,
@@ -291,15 +295,18 @@ impl UnitFrameContext<'_, '_> {
         let events = self.services.events.clone();
         let mut context = SimulationEventContext {
             control: None,
+            capture: None,
             world,
             units: units.event_access(),
             combat,
             state: &mut *self.state,
             paths: &mut *self.paths,
+            spawner: &mut *self.spawner,
             fog: &mut *self.fog,
             players: &mut *self.players,
             local_player_id: self.services.local_player_id,
             planets: &mut *self.services.planets,
+            presets: self.services.presets,
             net: &mut *self.services.net,
             settings: &mut *self.services.settings,
             service: self.services.service.as_deref_mut(),
@@ -449,6 +456,20 @@ pub fn register_service_triggers(events: &SimulationEventBus) {
     }
 }
 
+/// Universe is constructed before Logic and observes the captured sector before
+/// Logic's capture listener clears the enemy base and rewrites the terrain.
+pub fn register_universe_sector_capture(events: &SimulationEventBus) {
+    events.on(&EventListener::<SimulationEvents, crate::game::event_type::SectorCaptureEvent>::new(
+        |_, context, _| {
+            if !context.net.client() && context.state.is_campaign() {
+                context.planets[context.state.get_planet() as usize]
+                    .update_base_coverage(context.state, context.presets);
+            }
+            Ok(())
+        },
+    ));
+}
+
 /// The Logic constructor's actual WorldLoadEvent listener: campaign rules and
 /// settings persistence. Other world-load subscribers register their own callbacks.
 pub fn register_logic_world_loaded(events: &SimulationEventBus) {
@@ -561,6 +582,35 @@ pub fn register_service_unit_created_count(events: &SimulationEventBus) {
         let unit = resolve_unit(context.world, &context.units, &context.detached_units, &event.unit);
         let player_team = context.players.player(context.local_player_id.unwrap()).team;
         context.service.as_deref_mut().unwrap().unit_created_count(unit, context.state, player_team);
+        Ok(())
+    }));
+}
+
+/// Original World, WaveSpawner and BlockIndexer constructor listeners, in
+/// their actual Vars.init registration order. The application installs them
+/// before later Logic/Control/Mod listeners.
+pub fn register_tile_lifecycle(events: &SimulationEventBus) {
+    use crate::game::event_type::{TileFloorChangeEvent, TileOverlayChangeEvent};
+    events.on(&EventListener::<SimulationEvents, TileFloorChangeEvent>::new(|_, context, _| {
+        context.world.floor_changes = context.world.floor_changes.wrapping_add(1);
+        Ok(())
+    }));
+    events.on(&EventListener::<SimulationEvents, TileOverlayChangeEvent>::new(|_, context, event| {
+        let tile = event.tile().unwrap();
+        let previous = event.previous().unwrap();
+        let overlay = event.overlay().unwrap();
+        let spawn = context.world.block_ref(crate::content::Blocks::SPAWN);
+        context.spawner.overlay_changed(&tile, &previous, &overlay, &spawn);
+        Ok(())
+    }));
+    events.on(&EventListener::<SimulationEvents, TileFloorChangeEvent>::new(|_, context, event| {
+        let tile = event.tile().unwrap();
+        let previous = event.previous().unwrap();
+        let floor = event.floor().unwrap();
+        let mut indexer = std::mem::take(&mut context.world.block_indexer);
+        indexer.remove_floor_index(context.world, context.world.resolve_tile(&tile), &previous);
+        indexer.add_floor_index(context.world, context.world.resolve_tile(&tile), &floor);
+        context.world.block_indexer = indexer;
         Ok(())
     }));
 }

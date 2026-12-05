@@ -83,6 +83,17 @@ impl<T> ObjectSet<T> {
         self.key_table.len()
     }
 
+    /// Short backing-table access for source iterators whose callbacks borrow
+    /// the containing owner mutably. The cursor stays with that original owner.
+    pub(crate) fn key_at(&self, index: usize) -> Option<&T> {
+        self.key_table[index].as_ref()
+    }
+
+    pub(crate) fn next_occupied_index(&self, from: usize) -> Option<usize> {
+        self.key_table.iter().enumerate().skip(from)
+            .find_map(|(index, key)| key.is_some().then_some(index))
+    }
+
     pub fn clear(&mut self) {
         if self.size == 0 {
             return;

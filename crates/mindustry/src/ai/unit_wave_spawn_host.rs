@@ -5,7 +5,7 @@
 use super::{WaveSpawnHost, WaveSpawner, WorldPathfinder};
 use crate::{
     ContentId, EntityId, TeamId,
-    arc::{graphics::Color, math::{Mathf, Vec2}},
+    arc::graphics::Color,
     asyncs::PhysicsProcess,
     content::StatusEffects,
     core::{
@@ -14,9 +14,7 @@ use crate::{
     },
     entities::{
         CombatWorld, PlayerWorld, UnitCombatAccess, UnitWorld,
-        damage::{self, ExplosionBuilding, TileDamageWorld},
         effect::EffectSystem,
-        entity_pool::EntityHandle,
         simulation_timers::SimulationTask,
         unit_creation::UnitCreateContext,
     },
@@ -51,6 +49,64 @@ impl WaveVisualTask {
 }
 
 impl WaveSpawner {
+    /// WaveSpawner.spawnEffect acts on the same original object returned by spawn.
+    pub fn prepare_spawn_effect_ref(
+        world: &mut World,
+        units: &mut UnitWorld,
+        reference: &crate::entities::UnitRef,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
+        let wave_team = frame.state.rules.wave_team;
+        units.apply_status_ref(world, reference, StatusEffects::UNMOVING, 30.0, wave_team, None, frame);
+        units.apply_status_ref(world, reference, StatusEffects::INVINCIBLE, 60.0, wave_team, None, frame);
+        Self::unloaded_spawn_event_ref(world, units, reference, frame)
+    }
+
+    /// SpawnUnitI's no-effect path shares the original unloaded/event sequence.
+    pub fn unloaded_spawn_event_ref(
+        world: &mut World,
+        units: &mut UnitWorld,
+        reference: &crate::entities::UnitRef,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
+        let definition = units.unit_type_ref(units.resolve_ref(world, reference, None).type_id);
+        units.with_unit_ref_mut(world, reference, |unit, world| {
+            unit.unloaded(&definition, &mut world.rng);
+        });
+        frame.fire_event(
+            world,
+            units,
+            &mut UnitSpawnEvent { unit: reference.clone() },
+            None,
+            None,
+        )
+    }
+
+    /// Call arguments are read after synchronous UnitSpawnEvent listeners.
+    pub fn send_spawn_effect_ref(
+        world: &World,
+        units: &UnitWorld,
+        reference: &crate::entities::UnitRef,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
+        let unit = units.resolve_ref(world, reference, None);
+        let (x, y, rotation, unit_type) = (unit.x, unit.y, unit.rotation, unit.type_id);
+        if frame.services.net.invokes_locally(RpcId::SpawnEffect) {
+            let unit_type = units.unit_types[&unit_type].clone();
+            Self::emit_spawn_effect(world, frame, x, y, rotation, Some(unit_type));
+        }
+        if frame.services.net.transmits(RpcId::SpawnEffect) {
+            let packet = RpcPacket::new(RpcId::SpawnEffect, |out| {
+                out.write_f32(x)?;
+                out.write_f32(y)?;
+                out.write_f32(rotation)?;
+                out.write_i16(unit_type)
+            })?;
+            frame.services.net.send_rpc(&packet)?;
+        }
+        Ok(())
+    }
+
     /// Original local body of Call.spawnEffect. Only Effect.create applies the
     /// headless/visibility gates; scheduling Fx.spawn remains unconditional.
     pub fn emit_spawn_effect(
@@ -92,7 +148,6 @@ pub struct WaveFrame<'a, 'services> {
 
 pub struct UnitWaveSpawnHost<'a, 'services> {
     pub units: &'a mut UnitWorld,
-    pub campaign_multiplier: Option<f32>,
     pub events: &'a mut Vec<WaveSpawnEvent>,
     pub frame: WaveFrame<'a, 'services>,
 }
@@ -101,14 +156,12 @@ impl<'a, 'services> UnitWaveSpawnHost<'a, 'services> {
     pub fn new(
         units: &'a mut UnitWorld,
         rules: &Rules,
-        campaign_multiplier: Option<f32>,
         events: &'a mut Vec<WaveSpawnEvent>,
         frame: WaveFrame<'a, 'services>,
     ) -> Self {
         units.rules = rules.clone();
         Self {
             units,
-            campaign_multiplier,
             events,
             frame,
         }
@@ -122,9 +175,9 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
     fn unit_flying(&self, unit_type: ContentId) -> bool {
         self.units.unit_types[&unit_type].flying
     }
-    fn campaign_enemy_spawn_multiplier(&self, _state: &GameState) -> f32 {
-        self.campaign_multiplier
-            .expect("Campaign waves use the current planet difficulty")
+    fn campaign_enemy_spawn_multiplier(&self, state: &GameState) -> f32 {
+        self.frame.services.planets[state.get_planet() as usize]
+            .campaign_rules.difficulty.enemy_spawn_multiplier()
     }
     fn boss_status(&self) -> ContentId {
         StatusEffects::BOSS
@@ -144,64 +197,6 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
         radius: f32,
         amount: f32,
     ) -> std::io::Result<()> {
-        {
-            let mut frame = UnitFrameContext {
-                state: &mut *state,
-                paths: &mut *self.frame.paths,
-                fog: &mut *self.frame.fog,
-                players: &mut *self.frame.players,
-                unit_physics: &mut *self.frame.unit_physics,
-                effects: &mut *self.frame.effects,
-                spawner: &mut *spawner,
-                services: &mut *self.frame.services,
-            };
-            frame.emit_plain_effect(&world.timers, "spawnShockwave", x, y, radius, Color::WHITE);
-        }
-        let targets: Vec<_> = self
-            .units
-            .units
-            .values()
-            .filter_map(|unit| {
-                let definition = &self.units.unit_types[&unit.type_id];
-                let distance2 = Mathf::dst2(unit.x, unit.y, x, y);
-                if unit.team == team
-                    || !unit.check_target(true, true)
-                    || !definition.hittable(unit.has_payload())
-                    || !(distance2 < radius * radius)
-                {
-                    return None;
-                }
-                Some((unit.id, unit.x, unit.y, unit.mass(), unit.is_player()))
-            })
-            .collect();
-        for (id, ux, uy, mass, player) in targets {
-            let mut vector = Vec2::new(ux - x, uy - y);
-            let distance = vector.len();
-            // Unit::damage already applies health/shield changes and queues
-            // ShieldBreak/Killed events; Damage.damage does not inspect its result.
-            let _ = self.units.damage_unit(
-                id,
-                damage::calculate_damage(distance, radius, amount),
-                &state.rules,
-            );
-            let length = (if radius > 0.0 {
-                1.0 - distance / radius
-            } else {
-                1.0
-            }) * 2.0
-                / mass;
-            vector.set_length(length);
-            self.units
-                .units
-                .get_mut(&id)
-                .expect("Damaged units remain registered until entity update")
-                .vel
-                .add(vector);
-            if amount >= 9_999_999.0 && player {
-                self.events
-                    .push(WaveSpawnEvent::ExclusionDeath { unit: id });
-            }
-        }
         let mut frame = UnitFrameContext {
             state,
             paths: self.frame.paths,
@@ -212,18 +207,19 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
             spawner,
             services: self.frame.services,
         };
-        damage::complete_damage(
-            &mut WaveBuildingDamage {
-                world,
-                combat: self.frame.combat,
-                units: self.units,
-                frame: &mut frame,
-            },
+        frame.emit_plain_effect(&world.timers, "spawnShockwave", x, y, radius, Color::WHITE);
+        self.frame.combat.damage_area_with(
+            world,
+            &mut UnitCombatAccess::new(self.units),
             Some(team),
             x,
             y,
             radius,
             amount,
+            true,
+            true,
+            true,
+            &mut frame,
         )
     }
 
@@ -262,110 +258,12 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
                 world,
                 frame: &mut frame,
             },
-            &mut |units, id, context| {
-                let wave_team = context.frame.state.rules.wave_team;
-                units.apply_status(
-                    id,
-                    StatusEffects::UNMOVING,
-                    30.0,
-                    wave_team,
-                    &mut context.world.rng,
-                    &context.world.timers,
-                    context.frame,
-                );
-                units.apply_status(
-                    id,
-                    StatusEffects::INVINCIBLE,
-                    60.0,
-                    wave_team,
-                    &mut context.world.rng,
-                    &context.world.timers,
-                    context.frame,
-                );
-                units.unloaded(id, &mut context.world.rng);
-                let reference = units.units[&id].unit_ref();
-                let mut event = UnitSpawnEvent {
-                    unit: reference.clone(),
-                };
-                context
-                    .frame
-                    .fire_event(context.world, units, &mut event, None, None)?;
-                events.push(WaveSpawnEvent::UnitSpawn { unit: id });
-                let unit = units.resolve_ref(context.world, &reference, None);
-                let (x, y, rotation, unit_type) = (unit.x, unit.y, unit.rotation, unit.type_id);
-                if context
-                    .frame
-                    .services
-                    .net
-                    .invokes_locally(RpcId::SpawnEffect)
-                {
-                    let unit_type = units.unit_types[&unit_type].clone();
-                    WaveSpawner::emit_spawn_effect(
-                        context.world,
-                        context.frame,
-                        x,
-                        y,
-                        rotation,
-                        Some(unit_type),
-                    );
-                }
-                if context.frame.services.net.transmits(RpcId::SpawnEffect) {
-                    let packet = RpcPacket::new(RpcId::SpawnEffect, |out| {
-                        out.write_f32(x)?;
-                        out.write_f32(y)?;
-                        out.write_f32(rotation)?;
-                        out.write_i16(unit_type)
-                    })?;
-                    context.frame.services.net.send_rpc(&packet)?;
-                }
-                Ok(())
+            &mut |units, reference, context| {
+                WaveSpawner::prepare_spawn_effect_ref(context.world, units, reference, context.frame)?;
+                events.push(WaveSpawnEvent::UnitSpawn { unit: reference.id() });
+                WaveSpawner::send_spawn_effect_ref(context.world, units, reference, context.frame)
             },
         )
     }
 }
 
-struct WaveBuildingDamage<'a, 'frame, 'services> {
-    world: &'a mut World,
-    combat: &'a mut CombatWorld,
-    units: &'a mut UnitWorld,
-    frame: &'a mut UnitFrameContext<'frame, 'services>,
-}
-impl TileDamageWorld for WaveBuildingDamage<'_, '_, '_> {
-    fn width(&self) -> i32 {
-        self.world.width()
-    }
-    fn height(&self) -> i32 {
-        self.world.height()
-    }
-    fn building_at(&self, x: i32, y: i32) -> Option<ExplosionBuilding> {
-        let building = self.world.build(x, y)?;
-        Some(ExplosionBuilding {
-            id: building.id,
-            team: building.team,
-            size: self.world.resolve_block(&building.block).size,
-            health: building.health,
-        })
-    }
-    fn damage_building(
-        &mut self,
-        id: EntityId,
-        source: Option<EntityHandle>,
-        team: Option<TeamId>,
-        amount: f32,
-    ) -> std::io::Result<()> {
-        let reference = self.world.buildings[&id].object_ref();
-        crate::world::blocks::defense::block_unit_world::damage_building_ref(
-            self.world,
-            self.combat,
-            &mut UnitCombatAccess::new(self.units),
-            self.frame,
-            &reference,
-            team,
-            source,
-            amount,
-            None,
-            None,
-            None,
-        )
-    }
-}

@@ -1,6 +1,5 @@
 // Source: core/src/mindustry/world/blocks/power/ConsumeGenerator.java
 // Source: core/src/mindustry/world/blocks/power/SolarGenerator.java
-// Source: core/src/mindustry/world/blocks/power/ThermalGenerator.java
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
 use super::PowerEvent;
 use crate::world::blocks::distribution::runtime::{
@@ -29,7 +28,6 @@ impl LogisticsRuntime {
         if !matches!(
             &*definition.borrow(),
             LogisticsBlock::SolarGenerator(_)
-                | LogisticsBlock::ThermalGenerator(_)
                 | LogisticsBlock::ConsumeGenerator(_)
                 | LogisticsBlock::PowerNode(_)
                 | LogisticsBlock::LongPowerNode(_)
@@ -86,38 +84,6 @@ impl LogisticsRuntime {
                     unreachable!("carried power block configuration matches its typed state")
                 };
                 config.update(state, build.enabled, &world.logistics.power_environment)
-            }
-            LogisticsState::ThermalGenerator(state) => {
-                let generate_effect = {
-                    let config = definition.borrow();
-                    let LogisticsBlock::ThermalGenerator(config) = &*config else {
-                        unreachable!("carried power block configuration matches its typed state")
-                    };
-                    state.generator.production_efficiency = state.sum
-                        + world
-                            .logistics
-                            .power_environment
-                            .attributes
-                            .get(config.attribute);
-                    (state.generator.production_efficiency > 0.1
-                        && Mathf::chance_delta(&mut world.rng, config.effect_chance as f64, delta))
-                        .then(|| config.generate_effect.clone())
-                };
-                if let Some(name) = generate_effect {
-                    effect(world, frame, build, &name, 3.0);
-                }
-                let config = definition.borrow();
-                let LogisticsBlock::ThermalGenerator(config) = &*config else {
-                    unreachable!("carried power block configuration matches its typed state")
-                };
-                if let Some(output) = config.output_liquid {
-                    let capacity = world.resolve_block(&build.block).liquid_capacity;
-                    let added = (state.generator.production_efficiency
-                        * build.delta(delta)
-                        * output.amount)
-                        .min(capacity - build.liquids.as_ref().unwrap().get(output.liquid));
-                    build.liquids.as_mut().unwrap().add(output.liquid, added);
-                }
             }
             LogisticsState::ConsumeGenerator(state) => {
                 let valid = build.efficiency > 0.0;

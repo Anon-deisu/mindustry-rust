@@ -146,7 +146,7 @@ impl BaseBuilderAI {
                 let spawn_positions: Vec<_> = spawner
                     .get_spawns()
                     .iter()
-                    .map(|&position| world.tile_at(position).unwrap().array(world.width()) as i32)
+                    .map(|reference| world.resolve_tile(reference).array(world.width()) as i32)
                     .collect();
                 let adapter = WorldPathAdapter {
                     world,
@@ -236,7 +236,7 @@ impl BaseBuilderAI {
                         .rng
                         .random_int_max(spawner.get_spawns().len() as i32 - 1)
                         as usize;
-                    let tile = world.tile_at(spawner.get_spawns()[index]).unwrap();
+                    let tile = world.resolve_tile(&spawner.get_spawns()[index]);
                     Some(Vec2::new(tile.worldx(), tile.worldy()))
                 } else {
                     None
@@ -252,8 +252,8 @@ impl BaseBuilderAI {
                     (World::to_tile(position.y) as f32 + offset.y) as i32,
                 );
                 let (x, y, wx, wy) = (tile.x as i32, tile.y as i32, tile.worldx(), tile.worldy());
-                if spawner.get_spawns().iter().any(|&position| {
-                    let other = world.tile_at(position).unwrap();
+                if spawner.get_spawns().iter().any(|reference| {
+                    let other = world.resolve_tile(reference);
                     Mathf::dst2(other.worldx(), other.worldy(), wx, wy) < (TILE_SIZE * 40.0).powi(2)
                 }) {
                     continue;

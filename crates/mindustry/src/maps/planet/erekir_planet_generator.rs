@@ -11,7 +11,11 @@ use crate::{
     entities::{CombatWorld, UnitCombatAccess},
     maps::generators::{BasicGenerator, PlanetGenerator},
     type_::SectorId,
-    world::{Tile, TileGen, WorldParams, blocks::environment::SteamVent, meta::Attribute},
+    world::{
+        Tile, TileGen, WorldParams,
+        blocks::environment::{EnvironmentBlock, SteamVent},
+        meta::Attribute,
+    },
 };
 use std::{
     io,
@@ -285,7 +289,6 @@ impl ErekirPlanetGenerator {
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
         key: SectorId,
-        planet_default_env: i32,
         params: &WorldParams,
         darkness: &impl Fn(&World, i32, i32) -> f32,
         mut place_launch_loadout: impl FnMut(
@@ -465,8 +468,8 @@ impl ErekirPlanetGenerator {
             },
         )?;
         BasicGenerator::median(world, combat, access, frame, 2, 0.6, Some(&arkycite_floor))?;
-        BasicGenerator::blend(world, &arkycite_floor, &arkyic_stone, 4.0);
-        BasicGenerator::blend(world, &slag, &yellow_stone_plates, 4.0);
+        BasicGenerator::blend(world, access, frame, &arkycite_floor, &arkyic_stone, 4.0)?;
+        BasicGenerator::blend(world, access, frame, &slag, &yellow_stone_plates, 4.0)?;
         BasicGenerator::distort(world, combat, access, frame, 10.0, 12.0, &noise)?;
         BasicGenerator::distort(world, combat, access, frame, 5.0, 7.0, &noise)?;
         BasicGenerator::median(world, combat, access, frame, 2, 0.6, Some(&arkycite_floor))?;
@@ -537,9 +540,9 @@ impl ErekirPlanetGenerator {
             },
         )?;
         BasicGenerator::inverse_flood_fill(world, combat, access, frame, (spawn_x, spawn_y))?;
-        BasicGenerator::blend(world, &red_stone_wall, &dense_red_stone, 4.0);
+        BasicGenerator::blend(world, access, frame, &red_stone_wall, &dense_red_stone, 4.0)?;
         BasicGenerator::erase(world, combat, access, frame, end_x, end_y, 6)?;
-        world.set_overlay_ref(end_x, end_y, spawn.clone());
+        world.set_overlay_ref(end_x, end_y, spawn.clone(), access, frame)?;
 
         BasicGenerator::pass(
             world,
@@ -642,9 +645,14 @@ impl ErekirPlanetGenerator {
                     || world.resolve_block(&tile.block).item_drop.is_some()
                     || (tile.block == air && tile.overlay != air)
                 {
-                    BasicGenerator::remove_wall(world, combat, access, frame, x, y, 3, |block| {
-                        block.subclass.as_deref() == Some("TallBlock")
-                    })?;
+                    BasicGenerator::remove_wall(
+                        world, combat, access, frame, x, y, 3,
+                        |world, block| {
+                            world.environment.definitions.get(&block.object_id()).is_some_and(|definition| {
+                                matches!(&*definition.borrow(), EnvironmentBlock::TallBlock(_))
+                            })
+                        },
+                    )?;
                 }
                 Ok(())
             },
@@ -671,7 +679,7 @@ impl ErekirPlanetGenerator {
                 }
                 vent_count += 1;
                 for (dx, dy) in SteamVent::OFFSETS {
-                    world.set_floor_ref(x + dx + 1, y + dy + 1, rhyolite_vent.clone());
+                    world.set_floor_ref(x + dx + 1, y + dy + 1, rhyolite_vent.clone(), access, frame)?;
                 }
             }
         }
@@ -722,7 +730,7 @@ impl ErekirPlanetGenerator {
                         };
                     vent_count += 1;
                     for (dx, dy) in SteamVent::OFFSETS {
-                        world.set_floor_ref(x + dx + 1, y + dy + 1, vent.clone());
+                        world.set_floor_ref(x + dx + 1, y + dy + 1, vent.clone(), access, frame)?;
                     }
                     let radius = self.base.rand.random_int(6, 14);
                     let radius_squared = radius * radius;
@@ -756,15 +764,18 @@ impl ErekirPlanetGenerator {
                                         } else {
                                             floor
                                         };
-                                        world.set_floor_ref(rx, ry, target.clone());
+                                        let destination = destination.object_ref();
+                                        world.set_floor_on_tile(
+                                            &destination, target.clone(), access, frame, None,
+                                        )?;
                                         if world
-                                            .resolve_block(&world.tiles.getn(rx, ry).block)
+                                            .resolve_block(&world.resolve_tile(&destination).block)
                                             .is_static()
                                         {
                                             let wall =
                                                 world.floor(floor).unwrap().wall.clone().unwrap();
-                                            world.set_block_static(
-                                                rx, ry, wall, combat, access, frame,
+                                            world.set_block_on_tile(
+                                                &destination, wall, 0, 0, combat, access, frame, None,
                                             )?;
                                         }
                                     }
@@ -784,11 +795,11 @@ impl ErekirPlanetGenerator {
                     .has_surface(world.resolve_block(&tile.floor))
             {
                 let (x, y) = (tile.x as i32, tile.y as i32);
-                world.set_overlay_ref(x, y, air.clone());
+                world.set_overlay_ref(x, y, air.clone(), access, frame)?;
             }
         }
         BasicGenerator::decoration(world, combat, access, frame, &mut self.base.rand, 0.017)?;
-        frame.state.rules.env = planet_default_env;
+        frame.state.rules.env = frame.services.planets[key.planet as usize].default_env;
         frame.state.rules.place_range_check = true;
         place_launch_loadout(spawn_x, spawn_y, world, combat, access, frame)?;
         frame.state.rules.waves = false;

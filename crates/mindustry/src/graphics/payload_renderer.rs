@@ -8,6 +8,9 @@ use super::{
     unit_renderer::UnitDrawContext,
 };
 use std::{cell::RefCell, rc::Rc};
+#[path = "payload_renderer_transfer.rs"]
+mod transfer;
+pub use transfer::{PayloadRenderSettings, draw_holder, draw_transfer};
 
 struct BackendRegions<'r, B>(Rc<RefCell<&'r mut B>>);
 impl<B: RegionSource> RegionSource for BackendRegions<'_, B> {
@@ -170,24 +173,33 @@ impl<'w, 'r, B: PayloadGraphics> PayloadRenderer<'w, 'r, B> {
     }
 
     fn draw_unit_payload(&mut self, payload: &mut UnitPayload, draw: &mut DrawList) {
-        let elevation = payload.unit.elevation;
-        payload.unit.elevation = 0.0;
+        self.draw_unit_payload_fields(&mut payload.unit, &payload.overlay, draw);
+    }
+    fn draw_unit_payload_fields(
+        &mut self,
+        unit: &mut Unit,
+        overlay: &crate::world::blocks::payloads::unit_payload::PayloadOverlayRef,
+        draw: &mut DrawList,
+    ) {
+        let elevation = unit.elevation;
+        unit.elevation = 0.0;
         draw.scale = [1.0, 1.0];
-        let definition = self.units.unit_type(payload.unit.type_id);
-        self.draw_unit(&mut payload.unit, definition, draw);
-        payload.unit.elevation = elevation;
-        if payload.overlay_time > 0.0 {
+        let definition = self.units.unit_type(unit.type_id);
+        self.draw_unit(unit, definition, draw);
+        unit.elevation = elevation;
+        let mut overlay = overlay.borrow_mut();
+        if overlay.time > 0.0 {
             let previous_z = draw.z;
             draw.z = Layer::GROUND_UNIT + 1.0;
             let region = self
                 .backend
                 .borrow()
-                .region(payload.overlay_region.as_deref().unwrap_or("warning"));
+                .region(overlay.region.as_deref().unwrap_or("warning"));
             draw.color = Color::SCARLET;
-            draw.color.a = 0.8 * Interp::EXP5_OUT.apply(payload.overlay_time);
-            draw.sprite(region.name, payload.unit.x, payload.unit.y, 8.0, 8.0, 0.0);
+            draw.color.a = 0.8 * Interp::EXP5_OUT.apply(overlay.time);
+            draw.sprite(region.name, unit.x, unit.y, 8.0, 8.0, 0.0);
             draw.reset();
-            payload.advance_overlay(self.unit_context.delta);
+            overlay.time = (overlay.time - self.unit_context.delta / UnitPayload::OVERLAY_DURATION).max(0.0);
             draw.z = previous_z;
         }
     }

@@ -111,7 +111,9 @@ impl ContinuousState {
     pub fn retain_bullets(&mut self, building: &Building, combat: &CombatWorld) {
         self.bullets.retain(|entry| {
             let bullet = combat.captured_bullet_ref(&entry.bullet);
-            bullet.added && bullet.type_id >= 0 && bullet.owner == Some(building.id)
+            bullet.added
+                && bullet.type_id >= 0
+                && bullet.owner_building.as_ref() == Some(&building.reference)
         });
     }
     /// Called after retain_bullets and the subclass's virtual hasAmmo check.

@@ -204,9 +204,10 @@ impl SchematicUi {
             .draw(list, bounds, self.scale, 1.0);
         list.color = if enabled { WHITE } else { Color::GRAY };
         if let Some(icon) = icon {
-            crate::ui::icon_draw::centered(
+            crate::ui::icon_draw::centered_font(
                 list,
                 icon_code(icon).unwrap(),
+                crate::ui::fonts::icon_font(icon),
                 [
                     if label.is_empty() {
                         bounds.x + bounds.width / 2.0
@@ -633,7 +634,7 @@ impl SchematicsDialog {
                     ),
                     Hit::EditTags,
                     String::new(),
-                    Some("pencil"),
+                    Some("pencilSmall"),
                     bundle.resolve("@schematic.edittags").into(),
                     true,
                     false,

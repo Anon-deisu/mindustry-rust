@@ -3,7 +3,7 @@
 // Source: core/src/mindustry/mod/DataBundleLoader.java
 // Source: Arc/arc-core/src/arc/graphics/g2d/PixmapPacker.java
 use crate::{
-    audio_backend::{NativeAudio, OutputlessPatchAudio},
+    audio_backend::OutputlessPatchAudio,
     renderer::{PatchAtlasPage, PatchAtlasRegion, PatchAtlasSnapshot, Renderer},
 };
 use mindustry::{
@@ -220,16 +220,16 @@ impl NativeAssetState {
     }
 }
 
-pub struct NativeAssetRuntime<'a> {
+pub struct NativeAssetRuntime<'audio, 'a> {
     pub owner: DataManagerHandle,
     pub renderer: &'a mut Renderer,
-    pub audio: Option<&'a mut NativeAudio>,
+    pub audio: crate::native_audio_host::NativeAudioAccess<'audio>,
     pub bundle: &'a mut Bundle,
     pub state: &'a mut NativeAssetState,
     pub linear: bool,
 }
 
-impl DataAssetRuntime for NativeAssetRuntime<'_> {
+impl DataAssetRuntime for NativeAssetRuntime<'_, '_> {
     fn with_map_resources(&mut self, callback:&mut dyn FnMut(&dyn mindustry::graphics::draw::RegionSource,&mut mindustry::graphics::minimap_renderer::MinimapRenderer,mindustry::ui::announcements::AnnouncementText<'_>)->std::io::Result<()>) -> std::io::Result<()> {
         let (regions,minimap)=self.renderer.runtime_region_parts();
         callback(&regions,minimap,mindustry::ui::announcements::AnnouncementText { bundle: self.bundle, icons: regions.content_icons })
@@ -254,7 +254,7 @@ impl DataAssetRuntime for NativeAssetRuntime<'_> {
         headless: bool,
     ) -> Result<(), String> {
         self.state.manager(&self.owner).audio_loaded = true;
-        match self.audio.as_deref_mut() {
+        self.audio.with(|audio| match audio.as_mut() {
             Some(audio) => audio.load_patch_audio(
                 NativeAssetState::owner_key(&self.owner),
                 sounds,
@@ -267,17 +267,17 @@ impl DataAssetRuntime for NativeAssetRuntime<'_> {
                 .state
                 .manager(&self.owner)
                 .outputless_audio
-                .load(sounds, music, cache, headless),
-        }
+                .load(sounds, music, cache, headless, &world.declared_sounds),
+        })
         .map_err(|error| error.to_string())
     }
     fn unload_audio(&mut self, world: &mut World, headless: bool) -> Result<(), String> {
-        match self.audio.as_deref_mut() {
+        self.audio.with(|audio| match audio.as_mut() {
             Some(audio) => {
                 audio.unload_patch_audio(NativeAssetState::owner_key(&self.owner), world, headless)
             }
             None => self.state.manager(&self.owner).outputless_audio.unload(),
-        }
+        });
         self.state.manager(&self.owner).audio_loaded = false;
         Ok(())
     }

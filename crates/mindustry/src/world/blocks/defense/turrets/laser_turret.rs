@@ -97,7 +97,7 @@ impl LaserState {
             bullet.added
                 && bullet.type_id >= 0
                 && entry.life > 0.0
-                && bullet.owner == Some(building.id)
+                && bullet.owner_building.as_ref() == Some(&building.reference)
         });
         for entry in &mut self.bullets {
             let type_id = combat.captured_bullet_ref(&entry.bullet).type_id;

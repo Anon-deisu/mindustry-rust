@@ -188,6 +188,28 @@ impl LAssembler {
     fn build(&mut self, s: &LStatement) -> Result<LInstruction, AssembleError> {
         let f = &s.fields;
         Ok(match s.opcode.as_str() {
+            "spawn" => LInstruction::Spawn {
+                unit_type: self.var(&f[0]),
+                x: self.var(&f[1]),
+                y: self.var(&f[2]),
+                rotation: self.var(&f[3]),
+                team: self.var(&f[4]),
+                result: self.var(&f[5]),
+                effect: self.var(&f[6]),
+            },
+            "fetch" => LInstruction::Fetch {
+                kind: super::FetchType::from_name(&f[0]).unwrap(),
+                result: self.var(&f[1]),
+                team: self.var(&f[2]),
+                index: self.var(&f[3]),
+                extra: self.var(&f[4]),
+            },
+            "status" => LInstruction::Status {
+                clear: f[0] == "true",
+                effect: self.var(&f[1]),
+                unit: self.var(&f[2]),
+                duration: self.var(&f[3]),
+            },
             "setflag" => LInstruction::SetFlag {
                 flag: self.var(&f[0]),
                 value: self.var(&f[1]),

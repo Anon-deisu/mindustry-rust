@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     arc::math::Interp,
-    entities::abilities::{Ability, ShieldEffectData},
+    entities::abilities::{Ability, AbilityHealthRef, ShieldEffectData},
     type_::UnitEntityKind,
 };
 
@@ -24,18 +24,37 @@ pub(super) fn load(system: &mut EffectSystem) {
     }
 }
 
+/// Java's Unit instanceof accepts every runtime representation of that same Unit.
+fn unit_data<'a>(e: &'a EffectContainer<'_>) -> Option<&'a crate::entities::Unit> {
+    let reference = if let Some(reference) = e.data::<crate::entities::UnitRef>() {
+        reference
+    } else if let Some(data) = e.data::<ShieldEffectData>() {
+        match data {
+            ShieldEffectData::Unit(reference)
+            | ShieldEffectData::Target(AbilityHealthRef::Unit(reference)) => reference,
+            _ => return None,
+        }
+    } else if let Some(crate::logic::LogicObject::Unit(reference)) =
+        e.data::<crate::logic::LogicObject>()
+    {
+        reference
+    } else {
+        return None;
+    };
+    Some(e.units.resolve_ref(e.world, reference, None))
+}
+
 fn unit_control(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
-    let Some(ShieldEffectData::Unit(reference)) = e.data::<ShieldEffectData>() else {
+    let Some(select) = unit_data(e) else {
         return;
     };
-    let select = e.units.resolve_ref(e.world, reference, None);
     let is_block = select.entity_kind == UnitEntityKind::Block;
     let (region, rotation) = if is_block {
         let proxy = e
             .units
             .block_units
             .values()
-            .find(|proxy| proxy.unit.reference == *reference)
+            .find(|proxy| proxy.unit.reference == select.reference)
             .unwrap();
         let tile = e
             .world
@@ -95,10 +114,9 @@ fn unit_control(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer
 }
 
 fn unit_despawn(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
-    let Some(ShieldEffectData::Unit(reference)) = e.data::<ShieldEffectData>() else {
+    let Some(select) = unit_data(e) else {
         return;
     };
-    let select = e.units.resolve_ref(e.world, reference, None);
     let region = e
         .units
         .unit_type(select.type_id)
@@ -129,10 +147,9 @@ fn arc_shield_break(
 ) {
     d.stroke = 3.0 * e.fout();
     d.color = e.color;
-    let Some(ShieldEffectData::Unit(reference)) = e.data::<ShieldEffectData>() else {
+    let Some(unit) = unit_data(e) else {
         return;
     };
-    let unit = e.units.resolve_ref(e.world, reference, None);
     let Some(ability) = unit.abilities.iter().find_map(|ability| match ability {
         Ability::ShieldArc(ability) => Some(ability),
         _ => None,
@@ -161,15 +178,13 @@ fn arc_shield_break(
     );
     for sign in [-1.0, 1.0] {
         let angle = unit.rotation + ability.angle_offset - ability.angle / 2.0 * sign;
-        d.line(
-            [
-                position.x + Angles::trnsx(angle, ability.radius + ability.width / 2.0),
-                position.y + Angles::trnsy(angle, ability.radius + ability.width / 2.0),
-            ],
-            [
-                position.x + Angles::trnsx(angle, ability.radius - ability.width / 2.0),
-                position.y + Angles::trnsy(angle, ability.radius - ability.width / 2.0),
-            ],
+        crate::entities::effect::lines::line(
+            d,
+            position.x + Angles::trnsx(angle, ability.radius + ability.width / 2.0),
+            position.y + Angles::trnsy(angle, ability.radius + ability.width / 2.0),
+            position.x + Angles::trnsx(angle, ability.radius - ability.width / 2.0),
+            position.y + Angles::trnsy(angle, ability.radius - ability.width / 2.0),
+            true,
         );
     }
 }
@@ -180,10 +195,9 @@ fn unit_shield_break(
     _: &mut LightRenderer,
     _: &Lighting,
 ) {
-    let Some(ShieldEffectData::Unit(reference)) = e.data::<ShieldEffectData>() else {
+    let Some(unit) = unit_data(e) else {
         return;
     };
-    let unit = e.units.resolve_ref(e.world, reference, None);
     let radius = unit.hit_size * 1.3;
     e.scaled(16.0, |c| {
         d.color = Color { a: 0.9, ..e.color };
@@ -193,12 +207,13 @@ fn unit_shield_break(
             (radius * 1.2) as i32,
             radius / 2.0 + c.finpow() * radius * 1.25,
             |x, y| {
-                line_angle(
+                crate::entities::effect::lines::line_angle(
                     d,
                     c.x + x,
                     c.y + y,
                     Mathf::angle(x, y),
                     c.fout() * 5.0 + 1.0,
+                    true,
                 );
             },
         );

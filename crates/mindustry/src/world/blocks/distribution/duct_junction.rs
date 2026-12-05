@@ -85,16 +85,15 @@ impl DuctJunctionBuild {
         source: K,
         item: ContentId,
     ) {
-        let facing = world.facing_direction(source, position);
-        self.handle_item_building(world.building_mut(position), facing, item);
+        let relative = world.relative_direction(source, position);
+        self.handle_item_building(world.building_mut(position), relative, item);
     }
     pub fn handle_item_building(
         &mut self,
         building: &mut crate::world::Building,
-        facing: i32,
+        relative: i32,
         item: ContentId,
     ) {
-        let relative = facing;
         if relative == -1 {
             return;
         }
@@ -108,7 +107,7 @@ impl DuctJunctionBuild {
         position: K,
         source: K,
     ) -> bool {
-        let relative = world.facing_direction(source, position);
+        let relative = world.relative_direction(source, position);
         if relative == -1 || self.item_data[relative as usize].is_some() {
             return false;
         }

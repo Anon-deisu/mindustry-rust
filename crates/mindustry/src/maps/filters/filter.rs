@@ -436,35 +436,44 @@ impl Filter {
             air: world.block_ref(Blocks::AIR),
             spawn: world.block_ref(Blocks::SPAWN),
         };
-        let mut output = Vec::with_capacity(world.tiles.array.len());
-        for tile in &world.tiles {
-            let mut input = GenerateInput::from_tile(tile, world.width(), world.height());
-            self.apply_tile(&mut input, &world.tiles, &content);
-            output.push(input);
+        let mut output = vec![(0, 0); world.tiles.array.len()];
+        for x in 0..world.width() {
+            for y in 0..world.height() {
+                let tile = world.tiles.getn(x, y);
+                let mut input = GenerateInput::from_tile(tile, world.width(), world.height());
+                self.apply_tile(&mut input, &world.tiles, &content);
+                output[(x + y * world.width()) as usize] = (
+                    PackTile::get(
+                        content.block_id(&input.block),
+                        content.block_id(&input.floor),
+                        content.block_id(&input.overlay),
+                    ),
+                    input.packed_data,
+                );
+            }
         }
-        for (index, input) in output.into_iter().enumerate() {
-            let tile = world.tiles.geti(index);
-            let (x, y) = (tile.x as i32, tile.y as i32);
-            if !world.resolve_block(&tile.block).synthetic()
-                && !world.resolve_block(&input.block).synthetic()
+        for (index, (packed, data)) in output.into_iter().enumerate() {
+            let tile = world.tiles.geti(index).object_ref();
+            let block = world.block_ref(PackTile::block(packed));
+            let floor = world.block_ref(PackTile::floor(packed));
+            let overlay = world.block_ref(PackTile::overlay(packed));
+            if !world.resolve_block(&world.resolve_tile(&tile).block).synthetic()
+                && !world.resolve_block(&block).synthetic()
             {
-                world.set_block_ref(
-                    x,
-                    y,
-                    input.block,
+                world.set_block_on_tile(
+                    &tile,
+                    block,
                     crate::game::team::DERELICT,
                     0,
                     combat,
                     access,
                     frame,
+                    None,
                 )?;
             }
-            world
-                .tiles
-                .geti_mut(index)
-                .set_packed_data(input.packed_data);
-            world.set_floor_ref(x, y, input.floor);
-            world.set_overlay_ref(x, y, input.overlay);
+            world.resolve_tile_mut(&tile).set_packed_data(data);
+            world.set_floor_on_tile(&tile, floor, access, frame, None)?;
+            world.set_overlay_on_tile(&tile, overlay, access, frame, None)?;
         }
         Ok(())
     }
@@ -547,42 +556,58 @@ impl Filter {
                 _ => {}
             }
         }
-        let content = FilterContentView {
-            blocks: &world.blocks,
-            environment: &world.environment,
-            air: world.block_ref(Blocks::AIR),
-            spawn: world.block_ref(Blocks::SPAWN),
-        };
         match &mut self.kind {
             FilterKind::Noise(filter) => {
                 filter.seed = self.seed;
-                filter.apply(&mut world.tiles, &content);
+                filter
+                    .apply(world, combat, access, frame)
+                    .map_err(|error| error.to_string())?;
             }
             FilterKind::Scatter(filter) => {
                 filter.seed = self.seed;
-                filter.apply(&mut world.tiles, &content);
+                filter
+                    .apply(world, combat, access, frame)
+                    .map_err(|error| error.to_string())?;
             }
             FilterKind::Terrain(filter) => {
                 filter.seed = self.seed;
-                filter.apply(&mut world.tiles, &content);
+                filter
+                    .apply(world, combat, access, frame)
+                    .map_err(|error| error.to_string())?;
             }
             FilterKind::Distort(filter) => {
                 filter.seed = self.seed;
-                filter.apply(&mut world.tiles, &content);
+                filter
+                    .apply(world, combat, access, frame)
+                    .map_err(|error| error.to_string())?;
             }
             FilterKind::RiverNoise(filter) => {
                 filter.seed = self.seed;
-                filter.apply(&mut world.tiles, &content);
+                filter
+                    .apply(world, combat, access, frame)
+                    .map_err(|error| error.to_string())?;
             }
             FilterKind::Ore(filter) => {
                 filter.seed = self.seed;
-                filter.apply(&mut world.tiles, &content);
+                filter
+                    .apply(world, combat, access, frame)
+                    .map_err(|error| error.to_string())?;
             }
-            FilterKind::OreMedian(filter) => filter.apply(&mut world.tiles, &content),
-            FilterKind::Median(filter) => filter.apply(&mut world.tiles, &content),
-            FilterKind::Blend(filter) => filter.apply(&mut world.tiles, &content),
-            FilterKind::Mirror(filter) => filter.apply(&mut world.tiles, &content),
-            FilterKind::Clear(filter) => filter.apply(&mut world.tiles, &content),
+            FilterKind::OreMedian(filter) => filter
+                .apply(world, combat, access, frame)
+                .map_err(|error| error.to_string())?,
+            FilterKind::Median(filter) => filter
+                .apply(world, combat, access, frame)
+                .map_err(|error| error.to_string())?,
+            FilterKind::Blend(filter) => filter
+                .apply(world, combat, access, frame)
+                .map_err(|error| error.to_string())?,
+            FilterKind::Mirror(filter) => filter
+                .apply(world, combat, access, frame)
+                .map_err(|error| error.to_string())?,
+            FilterKind::Clear(filter) => filter
+                .apply(world, combat, access, frame)
+                .map_err(|error| error.to_string())?,
             FilterKind::CoreSpawn(filter) => filter
                 .apply(world, combat, access, frame, default_team, |id| {
                     core_ids.contains(id)
@@ -590,7 +615,9 @@ impl Filter {
                 .map_err(|error| error.to_string())?,
             FilterKind::EnemySpawn(filter) => {
                 let spawn = world.block_ref(Blocks::SPAWN);
-                filter.apply(world, &spawn);
+                filter
+                    .apply(world, &spawn, access, frame)
+                    .map_err(|error| error.to_string())?;
             }
             FilterKind::SpawnPath(filter) => {
                 let spawn = world.block_ref(Blocks::SPAWN);

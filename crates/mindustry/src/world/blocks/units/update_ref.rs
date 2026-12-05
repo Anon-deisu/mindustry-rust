@@ -328,6 +328,12 @@ fn update_factory_ref(
         )?;
         let unit = payload.unit.unit_ref();
         let pitch = 1.0 + world.rng.range(0.06);
+        {
+            let config = factory(definition);
+            frame.services.sound_at(
+                &mut world.rng, &config.create_sound, x, y, pitch, config.create_sound_volume,
+            );
+        }
         with_state(
             world,
             units,
@@ -496,7 +502,6 @@ fn update_reconstructor_ref(
                 detached.as_deref(),
             )?;
             let unit = produced.unit.unit_ref();
-            let pitch = 1.0 + world.rng.range(0.06);
             let (previous, controller, x, y, rotation) = with_state(
                 world,
                 units,
@@ -513,7 +518,6 @@ fn update_reconstructor_ref(
                     let previous = std::mem::replace(&mut payload.unit, produced.unit);
                     let controller =
                         std::mem::replace(&mut payload.controller_state, produced.controller_state);
-                    state.unit.progress %= 1.0;
                     (
                         previous,
                         controller,
@@ -524,6 +528,17 @@ fn update_reconstructor_ref(
                 },
             );
             units.retain_removed_with_controller(*previous, controller);
+            let pitch = 1.0 + world.rng.range(0.06);
+            {
+                let config = reconstructor(definition);
+                frame.services.sound_at(
+                    &mut world.rng, &config.create_sound, x, y, pitch, config.create_sound_volume,
+                );
+            }
+            with_state(world, units, receiver, detached.as_deref_mut(), |_, state, _| {
+                let UnitState::Reconstructor(state) = state else { unreachable!() };
+                state.unit.progress %= 1.0;
+            });
             // Reconstructor creates smoke after progress %= 1, before consume.
             frame.emit_plain_effect(&world.timers, "producesmoke", x, y, 0.0, Color::WHITE);
             consume_ref(
@@ -678,7 +693,7 @@ fn update_assembler_ref(
             unit.added
                 && !unit.dead
                 && matches!(
-                    units.ai.controllers.get(&unit.id),
+                    units.controller_ref_with_detached(world, reference, detached.as_deref()),
                     Some(ControllerState::Assembler(_))
                 )
         })
@@ -695,7 +710,8 @@ fn update_assembler_ref(
     let base = world.resolve_block(&building.block);
     let allowed = building.team != 0
         && base.supports_env(frame.state.rules.env)
-        && (base.privileged
+        && (world.resolve_tile(&building.tile_ref()).is_editor_tile()
+            || base.privileged
             || !frame.state.rules.limit_map_area
             || !frame.state.rules.disable_outside_area
             || (building.tile_x() >= frame.state.rules.limit_x
@@ -911,14 +927,16 @@ fn update_assembler_ref(
             .units
             .len()
     {
-        let reference = &assembler_state(world, units, receiver, detached.as_deref()).units[index];
-        let id = units.resolve_ref(world, reference, detached.as_deref()).id;
-        let ControllerState::Assembler(ai) = units.ai.controllers.get_mut(&id).unwrap() else {
-            unreachable!()
-        };
+        let reference = assembler_state(world, units, receiver, detached.as_deref()).units[index].clone();
         let angle = index as f32 * 90.0 + 45.0;
         let distance =
             assembler(definition).area_size as f32 / 2.0 * std::f32::consts::SQRT_2 * TILE_SIZE;
+        let ControllerState::Assembler(ai) = units
+            .controller_ref_mut_with_detached(world, &reference, detached.as_deref_mut())
+            .unwrap()
+        else {
+            unreachable!()
+        };
         ai.target_pos = Vec2::new(
             spawn.x + Angles::trnsx(angle, distance),
             spawn.y + Angles::trnsy(angle, distance),
@@ -938,7 +956,9 @@ fn update_assembler_ref(
             .iter()
             .filter(|reference| {
                 let unit = units.resolve_ref(world, reference, detached.as_deref());
-                let ControllerState::Assembler(ai) = &units.ai.controllers[&unit.id] else {
+                let Some(ControllerState::Assembler(ai)) = units
+                    .controller_ref_with_detached(world, reference, detached.as_deref())
+                else {
                     unreachable!()
                 };
                 ai.in_position(unit)
@@ -1136,6 +1156,12 @@ pub(super) fn spawn_assembler_ref(
         })?;
     }
     let pitch = 1.0 + world.rng.range(0.06);
+    {
+        let config = assembler(&definition);
+        frame.services.sound_at(
+            &mut world.rng, &config.create_sound, spawn.x, spawn.y, pitch, config.create_sound_volume,
+        );
+    }
     let rotation = with_assembler(
         world,
         units,

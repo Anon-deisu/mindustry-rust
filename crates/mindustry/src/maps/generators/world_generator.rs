@@ -77,6 +77,18 @@ impl PlanetGeneratorRuntime {
         }
     }
 
+    /// Capture hooks use the canonical planet's generator identity; no generator
+    /// state or RNG participates in any built-in capture hook.
+    pub fn on_sector_captured_kind(
+        kind: &PlanetGeneratorKind,
+        sector: &Sector,
+        reload_planet_mesh: impl FnMut(ContentId),
+    ) {
+        if matches!(kind, PlanetGeneratorKind::Serpulo) {
+            SerpuloPlanetGenerator::on_sector_captured(sector, reload_planet_mesh);
+        }
+    }
+
     pub fn on_sector_lost(&self, sector: &Sector, reload_planet_mesh: impl FnMut(ContentId)) {
         if let Self::Serpulo(_) = self {
             SerpuloPlanetGenerator::on_sector_lost(sector, reload_planet_mesh);
@@ -325,8 +337,6 @@ impl PlanetGeneratorRuntime {
         key: SectorId,
         environment: &GenerationEnvironment<'_>,
         bases: &mut BaseRegistry,
-        planet_default_env: i32,
-        has_enemy_base: bool,
         params: &WorldParams,
         registry: &ContentRegistry,
         unit_flags: impl Fn(ContentId, &UnitCombatAccess<'_>) -> (bool, bool),
@@ -351,8 +361,6 @@ impl PlanetGeneratorRuntime {
                 key,
                 environment,
                 bases,
-                planet_default_env,
-                has_enemy_base,
                 params,
                 registry,
                 unit_flags,
@@ -367,7 +375,6 @@ impl PlanetGeneratorRuntime {
                 access,
                 frame,
                 key,
-                planet_default_env,
                 params,
                 darkness,
                 place_launch_loadout,
@@ -399,25 +406,23 @@ impl PlanetGeneratorRuntime {
     pub fn post_generate(
         &mut self,
         world: &mut World,
+        combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
         key: SectorId,
-        has_enemy_base: bool,
         registry: &ContentRegistry,
         unit_flags: impl Fn(ContentId, &UnitCombatAccess<'_>) -> (bool, bool),
-        callbacks: &mut BaseGeneratorCallbacks<'_, io::Error>,
         count_ground_spawns: impl Fn(&World, &UnitCombatAccess<'_>, &UnitFrameContext<'_, '_>) -> usize,
     ) -> io::Result<()> {
         if let Self::Serpulo(generator) = self {
             generator.post_generate(
                 world,
+                combat,
                 access,
                 frame,
                 key,
-                has_enemy_base,
                 registry,
                 unit_flags,
-                callbacks,
                 count_ground_spawns,
             )?;
         }

@@ -264,22 +264,28 @@ impl EnvironmentRuntime {
             _ => None,
         }
     }
-    pub fn floor_changed(world: &mut World, x: i32, y: i32) {
+    pub fn floor_changed(world: &mut World, x: i32, y: i32, headless: bool) {
         let tile = world.tiles.getn(x, y).object_ref();
-        Self::floor_changed_on_tile(world, &tile);
+        Self::floor_changed_on_tile(world, &tile, headless);
     }
-    pub fn floor_changed_on_tile(world: &mut World, tile: &TileRef) {
-        let block = world.resolve_tile(tile).floor.clone();
-        let Some(definition) = world
-            .environment
-            .definitions
-            .get(&block.object_id())
-            .cloned()
-        else {
+    pub fn floor_changed_on_tile(world: &mut World, tile: &TileRef, headless: bool) {
+        let floor = world.resolve_tile(tile).floor.clone();
+        Self::floor_changed_content_on_tile(world, &floor, tile, headless);
+    }
+    /// Floor.floorChanged is invoked on the receiver captured at the source
+    /// call site; EditorTile's overlay override invokes its overlay argument.
+    pub fn floor_changed_content_on_tile(
+        world: &mut World, floor: &ContentRef, tile: &TileRef, headless: bool,
+    ) {
+        let Some(definition) = world.environment.definitions.get(&floor.object_id()).cloned() else {
             return;
         };
-        if let EnvironmentBlock::ColoredFloor(config) = &*definition.borrow() {
-            config.floor_changed(world.resolve_tile_mut(tile));
+        match &*definition.borrow() {
+            EnvironmentBlock::ColoredFloor(config) => config.floor_changed(world.resolve_tile_mut(tile)),
+            EnvironmentBlock::TiledFloor(config) => config.floor_changed(
+                world.resolve_block(floor), world, world.resolve_tile(tile), headless,
+            ),
+            _ => {},
         }
     }
     pub fn block_changed(world: &mut World, x: i32, y: i32) {
@@ -516,7 +522,7 @@ impl EnvironmentRuntime {
         };
         // Release the actual config borrow before callbacks can reach the same object.
         match operation {
-            1 => RemoveOre::place_ended_on_tile(world, tile),
+            1 => RemoveOre::place_ended_on_tile(world, tile, access, frame, detached_unit)?,
             2 => {
                 RemoveWall::place_ended_on_tile(world, tile, combat, access, frame, detached_unit)?
             }

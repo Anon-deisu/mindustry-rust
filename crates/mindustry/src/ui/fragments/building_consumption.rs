@@ -5,6 +5,7 @@
 //! substitutes efficiency / consumeTriggerValid for the original UI predicate.
 use crate::{
     ContentId, TeamId,
+    arc::scene::ui::tooltip::{Tooltip, TooltipTarget},
     core::Logic,
     ctype::ContentValue,
     graphics::draw::{DrawList, FontKind, TextureRegion, align},
@@ -28,6 +29,13 @@ pub(super) struct Requirement {
     pub stretch: bool,
     pub content: Option<ContentValue>,
     pub name: Option<String>,
+    tooltip: Option<Tooltip>,
+}
+
+impl Drop for Requirement {
+    fn drop(&mut self) {
+        if let Some(tooltip) = &self.tooltip { tooltip.set_attached(false); }
+    }
 }
 
 impl Requirement {
@@ -38,12 +46,14 @@ impl Requirement {
             stretch: false,
             content: None,
             name: None,
+            tooltip: None,
         }
     }
 
     pub fn with_content(mut self, content: ContentValue, name: &str) -> Self {
         self.content = Some(content);
         self.name = Some(name.to_owned());
+        self.tooltip = Some(Tooltip::new(name));
         self
     }
 
@@ -149,7 +159,12 @@ impl ConsumptionGroup {
             if !requirement.image.visible { return; }
             requirement.draw(list, bounds, scale, bundle);
             if let Some(content) = &requirement.content {
-                links.push(RequirementLink { bounds, content: content.clone(), name: requirement.name.clone().unwrap() });
+                links.push(RequirementLink {
+                    bounds,
+                    content: content.clone(),
+                    name: requirement.name.clone().unwrap(),
+                    tooltip: requirement.tooltip.clone().unwrap(),
+                });
             }
         };
         match self.layout {
@@ -176,6 +191,7 @@ struct RequirementLink {
     bounds: Bounds,
     content: ContentValue,
     name: String,
+    tooltip: Tooltip,
 }
 
 enum Predicate {
@@ -325,9 +341,21 @@ impl BuildingConsumption {
     pub fn tooltip_at(&self, point: [f32; 2]) -> Option<&str> {
         self.links.iter().rev().find(|link| link.bounds.contains(point[0], point[1])).map(|link| link.name.as_str())
     }
+
+    /// Each target retains the original requirement actor's listener identity.
+    /// Drawing publishes only visible children, including MultiReqImage's
+    /// currently selected child, using the same bounds as its content link.
+    pub fn tooltip_targets(&self) -> Vec<TooltipTarget> {
+        self.links.iter().map(|link| TooltipTarget {
+            tooltip: link.tooltip.clone(),
+            bounds: link.bounds,
+        }).collect()
+    }
 }
 
 fn make_static(logic: &Logic, building: &Building, reference: &ConsumerRef) -> Option<StaticGroup> {
+    // ConsumeItemExplode.build is empty despite inheriting ConsumeItemFilter.
+    if reference.is_item_explode() { return None; }
     let world = &logic.world;
     let (predicate, group) = if reference.is_item_filter() {
         let ids: Vec<_> = world.items.iter().filter(|item| reference.accepts_item(item)

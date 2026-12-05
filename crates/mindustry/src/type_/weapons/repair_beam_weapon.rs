@@ -3,7 +3,7 @@
 use crate::{
     arc::{
         graphics::Color,
-        math::{Angles, Mathf, Rand, Vec2},
+        math::{Angles, Mathf, Rand, Rect, Vec2},
     },
     core::{World, runtime_context::UnitFrameContext},
     entities::{
@@ -97,12 +97,17 @@ impl RepairBeamWeapon {
         if self.target_units {
             let mut closest = None;
             let mut distance = 0.0;
-            for target in units.units.values() {
-                if target.reference == unit.reference
-                    || target.team != unit.team
+            for reference in units.units_in_rect(
+                world,
+                Some(unit.team),
+                Rect::new(x - range, y - range, range * 2.0, range * 2.0),
+                Some(unit),
+            ) {
+                let target = units.resolve_ref(world, &reference, Some(unit));
+                if !Mathf::within(x, y, target.x, target.y, range + target.hit_size / 2.0)
                     || !target.is_valid()
+                    || target.reference == unit.reference
                     || !target.health_comp.damaged()
-                    || !Mathf::within(x, y, target.x, target.y, range + target.hit_size / 2.0)
                 {
                     continue;
                 }
@@ -119,26 +124,10 @@ impl RepairBeamWeapon {
         if !self.target_buildings {
             return None;
         }
-        let mut closest = None;
-        let mut distance = 0.0;
-        for build in world.buildings.values() {
-            let block = world.resolve_block(&build.block);
-            let hit_size = block.size as f32 * 8.0;
-            if build.team != unit.team || !build.damaged() || !block.targetable {
-                continue;
-            }
-            if (build.x - x).abs() > range + hit_size / 2.0
-                || (build.y - y).abs() > range + hit_size / 2.0
-            {
-                continue;
-            }
-            let cost = Mathf::dst(x, y, build.x, build.y) - hit_size / 2.0;
-            if cost < range && (closest.is_none() || cost < distance) {
-                distance = cost;
-                closest = Some(building_target(build, world));
-            }
-        }
-        closest
+        world
+            .block_indexer
+            .find_tile(world, unit.team, x, y, range, |build| build.damaged(), false, None)
+            .map(|id| building_target(&world.buildings[&id], world))
     }
     pub fn resolve_target(
         &self,
@@ -208,7 +197,7 @@ impl RepairBeamWeapon {
         let rotation = unit.rotation - 90.0;
         let wx = unit.x + Angles::trnsx_xy(rotation, base.x, base.y);
         let wy = unit.y + Angles::trnsy_xy(rotation, base.x, base.y);
-        let mut heal = mount.heal.take().unwrap_or_default();
+        let heal = mount.heal.as_mut().unwrap();
         let mut can_shoot = mount.shoot;
         if !base.auto_target {
             mount.target = None;
@@ -329,7 +318,6 @@ impl RepairBeamWeapon {
         } else {
             Ok(())
         };
-        mount.heal = Some(heal);
         heal_result
     }
     /// Called after the ordinary weapon sprite/parts draw, exactly as super.draw precedes the beam.
@@ -347,7 +335,7 @@ impl RepairBeamWeapon {
         if !unit.can_shoot() {
             return;
         }
-        let heal = mount.heal.get_or_insert_with(HealBeamMount::default);
+        let heal = mount.heal.as_mut().unwrap();
         let rotation = unit.rotation - 90.0;
         let x = unit.x + Angles::trnsx_xy(rotation, base.x, base.y);
         let y = unit.y + Angles::trnsy_xy(rotation, base.x, base.y);

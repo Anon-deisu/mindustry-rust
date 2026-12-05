@@ -96,13 +96,9 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
             None,
             None,
         );
-        self.common.events.push(DefenseEvent::Sound {
-            name: "shieldBreak".into(),
-            x: building.x,
-            y: building.y,
-            pitch: 1.0,
-            volume: 1.0,
-        });
+        self.common.frame.services.sound_at(
+            &mut self.common.world.rng, "shieldBreak", building.x, building.y, 1.0, 1.0,
+        );
     }
     fn force_projector_break_trigger(&mut self) {
         self.common.events.push(DefenseEvent::ForceProjectorBreak);
@@ -137,13 +133,11 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
     }
     fn absorbed_bullet(&mut self, reference: &crate::entities::entity_pool::EntityHandle, hit_sound_volume: f32) {
         let bullet = self.combat.captured_bullet_ref(reference);
-        self.common.events.push(DefenseEvent::Sound {
-            name: "shieldHit".into(),
-            x: bullet.x,
-            y: bullet.y,
-            pitch: 1.0 + self.common.world.rng.range(0.1),
-            volume: hit_sound_volume,
-        });
+        let (x, y) = (bullet.x, bullet.y);
+        let pitch = 1.0 + self.common.world.rng.range(0.1);
+        self.common.frame.services.sound_at(
+            &mut self.common.world.rng, "shieldHit", x, y, pitch, hit_sound_volume,
+        );
         let effect = self.config.with_force(|config| config.absorb_effect.clone());
         let bullet = self.combat.captured_bullet_ref(reference);
         self.common.frame.emit_plain_effect(
@@ -249,13 +243,10 @@ impl MendContext for RuntimeContext<'_, '_, '_> {
         );
     }
     fn mend_sound(&mut self, building: &Building, volume: f32) {
-        self.events.push(DefenseEvent::Sound {
-            name: "healWave".into(),
-            x: building.x,
-            y: building.y,
-            pitch: 1.0 + self.world.rng.range(0.1),
-            volume,
-        });
+        let pitch = 1.0 + self.world.rng.range(0.1);
+        self.frame.services.sound_at(
+            &mut self.world.rng, "healWave", building.x, building.y, pitch, volume,
+        );
     }
 }
 impl OverdriveContext for RuntimeContext<'_, '_, '_> {

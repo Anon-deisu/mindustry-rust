@@ -325,17 +325,17 @@ impl ConveyorBuild {
     pub fn unit_impulse(
         &self,
         block: &Conveyor,
-        world: &impl super::TransportWorldView,
-        position: TilePosition,
+        building: &mut crate::world::Building,
         unit_x: f32,
         unit_y: f32,
         tile_size: f32,
         delta: f32,
     ) -> Option<(f32, f32)> {
-        let b = world.building(position);
+        let b = building;
         if !block.push_units || self.clog_heat > 0.5 || !b.enabled {
             return None;
         }
+        b.no_sleep();
         let (tx, ty) = match b.rotation.rem_euclid(4) {
             0 => (1.0f32, 0.0f32),
             1 => (0.0, 1.0),
@@ -362,6 +362,48 @@ impl ConveyorBuild {
             ))
         } else {
             None
+        }
+    }
+}
+
+impl super::runtime::LogisticsRuntime {
+    pub fn unit_on(
+        world: &mut crate::core::World,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        receiver: &crate::world::BuildingRef,
+        unit: &mut crate::entities::Unit,
+        delta: f32,
+    ) {
+        use super::runtime::{LogisticsBlock, LogisticsState};
+        use crate::world::blocks::defense::block_unit_world::resolve_building;
+
+        let building = resolve_building(world, access, receiver, Some(&*unit), None);
+        let Some(definition) = world.logistics.definitions.get(&building.block.object_id()).cloned()
+        else {
+            return;
+        };
+        let definition = definition.borrow();
+        let (LogisticsBlock::Conveyor(config) | LogisticsBlock::ArmoredConveyor(config)) =
+            &*definition
+        else {
+            return;
+        };
+        let (x, y) = (unit.x, unit.y);
+        let impulse = super::state_refs::with_build_state(
+            world,
+            access,
+            receiver,
+            Some(&mut *unit),
+            None,
+            |building, state| {
+                let LogisticsState::Conveyor(state) = state.unwrap() else {
+                    unreachable!("Conveyor definition owns ConveyorBuild");
+                };
+                state.unit_impulse(config, building, x, y, crate::world::TILE_SIZE, delta)
+            },
+        );
+        if let Some((x, y)) = impulse {
+            unit.impulse(crate::arc::math::Vec2::new(x, y));
         }
     }
 }

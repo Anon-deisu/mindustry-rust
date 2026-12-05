@@ -258,7 +258,7 @@ impl BuildPayload {
             let base = world.blocks.resolve(&self.build.block);
             self.defense = world
                 .defense
-                .create_payload_state(&mut self.build, base, world.time, &mut world.rng, units)
+                .create_payload_state(&mut self.build, base, world.time, &mut world.rng, units, &world.declared_sounds)
                 .map(Box::new);
         }
         if self.logic.is_none() {
@@ -268,7 +268,7 @@ impl BuildPayload {
                 .get(&self.build.block.object_id())
                 .map(|definition| {
                     Box::new(definition.borrow().new_saved_state(
-                        self.build.id,
+                        self.build.object_ref(),
                         world.resolve_block(&self.build.block).privileged,
                         &world.processors.globals,
                     ))
@@ -555,18 +555,18 @@ impl BuildPayload {
         Some((payload, location))
     }
     pub fn remove(&mut self, world: &mut World) {
-        if !self.build.added {
-            return;
+        if self.build.added {
+            if let Some(group) = self.build.update_group.take() {
+                group.remove(self.build.id);
+            }
+            self.build.added = false;
+            world
+                .events
+                .push(crate::core::world::WorldEvent::BuildingRemoved(
+                    self.build.id,
+                ));
         }
-        if let Some(group) = self.build.update_group.take() {
-            group.remove(self.build.id);
-        }
-        self.build.added = false;
-        world
-            .events
-            .push(crate::core::world::WorldEvent::BuildingRemoved(
-                self.build.id,
-            ));
+        self.build.stop_sound_loop();
     }
     /// pickedUp runs before removal; onRemoved observes that same subtype state,
     /// and afterPickedUp runs only after the original body leaves its tile.

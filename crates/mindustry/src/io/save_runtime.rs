@@ -63,6 +63,7 @@ pub type SaveMapFilter<'a, H> = dyn for<'resources> FnMut(
     + 'a;
 /// Application event/campaign listeners are required; the save backend does not emulate them.
 pub trait SaveRuntimeHooks: MetaWriteHooks {
+    fn block_post_init(&self, block: &mut crate::world::Block, items: &[crate::type_::Item]);
     fn with_runtime_services(
         &mut self,
         logic: &mut Logic,
@@ -200,6 +201,175 @@ pub struct SaveRuntime<'a, H: SaveRuntimeHooks> {
     pub is_map: bool,
     pub finish_map_load: bool,
 }
+/// Read-only client metadata used by the save writer; loading retains SaveClient.
+pub struct SaveWriteClient<'a> {
+    pub player_id: EntityId,
+    pub controlled_type: Option<ContentId>,
+    pub control_groups: &'a [Option<Vec<i32>>],
+}
+
+/// The write path borrows content rather than requiring the mutable load registry.
+/// Construct this after synchronous save-write and metadata hooks have completed.
+pub struct SaveWriteContext<'a> {
+    pub registry: &'a ContentRegistry,
+    pub asset_cache: &'a mut DataAssetCache,
+    pub custom_chunks: &'a mut CustomChunks,
+    pub entity_mapping: &'a BTreeMap<i16, String>,
+    pub now_ms: i64,
+    pub playtime: i64,
+    pub build: i32,
+    pub mods: &'a [String],
+    pub sector_preset_name: Option<&'a str>,
+    pub client: Option<SaveWriteClient<'a>>,
+}
+
+/// Serializes the one live Logic after the original pre-write hooks.
+pub fn build_save_document(
+    logic: &mut Logic,
+    context: &mut SaveWriteContext<'_>,
+    options: &SaveOptions,
+) -> io::Result<SaveDocument> {
+    let mut metadata = Vec::new();
+    let meta_context = MetaWriteContext {
+        now_ms: context.now_ms,
+        playtime: context.playtime,
+        build: context.build,
+        width: logic.world.width(),
+        height: logic.world.height(),
+        headless: context.client.is_none(),
+        sector_preset_name: context.sector_preset_name,
+        mods: context.mods,
+        player: context
+            .client
+            .as_ref()
+            .map(|client| logic.players.player(client.player_id)),
+        control: context.client.as_ref().map(|client| MetaWriteControl {
+            controlled_type: client.controlled_type,
+            control_groups: client.control_groups,
+        }),
+        has_external_assets: logic.state.data.borrow().has_external_assets(),
+        extra_tags: options.extra_tags.as_ref(),
+    };
+    save_runtime_meta::write_metadata(
+        &mut Writes::new(&mut metadata),
+        &mut logic.state,
+        context.registry,
+        &logic.world.blocks,
+        &meta_context,
+    )?;
+    let mut patches = Vec::new();
+    super::data_patches::write_data_patches(
+        &mut Writes::new(&mut patches),
+        &logic.state.data.borrow().assets,
+        options.embed_assets,
+        context.asset_cache,
+    )?;
+    let header = content_header(context.registry);
+    let mut content = Vec::new();
+    save_version::write_content_header(&mut Writes::new(&mut content), &header)?;
+    let mut map = Vec::new();
+    {
+        let writer = EntityWriter {
+            world: &logic.world,
+            units: &logic.units,
+            registry: context.registry,
+
+            fog: logic.state.rules.fog,
+        };
+        save_version::write_map(
+            &mut Writes::new(&mut map),
+            &super::building_save::capture_map(&writer)?,
+        )?;
+    }
+    let mut entities = Vec::new();
+    super::world_entity_io::write_entities(
+        &mut entities,
+        logic,
+        context.registry,
+        context.entity_mapping,
+        None,
+    )?;
+    let mut markers = Vec::new();
+    logic
+        .state
+        .markers
+        .write(&mut Writes::new(&mut markers), context.registry, &logic.world.blocks)?;
+    let mut custom = Vec::new();
+    context.custom_chunks
+        .write(&mut Writes::new(&mut custom), logic, false)?;
+    Ok(SaveDocument {
+        version: 13,
+        regions: vec![
+            SaveRegion {
+                name: "meta",
+                bytes: metadata,
+            },
+            SaveRegion {
+                name: "patches",
+                bytes: patches,
+            },
+            SaveRegion {
+                name: "content",
+                bytes: content,
+            },
+            SaveRegion {
+                name: "map",
+                bytes: map,
+            },
+            SaveRegion {
+                name: "entities",
+                bytes: entities,
+            },
+            SaveRegion {
+                name: "markers",
+                bytes: markers,
+            },
+            SaveRegion {
+                name: "custom",
+                bytes: custom,
+            },
+        ],
+    })
+}
+
+/// SaveIO opens the destination before firing SaveWriteEvent in `document`.
+pub fn write_file_with(
+    file: &Path,
+    document: impl FnOnce() -> io::Result<SaveDocument>,
+) -> io::Result<()> {
+    let mut output = save_io::open_output(file)?;
+    let document = document()?;
+    save_io::write_document(&mut output, &document)?;
+    output.into_inner().finish()?;
+    Ok(())
+}
+
+/// The original SaveIO backup transaction surrounds writing, not the metadata read.
+/// Call get_meta only after this returns, as SaveSlot.save does.
+pub fn save_file_with(
+    file: &Path,
+    write: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    let exists = file.exists();
+    let backup = save_io::backup_file_for(file);
+    if exists {
+        if backup.exists() {
+            fs::remove_file(&backup)?;
+        }
+        fs::rename(file, &backup)?;
+    }
+    if let Err(error) = write() {
+        if exists {
+            if file.exists() {
+                fs::remove_file(file)?;
+            }
+            fs::rename(&backup, file)?;
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
 fn invalid(error: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error.to_string())
 }
@@ -244,114 +414,26 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
             self.hooks.prepare_campaign(self.logic, self.registry)?;
         }
         self.hooks.flush_tech_nodes(self.logic, self.registry)?;
-        let mut metadata = Vec::new();
-        let meta_context = MetaWriteContext {
+        let mut context = SaveWriteContext {
+            registry: self.registry,
+            asset_cache: self.asset_cache,
+            custom_chunks: self.custom_chunks,
+            entity_mapping: self.entity_mapping,
             now_ms: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_millis() as i64,
             playtime: self.hooks.save_playtime(),
             build: self.build,
-            width: self.logic.world.width(),
-            height: self.logic.world.height(),
-            headless: self.client.is_none(),
-            sector_preset_name: self.sector_preset_name,
             mods: self.mods,
-            player: self
-                .client
-                .as_ref()
-                .map(|client| self.logic.players.player(client.player_id)),
-            control: self.client.as_ref().map(|client| MetaWriteControl {
+            sector_preset_name: self.sector_preset_name,
+            client: self.client.as_ref().map(|client| SaveWriteClient {
+                player_id: client.player_id,
                 controlled_type: client.input.controlled_type,
                 control_groups: &client.input.control_groups,
             }),
-            has_external_assets: self.logic.state.data.borrow().has_external_assets(),
-            extra_tags: options.extra_tags.as_ref(),
         };
-        save_runtime_meta::write_metadata(
-            &mut Writes::new(&mut metadata),
-            &mut self.logic.state,
-            self.registry,
-            &self.logic.world.blocks,
-            &meta_context,
-        )?;
-        let mut patches = Vec::new();
-        super::data_patches::write_data_patches(
-            &mut Writes::new(&mut patches),
-            &self.logic.state.data.borrow().assets,
-            options.embed_assets,
-            self.asset_cache,
-        )?;
-        let header = content_header(self.registry);
-        let mut content = Vec::new();
-        save_version::write_content_header(&mut Writes::new(&mut content), &header)?;
-        let mut map = Vec::new();
-        {
-            let writer = EntityWriter {
-                world: &self.logic.world,
-                units: &self.logic.units,
-                registry: self.registry,
-
-                fog: self.logic.state.rules.fog,
-            };
-            save_version::write_map(
-                &mut Writes::new(&mut map),
-                &super::building_save::capture_map(&writer)?,
-            )?;
-        }
-        let entities = self.write_entities()?;
-        let mut markers = Vec::new();
-        self.logic
-            .state
-            .markers
-            .write(&mut Writes::new(&mut markers), self.registry, &self.logic.world.blocks)?;
-        let mut custom = Vec::new();
-        self.custom_chunks
-            .write(&mut Writes::new(&mut custom), self.logic, false)?;
-        Ok(SaveDocument {
-            version: 13,
-            regions: vec![
-                SaveRegion {
-                    name: "meta",
-                    bytes: metadata,
-                },
-                SaveRegion {
-                    name: "patches",
-                    bytes: patches,
-                },
-                SaveRegion {
-                    name: "content",
-                    bytes: content,
-                },
-                SaveRegion {
-                    name: "map",
-                    bytes: map,
-                },
-                SaveRegion {
-                    name: "entities",
-                    bytes: entities,
-                },
-                SaveRegion {
-                    name: "markers",
-                    bytes: markers,
-                },
-                SaveRegion {
-                    name: "custom",
-                    bytes: custom,
-                },
-            ],
-        })
-    }
-    fn write_entities(&mut self) -> io::Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        super::world_entity_io::write_entities(
-            &mut bytes,
-            self.logic,
-            self.registry,
-            self.entity_mapping,
-            None,
-        )?;
-        Ok(bytes)
+        build_save_document(self.logic, &mut context, options)
     }
     pub fn reset_game(&mut self) -> io::Result<()> {
         let runtime = self
@@ -530,22 +612,33 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
             .registry
             .name(ContentType::Planet, self.logic.state.rules.planet)
             .map(str::to_owned);
-        map_io::apply_document_patches(
-            &mut self.logic.world,
-            self.registry,
-            document,
-            MapPatchContext {
-                state: &mut data.borrow_mut(),
-                cache: self.asset_cache,
-                units: Some(&mut self.logic.units),
-                combat: Some(&mut self.logic.combat),
-                headless: self.client.is_none(),
-                planet: planet.as_deref(),
-                random_uuid: &mut || hooks.borrow_mut().random_uuid(),
-                runtime,
-                on_load: Some(&mut |assets| hooks.borrow_mut().data_patch_load_event(assets)),
-            },
-        )?;
+        {
+            let effects = std::cell::RefCell::new(&mut self.logic.effects);
+            let effect_reader = |value: &crate::io::json_reader::Jval, warnings: &mut Vec<String>| {
+                crate::modding::content_parser::ContentParser::read_effect(
+                    value, &mut **effects.borrow_mut(), warnings, false,
+                )
+            };
+            map_io::apply_document_patches(
+                &mut self.logic.world,
+                self.registry,
+                document,
+                MapPatchContext {
+                    state: &mut data.borrow_mut(),
+                    cache: self.asset_cache,
+                    units: Some(&mut self.logic.units),
+                    combat: Some(&mut self.logic.combat),
+                    headless: self.client.is_none(),
+                    planet: planet.as_deref(),
+                    effect_reader: &effect_reader,
+                    sounds: self.logic.declared_sounds.clone(),
+                    block_post_init: &mut |block, items| hooks.borrow().block_post_init(block, items),
+                    random_uuid: &mut || hooks.borrow_mut().random_uuid(),
+                    runtime,
+                    on_load: Some(&mut |assets| hooks.borrow_mut().data_patch_load_event(assets)),
+                },
+            )?;
+        }
         if document.version == 13 {
             pending.apply(
                 &mut self.logic.state,
@@ -740,23 +833,7 @@ impl<H: SaveRuntimeHooks> SaveBackend for SaveRuntime<'_, H> {
         }
     }
     fn save(&mut self, file: &Path, options: &SaveOptions) -> io::Result<SaveMeta> {
-        let exists = file.exists();
-        let backup = save_io::backup_file_for(file);
-        if exists {
-            if backup.exists() {
-                fs::remove_file(&backup)?;
-            }
-            fs::rename(file, &backup)?;
-        }
-        if let Err(error) = self.write(file, options) {
-            if exists {
-                if file.exists() {
-                    fs::remove_file(file)?;
-                }
-                fs::rename(&backup, file)?;
-            }
-            return Err(error);
-        }
+        save_file_with(file, || self.write(file, options))?;
         save_io::get_meta(
             &mut save_io::get_stream(file)?,
             self.registry,
@@ -764,12 +841,7 @@ impl<H: SaveRuntimeHooks> SaveBackend for SaveRuntime<'_, H> {
         )
     }
     fn write(&mut self, file: &Path, options: &SaveOptions) -> io::Result<()> {
-        // SaveIO opens the destination before firing SaveWriteEvent.
-        let mut output = save_io::open_output(file)?;
-        let document = self.write_current_document(options)?;
-        save_io::write_document(&mut output, &document)?;
-        output.into_inner().finish()?;
-        Ok(())
+        write_file_with(file, || self.write_current_document(options))
     }
 }
 
@@ -836,6 +908,7 @@ pub fn reset_game_with_hooks<H: SaveRuntimeHooks>(
             hooks.borrow_mut().reset_event(logic, registry, client)
         },
         |logic, registry, event| hooks.borrow_mut().reset_completed(logic, registry, event),
+        &mut |block, items| hooks.borrow().block_post_init(block, items),
     )
 }
 
@@ -856,6 +929,7 @@ pub fn reset_game(
         &ContentRegistry,
         crate::game::StateChangeEvent,
     ) -> io::Result<()>,
+    block_post_init: &mut crate::modding::data_patcher::BlockPostInit<'_>,
 ) -> io::Result<()> {
     let registry = std::cell::RefCell::new(registry);
     let runtime = std::cell::RefCell::new(runtime);
@@ -878,6 +952,12 @@ pub fn reset_game(
                 let planet = registry
                     .name(ContentType::Planet, logic.state.rules.planet)
                     .map(str::to_owned);
+                let effects = std::cell::RefCell::new(&mut logic.effects);
+                let effect_reader = |value: &crate::io::json_reader::Jval, warnings: &mut Vec<String>| {
+                    crate::modding::content_parser::ContentParser::read_effect(
+                        value, &mut **effects.borrow_mut(), warnings, false,
+                    )
+                };
                 let mut context = PatchContext {
                     world: &mut logic.world,
                     units: Some(&mut logic.units),
@@ -886,6 +966,9 @@ pub fn reset_game(
                     headless,
                     editor: logic.state.rules.editor,
                     planet: planet.as_deref(),
+                    block_post_init,
+                    effect_reader: &effect_reader,
+                    sounds: logic.declared_sounds.clone(),
                     // Logic.reset has already replaced the current grid with 0x0.
                     world_lifecycle: None,
                     content_array_fix: data.borrow().content_array_fix.clone(),

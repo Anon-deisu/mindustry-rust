@@ -13,7 +13,7 @@ use mindustry::{
         draw::{BlendMode, DrawList, FontKind, RegionSource},
     },
     world::blocks::logic::{
-        logic_display::{DisplayImage, DisplayRenderOp},
+        logic_display::{DisplayImage, DisplayRenderOp, LogicDisplayBuffer},
         runtime::{LogicDefinition, LogicState},
     },
 };
@@ -22,18 +22,14 @@ use std::{
     error::Error,
     path::PathBuf,
 };
+#[path = "logic_payload_gpu.rs"]
+mod payload;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-enum BufferKey {
-    Display(u64),
-    Tileable(u64),
-}
+struct BufferKey(u64);
 impl BufferKey {
     fn region_name(self) -> String {
-        match self {
-            Self::Display(id) => format!("display-{id}"),
-            Self::Tileable(id) => format!("tile-display-{id}"),
-        }
+        format!("display-buffer-{}", self.0)
     }
     fn image_path(self) -> PathBuf {
         PathBuf::from(format!("logic-framebuffer://{}", self.region_name()))
@@ -49,11 +45,16 @@ struct DisplayBuffer {
 #[derive(Default)]
 pub(super) struct LogicGpu {
     buffers: HashMap<BufferKey, DisplayBuffer>,
+    buffer_owners: HashMap<BufferKey, LogicDisplayBuffer>,
     canvases: HashSet<u64>,
     frame_id: i64,
+    payload_requests: Vec<payload::PayloadLogicDraw>,
+    payload_buffers: HashSet<BufferKey>,
+    payload_canvases: HashSet<u64>,
 }
 impl LogicGpu {
     pub(super) fn dispose(&self, gl: &glow::Context) {
+        for owner in self.buffer_owners.values() { owner.dispose(); }
         for buffer in self.buffers.values() {
             unsafe {
                 gl.delete_framebuffer(buffer.framebuffer);
@@ -68,6 +69,7 @@ impl Renderer {
     pub fn process_displays(
         &mut self,
         world: &mut World,
+        units: &mut mindustry::entities::UnitWorld,
         requests: &[EntityId],
         screen_width: u32,
         screen_height: u32,
@@ -93,21 +95,9 @@ impl Renderer {
                 }
             }
         }
-        let roots: Vec<_> = requests
-            .iter()
-            .filter_map(|id| {
-                world.processors.states[id]
-                    .display()
-                    .map(|state| state.root)
-            })
-            .collect();
-        for &root in &roots {
-            self.ensure_logic_buffer(root, world)?;
-        }
-        let mut processing = HashSet::new();
-        let mut done = HashSet::new();
-        for root in roots {
-            self.process_display(root, world, &mut processing, &mut done)?;
+        for &id in requests {
+            let reference = world.buildings[&id].object_ref();
+            self.prepare_original_logic_display(world, units, &reference)?;
         }
         // All previous-buffer copies finish before any old framebuffer can be
         // released. Other roots' pending merges still own their references.
@@ -122,61 +112,13 @@ impl Renderer {
         Ok(())
     }
 
-    fn ensure_logic_buffer(
-        &mut self,
-        id: EntityId,
-        world: &mut World,
-    ) -> Result<(), Box<dyn Error>> {
-        let building = &world.buildings[&id];
-        let config = world.processors.definitions[&building.block.object_id()].borrow();
-        match (
-            &*config,
-            world.processors.states.get_mut(&id).unwrap(),
-        ) {
-            (LogicDefinition::Display(definition), LogicState::Display(_)) => {
-                let key = BufferKey::Display(building.object_id);
-                if !self.logic_gpu.buffers.contains_key(&key) {
-                    self.create_logic_buffer(
-                        key,
-                        [definition.display_size as u32; 2],
-                        definition.background_color,
-                    )?;
-                }
-            }
-            (LogicDefinition::TileableDisplay(definition), LogicState::TileableDisplay(state)) => {
-                if let Some(initialized) = state.prepare_buffer(definition) {
-                    let key = BufferKey::Tileable(initialized.buffer.id);
-                    let size = [
-                        initialized.buffer.width as u32,
-                        initialized.buffer.height as u32,
-                    ];
-                    self.create_logic_buffer(key, size, initialized.background_color)?;
-                    let mut previous = DrawList::new();
-                    initialized.draw_previous(&mut previous);
-                    self.render_commands_to_fbo(size, &previous)?;
-                } else if let Some(buffer) = state.buffer {
-                    let key = BufferKey::Tileable(buffer.id);
-                    if !self.logic_gpu.buffers.contains_key(&key) {
-                        self.create_logic_buffer(
-                            key,
-                            [buffer.width as u32, buffer.height as u32],
-                            definition.display.background_color,
-                        )?;
-                    }
-                }
-            }
-            _ => unreachable!("Display root owns a display definition and state"),
-        }
-        Ok(())
-    }
-
     fn create_logic_buffer(
         &mut self,
         key: BufferKey,
-        size: [u32; 2],
+        owner: LogicDisplayBuffer,
         background: Color,
     ) -> Result<(), Box<dyn Error>> {
-        let [width, height] = size;
+        let [width, height] = [owner.width as u32, owner.height as u32];
         let mut texture = unsafe {
             upload(
                 &self.gl,
@@ -214,6 +156,7 @@ impl Renderer {
                 texture,
             },
         );
+        self.logic_gpu.buffer_owners.insert(key, owner);
         let path = key.image_path();
         self.textures.insert(path.clone(), texture);
         self.regions.insert(
@@ -234,51 +177,13 @@ impl Renderer {
         Ok(())
     }
 
-    fn process_display(
+    fn render_display_operations(
         &mut self,
-        id: EntityId,
-        world: &mut World,
-        processing: &mut HashSet<EntityId>,
-        done: &mut HashSet<EntityId>,
+        world: &World,
+        key: BufferKey,
+        operations: Vec<DisplayRenderOp>,
+        image_keys: &HashMap<i32, BufferKey>,
     ) -> Result<(), Box<dyn Error>> {
-        if done.contains(&id) || !processing.insert(id) {
-            return Ok(());
-        }
-        let Some(key) = display_key(world, id) else {
-            processing.remove(&id);
-            done.insert(id);
-            return Ok(());
-        };
-        let dependencies = world.processors.states[&id]
-            .display()
-            .unwrap()
-            .image_dependencies();
-        for index in dependencies {
-            if let Some(&dependency) = world.processors.displays.get(index as usize) {
-                let root = world.processors.states[&dependency].display().unwrap().root;
-                if display_key(world, root)
-                    .is_some_and(|key| self.logic_gpu.buffers.contains_key(&key))
-                {
-                    self.process_display(root, world, processing, done)?;
-                }
-            }
-        }
-        let operations = {
-            let config = world.processors.definitions[&world.buildings[&id].block.object_id()].borrow();
-            let definition = match &*config {
-                LogicDefinition::Display(definition) => definition,
-                LogicDefinition::TileableDisplay(definition) => &definition.display,
-                _ => unreachable!("Display root owns a display definition"),
-            };
-            world
-                .processors
-                .states
-                .get_mut(&id)
-                .unwrap()
-                .display_mut()
-                .unwrap()
-                .process_commands(definition)
-        };
         let buffer = self.logic_gpu.buffers[&key];
         let viewport = [buffer.texture.width, buffer.texture.height];
         unsafe {
@@ -308,17 +213,12 @@ impl Renderer {
                     transform,
                 } => {
                     let name = match source {
-                        DisplayImage::Display(index) => world
-                            .processors
-                            .displays
-                            .get(index as usize)
-                            .filter(|&&target| target != id)
-                            .and_then(|&target| display_key(world, target))
-                            .filter(|source_key| {
-                                *source_key != key
-                                    && self.logic_gpu.buffers.contains_key(source_key)
-                            })
-                            .map(BufferKey::region_name),
+                        DisplayImage::Display(index) => {
+                            let source = image_keys.get(&index).copied();
+                            source.filter(|source_key| {
+                                *source_key != key && self.logic_gpu.buffers.contains_key(source_key)
+                            }).map(BufferKey::region_name)
+                        },
                         DisplayImage::Content { kind, id } => {
                             mindustry::ctype::ContentType::from_ordinal(kind).and_then(|kind| {
                                 world.processors.registry.name(kind, id as i16).map(|name| {
@@ -382,38 +282,34 @@ impl Renderer {
                 }
             }
         }
-        processing.remove(&id);
-        done.insert(id);
         Ok(())
     }
 
     pub fn draw_displays(
         &mut self,
         world: &mut World,
+        units: &mut mindustry::entities::UnitWorld,
         requests: &[EntityId],
         draw: &mut DrawList,
         draw_displays: bool,
     ) {
-        self.logic_gpu.frame_id = self.logic_gpu.frame_id.wrapping_add(1);
         self.collect_logic_resources(world);
         for &id in requests {
             draw.z = Layer::BLOCK;
             draw.reset();
             let (root_buffer, draw_full) =
                 if let LogicState::TileableDisplay(state) = &world.processors.states[&id] {
-                    let root = state.display.root;
+                    let root = state.display.root.clone();
                     let rectangular = state.rectangular;
-                    let LogicState::TileableDisplay(root) =
-                        world.processors.states.get_mut(&root).unwrap()
-                    else {
-                        unreachable!("Tileable display root owns TileableLogicDisplayBuild");
-                    };
-                    let buffer = root.buffer;
-                    let draw_full = draw_displays
-                        && rectangular
-                        && buffer.is_some()
-                        && root.claim_frame(self.logic_gpu.frame_id);
-                    (buffer, draw_full)
+                    payload::with_logic_building(world, units, &root, |_, state, _, _| {
+                        let LogicState::TileableDisplay(root) = state else {
+                            unreachable!("Tileable display root owns TileableLogicDisplayBuild");
+                        };
+                        let buffer = root.buffer.clone();
+                        let draw_full = draw_displays && rectangular && buffer.is_some()
+                            && root.claim_frame(self.logic_gpu.frame_id);
+                        (buffer, draw_full)
+                    })
                 } else {
                     (None, false)
                 };
@@ -424,9 +320,10 @@ impl Renderer {
                 &*config,
                 &world.processors.states[&id],
             ) {
-                (LogicDefinition::Display(definition), LogicState::Display(_)) => {
+                (LogicDefinition::Display(definition), LogicState::Display(state)) => {
                     if draw_displays {
-                        let key = display_key(world, id).unwrap();
+                        let root = payload::logic_state(world, units, &state.root).display().unwrap();
+                        let key = BufferKey(root.buffer.as_ref().unwrap().id);
                         let buffer = self.logic_gpu.buffers[&key];
                         draw.z = Layer::BLOCK_OVER;
                         draw.blend = BlendMode::Disabled;
@@ -491,25 +388,25 @@ impl Renderer {
     }
 
     fn collect_logic_resources(&mut self, world: &World) {
-        let mut buffers = HashSet::new();
-        let mut canvases = HashSet::new();
+        let mut buffers = self.logic_gpu.payload_buffers.clone();
+        let mut canvases = self.logic_gpu.payload_canvases.clone();
         for (&id, state) in &world.processors.states {
             match state {
-                LogicState::Display(_) => {
-                    buffers.insert(BufferKey::Display(world.buildings[&id].object_id));
+                LogicState::Display(state) => {
+                    if let Some(buffer) = &state.buffer { buffers.insert(BufferKey(buffer.id)); }
                 }
                 LogicState::Canvas(_) => {
                     canvases.insert(world.buildings[&id].object_id);
                 }
                 LogicState::TileableDisplay(state) => {
-                    if let Some(buffer) = state.buffer {
-                        buffers.insert(BufferKey::Tileable(buffer.id));
+                    if let Some(buffer) = &state.buffer {
+                        buffers.insert(BufferKey(buffer.id));
                     }
                     buffers.extend(
                         state
                             .prev_buffers
                             .iter()
-                            .map(|previous| BufferKey::Tileable(previous.buffer.id)),
+                            .map(|previous| BufferKey(previous.buffer.id)),
                     );
                 }
                 _ => {}
@@ -519,11 +416,12 @@ impl Renderer {
             .logic_gpu
             .buffers
             .keys()
-            .filter(|key| !buffers.contains(*key))
+            .filter(|key| !buffers.contains(*key) || self.logic_gpu.buffer_owners[*key].is_disposed())
             .copied()
             .collect();
         for key in removed {
             let buffer = self.logic_gpu.buffers.remove(&key).unwrap();
+            self.logic_gpu.buffer_owners.remove(&key).unwrap().dispose();
             self.regions.remove(&key.region_name());
             self.textures.remove(&key.image_path());
             unsafe {
@@ -541,17 +439,6 @@ impl Renderer {
             self.remove_logic_pixels(&format!("canvas-{id}"));
             self.logic_gpu.canvases.remove(&id);
         }
-    }
-}
-
-fn display_key(world: &World, id: EntityId) -> Option<BufferKey> {
-    let root = world.processors.states[&id].display().unwrap().root;
-    match &world.processors.states[&root] {
-        LogicState::Display(_) => Some(BufferKey::Display(world.buildings[&root].object_id)),
-        LogicState::TileableDisplay(state) => {
-            state.buffer.map(|buffer| BufferKey::Tileable(buffer.id))
-        }
-        _ => unreachable!("Display root owns a display state"),
     }
 }
 

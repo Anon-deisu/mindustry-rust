@@ -9,7 +9,7 @@ use crate::{
     content::StatusEffects,
     core::{World, runtime_context::UnitFrameContext},
     entities::{
-        UnitCombatAccess, UnitWorld,
+        CombatWorld, UnitCombatAccess, UnitWorld,
         comp::{health_comp::HealthComp, physics_comp::PhysicsComp},
         unit_ref::UnitRef,
     },
@@ -202,14 +202,15 @@ impl TractorBeamBuild {
         definition: &crate::world::Definition<TractorBeamTurret>,
         building: &mut Building,
         world: &mut World,
+        combat: &mut CombatWorld,
         units: &mut UnitWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
-        events: &mut Vec<TurretEvent>,
-    ) {
+        _events: &mut Vec<TurretEvent>,
+    ) -> std::io::Result<()> {
         if self.activation_timer > 0.0 {
             self.activation_timer -= delta;
-            return;
+            return Ok(());
         }
         let mut config = definition.borrow();
         // Source computes eff before refreshing the coolant multiplier for the next update.
@@ -264,6 +265,11 @@ impl TractorBeamBuild {
                 && building.efficiency > 0.02
         });
         if valid {
+            if !units.headless {
+                frame.services.sound_loop_at(
+                    &config.shoot_sound, building.x, building.y, config.shoot_sound_volume, 1.0,
+                );
+            }
             let reference = self.target.as_ref().unwrap().clone();
             let target = units.resolve_ref(world, &reference, None);
             let (x, y) = (target.x, target.y);
@@ -273,16 +279,6 @@ impl TractorBeamBuild {
             self.last_x = x;
             self.last_y = y;
             self.strength = Mathf::lerp_delta(self.strength, 1.0, 0.1, delta);
-            if !units.headless {
-                events.push(TurretEvent::Loop {
-                    building: building.id,
-                    name: config.shoot_sound.clone(),
-                    x: building.x,
-                    y: building.y,
-                    playing: true,
-                    volume: config.shoot_sound_volume,
-                });
-            }
             if Angles::within(self.rotation, destination, config.shoot_cone) {
                 if config.damage > 0.0 {
                     let with_effect = target.hit_time <= -20.0 + HealthComp::HIT_DURATION;
@@ -292,14 +288,16 @@ impl TractorBeamBuild {
                         * frame.state.rules.block_damage(building.team)
                         * delta;
                     drop(config);
-                    let _damage = UnitCombatAccess::new(units).damage_ref_pierce(
+                    UnitCombatAccess::new(units).damage_ref_frame(
                         world,
+                        combat,
+                        frame,
                         &reference,
                         damage,
-                        with_effect,
-                        &frame.state.rules,
                         None,
-                    );
+                        with_effect,
+                        None,
+                    )?;
                     config = definition.borrow();
                 }
                 if config.status != StatusEffects::NONE
@@ -344,6 +342,7 @@ impl TractorBeamBuild {
         } else {
             self.strength = Mathf::lerp_delta(self.strength, 0.0, 0.1, delta);
         }
+        Ok(())
     }
     pub fn draw(
         &self,

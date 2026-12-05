@@ -1,30 +1,20 @@
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/TileableLogicDisplay.java
 use super::logic_display::{LogicDisplay, LogicDisplayBuild};
 use crate::{
-    EntityId,
     arc::{graphics::Color, math::geom::Geometry},
     core::World,
     graphics::{
         DrawList, Layer,
         draw::{BlendMode, RegionSource},
     },
-    world::{Block, Building, TILE_SIZE, blocks::tile_bitmask::TileBitmask},
+    world::{Block, Building, BuildingRef, TILE_SIZE, blocks::tile_bitmask::TileBitmask},
 };
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static NEXT_BUFFER: AtomicU64 = AtomicU64::new(0);
-
 /// Identity belongs to a framebuffer, not a building. A display group can keep
 /// its former framebuffer alive while its member buildings change roots.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct TileableBuffer {
-    pub id: u64,
-    pub width: i32,
-    pub height: i32,
-}
+pub type TileableBuffer = super::logic_display::LogicDisplayBuffer;
 impl TileableBuffer {
-    pub fn region_name(self) -> String {
-        format!("tile-display-{}", self.id)
+    pub fn region_name(&self) -> String {
+        format!("display-buffer-{}", self.id)
     }
 }
 
@@ -102,31 +92,36 @@ pub struct TileableLogicDisplayBuild {
     pub origin_x: i32,
     pub origin_y: i32,
     pub prev_buffers: Vec<MergeBuffer>,
-    pub buffer: Option<TileableBuffer>,
     pub bits: u8,
     pub needs_update: bool,
     pub rectangular: bool,
     pub frame_id: i64,
 }
+impl std::ops::Deref for TileableLogicDisplayBuild {
+    type Target = LogicDisplayBuild;
+    fn deref(&self) -> &Self::Target { &self.display }
+}
+impl std::ops::DerefMut for TileableLogicDisplayBuild {
+    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.display }
+}
 impl TileableLogicDisplayBuild {
     pub const VERSION: u8 = LogicDisplayBuild::VERSION;
-    pub fn new(id: EntityId, index: i32) -> Self {
+    pub fn new(reference: BuildingRef, index: i32) -> Self {
         Self {
-            display: LogicDisplayBuild::new(id, index),
+            display: LogicDisplayBuild::new(reference, index),
             tiles_width: 1,
             tiles_height: 1,
             origin_x: 0,
             origin_y: 0,
             prev_buffers: Vec::new(),
-            buffer: None,
             bits: 0,
             needs_update: false,
             rectangular: false,
             frame_id: -1,
         }
     }
-    pub fn is_root(&self, id: EntityId) -> bool {
-        self.display.root == id
+    pub fn is_root(&self, reference: &BuildingRef) -> bool {
+        &self.display.root == reference
     }
     pub fn display_width(&self, definition: &TileableLogicDisplay) -> f64 {
         (self.tiles_width * 32 - definition.frame_size * 2) as f64
@@ -188,12 +183,11 @@ impl TileableLogicDisplayBuild {
         if self.buffer.is_some() {
             return None;
         }
-        let buffer = TileableBuffer {
-            id: NEXT_BUFFER.fetch_add(1, Ordering::Relaxed),
-            width: self.tiles_width * 32 - 2 * definition.frame_size,
-            height: self.tiles_height * 32 - 2 * definition.frame_size,
-        };
-        self.buffer = Some(buffer);
+        let buffer = TileableBuffer::new(
+            self.tiles_width * 32 - 2 * definition.frame_size,
+            self.tiles_height * 32 - 2 * definition.frame_size,
+        );
+        self.buffer = Some(buffer.clone());
         Some(TileableBufferInit {
             buffer,
             background_color: definition.display.background_color,
@@ -212,7 +206,7 @@ impl TileableLogicDisplayBuild {
     /// LogicDisplayBuild.remove disposes only this building's current buffer;
     /// display-list membership is removed by LogicRuntime.
     pub fn remove(&mut self) {
-        self.buffer = None;
+        self.display.remove_buffer();
     }
     /// `draw_full` is the root's claim_frame result for rectangular groups.
     /// The root framebuffer region has vertically flipped UVs, matching the
@@ -254,7 +248,7 @@ impl TileableLogicDisplayBuild {
             return;
         }
         let offset = 0.001
-            + root_buffer.map_or(0.0, |buffer| {
+            + root_buffer.as_ref().map_or(0.0, |buffer| {
                 (buffer.id % 1_000_000) as f32 / 1_000_000.0 * 0.01
             });
         draw.z = Layer::BLOCK + offset;

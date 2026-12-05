@@ -608,12 +608,8 @@ impl UnitWorld {
                     }
                 }
             }
-            if mount.sound_started || mount.sound.is_some() {
-                self.events.push(UnitEvent::WeaponSoundStop {
-                    unit: unit.id,
-                    mount: mount.weapon_index,
-                });
-                mount.sound_started = false;
+            if let Some(sound) = &mut mount.sound {
+                sound.stop_local();
             }
         }
         self.events.append(&mut unit.events);
@@ -713,13 +709,9 @@ impl UnitWorld {
             intensity: shake,
             duration: shake,
         });
-        self.events.push(UnitEvent::Sound {
-            unit: id,
-            name: definition.death_sound.clone(),
-            x,
-            y,
-            volume: definition.death_sound_volume,
-        });
+        frame.services.sound_at(
+            &mut world.rng, &definition.death_sound, x, y, 1.0, definition.death_sound_volume,
+        );
         self.remove_ref(world, combat, reference, detached);
     }
     fn apply_leg_step(
@@ -756,25 +748,23 @@ impl UnitWorld {
                     color,
                 );
             }
-            self.weapon_events.push(WeaponEvent::Sound {
-                name: if liquid {
-                    world.floor(&floor_ref).unwrap().walk_sound.clone()
-                } else {
-                    definition.step_sound.clone()
-                },
-                x: if liquid { unit.x } else { step.x },
-                y: if liquid { unit.y } else { step.y },
-                pitch: if liquid {
-                    1.0
-                } else {
-                    definition.step_sound_pitch + world.rng.range(definition.step_sound_pitch_range)
-                },
-                volume: if liquid {
-                    world.floor(&floor_ref).unwrap().walk_sound_volume
-                } else {
-                    definition.step_sound_volume
-                },
-            });
+            let sound = if liquid {
+                world.floor(&floor_ref).unwrap().walk_sound.clone()
+            } else {
+                definition.step_sound.clone()
+            };
+            let (x, y) = if liquid { (unit.x, unit.y) } else { (step.x, step.y) };
+            let pitch = if liquid {
+                1.0
+            } else {
+                definition.step_sound_pitch + world.rng.range(definition.step_sound_pitch_range)
+            };
+            let volume = if liquid {
+                world.floor(&floor_ref).unwrap().walk_sound_volume
+            } else {
+                definition.step_sound_volume
+            };
+            frame.services.sound_at(&mut world.rng, &sound, x, y, pitch, volume);
             if definition.step_shake > 0.0 {
                 self.weapon_events.push(WeaponEvent::Shake {
                     intensity: definition.step_shake,
@@ -820,7 +810,7 @@ impl UnitWorld {
         }
         Ok(())
     }
-    fn restore_updated_unit(&mut self, unit: Unit, occupied_lookup: bool) {
+    pub(crate) fn restore_updated_unit(&mut self, unit: Unit, occupied_lookup: bool) {
         // The update does not add the object again. If a callback has inserted
         // a different unit at this ID, retain this original in its own store.
         if unit.added && occupied_lookup && !self.units.contains_key(&unit.id) {
@@ -1127,6 +1117,16 @@ impl UnitWorld {
             }
             unit.heal_time -= delta / 20.0;
             unit.was_healed = false;
+            if !frame.services.headless {
+                frame.services.sound_loop_at(&def.loop_sound, unit.x, unit.y, def.loop_sound_volume, 1.0);
+                if def.move_sound != "none" {
+                    let progress = Mathf::clamp(unit.vel.len() / def.speed);
+                    let pitch = Mathf::lerp(def.move_sound_pitch_min, def.move_sound_pitch_max, progress);
+                    frame.services.sound_loop_at(
+                        &def.move_sound, unit.x, unit.y, def.move_sound_volume * progress, pitch,
+                    );
+                }
+            }
             if !def.supports_env(frame.state.rules.env) && !unit.dead {
                 let reference = unit.unit_ref();
                 if let Err(error) =
@@ -1175,6 +1175,29 @@ impl UnitWorld {
                 * floor_drag
                 * unit.drag_multiplier
                 * frame.state.rules.drag_multiplier;
+            if unit.team != frame.state.rules.wave_team
+                && frame.state.has_spawns()
+                && (!frame.services.net.client() || unit.local)
+                && unit.hittable(def)
+            {
+                let relative_size = frame.state.rules.drop_zone_radius + unit.hit_size / 2.0 + 1.0;
+                for reference in frame.spawner.get_spawns() {
+                    let spawn = world.resolve_tile(reference);
+                    let (x, y) = (spawn.worldx(), spawn.worldy());
+                    if unit.within(x, y, relative_size) {
+                        let mut velocity = Vec2::new(unit.x - x, unit.y - y);
+                        velocity
+                            .set_length(0.1 + 1.0 - Mathf::dst(unit.x, unit.y, x, y) / relative_size)
+                            .scl(0.45 * delta);
+                        unit.vel.x += velocity.x;
+                        unit.vel.y += velocity.y;
+                        if unit.is_remote() {
+                            unit.x += velocity.x;
+                            unit.y += velocity.y;
+                        }
+                    }
+                }
+            }
             if unit.dead || unit.health <= 0.0 {
                 unit.drag = 0.01;
                 unit.elevation -= def.fall_speed * delta;
@@ -1213,6 +1236,20 @@ impl UnitWorld {
                         self.restore_updated_unit(unit, occupied_lookup);
                         return Err(error);
                     }
+                    crate::world::blocks::distribution::runtime::LogisticsRuntime::unit_on(
+                        world,
+                        &mut super::unit_combat_access::UnitCombatAccess::new(self),
+                        &building,
+                        &mut unit,
+                        delta,
+                    );
+                    crate::world::blocks::payloads::runtime::PayloadRuntime::unit_on(
+                        world,
+                        self,
+                        &building,
+                        &mut unit,
+                        def,
+                    );
                 }
                 let floor_damage = world.floor(&floor_ref).unwrap().damage_taken;
                 if floor_damage > 0.0 {
@@ -1387,7 +1424,7 @@ impl UnitWorld {
         if let Some(unit) = detached {
             if unit.unit_ref() == reference {
                 let definition = self.unit_type_ref(unit.type_id);
-                unit.killed(&definition);
+                unit.killed_frame(&definition, &mut world.rng, frame.services);
                 if unit.pending_destroy {
                     self.destroy_detached(world, combat, frame, unit)?;
                 }
@@ -1398,9 +1435,11 @@ impl UnitWorld {
         // killed() still updates that same carried object's state; destroy()
         // itself has the original !isAdded gate.
         let definition = self.unit_type_ref(self.resolve_ref(world, &reference, None).type_id);
-        let unit = self.resolve_ref_mut(world, &reference, None);
-        unit.killed(&definition);
-        if !unit.pending_destroy || !unit.added {
+        let destroy = self.with_unit_ref_mut(world, &reference, |unit, world| {
+            unit.killed_frame(&definition, &mut world.rng, frame.services);
+            unit.pending_destroy && unit.added
+        });
+        if !destroy {
             return Ok(());
         }
         let (mut unit, occupied_lookup) = self.take_group_unit(&reference);
@@ -1509,19 +1548,25 @@ impl UnitWorld {
         } else {
             def.death_shake
         };
+        if def.create_scorch && !frame.services.headless {
+            super::effect::Effect::scorch(
+                world,
+                frame.services.regions.unwrap(),
+                frame.services.headless,
+                unit.x,
+                unit.y,
+                (unit.hit_size / 5.0) as i32,
+            );
+        }
         self.weapon_events.push(WeaponEvent::Shake {
             intensity: shake,
             duration: shake,
             x: unit.x,
             y: unit.y,
         });
-        self.events.push(UnitEvent::Sound {
-            unit: id,
-            name: def.death_sound.clone(),
-            x: unit.x,
-            y: unit.y,
-            volume: def.death_sound_volume,
-        });
+        frame.services.sound_at(
+            &mut world.rng, &def.death_sound, unit.x, unit.y, 1.0, def.death_sound_volume,
+        );
         self.events.push(UnitEvent::Destroyed(id));
         self.events.push(UnitEvent::StatisticsDestroyed {
             unit: id,
@@ -1598,6 +1643,24 @@ impl UnitWorld {
                     true,
                     frame,
                 )?;
+            }
+        }
+        if !frame.services.headless && def.create_scorch {
+            let regions = frame.services.regions.unwrap();
+            for region in &def.wreck_regions {
+                if regions.is_found(region) {
+                    let mut offset = Vec2::ZERO;
+                    offset.rnd(&mut world.rng, def.hit_size / 4.0);
+                    super::effect::Effect::decal(
+                        world,
+                        regions,
+                        frame.services.headless,
+                        Some(region.clone()),
+                        unit.x + offset.x,
+                        unit.y + offset.y,
+                        unit.rotation - 90.0,
+                    );
+                }
             }
         }
         super::unit_abilities::death_abilities(unit, self, world, combat, frame)?;

@@ -220,13 +220,9 @@ impl AbilityWorld for UnitAbilityContext<'_, '_, '_> {
             .heal(amount);
     }
     fn sound(&mut self, name: &str, x: f32, y: f32, pitch: f32, volume: f32) {
-        self.units.ability_events.push(AbilityEvent::Sound {
-            name: name.into(),
-            x,
-            y,
-            pitch,
-            volume,
-        });
+        self.frame.services.sound_at(
+            &mut self.world.rng, name, x, y, pitch, volume,
+        );
     }
     fn set_unit_shield(&mut self, reference: &super::unit_ref::UnitRef, shield: f32, alpha: f32) {
         let unit = self.units.resolve_ref_mut(self.world, reference, None);

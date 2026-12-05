@@ -958,7 +958,8 @@ impl SettingsMenuDialog {
             | UiInput::KeyF5
             | UiInput::PointerRightDown
             | UiInput::PointerRightUp
-            | UiInput::PointerMiddleDown => {}
+            | UiInput::PointerMiddleDown
+            | UiInput::PointerMiddleUp => {}
             // Focused text events were consumed by the shared widget above.
             UiInput::Text(_) | UiInput::KeyBackspace | UiInput::TextField(_) => {}
             UiInput::Scroll { amount } => {

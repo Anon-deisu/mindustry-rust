@@ -110,6 +110,8 @@ pub trait ItemWorldView<K: Copy + Eq = TilePosition> {
     fn proximity(&self, position: K) -> Vec<K>;
     /// Direction from the source's facing edge toward the destination (0 E, 1 N, 2 W, 3 S).
     fn facing_direction(&self, source: K, destination: K) -> i32;
+    /// Building.relativeTo uses the source center, not its nearest facing edge.
+    fn relative_direction(&self, source: K, destination: K) -> i32;
     fn accept_item(
         &self,
         destination: K,

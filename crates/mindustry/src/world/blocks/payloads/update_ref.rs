@@ -359,16 +359,12 @@ impl PayloadRuntime {
                         }
                     },
                 );
-                if let Some((payload, building, x, y)) = removed {
+                if let Some((payload, _building, x, y)) = removed {
                     units.retire_payload(world, payload);
                     let effect = void_config(&definition).incinerate_effect.clone();
                     frame.emit_plain_effect(&world.timers, &effect, x, y, 0.0, Color::WHITE);
-                    world.payloads.events.push(PayloadEvent::Incinerate {
-                        building,
-                        sound: void_config(&definition).incinerate_sound.clone(),
-                        x,
-                        y,
-                    });
+                    let sound = void_config(&definition).incinerate_sound.clone();
+                    frame.services.sound_at(&mut world.rng, &sound, x, y, 1.0, 1.0);
                 }
             }
         }

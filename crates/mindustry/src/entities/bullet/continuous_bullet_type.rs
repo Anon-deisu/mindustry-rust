@@ -88,21 +88,22 @@ impl ContinuousBulletType {
         due
     }
 
-    /// `current_length` is dispatched through the actual subtype. The optional
-    /// timescale is present only when the canonical owner is a Building.
-    pub fn apply_damage(
+    /// Reads the original owner only when timescaleDamage is enabled, then
+    /// dispatches currentLength after applying that scale, as in applyDamage.
+    pub fn apply_damage<C: LineDamageContext>(
         &self,
         bullet: &mut Bullet,
-        context: &mut impl LineDamageContext,
-        current_length: f32,
-        owner_building_time_scale: Option<f32>,
+        context: &mut C,
+        current_length: impl FnOnce(&Bullet) -> f32,
+        owner_building_time_scale: impl FnOnce(&C, &Bullet) -> Option<f32>,
     ) -> std::io::Result<()> {
         let damage = bullet.damage;
         if self.timescale_damage {
-            if let Some(time_scale) = owner_building_time_scale {
+            if let Some(time_scale) = owner_building_time_scale(context, bullet) {
                 bullet.damage *= time_scale;
             }
         }
+        let length = current_length(bullet);
         damage_laser::collide_line(
             context,
             bullet,
@@ -110,7 +111,7 @@ impl ContinuousBulletType {
             bullet.x,
             bullet.y,
             bullet.rotation(),
-            current_length,
+            length,
             self.large_hit,
             self.laser_absorb,
             self.pierce_cap,
@@ -120,12 +121,12 @@ impl ContinuousBulletType {
     }
 
     /// The shared BulletType.init(Bullet) body must run before this method.
-    pub fn init_after_base(
+    pub fn init_after_base<C: LineDamageContext>(
         &self,
         bullet: &mut Bullet,
-        context: &mut impl LineDamageContext,
-        current_length: f32,
-        owner_building_time_scale: Option<f32>,
+        context: &mut C,
+        current_length: impl FnOnce(&Bullet) -> f32,
+        owner_building_time_scale: impl FnOnce(&C, &Bullet) -> Option<f32>,
     ) -> std::io::Result<()> {
         if !self.continuous {
             self.apply_damage(bullet, context, current_length, owner_building_time_scale)?;

@@ -58,10 +58,10 @@ impl LogicRuntime {
             let LogicState::TileableDisplay(display) = self.tileable_state_ref(world, units, reference) else {
                 unreachable!()
             };
-            if let Some(buffer) = display.buffer {
+            if let Some(buffer) = display.buffer.as_ref() {
                 if buffers.insert(buffer.id) {
                     previous.push(MergeBuffer {
-                        buffer,
+                        buffer: buffer.clone(),
                         x: display.origin_x,
                         y: display.origin_y,
                         width: display.tiles_width,
@@ -70,7 +70,6 @@ impl LogicRuntime {
                 }
             }
         }
-        let root_id = world.resolve_building_ref(units, &root, None).id;
         let LogicState::TileableDisplay(root_display) = self.tileable_state_mut(world, units, &root) else {
             unreachable!()
         };
@@ -84,7 +83,7 @@ impl LogicRuntime {
             };
             display.needs_update = false;
             display.rectangular = rectangular;
-            display.display.root = root_id;
+            display.display.root = root.clone();
             display.tiles_width = width;
             display.tiles_height = height;
             display.origin_x = bottom_x;

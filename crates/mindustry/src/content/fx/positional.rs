@@ -53,6 +53,19 @@ pub(super) fn position(e: &EffectContainer) -> Option<Vec2> {
             _ => None,
         };
     }
+    if let Some(data) = e.data::<crate::logic::LogicObject>() {
+        return match data {
+            crate::logic::LogicObject::Unit(reference) => {
+                let unit = e.units.resolve_ref(e.world, reference, None);
+                Some(Vec2::new(unit.x, unit.y))
+            }
+            crate::logic::LogicObject::Building(reference) => {
+                let build = e.world.resolve_building_ref(e.units, reference, None);
+                Some(Vec2::new(build.x, build.y))
+            }
+            _ => None,
+        };
+    }
     match e.data::<SuppressionSource>() {
         Some(SuppressionSource::Position(position)) => Some(*position),
         Some(SuppressionSource::Unit(reference)) => {
@@ -103,7 +116,7 @@ fn point_beam(e: &mut EffectContainer, d: &mut DrawList, l: &mut LightRenderer, 
         ..e.color
     };
     d.stroke = 1.5;
-    d.line([e.x, e.y], [to.x, to.y]);
+    crate::entities::effect::lines::line(d, e.x, e.y, to.x, to.y, true);
     l.line(s, e.x, e.y, to.x, to.y, 20.0, e.color, 0.6 * e.fout());
 }
 fn chain_lightning(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {

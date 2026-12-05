@@ -85,7 +85,7 @@ impl SpawnGroup {
         context: &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
         customize: &mut dyn FnMut(
             &mut crate::entities::unit_world::UnitWorld,
-            crate::EntityId,
+            &crate::entities::UnitRef,
             &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
         ) -> std::io::Result<()>,
     ) -> std::io::Result<crate::EntityId> {
@@ -113,7 +113,7 @@ impl SpawnGroup {
         context: &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
         customize: &mut dyn FnMut(
             &mut crate::entities::UnitWorld,
-            crate::EntityId,
+            &crate::entities::UnitRef,
             &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
         ) -> std::io::Result<()>,
     ) -> std::io::Result<crate::EntityId> {
@@ -278,13 +278,12 @@ fn create_from(
     context: &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
     customize: &mut dyn FnMut(
         &mut crate::entities::UnitWorld,
-        crate::EntityId,
+        &crate::entities::UnitRef,
         &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
     ) -> std::io::Result<()>,
 ) -> std::io::Result<crate::EntityId> {
     use crate::{
         arc::graphics::Color,
-        entities::units::weapon_mount::WeaponEvent,
         entities::unit_creation::DetachedUnit,
         type_::UnitEntityKind,
         world::blocks::payloads::{Payload, UnitPayload},
@@ -298,11 +297,11 @@ fn create_from(
         y,
         rotation,
         context,
-        &mut |units, id, context| {
+        &mut |units, unit, context| {
             if reference.is_none() {
-                reference = Some(units.units[&id].unit_ref());
+                reference = Some(unit.clone());
             }
-            customize(units, id, context)
+            customize(units, unit, context)
         },
     )?;
     let reference = reference.unwrap();
@@ -368,13 +367,10 @@ fn create_from(
             }
             let carrier = units.resolve_ref(context.world, &reference, None);
             let (x, y) = (carrier.x, carrier.y);
-            units.weapon_events.push(WeaponEvent::Sound {
-                name: "payloadPickup".into(),
-                x,
-                y,
-                pitch: context.world.rng.random(0.9, 1.1),
-                volume: 1.0,
-            });
+            let pitch = context.world.rng.random(0.9, 1.1);
+            context.frame.services.sound_at(
+                &mut context.world.rng, "payloadPickup", x, y, pitch, 1.0,
+            );
             context.frame.fire_event(
                 context.world,
                 units,

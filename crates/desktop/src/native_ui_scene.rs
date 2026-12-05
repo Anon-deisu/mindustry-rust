@@ -388,6 +388,16 @@ impl Application {
                 }).collect();
                 return Ok(Some((actions, Vec::new())));
             }
+            if self.ui.editor.map_load.export_shown {
+                use mindustry::editor::map_load_dialog::MapExportChoice;
+                let commands = self.ui.editor.map_load.input_export(event).map(|choice| {
+                    UiAction::EditorCommand(match choice {
+                        MapExportChoice::File => mindustry::ui::dialogs::map_editor_dialog::EditorCommand::ExportFile,
+                        MapExportChoice::Image => mindustry::ui::dialogs::map_editor_dialog::EditorCommand::ExportImage,
+                    })
+                }).into_iter().collect();
+                return Ok(Some((commands, Vec::new())));
+            }
             if self.ui.editor.map_load.import_shown {
                 use mindustry::editor::map_load_dialog::MapImportChoice;
                 let commands = self.ui.editor.map_load.input_import(event).map(|choice| {
@@ -535,6 +545,7 @@ impl Application {
         } else {
             self.draw_game_ui();
         }
+        self.sync_native_tooltips();
 
         let mut handles = HashMap::new();
         if self.ui.schematics.shown || self.ui.planet_dialog.loadouts.shown {
@@ -710,6 +721,7 @@ impl Application {
                 schematics: &self.schematics,
                 loadouts: &self.loadouts,
             },
+            native.renderer.font_metrics(),
             &mut preview,
         );
         self.ui.draw_dialogs(
@@ -841,6 +853,8 @@ impl Application {
             &native.renderer,
             native.renderer.font_metrics(),
         );
+        self.draw_list.z = Layer::MAX + 2.0;
+        self.ui.tooltips.draw(&mut self.draw_list);
 
         native
             .renderer
@@ -907,6 +921,21 @@ impl Application {
         } else {
             Ok(false)
         }
+    }
+
+    pub(super) fn run_native_app_tasks(&mut self) -> std::io::Result<()> {
+        let queue = self.logic.world.app_tasks.clone();
+        queue.try_run(|task| {
+            self.with_campaign_control(|logic, services, host| logic.run_app_task(task, services, Some(host)))?;
+            self.ui.research_dialog.apply_pending_unlock(&CampaignView {
+                logic: &self.logic,
+                planets: &self.planets,
+                presets: &self.sector_presets,
+                tree: &self.tech_tree,
+                bundle: &self.ui.bundle,
+            });
+            Ok(())
+        })
     }
 
     fn prepare_campaign_scene(&mut self, delta_ticks: f32) -> Option<PlanetScene> {
@@ -1009,7 +1038,7 @@ impl Application {
             {
                 result.push(SchematicIconTag {
                     tag: content_icons.unicode_str(&content.name).to_owned(),
-                    region: content.ui_icon.as_ref().unwrap().name.clone(),
+                    region: content.ui_icon.as_ref().unwrap().clone(),
                     title: content.localized_name.clone(),
                     group: content.content_type,
                 });

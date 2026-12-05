@@ -12,9 +12,9 @@ use crate::{
 use std::collections::{HashMap, HashSet};
 
 pub trait StatusTarget {
-    fn damage_continuous_pierce(&mut self, amount: f32, delta: f32);
-    fn damage_pierce(&mut self, amount: f32);
-    fn damage(&mut self, amount: f32);
+    fn damage_continuous_pierce(&mut self, amount: f32, delta: f32, random: &mut Rand);
+    fn damage_pierce(&mut self, amount: f32, random: &mut Rand);
+    fn damage(&mut self, amount: f32, random: &mut Rand);
     fn heal(&mut self, amount: f32);
     fn position(&self) -> (f32, f32);
     fn hit_size(&self) -> f32;
@@ -225,7 +225,7 @@ impl StatusEffect {
         random: &mut Rand,
     ) {
         if self.damage > 0.0 {
-            unit.damage_continuous_pierce(self.damage, delta);
+            unit.damage_continuous_pierce(self.damage, delta, random);
         } else if self.damage < 0.0 {
             unit.heal(-self.damage * delta);
         }
@@ -234,9 +234,9 @@ impl StatusEffect {
             if entry.damage_time >= self.interval_damage_time {
                 entry.damage_time %= self.interval_damage_time;
                 if self.interval_damage_pierce {
-                    unit.damage_pierce(self.interval_damage);
+                    unit.damage_pierce(self.interval_damage, random);
                 } else {
-                    unit.damage(self.interval_damage);
+                    unit.damage(self.interval_damage, random);
                 }
             }
         }
@@ -284,9 +284,9 @@ impl StatusEffect {
             } => {
                 let amount = amount.value(self.transition_damage);
                 if piercing {
-                    unit.damage_pierce(amount);
+                    unit.damage_pierce(amount, random);
                 } else {
-                    unit.damage(amount);
+                    unit.damage(amount, random);
                 }
                 if unit.team() == wave_team {
                     if let Some(trigger) = wave_trigger {
@@ -298,7 +298,7 @@ impl StatusEffect {
                 amount,
                 duration_cap,
             } => {
-                unit.damage_pierce(amount.value(self.transition_damage));
+                unit.damage_pierce(amount.value(self.transition_damage), random);
                 let (x, y) = unit.position();
                 let half_bounds = unit.bounds() / 2.0;
                 unit.emit_effect(

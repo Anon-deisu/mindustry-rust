@@ -439,7 +439,15 @@ impl TurretBuild {
         }
         Ok(())
     }
-    pub fn new(config: &TurretDefinition, block: &crate::world::Block) -> Self {
+    pub fn new(
+        config: &TurretDefinition,
+        block: &crate::world::Block,
+        sounds: &crate::modding::declared_sounds::DeclaredSounds,
+        building: &mut Building,
+    ) -> Self {
+        building.sound_loop = (config.loop_sound != "none").then(|| {
+            crate::audio::SoundLoop::new(sounds.reference(&config.loop_sound), config.loop_sound_volume)
+        });
         Self {
             special: match config {
                 TurretDefinition::Continuous(_) => {

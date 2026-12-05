@@ -45,7 +45,7 @@ impl JunctionBuild {
         position: K,
         source: K,
     ) -> bool {
-        let relative = world.facing_direction(source, position);
+        let relative = world.relative_direction(source, position);
         if relative == -1 || !self.buffer.accepts(relative as usize) {
             return false;
         }
@@ -62,7 +62,7 @@ impl JunctionBuild {
         item: ContentId,
         time: f32,
     ) {
-        let relative = world.facing_direction(source, position);
+        let relative = world.relative_direction(source, position);
         self.handle_item_direction(relative, item, time);
     }
 

@@ -13,7 +13,7 @@
 use super::{Frame, FrameworkMessage, read_frame, write_frame};
 use crate::io::data::{Reads, Writes};
 use crate::net::{
-    Host, network_io,
+    Host, administration::Ratekeeper, network_io,
     packet::PacketCodec,
     packets::{StreamBegin, StreamChunk},
 };
@@ -80,6 +80,12 @@ pub enum TransportEvent {
         address: SocketAddr,
     },
     ProtocolError {
+        id: Option<ConnectionId>,
+        address: SocketAddr,
+        error: io::Error,
+        server: bool,
+    },
+    UdpDecodeError {
         id: Option<ConnectionId>,
         address: SocketAddr,
         error: io::Error,
@@ -374,7 +380,6 @@ struct ServerSockets {
 struct ClientSockets {
     udp: UdpSocket,
     peer: Peer,
-    udp_errors: VecDeque<Instant>,
 }
 struct PendingClient {
     host: String,
@@ -387,6 +392,7 @@ pub struct ArcNetProvider {
     pending_client: Option<PendingClient>,
     peers: HashMap<ConnectionId, Peer>,
     events: Vec<TransportEvent>,
+    client_udp_error_rate: Ratekeeper,
     connect_filter: Option<Box<dyn Fn(IpAddr) -> bool + Send + Sync>>,
 }
 impl Default for ArcNetProvider {
@@ -402,6 +408,7 @@ impl ArcNetProvider {
             pending_client: None,
             peers: HashMap::new(),
             events: Vec::new(),
+            client_udp_error_rate: Ratekeeper::default(),
             connect_filter: None,
         }
     }
@@ -543,7 +550,6 @@ impl ArcNetProvider {
         self.client = Some(ClientSockets {
             udp,
             peer,
-            udp_errors: VecDeque::new(),
         });
         Ok(())
     }
@@ -736,8 +742,22 @@ impl ArcNetProvider {
         Ok(())
     }
     pub fn disconnect_client(&mut self) -> io::Result<()> {
+        self.client_udp_error_rate = Ratekeeper::default();
         self.pending_client = None;
         self.close_client(DisconnectReason::Closed)
+    }
+    /// Both the frame codec and the packet codec use ArcNetProvider's one
+    /// fixed-window UDP error rate, in their incoming transport order.
+    pub(crate) fn allow_client_udp_error(&mut self, error: &io::Error) -> bool {
+        if self
+            .client_udp_error_rate
+            .allow(crate::net::net::now_millis(), 5000, 5)
+        {
+            eprintln!("UDP network error: {error}");
+            true
+        } else {
+            false
+        }
     }
     pub fn close_server(&mut self) -> io::Result<()> {
         self.server = None;
@@ -866,7 +886,7 @@ impl ArcNetProvider {
                             }
                         }
                         Ok(None) => {}
-                        Err(error) => self.events.push(TransportEvent::ProtocolError {
+                        Err(error) => self.events.push(TransportEvent::UdpDecodeError {
                             id,
                             address,
                             error,
@@ -1012,17 +1032,7 @@ impl ArcNetProvider {
                             Ok(Some(frame)) => peer.received(frame, false, &mut self.events)?,
                             Ok(None) => {}
                             Err(error) => {
-                                let now = Instant::now();
-                                while client.udp_errors.front().is_some_and(|time| {
-                                    now.duration_since(*time) >= Duration::from_secs(5)
-                                }) {
-                                    client.udp_errors.pop_front();
-                                }
-                                client.udp_errors.push_back(now);
-                                if client.udp_errors.len() > 5 {
-                                    return Err(error);
-                                }
-                                self.events.push(TransportEvent::ProtocolError {
+                                self.events.push(TransportEvent::UdpDecodeError {
                                     id: Some(peer.id),
                                     address: peer.address,
                                     error,

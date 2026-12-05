@@ -345,13 +345,8 @@ fn on_explosion(
             0.0,
             Color::WHITE,
         );
-        combat.events.push(CombatEvent::Sound {
-            name: read_generator(definition, |config| config.explode_sound.clone()),
-            x,
-            y,
-            pitch: 1.0,
-            volume: 1.0,
-        });
+        let sound = read_generator(definition, |config| config.explode_sound.clone());
+        frame.services.sound_at(&mut world.rng, &sound, x, y, 1.0, 1.0);
 
         if read_generator(definition, |config| config.explosion_puddle_liquid).is_some() {
             let mut i = 0;

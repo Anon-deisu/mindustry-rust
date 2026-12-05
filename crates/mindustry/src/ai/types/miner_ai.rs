@@ -75,7 +75,6 @@ impl MinerAI {
         ) {
             unit.mine_tile = None;
         }
-        let mut transfer = None;
         if self.mining {
             if self.base.timer_get(1, context.time, 240.0) || self.target_item.is_none() {
                 let available = |item: ContentId| {
@@ -187,7 +186,7 @@ impl MinerAI {
                     Some(unit),
                 ) > 0
                 {
-                    transfer = Some(MinerTransfer {
+                    return Some(MinerTransfer {
                         building: core.object_ref(),
                         item: unit.stack.item,
                         amount: unit.stack.amount,
@@ -207,7 +206,39 @@ impl MinerAI {
                 context.delta,
             );
         }
+        Self::update_boosting(unit, definition, context);
+        None
+    }
+    /// Continues the original movement invocation after Call.transferItemTo
+    /// returns; clearing the stack and circling must follow its synchronous body.
+    pub fn finish_transfer(
+        &mut self,
+        unit: &mut Unit,
+        core: &BuildingRef,
+        context: &AiContext<'_>,
+    ) {
+        unit.clear_item();
+        self.mining = true;
+        let definition = context.units.unit_type(unit.type_id);
+        let position = {
+            let core = context.world.resolve_building_ref_with_detached(
+                context.units, core, &[], &[&*unit], &[],
+            );
+            Vec2::new(core.x, core.y)
+        };
+        self.base.circle(
+            unit,
+            definition,
+            position,
+            definition.range / 1.8,
+            self.base.pref_speed(unit, definition, context),
+            context.delta,
+        );
+        Self::update_boosting(unit, definition, context);
+    }
+    fn update_boosting(unit: &mut Unit, definition: &UnitType, context: &AiContext<'_>) {
         if !definition.flying {
+            let world = context.world;
             let air = world.block_ref(crate::content::Blocks::AIR);
             let floor_ref = world
                 .tile_world(unit.x, unit.y)
@@ -229,7 +260,6 @@ impl MinerAI {
                 context.delta,
             );
         }
-        transfer
     }
 }
 fn least_item(

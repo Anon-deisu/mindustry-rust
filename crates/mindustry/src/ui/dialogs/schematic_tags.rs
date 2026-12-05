@@ -4,7 +4,7 @@ use crate::{
     arc::graphics::Color,
     graphics::{
         Pal,
-        draw::{DrawList, FontKind, align},
+        draw::{DrawList, FontKind, TextureRegion, align},
     },
     ui::{
         Bundle, Styles, UiInput,
@@ -35,7 +35,7 @@ pub enum SchematicTagCommand {
 #[derive(Clone, Debug)]
 pub struct SchematicIconTag {
     pub tag: String,
-    pub region: String,
+    pub region: TextureRegion,
     pub title: String,
     pub group: crate::ctype::ContentType,
 }
@@ -109,7 +109,7 @@ struct Control {
     hit: Hit,
     label: String,
     icon: Option<&'static str>,
-    region: Option<String>,
+    region: Option<TextureRegion>,
     enabled: bool,
     tooltip: String,
 }
@@ -698,12 +698,23 @@ impl SchematicTags {
             }
             if let Some(region) = &control.region {
                 list.color = WHITE;
+                let size = 32.0 * ui.scale;
+                let [x, y, width, height] = crate::graphics::draw::glyph_drawable_rect(
+                    [
+                        control.bounds.x + (control.bounds.width - size) / 2.0,
+                        control.bounds.y + (control.bounds.height - size) / 2.0,
+                        size,
+                        size,
+                    ],
+                    [region.width, region.height],
+                    true,
+                );
                 list.sprite(
-                    region,
-                    control.bounds.x + control.bounds.width / 2.0,
-                    control.bounds.y + control.bounds.height / 2.0,
-                    32.0 * ui.scale,
-                    32.0 * ui.scale,
+                    &region.name,
+                    x + width / 2.0,
+                    y + height / 2.0,
+                    width,
+                    height,
                     0.0,
                 );
             }

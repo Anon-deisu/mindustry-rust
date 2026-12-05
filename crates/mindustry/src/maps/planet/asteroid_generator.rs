@@ -92,7 +92,15 @@ impl AsteroidGenerator {
         500
     }
 
-    pub fn asteroid(&mut self, world: &mut World, ax: i32, ay: i32, radius: i32) {
+    pub fn asteroid(
+        &mut self,
+        world: &mut World,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        ax: i32,
+        ay: i32,
+        radius: i32,
+    ) -> io::Result<()> {
         let random = self
             .rand
             .as_mut()
@@ -123,10 +131,11 @@ impl AsteroidGenerator {
                         ) * self.mag
                         < self.thresh
                 {
-                    world.set_floor_ref(x, y, floor.clone());
+                    world.set_floor_ref(x, y, floor.clone(), access, frame)?;
                 }
             }
         }
+        Ok(())
     }
 
     pub fn generate(
@@ -167,10 +176,10 @@ impl AsteroidGenerator {
         let (sx, sy) = (width / 2, height / 2);
         for index in 0..world.tiles.array.len() {
             let tile = world.tiles.geti(index);
-            world.set_floor(tile.x as i32, tile.y as i32, Blocks::EMPTY);
+            world.set_floor(tile.x as i32, tile.y as i32, Blocks::EMPTY, access, frame)?;
         }
         let radius = self.rand.as_mut().unwrap().random_int(30, 50);
-        self.asteroid(world, sx, sy, radius);
+        self.asteroid(world, access, frame, sx, sy, radius)?;
 
         let amount = self.rand.as_mut().unwrap().random_int(self.min, self.max);
         for _ in 0..amount {
@@ -178,7 +187,7 @@ impl AsteroidGenerator {
             let radius = random.random(self.rad_min, self.rad_max);
             let ax = random.random(radius, width as f32 - radius);
             let ay = random.random(radius, height as f32 - radius);
-            self.asteroid(world, ax as i32, ay as i32, radius as i32);
+            self.asteroid(world, access, frame, ax as i32, ay as i32, radius as i32)?;
         }
         let smalls = self
             .rand
@@ -192,7 +201,7 @@ impl AsteroidGenerator {
             let radius = random.random_int(1, 8) as f32;
             let ax = random.random(radius, width as f32 - radius);
             let ay = random.random(radius, height as f32 - radius);
-            self.asteroid(world, ax as i32, ay as i32, radius as i32);
+            self.asteroid(world, access, frame, ax as i32, ay as i32, radius as i32)?;
         }
 
         let (seed, floor_octaves, floor_persistence, floor_scale, floor_magnitude) =
@@ -302,37 +311,45 @@ impl AsteroidGenerator {
         let wall_ore_beryllium = world.block_ref(Blocks::WALL_ORE_BERYLLIUM);
         BasicGenerator::ore_around(
             world,
+            access,
+            frame,
             &ore_lead,
             &stone_wall,
             3,
             70.0,
             0.6 * self.lead_scale,
             &noise,
-        );
+        )?;
         BasicGenerator::ore(
             world,
+            access,
+            frame,
             &ore_copper,
             &ferric_stone,
             5.0,
             0.8 * self.copper_scale,
             &noise,
-        );
+        )?;
         BasicGenerator::ore(
             world,
+            access,
+            frame,
             &ore_thorium,
             &beryllic_stone,
             4.0,
             0.9 * self.thorium_scl,
             &noise,
-        );
+        )?;
         BasicGenerator::ore(
             world,
+            access,
+            frame,
             &ore_thorium,
             &carbon_stone,
             4.0,
             0.9 * self.thorium_scl,
             &noise,
-        );
+        )?;
         BasicGenerator::wall_ore(
             world,
             combat,
@@ -389,7 +406,9 @@ impl AsteroidGenerator {
             size_offset * edge.x + width / 2,
             size_offset * edge.y + height / 2,
             Blocks::SPAWN,
-        );
+            access,
+            frame,
+        )?;
         place_launch_loadout(sx, sy, world, combat, access, frame)?;
 
         frame.state.rules.planet_background = Some(PlanetParams {

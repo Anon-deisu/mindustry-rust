@@ -12,7 +12,7 @@ use crate::{
     ContentId, TeamId,
     arc::{graphics::Color, math::Rect},
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, combat_world::CombatEvent},
+    entities::CombatWorld,
     io::type_io::Object,
     net::{rpc::RpcPacket, rpc_schema::RpcId},
     world::{Building, BuildingRef, Definition},
@@ -188,8 +188,7 @@ impl DoorContext for DoorRuntimeContext<'_, '_, '_, '_> {
         let (x, y) = (building.x, building.y);
         door_sound(
             self.core.world,
-            self.core.combat,
-            self.core.frame.services.headless,
+            self.core.frame,
             sound,
             x,
             y,
@@ -331,8 +330,7 @@ impl AutoDoorContext for AutoDoorRuntimeContext<'_, '_, '_, '_> {
     fn sound(&mut self, building: &Building, name: &str) {
         door_sound(
             self.core.world,
-            self.core.combat,
-            self.core.frame.services.headless,
+            self.core.frame,
             name,
             building.x,
             building.y,
@@ -345,23 +343,16 @@ impl AutoDoorContext for AutoDoorRuntimeContext<'_, '_, '_, '_> {
 
 fn door_sound(
     world: &mut World,
-    combat: &mut CombatWorld,
-    headless: bool,
+    frame: &mut UnitFrameContext<'_, '_>,
     name: &str,
     x: f32,
     y: f32,
 ) {
-    if headless {
+    if frame.services.headless {
         return;
     }
     let pitch = world.rng.random(0.9, 1.1);
-    combat.events.push(CombatEvent::Sound {
-        name: name.into(),
-        x,
-        y,
-        pitch,
-        volume: 1.0,
-    });
+    frame.services.sound_at(&mut world.rng, name, x, y, pitch, 1.0);
 }
 
 fn update_pathfinder(

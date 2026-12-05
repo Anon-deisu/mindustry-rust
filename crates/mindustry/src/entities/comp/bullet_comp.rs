@@ -65,11 +65,18 @@ pub trait BulletContext {
     fn tile_at(&self, x: i32, y: i32) -> Option<BulletTile>;
     fn aim_building(&self, tile: TilePosition) -> Option<EntityId>;
     fn building_collides(&mut self, bullet: &Bullet, building: EntityId) -> bool;
+    fn building_collides_ref(&mut self, bullet: &Bullet, building: &crate::world::BuildingRef) -> bool;
     fn type_test_collision(&mut self, bullet: &Bullet, building: EntityId) -> bool;
+    fn type_test_collision_ref(&mut self, bullet: &Bullet, building: &crate::world::BuildingRef) -> bool;
     fn building_collision(
         &mut self,
         bullet: &mut Bullet,
         building: EntityId,
+    ) -> std::io::Result<bool>;
+    fn building_collision_ref(
+        &mut self,
+        bullet: &mut Bullet,
+        building: &crate::world::BuildingRef,
     ) -> std::io::Result<bool>;
     fn init_type(&mut self, bullet: &mut Bullet, definition: &BulletType) -> std::io::Result<()>;
     fn update_type(
@@ -92,11 +99,28 @@ pub trait BulletContext {
         target: EntityId,
         health: f32,
     ) -> std::io::Result<()>;
+    fn hit_entity_ref(
+        &mut self,
+        bullet: &mut Bullet,
+        definition: &BulletType,
+        target: &crate::entities::UnitRef,
+        health: f32,
+    ) -> std::io::Result<()>;
     fn hit_tile(
         &mut self,
         bullet: &mut Bullet,
         definition: &BulletType,
         building: EntityId,
+        x: f32,
+        y: f32,
+        initial_health: f32,
+        direct: bool,
+    ) -> std::io::Result<()>;
+    fn hit_tile_ref(
+        &mut self,
+        bullet: &mut Bullet,
+        definition: &BulletType,
+        building: &crate::world::BuildingRef,
         x: f32,
         y: f32,
         initial_health: f32,
@@ -327,11 +351,25 @@ impl Bullet {
         x: f32,
         y: f32,
     ) -> std::io::Result<()> {
+        let BulletPositionData::Unit(reference) = context.capture_target(other.id) else {
+            unreachable!("Bullet Hitboxc collisions are Unit objects");
+        };
+        self.collision_ref(definition, context, &reference, x, y)
+    }
+    pub fn collision_ref(
+        &mut self,
+        definition: &BulletType,
+        context: &mut impl BulletContext,
+        other: &crate::entities::UnitRef,
+        x: f32,
+        y: f32,
+    ) -> std::io::Result<()> {
+        let reference = BulletPositionData::Unit(other.clone());
         if definition.sticky {
             if self.sticky_target.is_none() {
                 self.x = x + self.vel.x;
                 self.y = y + self.vel.y;
-                self.stick_to(definition, context, other);
+                self.stick_to_ref(definition, context, reference);
             }
         } else {
             context.hit(self, definition, x, y)?;
@@ -339,10 +377,10 @@ impl Bullet {
                 self.hit = true;
                 self.remove(definition, context)?;
             } else {
-                self.collided.push(other.id);
+                self.collided.push(other.id());
             }
-            let health = context.target(other.id).unwrap().health.unwrap_or(0.0);
-            context.hit_entity(self, definition, other.id, health)?;
+            let health = context.resolve_target(&reference).health.unwrap();
+            context.hit_entity_ref(self, definition, other, health)?;
         }
         Ok(())
     }
@@ -352,10 +390,19 @@ impl Bullet {
         context: &impl BulletContext,
         other: BulletTarget,
     ) {
+        self.stick_to_ref(definition, context, context.capture_target(other.id));
+    }
+    fn stick_to_ref(
+        &mut self,
+        definition: &BulletType,
+        context: &impl BulletContext,
+        reference: BulletPositionData,
+    ) {
         self.lifetime += definition.sticky_extra_lifetime;
+        let other = context.resolve_target(&reference);
         self.sticky_target = Some(StickyTarget {
             id: other.id,
-            reference: context.capture_target(other.id),
+            reference,
             x: self.x - other.position.x,
             y: self.y - other.position.y,
             rotation: other.rotation.unwrap_or(0.0),

@@ -93,6 +93,28 @@ impl DirectionBridge {
         }
         None
     }
+    pub(crate) fn find_link_ref(
+        world: &World,
+        access: &crate::entities::UnitCombatAccess<'_>,
+        source: &crate::world::BuildingRef,
+        range: i32,
+    ) -> Option<crate::world::BuildingRef> {
+        use crate::world::blocks::defense::block_unit_world::resolve_building;
+        let building = resolve_building(world, access, source, None, None);
+        let [dx, dy] = crate::world::blocks::autotiler::direction(building.rotation);
+        for distance in 1..=range {
+            let reference = world
+                .tile(building.tile_x() + dx * distance, building.tile_y() + dy * distance)
+                .and_then(|tile| tile.build.as_ref());
+            if let Some(reference) = reference {
+                let other = resolve_building(world, access, reference, None, None);
+                if other.block == building.block && other.team == building.team {
+                    return Some(reference.clone());
+                }
+            }
+        }
+        None
+    }
 }
 #[derive(Clone, Debug, Default)]
 pub struct DirectionBridgeBuild {

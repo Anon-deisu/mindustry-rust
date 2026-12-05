@@ -2,6 +2,7 @@
 use super::{
     AiContext, ControllerState,
     boost_ai::BoostAI,
+    builder_ai::{BuilderAI, BuilderEnvironment, BuilderFallback},
     command_ai::{
         CommandBehavior, CommandContext, CommandError, CommandOwnerUpdate, CommandPathResult,
         CommandUpdate,
@@ -47,6 +48,9 @@ pub struct CommandWorld<'a, 'frame, 'services> {
     pub delta: f32,
 }
 impl CommandContext for CommandWorld<'_, '_, '_> {
+    fn kill_unit(&mut self, unit: &mut Unit, definition: &UnitType) {
+        unit.kill_frame(definition, &mut self.world.rng, self.frame.services);
+    }
     fn ai(&self) -> AiContext<'_> {
         AiContext {
             world: self.world,
@@ -76,6 +80,12 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         unit: &Unit,
     ) -> Result<Box<dyn CommandBehavior>, CommandError> {
         let mut controller = match factory {
+            ControllerFactory::Builder { always_flee: false, flee_range, only_assist } => {
+                let base = AIController::new(unit.id, self.time, &mut self.world.rng);
+                let mut builder = BuilderAI::new(base, false, flee_range, only_assist);
+                builder.init(unit, &self.frame.state.rules);
+                NestedController::Builder(builder)
+            }
             ControllerFactory::Missile => {
                 NestedController::Missile(MissileAI::new(unit.id, self.time))
             }
@@ -105,6 +115,75 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
             base.bind_unit_object(unit);
         }
         Ok(Box::new(controller))
+    }
+    fn update_builder(
+        &mut self,
+        controller: &mut BuilderAI,
+        unit: &mut Unit,
+        definition: &UnitType,
+        stances: &StanceBits,
+    ) -> Result<(), CommandError> {
+        controller.prepare_fallback(
+            unit, definition, self.frame.state, self.time, &mut self.world.rng,
+        );
+        if BuilderAI::use_fallback(unit, self.frame.state) {
+            match controller.fallback.as_mut().unwrap() {
+                BuilderFallback::Prebuild(ai) => {
+                    let transfer = {
+                        let visibility = crate::core::logic::frame_build_visibility(self.world, self.frame);
+                        let environment = crate::core::logic::frame_build_environment(self.world, self.frame, &visibility);
+                        let view = self.ai();
+                        ai.base.update_visuals(unit, definition, &view);
+                        ai.base.update_targeting(unit, definition, &view);
+                        ai.update_movement(unit, definition, &view, &environment)
+                    };
+                    if let Some(transfer) = transfer {
+                        let core = transfer.building.clone();
+                        self.transfer_mined_items(unit, transfer)?;
+                        ai.finish_transfer(unit, &self.ai(), &core);
+                    }
+                }
+                BuilderFallback::Flying(ai) => {
+                    {
+                        let view = self.ai();
+                        ai.base.update_visuals(unit, definition, &view);
+                        ai.update_targeting(unit, definition, &view);
+                    }
+                    if ai.base.should_unload_payload(unit, definition, &self.ai()) {
+                        self.drop_payload(unit, definition)?;
+                    }
+                    ai.update_movement(unit, definition, &self.ai());
+                }
+                BuilderFallback::Ground(ai) => {
+                    let stuck = {
+                        let view = self.ai();
+                        ai.base.update_visuals(unit, definition, &view);
+                        ai.base.update_targeting(unit, definition, &view);
+                        ai.update_movement(unit, definition, &view)
+                    };
+                    if let Some(radius) = stuck {
+                        self.ground_stuck(unit, radius);
+                    }
+                }
+            }
+        } else {
+            let visibility = crate::core::logic::frame_build_visibility(self.world, self.frame);
+            let build = crate::core::logic::frame_build_environment(self.world, self.frame, &visibility);
+            let environment = BuilderEnvironment {
+                build: &build,
+                players: &*self.frame.players,
+                near_enemy: None,
+            };
+            let view = self.ai();
+            controller.base.update_visuals(unit, definition, &view);
+            controller.update_targeting(
+                unit, definition, &view, !stances.get(UnitStance::HOLD_FIRE),
+            );
+            controller.update_movement(
+                unit, definition, &view, &environment, stances.get(UnitStance::HOLD_POSITION),
+            );
+        }
+        Ok(())
     }
     fn path_position(
         &mut self,
@@ -210,9 +289,10 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         carrier: &mut Unit,
         _definition: &UnitType,
         target: &crate::entities::UnitRef,
-    ) {
+    ) -> Result<(), CommandError> {
         self.units
-            .pickup_unit_payload_ref(self.world, carrier, target, self.frame);
+            .pickup_unit_payload_ref(self.world, carrier, target, self.frame)
+            .map_err(|error| CommandError::Operation(error.to_string()))
     }
     fn can_pickup_build_payload(
         &self,
@@ -343,23 +423,24 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         unit: &mut Unit,
         transfer: MinerTransfer,
     ) -> Result<(), CommandError> {
-        crate::entities::comp::miner_comp::MiningRuntime::transfer_to_building(
-            unit,
+        crate::net::item_transfer_calls::transfer_item_to(
             self.world,
+            self.units,
+            self.combat,
+            self.frame,
+            unit,
             transfer.item,
             transfer.amount,
             transfer.x,
             transfer.y,
             &transfer.building,
-            self.combat,
-            &mut crate::entities::UnitCombatAccess::new(self.units),
-            self.frame,
         )
         .map_err(|error| CommandError::Operation(error.to_string()))
     }
 }
 
 enum NestedController {
+    Builder(BuilderAI),
     Ground(GroundAI),
     Flying(FlyingAI),
     Missile(MissileAI),
@@ -373,6 +454,7 @@ enum NestedController {
 impl NestedController {
     fn base(&self) -> Option<&AIController> {
         match self {
+            Self::Builder(ai) => Some(&ai.base),
             Self::Ground(ai) => Some(&ai.base),
             Self::Flying(ai) => Some(&ai.base),
             Self::Missile(ai) => Some(&ai.base),
@@ -386,6 +468,7 @@ impl NestedController {
     }
     fn base_mut(&mut self) -> Option<&mut AIController> {
         match self {
+            Self::Builder(ai) => Some(&mut ai.base),
             Self::Ground(ai) => Some(&mut ai.base),
             Self::Flying(ai) => Some(&mut ai.base),
             Self::Missile(ai) => Some(&mut ai.base),
@@ -407,10 +490,42 @@ impl CommandBehavior for NestedController {
         if let Self::Repair(ai) = self {
             if let Some(target) = &ai.avoid { visitor(target); }
         }
+        if let Self::Builder(ai) = self {
+            if let Some(target) = &ai.enemy { visitor(target); }
+            if let Some(fallback) = &ai.fallback {
+                let base = match fallback {
+                    BuilderFallback::Prebuild(ai) => &ai.base,
+                    BuilderFallback::Flying(ai) => &ai.base,
+                    BuilderFallback::Ground(ai) => &ai.base,
+                };
+                if let Some(target) = &base.target { visitor(target); }
+                if let Some(target) = &base.bomber_target { visitor(target); }
+            }
+        }
     }
     fn visit_building_refs(&self, visitor: &mut dyn FnMut(&crate::world::BuildingRef)) {
         if let Self::Repair(ai) = self {
             if let Some(target) = &ai.damaged_target { visitor(target); }
+        }
+    }
+    fn visit_unit_refs(&self, visitor: &mut dyn FnMut(&crate::entities::UnitRef)) {
+        if let Self::Builder(ai) = self {
+            for reference in ai.assist_following.iter().chain(ai.following.iter()) {
+                visitor(reference);
+            }
+        }
+    }
+    fn visit_block_refs(&self, visitor: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        if let Self::Builder(BuilderAI { fallback: Some(BuilderFallback::Prebuild(ai)), .. }) = self {
+            ai.visit_block_refs(visitor);
+        }
+    }
+    fn visit_block_plan_refs(&self, visitor: &mut dyn FnMut(&crate::game::teams::BlockPlanRef)) {
+        if let Self::Builder(ai) = self {
+            if let Some(plan) = &ai.last_plan { visitor(plan); }
+            if let Some(BuilderFallback::Prebuild(ai)) = &ai.fallback {
+                if let Some(plan) = ai.last_plan_ref() { visitor(plan); }
+            }
         }
     }
     fn owner_update(&self) -> Option<CommandOwnerUpdate> {
@@ -432,6 +547,7 @@ impl CommandBehavior for NestedController {
     }
     fn set_unit(&mut self, unit: EntityId) {
         match self {
+            Self::Builder(ai) => ai.set_unit(unit),
             Self::None(ai) => ai.set_unit(unit),
             _ => self.base_mut().unwrap().unit_id = Some(unit),
         }
@@ -445,6 +561,7 @@ impl CommandBehavior for NestedController {
     ) -> Result<CommandUpdate, CommandError> {
         let mut stuck = None;
         match self {
+            Self::Builder(ai) => context.update_builder(ai, unit, definition, stances)?,
             Self::Ground(ai) => {
                 let view = context.ai();
                 ai.base.update_visuals(unit, definition, &view);
@@ -477,7 +594,9 @@ impl CommandBehavior for NestedController {
                 {
                     context.drop_payload(unit, definition)?;
                 }
-                ai.update_movement(unit, definition, &context.ai());
+                if ai.update_movement(unit, definition, &context.ai()) {
+                    context.kill_unit(unit, definition);
+                }
             }
             Self::Hug(ai) => {
                 let view = context.ai();
@@ -506,7 +625,9 @@ impl CommandBehavior for NestedController {
                     ai.update_movement(unit, definition, &view, Some((stances, context.stances())))
                 };
                 if let Some(transfer) = transfer {
+                    let core = transfer.building.clone();
                     context.transfer_mined_items(unit, transfer)?;
+                    ai.finish_transfer(unit, &core, &context.ai());
                 }
             }
             Self::None(ai) => ai.update_unit(),

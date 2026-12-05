@@ -122,6 +122,7 @@ enum Cell {
         overlay: Option<String>,
     },
     UnitPlan(UnitPlanCell),
+    ItemBoosters(ItemBoostersCell),
     UnitUpgrade([crate::ContentId; 2]),
     Table(InfoTable),
 }
@@ -255,6 +256,15 @@ impl InfoCell {
         }
     }
 }
+#[derive(Clone)]
+struct ItemBoostersCell {
+    unit: String,
+    time_period: f32,
+    speed_boost: f32,
+    range_boost: f32,
+    stacks: crate::world::consumers::RequirementArray<crate::type_::ItemStack>,
+}
+
 #[derive(Clone)]
 struct UnitPlanCell {
     unit: crate::ContentId,
@@ -2635,6 +2645,17 @@ impl ContentInfoDialog {
                 cells.push(Cell::RowBreak);
                 cells.push(Cell::Table(grid));
             }
+            StatValue::ItemBoosters { unit, time_period, speed_boost, range_boost, stacks } => {
+                cells.push(Cell::RowBreak);
+                cells.push(Cell::ItemBoosters(ItemBoostersCell {
+                    unit: unit.clone(),
+                    time_period: *time_period,
+                    speed_boost: *speed_boost,
+                    range_boost: *range_boost,
+                    stacks: stacks.clone(),
+                }));
+                cells.push(Cell::RowBreak);
+            }
             StatValue::SpeedBoosters {
                 unit,
                 amount,
@@ -2865,6 +2886,18 @@ impl ContentInfoDialog {
         bundle: &Bundle,
         cells: &mut Vec<Cell>,
     ) {
+        cells.push(Cell::Table(Self::item_stack_table(
+            stack, world, display_name, time_period, bundle,
+        )));
+    }
+
+    fn item_stack_table(
+        stack: &crate::type_::ItemStack,
+        world: &crate::core::World,
+        display_name: bool,
+        time_period: Option<f32>,
+        bundle: &Bundle,
+    ) -> InfoTable {
         let item = &world.items[stack.item as usize];
         let mut table = InfoTable {
             gap: 4.0,
@@ -2897,7 +2930,78 @@ impl ContentInfoDialog {
             row.push(InfoCell::text(&item.localized_name));
         }
         table.rows.push(row);
-        cells.push(Cell::Table(table));
+        table
+    }
+
+    fn draw_item_boosters(
+        &mut self,
+        list: &mut DrawList,
+        booster: &ItemBoostersCell,
+        world: &crate::core::World,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        x: f32,
+        y: f32,
+        grow: f32,
+    ) -> [f32; 2] {
+        let scale = self.scale;
+        let timed = !(booster.time_period < 0.0);
+        let mut items = Vec::new();
+        let mut items_width = 0.0_f32;
+        let mut items_height = 0.0;
+        for stack in booster.stacks.borrow().iter() {
+            let stack = stack.borrow();
+            let mut table = Self::item_stack_table(
+                &stack, world, true, timed.then_some(booster.time_period), bundle,
+            );
+            // displayItem's two overloads have distinct label padding.
+            table.gap = if timed { 2.0 } else if 4 + stack.amount > 99 { 4.0 } else { 0.0 };
+            if timed {
+                table.rows[0][1] = InfoCell::outline(format!(
+                    "{}\n[lightgray]{}{}",
+                    world.items[stack.item as usize].localized_name,
+                    auto_fixed(stack.amount as f32 / (booster.time_period / 60.0), 3),
+                    bundle.get("unit.persecond").unwrap(),
+                ));
+            }
+            let mut size = self.info_table_size(&table, metrics);
+            if timed { size[0] += 5.0 * scale; }
+            items_width = items_width.max(size[0] + 25.0 * scale);
+            items_height += size[1] + 20.0 * scale;
+            items.push((table, size));
+        }
+        let mut info = InfoTable::default();
+        if booster.range_boost != 0.0 {
+            info.text(format!("[lightgray]+[stat]{}[lightgray] {}",
+                auto_fixed(booster.range_boost / crate::world::TILE_SIZE, 2),
+                StatUnit::BLOCKS.localized(|key| bundle.get(key).unwrap().to_owned()),
+            ));
+        }
+        if booster.speed_boost != 0.0 {
+            info.text(format!("[lightgray]{}", booster.unit.replace(
+                "{0}", &format!("[stat]{}[lightgray]", auto_fixed(booster.speed_boost, 2)),
+            )));
+        }
+        let info_size = self.info_table_size(&info, metrics);
+        // The inner right-aligned table has a 3 px default right cell pad.
+        let panel_width = (items_width + info_size[0] + 28.0 * scale).max(grow - 10.0 * scale);
+        let panel_height = items_height.max(info_size[1] + 20.0 * scale);
+        let panel_x = x + 5.0 * scale;
+        let panel_y = y - 5.0 * scale;
+        styles.drawables["grayPanel"].draw(list,
+            Bounds::new(panel_x, panel_y - panel_height, panel_width, panel_height), scale, 1.0);
+        let mut item_y = panel_y - (panel_height - items_height) / 2.0;
+        for (table, size) in items {
+            self.draw_info_table(list, &table, styles, metrics,
+                panel_x + 15.0 * scale, item_y - 10.0 * scale, 0.0);
+            item_y -= size[1] + 20.0 * scale;
+        }
+        self.draw_info_table(list, &info, styles, metrics,
+            panel_x + panel_width - 18.0 * scale - info_size[0],
+            panel_y - 10.0 * scale, 0.0);
+        // StatValues uses padTop(5) and padBottom(-5) around this panel.
+        [panel_width + 10.0 * scale, panel_height]
     }
 
     fn number_cells(
@@ -3053,6 +3157,14 @@ impl ContentInfoDialog {
                             0.0
                         };
                         let size = self.draw_info_table(list, &table, styles, metrics, x, y, grow);
+                        x += size[0] + 10.0 * self.scale;
+                        row_height = row_height.max(size[1]);
+                    }
+                    Cell::ItemBoosters(booster) => {
+                        let size = self.draw_item_boosters(
+                            list, &booster, &logic.world, bundle, styles, metrics, x, y,
+                            pane.width - (40.0 + row.inset) * self.scale,
+                        );
                         x += size[0] + 10.0 * self.scale;
                         row_height = row_height.max(size[1]);
                     }

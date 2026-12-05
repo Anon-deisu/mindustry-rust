@@ -124,6 +124,10 @@ impl MetaWriteHooks for ServerSaveHooks<'_> {
     }
 }
 impl SaveRuntimeHooks for ServerSaveHooks<'_> {
+    fn block_post_init(&self, block: &mut mindustry::world::Block, items: &[mindustry::type_::Item]) {
+        block.post_init(items, &self.planets.all, mindustry::content::Planets::SUN);
+    }
+
     fn world_load_event(
         &mut self,
         logic: &mut Logic,
@@ -154,7 +158,12 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
             &mut mindustry::core::runtime_context::RuntimeServices<'_>,
         ) -> io::Result<()>,
     ) -> io::Result<()> {
+        let declared_sounds = logic.declared_sounds.clone();
+        let mut sound = mindustry::audio::playback::SilentSoundPlayback::new(
+            &declared_sounds, true,
+        );
         let mut services = mindustry::core::runtime_context::RuntimeServices {
+            sound: Some(&mut sound),
             announcements: None,
             announcement_text: None,
             events: self.simulation_events.clone(),

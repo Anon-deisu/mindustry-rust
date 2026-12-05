@@ -157,6 +157,9 @@ impl PrebuildAI {
         let mut transfer = None;
         if self.collecting_items {
             transfer = self.do_mining(unit, definition, context);
+            if transfer.is_some() {
+                return transfer;
+            }
         } else if let Some(plan_ref) = unit.plans.front().cloned() {
             let plan = plan_ref.borrow();
             let build_context = environment.context(world, context.units);
@@ -171,7 +174,7 @@ impl PrebuildAI {
                     || if plan.breaking {
                         Build::valid_break(&build_context, unit.team, plan.x, plan.y)
                     } else {
-                        Build::valid_place(
+                        Build::valid_place_with_detached(
                             &build_context,
                             plan.block.as_ref().unwrap(),
                             unit.team,
@@ -180,6 +183,7 @@ impl PrebuildAI {
                             plan.rotation,
                             true,
                             true,
+                            Some(unit),
                         )
                     });
             if valid {
@@ -213,7 +217,7 @@ impl PrebuildAI {
         {
             if let Some(plan_ref) = self.find_next_plan(unit, context) {
                 let plan = plan_ref.borrow();
-                if Build::valid_place(
+                if Build::valid_place_with_detached(
                     &environment.context(world, context.units),
                     &plan.block,
                     unit.team,
@@ -222,6 +226,7 @@ impl PrebuildAI {
                     plan.rotation as i32,
                     true,
                     true,
+                    Some(unit),
                 ) {
                     let core = world.resolve_building_ref(
                         context.units,
@@ -251,6 +256,17 @@ impl PrebuildAI {
                 }
             }
         }
+        self.finish_movement(unit, definition, context, moving);
+        transfer
+    }
+    fn finish_movement(
+        &self,
+        unit: &mut Unit,
+        definition: &UnitType,
+        context: &AiContext<'_>,
+        moving: bool,
+    ) {
+        let world = context.world;
         if !definition.flying {
             let air = world.block_ref(crate::content::Blocks::AIR);
             let floor_ref = world
@@ -274,28 +290,39 @@ impl PrebuildAI {
                 context.delta,
             );
         }
-        transfer
     }
-    /// Runs immediately after the caller applies Call.transferItemTo to the canonical core.
-    pub fn after_transfer(
+    /// Resumes immediately after the original synchronous Call.transferItemTo.
+    pub fn finish_transfer(
         &mut self,
-        unit: &Unit,
+        unit: &mut Unit,
         context: &AiContext<'_>,
         building: &crate::world::BuildingRef,
     ) {
+        unit.clear_item();
+        self.mining = true;
+        let core = context.world.resolve_building_ref_with_detached(
+            context.units, building, &[], &[unit], &[],
+        );
         if Self::can_build(
             unit,
-            context
-                .world
-                .resolve_building_ref_with_detached(
-                    context.units, building, &[], &[unit], &[],
-                ),
+            core,
             self.collect_block.as_ref().unwrap(),
             context.world,
             &context.state.rules,
         ) {
             self.collecting_items = false;
         }
+        let definition = context.units.unit_type(unit.type_id);
+        let position = Vec2::new(core.x, core.y);
+        self.base.circle(
+            unit,
+            definition,
+            position,
+            definition.range / 1.8,
+            self.base.pref_speed(unit, definition, context),
+            context.delta,
+        );
+        self.finish_movement(unit, definition, context, false);
     }
     fn do_mining(
         &mut self,
@@ -325,7 +352,6 @@ impl PrebuildAI {
         ) {
             unit.mine_tile = None;
         }
-        let mut transfer = None;
         if self.mining {
             let mut item = world
                 .resolve_block(block)
@@ -432,7 +458,7 @@ impl PrebuildAI {
                     Some(unit),
                 ) > 0
                 {
-                    transfer = Some(MinerTransfer {
+                    return Some(MinerTransfer {
                         building: core.object_ref(),
                         item: unit.stack.item,
                         amount: unit.stack.amount,
@@ -442,9 +468,7 @@ impl PrebuildAI {
                 }
                 unit.clear_item();
                 self.mining = true;
-                if transfer.is_none()
-                    && Self::can_build(unit, core, block, world, &context.state.rules)
-                {
+                if Self::can_build(unit, core, block, world, &context.state.rules) {
                     self.collecting_items = false;
                 }
             }
@@ -457,6 +481,6 @@ impl PrebuildAI {
                 context.delta,
             );
         }
-        transfer
+        None
     }
 }

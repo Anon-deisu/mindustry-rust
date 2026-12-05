@@ -38,7 +38,7 @@ pub struct PayloadMassDriver {
     pub receive_sound: String,
     pub shoot_sound_volume: f32,
     pub shake: f32,
-    pub transfer_lifetime: f32,
+    pub transfer_effect: String,
 }
 impl PayloadMassDriver {
     pub fn new(block: &mut Block) -> Self {
@@ -71,7 +71,7 @@ impl PayloadMassDriver {
             receive_sound: "massdriverReceive".into(),
             shoot_sound_volume: 0.7,
             shake: 3.0,
-            transfer_lifetime: 11.0,
+            transfer_effect: format!("{}-transfer", block.name),
         }
     }
     pub fn init(&mut self, base: &mut Block) {
@@ -277,9 +277,9 @@ impl PayloadDriverStateData {
             && other.block == building.block
             && other.team == building.team
             && matches!(
-                world.payloads.states.get(&other.id),
-                Some(super::PayloadState::Extra(
-                    super::extra_runtime::PayloadExtraState::MassDriver(_)
+                world.payloads.definitions.get(&other.block.object_id()).map(|definition| definition.borrow()).as_deref(),
+                Some(super::PayloadDefinition::Extra(
+                    super::extra_runtime::PayloadExtraDefinition::MassDriver(_)
                 ))
             )
             && (other.x - building.x).powi(2) + (other.y - building.y).powi(2)
@@ -561,30 +561,30 @@ pub struct PayloadMassDriverData {
     pub y: f32,
     pub ox: f32,
     pub oy: f32,
-    pub rotation: f32,
     pub payload: PayloadDriverReference,
+    pub unit_overlay: Option<super::unit_payload::PayloadOverlayRef>,
 }
 impl PayloadMassDriverData {
     pub fn draw(
         &self,
         payload: &mut Payload,
         progress: f32,
+        rotation: f32,
         draw: &mut DrawList,
         renderer: &mut impl super::render::PayloadDraw,
     ) {
         let fraction = Interp::SINE_IN.apply(progress);
-        draw.z = Layer::FLYING_UNIT_LOW - 1.0;
         payload.set(
             self.x + (self.ox - self.x) * fraction,
             self.y + (self.oy - self.y) * fraction,
-            self.rotation,
+            rotation,
         );
         renderer.draw_payload(
             payload,
             super::render::PayloadTransform {
                 x: self.x + (self.ox - self.x) * fraction,
                 y: self.y + (self.oy - self.y) * fraction,
-                rotation: self.rotation,
+                rotation,
             },
             draw,
         );
@@ -606,7 +606,6 @@ pub enum PayloadDriverEvent {
         intensity: f32,
         duration: f32,
     },
-    Transfer(PayloadMassDriverData),
 }
 
 fn transformed(rotation: f32, x: f32, y: f32) -> Vec2 {

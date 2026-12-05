@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/graphics/g3d/MeshBuilder.java
+// Source: Arc/extensions/g3d/src/arc/math/geom/Icosphere.java
 use super::planet_grid::PlanetGrid;
 use crate::arc::{graphics::Color, math::Vec3};
 use std::sync::Arc;
@@ -160,71 +161,85 @@ pub fn build_planet_grid(grid: &PlanetGrid, color: Color, scale: f32) -> MeshDat
 }
 
 pub fn build_icosphere(divisions: usize, radius: f32) -> MeshData {
-    let t = (1.0 + 5.0f32.sqrt()) / 2.0;
+    fn midpoint(points: &mut Vec<Vec3>, first: usize, second: usize) -> usize {
+        let sum = *points[first].cpy().add(points[second]);
+        let length = sum.len();
+        let index = points.len();
+        points.push(Vec3::new(sum.x / length, sum.y / length, sum.z / length));
+        index
+    }
+
+    fn subdivide(
+        first: usize,
+        second: usize,
+        third: usize,
+        points: &mut Vec<Vec3>,
+        indices: &mut Vec<u32>,
+        level: usize,
+    ) {
+        if level == 0 {
+            indices.extend([first as u32, second as u32, third as u32]);
+        } else {
+            let a = midpoint(points, first, second);
+            let b = midpoint(points, third, second);
+            let c = midpoint(points, first, third);
+            subdivide(first, a, c, points, indices, level - 1);
+            subdivide(a, second, b, points, indices, level - 1);
+            subdivide(c, b, third, points, indices, level - 1);
+            subdivide(a, b, c, points, indices, level - 1);
+        }
+    }
+
+    let t = (5.0f32.sqrt() - 1.0) / 2.0;
     let mut points = [
-        (-1., t, 0.),
-        (1., t, 0.),
         (-1., -t, 0.),
-        (1., -t, 0.),
-        (0., -1., t),
         (0., 1., t),
-        (0., -1., -t),
         (0., 1., -t),
-        (t, 0., -1.),
+        (1., t, 0.),
+        (1., -t, 0.),
+        (0., -1., -t),
+        (0., -1., t),
         (t, 0., 1.),
-        (-t, 0., -1.),
         (-t, 0., 1.),
+        (t, 0., -1.),
+        (-t, 0., -1.),
+        (-1., t, 0.),
     ]
     .into_iter()
     .map(|(x, y, z)| *Vec3::new(x, y, z).nor())
     .collect::<Vec<_>>();
-    let mut faces = vec![
-        [0, 11, 5],
-        [0, 5, 1],
-        [0, 1, 7],
-        [0, 7, 10],
+    let faces = [
+        [3, 7, 1],
+        [4, 7, 3],
+        [6, 7, 4],
+        [8, 7, 6],
+        [7, 8, 1],
+        [9, 4, 3],
+        [2, 9, 3],
+        [2, 3, 1],
+        [11, 2, 1],
+        [10, 2, 11],
+        [10, 9, 2],
+        [9, 5, 4],
+        [6, 4, 5],
+        [0, 6, 5],
+        [0, 11, 8],
+        [11, 1, 8],
+        [10, 0, 5],
+        [10, 5, 9],
+        [0, 8, 6],
         [0, 10, 11],
-        [1, 5, 9],
-        [5, 11, 4],
-        [11, 10, 2],
-        [10, 7, 6],
-        [7, 1, 8],
-        [3, 9, 4],
-        [3, 4, 2],
-        [3, 2, 6],
-        [3, 6, 8],
-        [3, 8, 9],
-        [4, 9, 5],
-        [2, 4, 11],
-        [6, 2, 10],
-        [8, 6, 7],
-        [9, 8, 1],
     ];
-    for _ in 0..divisions {
-        let mut edges = std::collections::HashMap::new();
-        let mut midpoint = |a: usize, b: usize| {
-            *edges.entry((a.min(b), a.max(b))).or_insert_with(|| {
-                let p = *points[a].cpy().add(points[b]).nor();
-                points.push(p);
-                points.len() - 1
-            })
-        };
-        faces = faces
-            .into_iter()
-            .flat_map(|[a, b, c]| {
-                let ab = midpoint(a, b);
-                let bc = midpoint(b, c);
-                let ca = midpoint(c, a);
-                [[a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]]
-            })
-            .collect();
+    let mut indices = Vec::new();
+    for [first, second, third] in faces {
+        subdivide(first, second, third, &mut points, &mut indices, divisions);
     }
     MeshData {
         vertices: points
             .into_iter()
             .map(|p| MeshVertex::colored(*p.cpy().scl(radius), Color::WHITE))
             .collect(),
-        indices: faces.into_iter().flatten().map(|i| i as u32).collect(),
+        indices,
         primitive: MeshPrimitive::Triangles,
     }
 }

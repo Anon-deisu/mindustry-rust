@@ -297,6 +297,7 @@ fn conduit_at(
             match wrapped {
                 0 => {
                     crop[0] += ROTATE_PAD;
+                    crop[2] -= ROTATE_PAD;
                     crop[3] -= ROTATE_PAD;
                 }
                 1 => {
@@ -306,10 +307,13 @@ fn conduit_at(
                 2 => {
                     crop[2] -= ROTATE_PAD;
                     crop[1] += ROTATE_PAD;
+                    crop[3] -= ROTATE_PAD;
                 }
                 _ => {
                     crop[0] += ROTATE_PAD;
                     crop[1] += ROTATE_PAD;
+                    crop[2] -= ROTATE_PAD;
+                    crop[3] -= ROTATE_PAD;
                 }
             }
         }
@@ -373,9 +377,12 @@ fn draw_region(
 ) {
     if let Some(bottom) = slice {
         let width = crop[2];
-        crop[2] /= 2.0;
+        crop[2] = (width / 2.0).floor();
         if bottom {
+            // Autotiler.botHalf sets the right UV first, then moves the left
+            // UV past it. TextureRegion keeps the reversed UVs and a positive width.
             crop[0] += width;
+            crop[2] -= width;
         }
     }
     draw.sprite_slice(
@@ -383,7 +390,7 @@ fn draw_region(
         crop,
         [x, y],
         [
-            crop[2] * region.scale * draw.scale[0],
+            crop[2].abs() * region.scale * draw.scale[0],
             crop[3] * region.scale * draw.scale[1],
         ],
         angle,

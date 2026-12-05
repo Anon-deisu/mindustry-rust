@@ -29,6 +29,29 @@ pub trait TechTreeContext {
     fn localized(&self, key: &str) -> Option<&str>;
 }
 
+/// Saving finished requirements reads content and mutates only Settings.
+pub trait TechNodeSaveContext {
+    fn save_content_name(&self, content: &ContentValue) -> &str;
+    fn save_item_name(&self, item: ContentId) -> &str;
+    fn save_setting_int(&self, key: &str) -> Option<i32>;
+    fn save_set_setting_int(&mut self, key: &str, value: i32);
+}
+
+impl<T: TechTreeContext + ?Sized> TechNodeSaveContext for T {
+    fn save_content_name(&self, content: &ContentValue) -> &str {
+        &self.content(content).name
+    }
+    fn save_item_name(&self, item: ContentId) -> &str {
+        self.item_name(item)
+    }
+    fn save_setting_int(&self, key: &str) -> Option<i32> {
+        self.setting_int(key)
+    }
+    fn save_set_setting_int(&mut self, key: &str, value: i32) {
+        self.set_setting_int(key, value);
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct TechNode {
     pub depth: i32,
@@ -61,12 +84,12 @@ impl TechNode {
             .collect();
         self.requirements = requirements;
     }
-    pub fn save(&self, context: &mut dyn TechTreeContext) {
-        let name = context.content(&self.content).name.clone();
+    pub fn save<C: TechNodeSaveContext + ?Sized>(&self, context: &mut C) {
+        let name = context.save_content_name(&self.content).to_owned();
         for stack in &self.finished_requirements {
-            let key = format!("req-{name}-{}", context.item_name(stack.item));
-            if context.setting_int(&key).unwrap_or(0) != stack.amount {
-                context.set_setting_int(&key, stack.amount);
+            let key = format!("req-{name}-{}", context.save_item_name(stack.item));
+            if context.save_setting_int(&key).unwrap_or(0) != stack.amount {
+                context.save_set_setting_int(&key, stack.amount);
             }
         }
     }

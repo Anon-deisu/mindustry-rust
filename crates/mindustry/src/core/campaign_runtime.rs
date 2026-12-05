@@ -1,0 +1,107 @@
+// Source: core/src/mindustry/core/Logic.java (campaign update order)
+// Source: core/src/mindustry/game/Universe.java
+// Source: core/src/mindustry/game/CampaignRules.java
+//! Campaign callbacks borrow the same simulation at each original call site.
+use std::io;
+
+use crate::{
+    TeamId,
+    core::{Logic, World, runtime_context::RuntimeServices,
+        simulation_events::{CombatEventScope, SimulationEventContext}},
+    entities::{UnitCombatAccess, UnitWorld},
+    game::{GameState, event_type::{SectorInvasionEvent, TurnEvent},
+        universe::{UniverseEvent, UniverseEventScope}},
+    service::AchievementContext,
+    type_::Planet,
+};
+
+pub fn reset_team_controllers(
+    world: &mut World,
+    units: &mut UnitWorld,
+    state: &GameState,
+    team: TeamId,
+) -> io::Result<()> {
+    let group = units.unit_group.clone();
+    group.begin_update();
+    while let Some(reference) = group.next_update() {
+        let unit = units.resolve_ref(world, &reference, None);
+        if unit.team == team && !unit.is_player() {
+            units.reset_controller_ref(world, &reference, &state.rules)
+                .map_err(io::Error::other)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn apply_campaign_rules(
+    world: &mut World,
+    units: &mut UnitWorld,
+    state: &mut GameState,
+    planet: &Planet,
+) -> io::Result<()> {
+    let is_game = state.is_game();
+    if let Some(team) = planet.campaign_rules.apply_before_controller_reset(
+        planet.show_rts_ai_rule, &mut state.rules, is_game,
+    ) {
+        reset_team_controllers(world, units, state, team)?;
+    }
+    planet.campaign_rules.apply_after_controller_reset(&mut state.rules);
+    Ok(())
+}
+
+pub fn update(
+    logic: &mut Logic,
+    services: &mut RuntimeServices<'_>,
+    delta: f32,
+) -> io::Result<()> {
+    let Logic { state, world, units, combat, pathfinder, fog, players, spawner, .. } = logic;
+    let RuntimeServices {
+        universe, planets, presets, settings, registry, net, events,
+        local_player_id, service, achievement, ..
+    } = services;
+    let network_client = net.client();
+    let network_server = net.server();
+    universe.update(
+        delta, planets, presets, state, world, units, settings, registry,
+        network_client, network_server,
+        |event, scope| {
+            let UniverseEventScope { state, world, units, planets, settings, .. } = scope;
+            let mut context = SimulationEventContext {
+                control: None,
+            capture: None,
+                world,
+                units: UnitCombatAccess::new(units),
+                combat: Some(CombatEventScope { combat, detached_bullet: None }),
+                state,
+                paths: pathfinder,
+                spawner,
+                fog,
+                players,
+                local_player_id: *local_player_id,
+                planets,
+                presets,
+                net,
+                settings,
+                service: service.as_deref_mut(),
+                achievement: AchievementContext {
+                    console_shown: achievement.console_shown,
+                    username: achievement.username,
+                },
+                detached_units: Vec::new(),
+                detached_buildings: Vec::new(),
+            };
+            match event {
+                UniverseEvent::ResetTeamControllers(team) => {
+                    reset_team_controllers(context.world, context.units.world, context.state, team)
+                }
+                UniverseEvent::RulesChanged => {
+                    crate::net::call::set_rules(context.net, &context.state.rules, registry, &context.world.blocks)
+                }
+                UniverseEvent::SectorInvasion(sector) => {
+                    events.fire(&mut context, &mut SectorInvasionEvent { sector })
+                }
+                UniverseEvent::Turn => events.fire(&mut context, &mut TurnEvent),
+            }
+        },
+    )
+}

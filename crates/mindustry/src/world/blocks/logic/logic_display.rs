@@ -5,11 +5,40 @@ use crate::{
     arc::graphics::Color,
     logic::{LExecutor, LogicAccess},
     world::{
-        Block, Building,
+        Block, Building, BuildingRef,
         meta::{BlockGroup, env},
     },
 };
 use std::collections::VecDeque;
+use std::{cell::Cell, rc::Rc, sync::atomic::{AtomicU64, Ordering}};
+
+static NEXT_DISPLAY_BUFFER: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug)]
+pub struct LogicDisplayBufferData {
+    pub id: u64,
+    pub width: i32,
+    pub height: i32,
+    disposed: Cell<bool>,
+}
+/// The original nullable FrameBuffer object shared by a display root, merge
+/// references and its native GPU allocation. Clone retains that one object.
+#[derive(Clone, Debug)]
+pub struct LogicDisplayBuffer(Rc<LogicDisplayBufferData>);
+impl LogicDisplayBuffer {
+    pub fn new(width: i32, height: i32) -> Self {
+        Self(Rc::new(LogicDisplayBufferData {
+            id: NEXT_DISPLAY_BUFFER.fetch_add(1, Ordering::Relaxed),
+            width, height, disposed: Cell::new(false),
+        }))
+    }
+    pub fn dispose(&self) { self.disposed.set(true); }
+    pub fn is_disposed(&self) -> bool { self.disposed.get() }
+}
+impl std::ops::Deref for LogicDisplayBuffer {
+    type Target = LogicDisplayBufferData;
+    fn deref(&self) -> &Self::Target { &self.0 }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DisplayImage {
@@ -70,22 +99,24 @@ impl LogicDisplay {
 }
 #[derive(Clone, Debug)]
 pub struct LogicDisplayBuild {
+    pub buffer: Option<LogicDisplayBuffer>,
     pub commands: VecDeque<i64>,
     pub operations: i64,
     pub index: i32,
-    pub root: crate::EntityId,
+    pub root: BuildingRef,
     pub color: Color,
     pub stroke: f32,
     pub transform: Option<crate::arc::math::Mat>,
 }
 impl LogicDisplayBuild {
     pub const VERSION: u8 = 1;
-    pub fn new(id: crate::EntityId, index: i32) -> Self {
+    pub fn new(reference: BuildingRef, index: i32) -> Self {
         Self {
+            buffer: None,
             commands: VecDeque::new(),
             operations: 0,
             index,
-            root: id,
+            root: reference,
             color: Color::new(1.0, 1.0, 1.0, 1.0),
             stroke: 1.0,
             transform: None,
@@ -93,6 +124,12 @@ impl LogicDisplayBuild {
     }
     pub fn drawable(building: &Building, block: &Block, access: LogicAccess) -> bool {
         !building.dead && (access.privileged || building.team == access.team && !block.privileged)
+    }
+    pub fn ensure_buffer(&mut self, definition: &LogicDisplay) -> &LogicDisplayBuffer {
+        self.buffer.get_or_insert_with(|| LogicDisplayBuffer::new(definition.display_size, definition.display_size))
+    }
+    pub fn remove_buffer(&mut self) {
+        if let Some(buffer) = self.buffer.take() { buffer.dispose(); }
     }
     pub fn draw(&mut self, buffer: &[i64]) {
         let added = buffer

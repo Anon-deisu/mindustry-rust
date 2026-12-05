@@ -19,7 +19,7 @@ pub const PATCH_FORMAT_VERSION: i32 = 2;
 pub use crate::ctype::ContentValue as PatchTarget;
 
 /// A synchronous host borrows application services separately from content
-/// mutation, then binds the current registry for each original Tile.remove.
+/// mutation, then binds the current registry for each original Tile setter.
 pub trait PatchWorldLifecycle {
     fn remove_tile(
         &mut self,
@@ -29,7 +29,29 @@ pub trait PatchWorldLifecycle {
         registry: &ContentRegistry,
         tile: &crate::world::TileRef,
     ) -> std::io::Result<()>;
+    fn set_floor(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        registry: &ContentRegistry,
+        tile: &crate::world::TileRef,
+        floor: ContentRef,
+    ) -> std::io::Result<()>;
+    fn set_overlay(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        registry: &ContentRegistry,
+        tile: &crate::world::TileRef,
+        overlay: ContentRef,
+    ) -> std::io::Result<()>;
 }
+
+/// The host lends its original planet collection for the block's synchronous
+/// virtual postInit call, without retaining it across other patch callbacks.
+pub type BlockPostInit<'a> = dyn FnMut(&mut crate::world::Block, &[crate::type_::Item]) + 'a;
 
 /// The canonical owners are borrowed, never copied into a parallel patch model.
 /// Maps can omit a unit owner only when their patches do not address unit/status content.
@@ -41,8 +63,11 @@ pub struct PatchContext<'a> {
     pub headless: bool,
     pub editor: bool,
     pub planet: Option<&'a str>,
+    pub block_post_init: &'a mut BlockPostInit<'a>,
     pub world_lifecycle: Option<&'a mut dyn PatchWorldLifecycle>,
     pub content_array_fix: Rc<Cell<bool>>,
+    pub effect_reader: &'a super::declared_assets::EffectReader<'a>,
+    pub sounds: super::declared_sounds::DeclaredSounds,
 }
 
 impl PatchContext<'_> {
@@ -166,6 +191,9 @@ impl PatchContext<'_> {
                 match &mut *definition.borrow_mut() {
                     LogisticsBlock::ConsumeGenerator(generator) => generator.after_patch(block),
                     LogisticsBlock::HeaterGenerator(generator) => generator.after_patch(block),
+                    // The anonymous ConsumeLiquid's efficiency captures its
+                    // outer consumeLiquid; inherited liquid/amount stay fixed.
+                    LogisticsBlock::LandingPad(config) => config.prepare_consumption(block),
                     _ => {}
                 }
             }
@@ -339,6 +367,13 @@ impl DataPatcher {
         }
         let mut registry = context.registry.clone();
         registry.set_current_mod(Some("dp".into()));
+        let loaded_sounds: HashSet<_> = context.world.processors.globals.vars.keys()
+            .filter_map(|name| name.strip_prefix("@sfx-").map(str::to_owned)).collect();
+        let mut assets = super::declared_assets::DeclaredReadAssets {
+            effect: context.effect_reader, sounds: &context.sounds,
+            headless: context.headless, allow_asset_loading: false,
+            loaded_sounds: &loaded_sounds,
+        };
         for value in &pending {
             match super::content_parser::ContentParser::read_definition_fields(
                 context.world,
@@ -346,6 +381,7 @@ impl DataPatcher {
                 &value.target,
                 &value.fields,
                 &registry,
+                &mut assets,
             ) {
                 Ok(warnings) => {
                     content[value.asset_index].warnings.extend(warnings.iter().cloned());
@@ -362,11 +398,28 @@ impl DataPatcher {
             if content[value.asset_index].errored {
                 continue;
             }
-            super::content_parser::initialize(
+            super::content_parser::initialize_init(
                 context.world,
                 context.units.as_deref_mut(),
                 &value.target,
             )?;
+        }
+        // DataPatcher performs all init calls before the virtual postInit pass.
+        for value in &pending {
+            if content[value.asset_index].errored {
+                continue;
+            }
+            super::content_parser::initialize_post(
+                context.world,
+                context.units.as_deref_mut(),
+                &value.target,
+                &mut *context.block_post_init,
+            )?;
+        }
+        for value in &pending {
+            if content[value.asset_index].errored {
+                continue;
+            }
             let name = registry.name(value.key.content_type, value.key.id).unwrap();
             let variable = if value.key.content_type == ContentType::Status {
                 format!("@status-{name}")
@@ -606,6 +659,13 @@ impl DataPatcher {
         let headless = context.headless;
         let sound_assets: HashSet<_> = context.world.processors.globals.vars.keys()
             .filter_map(|name| name.strip_prefix("@sfx-").map(str::to_owned)).collect();
+        let effect_reader = context.effect_reader;
+        let sounds = context.sounds.clone();
+        let mut assets = super::declared_assets::DeclaredReadAssets {
+            effect: effect_reader, sounds: &sounds, headless,
+            allow_asset_loading: false, loaded_sounds: &sound_assets,
+        };
+        let mut asset_warnings = Vec::new();
         let result = context.with_field(&target, &path, |field| {
             let requirement_field = field.requirement_field_identity();
             let record = if let Some(identity) = requirement_field {
@@ -638,11 +698,19 @@ impl DataPatcher {
                 self.records.push(PatchRecord { content: target.clone(), path: path.clone(), previous });
             }
             if append {
-                field.append_with_bullets(value, registry, bullets).map(|()| None)
+                assets.append(field, value, registry, bullets, &mut asset_warnings).map(|()| None)
             } else {
-                field.assign_with_assets(value, registry, bullets, &sound_assets, headless)
+                match field {
+                    field @ (Field::EffectName(_) | Field::OptionalEffectName(_)
+                        | Field::SoundName(_) | Field::SoundChoice(_) | Field::BlockDestroySound(_, _) | Field::Weapons(_)
+                        | Field::Consumers(_, _)) => {
+                        assets.assign(field, value, registry, &mut asset_warnings).map(|()| None)
+                    }
+                    field => field.assign_with_assets(value, registry, bullets, &sound_assets, headless),
+                }
             }
         });
+        report.warnings.extend(asset_warnings);
         match result {
             Ok(warning) => {
                 if let Some(warning) = warning { report.warnings.push(warning); }
@@ -764,6 +832,9 @@ pub fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> 
         let block = context.world.resolve_block_mut(&reference);
         if clear_config { block.last_config = None; }
         block.check_content_array_capacity(item_count, liquid_count);
+        context.world.logistics.check_content_array_capacity(
+            &reference, item_count, liquid_count,
+        );
     }
     if context.editor && !context.headless {
         let size = context.world.width() * context.world.height();
@@ -772,12 +843,26 @@ pub fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> 
             let floor = context.world.resolve_tile(&tile).floor.clone();
             if context.world.resolve_block(&floor).content.removed {
                 let mapped = replacement_block(context, &floor);
-                context.world.set_floor_on_tile(&tile, mapped);
+                context.world_lifecycle.as_deref_mut().unwrap().set_floor(
+                    context.world,
+                    context.units.as_deref_mut().unwrap(),
+                    context.combat.as_deref_mut().unwrap(),
+                    context.registry,
+                    &tile,
+                    mapped,
+                ).map_err(|error| error.to_string())?;
             }
             let overlay = context.world.resolve_tile(&tile).overlay.clone();
             if context.world.resolve_block(&overlay).content.removed {
                 let mapped = replacement_block(context, &overlay);
-                context.world.set_overlay_on_tile(&tile, mapped);
+                context.world_lifecycle.as_deref_mut().unwrap().set_overlay(
+                    context.world,
+                    context.units.as_deref_mut().unwrap(),
+                    context.combat.as_deref_mut().unwrap(),
+                    context.registry,
+                    &tile,
+                    mapped,
+                ).map_err(|error| error.to_string())?;
             }
             let block = context.world.resolve_tile(&tile).block.clone();
             if context.world.resolve_block(&block).content.removed {

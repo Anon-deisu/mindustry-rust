@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadConveyor.java
 use super::Payload;
 use crate::{
-    arc::math::Mathf,
+    arc::math::{Mathf, Vec2},
     world::{
         meta::{env, BlockGroup},
         Block, BlockStore, Building, TILE_SIZE,
@@ -75,6 +75,23 @@ impl Default for PayloadConveyorState {
     }
 }
 impl PayloadConveyorState {
+    pub fn unit_movement(
+        &self,
+        block: &PayloadConveyor,
+        building: &Building,
+        base: &Block,
+        mass: f32,
+    ) -> Option<Vec2> {
+        if !block.push_units || !building.enabled || self.last_interp == 0.0 {
+            return None;
+        }
+        let delta = (self.cur_interp - self.last_interp) * base.size as f32 * TILE_SIZE;
+        let mut movement = Vec2::ZERO;
+        movement
+            .trns(building.rotation as f32 * 90.0, delta * block.move_force)
+            .scl(1.0 / mass.max(201.0));
+        Some(movement)
+    }
     pub fn cur_step(block: &PayloadConveyor, time: f32) -> i32 {
         (time / block.move_time) as i32
     }

@@ -32,7 +32,7 @@ pub(super) fn take_unit(
     units: &mut UnitWorld,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     id: EntityId,
-) {
+) -> Result<(), LogicExecutionError> {
     let carrier = &units.units[&id];
     let definition = units.unit_type(carrier.type_id);
     let range = definition.hit_size * 2.0;
@@ -69,9 +69,11 @@ pub(super) fn take_unit(
     }
     if let Some(target) = closest {
         let mut carrier = units.units.remove(&id).unwrap();
-        units.pickup_unit_payload_ref(world, &mut carrier, &target, frame);
-        units.units.insert(id, carrier);
+        let result = units.pickup_unit_payload_ref(world, &mut carrier, &target, frame);
+        units.restore_updated_unit(carrier, true);
+        result?;
     }
+    Ok(())
 }
 
 pub(super) fn take_building(
@@ -107,7 +109,7 @@ pub(super) fn take_building(
     let target = building.id;
     let mut carrier = units.units.remove(&id).unwrap();
     let result = units.pickup_build_payload(world, &mut carrier, target, whole_building, combat, frame);
-    units.units.insert(id, carrier);
+    units.restore_updated_unit(carrier, true);
     result.map_err(Into::into)
 }
 

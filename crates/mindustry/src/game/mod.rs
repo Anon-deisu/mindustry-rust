@@ -27,6 +27,8 @@ pub mod sector_info;
 pub mod spawn_group;
 mod stats_json;
 pub mod team;
+pub mod team_cleanup;
+pub mod team_cleanup_events;
 pub mod team_unit_count;
 pub mod teams;
 pub mod universe;

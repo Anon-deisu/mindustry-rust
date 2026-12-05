@@ -1,0 +1,176 @@
+{
+  "map_file": "target/assets/maps/serpulo/groundZero.msav",
+  "map_sha256": "6b9bc50213d1ff43a6fea0d340150874d3b4e572435fdad381779dfd1cbe903f",
+  "save_version": 13,
+  "dimensions": [
+    256,
+    256
+  ],
+  "all_buildings": 61,
+  "logic_buildings": 5,
+  "regions": {
+    "meta": {
+      "offset": 12,
+      "size": 5545
+    },
+    "patches": {
+      "offset": 5561,
+      "size": 8
+    },
+    "content": {
+      "offset": 5573,
+      "size": 9867
+    },
+    "map": {
+      "offset": 15444,
+      "size": 39240
+    },
+    "entities": {
+      "offset": 54688,
+      "size": 26
+    },
+    "markers": {
+      "offset": 54718,
+      "size": 2
+    },
+    "custom": {
+      "offset": 54724,
+      "size": 4
+    }
+  },
+  "planet_data_file": "target/assets/planets/serpulo.json",
+  "planet_data_sha256": "b740f760d69257de9ad523d2e3ea6f0eb8540187b71e8a5559f751e5fdd03753",
+  "groundzero_sector_from_official_planet_data": 170,
+  "processors": [
+    {
+      "x": 94,
+      "y": 42,
+      "block": "world-processor",
+      "block_saved_id": 442,
+      "building_revision": 4,
+      "building_chunk_offset": 39321,
+      "building_chunk_bytes": 139,
+      "compressed_offset": 39337,
+      "compressed_bytes": 85,
+      "logic_version": 1,
+      "links": 0,
+      "code_sha256": "78b70f40ef519aea86f572349e4e6d173a72da571d8ffccdf5cded5feca925d7",
+      "opcodes": {
+        "getflag": 1,
+        "jump": 1,
+        "setflag": 1,
+        "spawnwave": 1
+      },
+      "unsupported_113c": [
+        "spawnwave"
+      ],
+      "mlog_file": "world-processor-94-42.mlog"
+    },
+    {
+      "x": 95,
+      "y": 42,
+      "block": "world-processor",
+      "block_saved_id": 442,
+      "building_revision": 4,
+      "building_chunk_offset": 39468,
+      "building_chunk_bytes": 155,
+      "compressed_offset": 39484,
+      "compressed_bytes": 101,
+      "logic_version": 1,
+      "links": 0,
+      "code_sha256": "9aff560c89aacf427aa3da74397877c0001035fe3e0643a1660117e03010a913",
+      "opcodes": {
+        "getflag": 1,
+        "jump": 1,
+        "setflag": 1,
+        "setrule": 2
+      },
+      "unsupported_113c": [
+        "setrule"
+      ],
+      "mlog_file": "world-processor-95-42.mlog"
+    },
+    {
+      "x": 96,
+      "y": 42,
+      "block": "world-processor",
+      "block_saved_id": 442,
+      "building_revision": 4,
+      "building_chunk_offset": 39631,
+      "building_chunk_bytes": 186,
+      "compressed_offset": 39647,
+      "compressed_bytes": 132,
+      "logic_version": 1,
+      "links": 0,
+      "code_sha256": "70bf54b59c62610f5d171a7b2ac26325a11088e9c87a3b12178ae656a4d7ed97",
+      "opcodes": {
+        "fetch": 2,
+        "op": 2,
+        "sensor": 1,
+        "jump": 1,
+        "setflag": 1,
+        "stop": 1
+      },
+      "unsupported_113c": [],
+      "mlog_file": "world-processor-96-42.mlog"
+    },
+    {
+      "x": 94,
+      "y": 43,
+      "block": "world-processor",
+      "block_saved_id": 442,
+      "building_revision": 4,
+      "building_chunk_offset": 39877,
+      "building_chunk_bytes": 212,
+      "compressed_offset": 39893,
+      "compressed_bytes": 152,
+      "logic_version": 1,
+      "links": 0,
+      "code_sha256": "2830ec49ca659d102144337f4e3067da9cf124b05d43809e6f51cb22a6fb02ab",
+      "opcodes": {
+        "getflag": 2,
+        "jump": 2,
+        "setflag": 1,
+        "setrule": 1,
+        "cutscene": 2,
+        "wait": 1,
+        "stop": 1
+      },
+      "unsupported_113c": [
+        "cutscene",
+        "setrule"
+      ],
+      "mlog_file": "world-processor-94-43.mlog"
+    },
+    {
+      "x": 96,
+      "y": 43,
+      "block": "world-processor",
+      "block_saved_id": 442,
+      "building_revision": 4,
+      "building_chunk_offset": 40101,
+      "building_chunk_bytes": 185,
+      "compressed_offset": 40117,
+      "compressed_bytes": 131,
+      "logic_version": 1,
+      "links": 0,
+      "code_sha256": "64fd2ca072cb29ca460191d772a919fd0c19a37cb8647de3a70cc18956d5ce24",
+      "opcodes": {
+        "fetch": 2,
+        "sensor": 1,
+        "op": 2,
+        "jump": 1,
+        "setflag": 1,
+        "stop": 1
+      },
+      "unsupported_113c": [],
+      "mlog_file": "world-processor-96-43.mlog"
+    }
+  ],
+  "unsupported_opcodes_113c": [
+    "cutscene",
+    "setrule",
+    "spawnwave"
+  ],
+  "parse_source": "SaveIO v13 regions; SaveVersion.read_map_format; LogicBlock.decompress; no World instantiated"
+}

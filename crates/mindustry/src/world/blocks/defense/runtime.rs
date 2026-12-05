@@ -422,6 +422,7 @@ impl DefenseRuntime {
         time: f32,
         random: &mut crate::arc::math::Rand,
         units: &mut UnitWorld,
+        sounds: &crate::modding::declared_sounds::DeclaredSounds,
     ) -> Option<DefensePayloadState> {
         let block = building.block.object_id();
         if let Some(config) = self.blocks.get(&block) {
@@ -433,7 +434,7 @@ impl DefenseRuntime {
             });
         }
         if let Some(config) = self.turrets.blocks.get(&block) {
-            let turret = super::turrets::TurretBuild::new(&config.borrow(), base);
+            let turret = super::turrets::TurretBuild::new(&config.borrow(), base, sounds, building);
             return Some(DefensePayloadState {
                 defense: None,
                 turret: Some(turret),
@@ -509,8 +510,9 @@ impl DefenseRuntime {
             crate::ctype::ContentType,
             ContentId,
         ) -> Option<crate::world::blocks::payloads::PayloadContent>,
+        sounds: &crate::modding::declared_sounds::DeclaredSounds,
     ) -> std::io::Result<Option<DefensePayloadState>> {
-        let Some(mut state) = self.create_payload_state(building, base, time, random, units) else {
+        let Some(mut state) = self.create_payload_state(building, base, time, random, units, sounds) else {
             return Ok(None);
         };
         self.read_payload_state_into(&building.block, &mut state, input, revision, resolve_item, resolve_payload)?;
@@ -614,6 +616,7 @@ impl DefenseRuntime {
         time: f32,
         random: &mut crate::arc::math::Rand,
         units: &mut UnitWorld,
+        sounds: &crate::modding::declared_sounds::DeclaredSounds,
     ) {
         if let Some(config) = self.blocks.get(&building.block.object_id()) {
             self.states.insert(
@@ -621,7 +624,7 @@ impl DefenseRuntime {
                 new_defense_state(&config.borrow(), building, base, time, random, units),
             );
         }
-        self.turrets.initialize_new_state(building, base);
+        self.turrets.initialize_new_state(building, base, sounds);
     }
     pub fn created(&mut self, building: &Building) {
         if let Some(DefenseState::TargetDummy(state)) = self.states.get_mut(&building.id) {
@@ -802,21 +805,6 @@ impl DefenseRuntime {
         }
     }
     pub fn remove_state(&mut self, building: &Building) -> DefensePayloadState {
-        if let Some(definition) = self.turrets.blocks.get(&building.block.object_id()) {
-            let config = definition.borrow();
-            if config.loop_sound != "none" {
-                self.turrets
-                    .events
-                    .push(super::turrets::turret::TurretEvent::Loop {
-                        building: building.id,
-                        name: config.loop_sound.clone(),
-                        x: building.x,
-                        y: building.y,
-                        playing: false,
-                        volume: 0.0,
-                    });
-            }
-        }
         DefensePayloadState {
             defense: self.states.remove(&building.id),
             turret: self.turrets.states.remove(&building.id),

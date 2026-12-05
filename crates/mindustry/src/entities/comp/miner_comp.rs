@@ -352,13 +352,10 @@ impl MiningRuntime {
                     }
                 }
                 if !headless {
-                    self.events.push(MiningEvent::SoundLoop {
-                        unit: unit.id,
-                        sound: definition.mine_sound.clone(),
-                        x: unit.x,
-                        y: unit.y,
-                        volume: definition.mine_sound_volume,
-                    });
+                    frame.services.sound_loop_at(
+                        &definition.mine_sound, unit.x, unit.y,
+                        definition.mine_sound_volume, 1.0,
+                    );
                 }
             }
         }

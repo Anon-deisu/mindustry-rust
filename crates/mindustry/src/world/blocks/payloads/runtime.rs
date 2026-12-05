@@ -251,6 +251,32 @@ pub struct PayloadRuntime {
     pub events: Vec<super::update::PayloadEvent>,
 }
 impl PayloadRuntime {
+    pub fn unit_on(
+        world: &World,
+        units: &UnitWorld,
+        receiver: &crate::world::BuildingRef,
+        unit: &mut Unit,
+        unit_type: &UnitType,
+    ) {
+        let building = super::update::resolve_payload_build(world, units, receiver, Some(unit));
+        let Some(definition) = world.payloads.definitions.get(&building.block.object_id()) else {
+            return;
+        };
+        let movement = {
+            let definition = definition.borrow();
+            let block = match &*definition {
+                PayloadDefinition::Conveyor(block) => block,
+                PayloadDefinition::Router(block) => &block.conveyor,
+                _ => return,
+            };
+            super::update::payload_state(world, units, receiver, Some(unit))
+                .conveyor()
+                .unit_movement(block, building, world.resolve_block(&building.block), unit.mass())
+        };
+        if let Some(movement) = movement {
+            unit.move_by(unit_type, world, movement.x, movement.y);
+        }
+    }
     pub fn maximum_accepted(
         world: &World,
         id: EntityId,

@@ -73,11 +73,12 @@ impl EditorTool {
         world: &mut World,
         x: i32,
         y: i32,
-        mode: i32,
+        modes: &[i32; Self::ALL.len()],
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
+        let mode = modes[self as usize];
         let team = editor.draw_team;
         match self {
             Self::Zoom | Self::Line => {}
@@ -117,8 +118,8 @@ impl EditorTool {
                         mode == 1,
                         mode == 3,
                         |world, tile| match mode {
-                            0 => tile.block != air || floor,
-                            3 => world.floor(&tile.floor).unwrap().is_liquid,
+                            0 => world.resolve_tile(tile).block != air || floor,
+                            3 => world.floor(&world.resolve_tile(tile).floor).unwrap().is_liquid,
                             _ => true,
                         },
                         place_ended,
@@ -132,7 +133,7 @@ impl EditorTool {
                 let air = world.block_ref(Blocks::AIR);
                 for (x, y) in brush_tiles(editor, world, x, y) {
                     if mode == 0 {
-                        EditorTile::set_overlay(editor, world, x, y, air.clone(), false);
+                        EditorTile::set_overlay(editor, world, x, y, air.clone(), false, access, frame)?;
                     } else {
                         EditorTile::set_block(
                             editor,
@@ -150,22 +151,17 @@ impl EditorTool {
                     }
                 }
             }
-            Self::Fill => fill(editor, world, x, y, mode, combat, access, frame)?,
+            Self::Fill => fill(editor, world, x, y, modes, combat, access, frame)?,
             Self::Spray => {
                 let block = editor.draw_block.clone();
-                let points = brush_tiles(editor, world, x, y);
                 if world.resolve_block(&block).is_floor() {
-                    for (x, y) in points {
+                    for (x, y) in brush_tiles(editor, world, x, y) {
                         if world.rng.chance(0.012) {
                             let block = editor.draw_block.clone();
-                            EditorTile::set_floor(editor, world, x, y, block, false);
+                            EditorTile::set_floor(editor, world, x, y, block, false, access, frame)?;
                         }
                     }
                 } else {
-                    let selected: std::collections::HashSet<_> = points
-                        .into_iter()
-                        .filter(|_| world.rng.chance(0.012))
-                        .collect();
                     let air = world.block_ref(Blocks::AIR);
                     editor.draw_blocks(
                         world,
@@ -173,9 +169,9 @@ impl EditorTool {
                         y,
                         false,
                         false,
-                        |_, tile| {
-                            selected.contains(&(tile.x as i32, tile.y as i32))
-                                && (mode != 0 || tile.block != air)
+                        |world, tile| {
+                            world.rng.chance(0.012)
+                                && (mode != 0 || world.resolve_tile(tile).block != air)
                         },
                         place_ended,
                         combat,
@@ -206,12 +202,16 @@ impl EditorTool {
             }
         }
         for (x, y) in line_tiles(from, to) {
-            Self::Pencil.touched(
-                editor,
+            let air = world.block_ref(Blocks::AIR);
+            let floor = world.resolve_block(&editor.draw_block).is_floor();
+            editor.draw_blocks(
                 world,
                 x,
                 y,
-                if mode == 0 { 0 } else { -1 },
+                false,
+                false,
+                |world, tile| mode != 0 || world.resolve_tile(tile).block != air || floor,
+                place_ended,
                 combat,
                 access,
                 frame,
@@ -293,11 +293,12 @@ fn fill(
     world: &mut World,
     x: i32,
     y: i32,
-    mode: i32,
+    modes: &[i32; EditorTool::ALL.len()],
     combat: &mut CombatWorld,
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
 ) -> std::io::Result<()> {
+    let mode = modes[EditorTool::Fill as usize];
     let Some(origin) = world.tile(x, y) else {
         return Ok(());
     };
@@ -314,7 +315,7 @@ fn fill(
     let team = editor.draw_team;
     let rotation = editor.rotation;
     if world.resolve_block(&block).is_multiblock() && (mode == -1 || mode == 0) {
-        EditorTool::Pencil.touched(editor, world, x, y, -1, combat, access, frame)?;
+        EditorTool::Pencil.touched(editor, world, x, y, modes, combat, access, frame)?;
         return Ok(());
     }
     if (mode == -1 || mode == 0) && world.resolve_block(&origin_block).is_multiblock() {
@@ -348,7 +349,7 @@ fn fill(
     {
         return Ok(());
     }
-    let matches = |tile: &Tile| match mode {
+    let matches = |world: &World, tile: &Tile| match mode {
         1 => {
             world.resolve_block(&tile.block).synthetic()
                 && world
@@ -380,46 +381,69 @@ fn fill(
             }
         }
     };
-    let mut selected = Vec::new();
-    if mode == 0 || mode == 1 {
-        selected.extend(
-            world
-                .tiles
-                .iter()
-                .filter(|tile| matches(tile))
-                .map(|tile| (tile.x as i32, tile.y as i32)),
-        );
-    } else {
-        let mut pending = vec![(x, y)];
-        let mut visited = vec![false; world.tiles.array.len()];
-        while let Some((x, y)) = pending.pop() {
-            let Some(tile) = world.tile(x, y) else {
-                continue;
-            };
-            let index = tile.array(world.width());
-            if visited[index] {
-                continue;
-            }
-            visited[index] = true;
-            if !matches(tile) {
-                continue;
-            }
-            selected.push((x, y));
-            pending.extend([(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]);
-        }
-    }
     let mut was_static = std::collections::HashSet::new();
-    for (x, y) in selected {
-        match mode {
-            1 => EditorTile::set_team(editor, world, x, y, team, false, access, frame),
-            2 => {
-                if origin_block != air {
+    fill_tiles(
+        editor,
+        world,
+        x,
+        y,
+        mode == 0 || mode == 1,
+        mode == 4,
+        matches,
+        |editor, world, x, y| {
+            match mode {
+                1 => EditorTile::set_team(editor, world, x, y, team, false, access, frame),
+                2 => {
+                    if origin_block != air {
+                        EditorTile::set_block(
+                            editor,
+                            world,
+                            x,
+                            y,
+                            air.clone(),
+                            0,
+                            0,
+                            false,
+                            combat,
+                            access,
+                            frame,
+                        )?;
+                    } else {
+                        EditorTile::set_overlay(editor, world, x, y, air.clone(), false, access, frame)?;
+                    }
+                }
+                3 => {
+                    let mut rotation = 0;
+                    for (bit, (dx, dy)) in [
+                        (1, 0),
+                        (1, 1),
+                        (0, 1),
+                        (-1, 1),
+                        (-1, 0),
+                        (-1, -1),
+                        (0, -1),
+                        (1, -1),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        if world.tile(x + dx, y + dy).is_some_and(|other| {
+                            !world.resolve_block(&other.block).is_static()
+                                && !was_static.contains(&other.pos())
+                        }) {
+                            rotation |= 1 << bit;
+                        }
+                    }
                     EditorTile::set_block(
                         editor,
                         world,
                         x,
                         y,
-                        air.clone(),
+                        if rotation == 0 {
+                            air.clone()
+                        } else {
+                            cliff.clone()
+                        },
                         0,
                         0,
                         false,
@@ -427,115 +451,156 @@ fn fill(
                         access,
                         frame,
                     )?;
-                } else {
-                    EditorTile::set_overlay(editor, world, x, y, air.clone(), false);
-                }
-            }
-            3 => {
-                let mut rotation = 0;
-                for (bit, (dx, dy)) in [
-                    (1, 0),
-                    (1, 1),
-                    (0, 1),
-                    (-1, 1),
-                    (-1, 0),
-                    (-1, -1),
-                    (0, -1),
-                    (1, -1),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    if world.tile(x + dx, y + dy).is_some_and(|other| {
-                        !world.resolve_block(&other.block).is_static()
-                            && !was_static.contains(&other.pos())
-                    }) {
-                        rotation |= 1 << bit;
-                    }
-                }
-                EditorTile::set_block(
-                    editor,
-                    world,
-                    x,
-                    y,
                     if rotation == 0 {
-                        air.clone()
-                    } else {
-                        cliff.clone()
-                    },
-                    0,
-                    0,
-                    false,
-                    combat,
-                    access,
-                    frame,
-                )?;
-                if rotation == 0 {
-                    was_static.insert(world.tiles.getn(x, y).pos());
-                }
-                world.tiles.getn_mut(x, y).data = rotation as i8;
-            }
-            4 => {
-                let block = editor.draw_block.clone();
-                EditorTile::set_overlay(editor, world, x, y, block, false);
-            }
-            _ => {
-                if world.resolve_block(&editor.draw_block).save_data {
-                    let tile = world.tiles.getn(x, y);
-                    editor.add_tile_op(TileOp::get(
-                        x,
-                        y,
-                        OperationType::Data,
-                        TileOpData::get(tile.data, tile.floor_data, tile.overlay_data),
-                    ));
-                    editor.add_tile_op(TileOp::get(
-                        x,
-                        y,
-                        OperationType::DataExtra,
-                        tile.extra_data,
-                    ));
-                }
-                let drawn = editor.draw_block.clone();
-                if is_overlay {
-                    EditorTile::set_overlay(editor, world, x, y, drawn, false);
-                } else if is_floor {
-                    EditorTile::set_floor(editor, world, x, y, drawn, false);
-                    if !world
-                        .resolve_block(&world.tiles.getn(x, y).overlay)
-                        .is_overlay()
-                        && !world
-                            .floor(&world.tiles.getn(x, y).floor)
-                            .unwrap()
-                            .supports_overlay
-                    {
-                        EditorTile::set_overlay(editor, world, x, y, air.clone(), false);
+                        was_static.insert(world.tiles.getn(x, y).pos());
                     }
-                } else {
-                    let team = editor.draw_team;
-                    EditorTile::set_block(
-                        editor, world, x, y, drawn, team, 0, false, combat, access, frame,
-                    )?;
+                    world.tiles.getn_mut(x, y).data = rotation as i8;
                 }
-                if !world.resolve_block(&editor.draw_block).synthetic()
-                    && world.resolve_block(&editor.draw_block).save_config
-                {
-                    place_ended(
-                        world,
-                        x,
-                        y,
-                        &editor.draw_block,
-                        rotation,
-                        combat,
-                        access,
-                        frame,
-                    )?;
-                    editor
-                        .invalidations
-                        .static_tiles
-                        .insert(world.tiles.getn(x, y).pos());
+                4 => {
+                    if world.tiles.getn(x, y).overlay != editor.draw_block {
+                        let block = editor.draw_block.clone();
+                        EditorTile::set_overlay(editor, world, x, y, block, false, access, frame)?;
+                    }
+                }
+                _ => {
+                    if world.resolve_block(&editor.draw_block).save_data {
+                        let tile = world.tiles.getn(x, y);
+                        editor.add_tile_op(TileOp::get(
+                            x,
+                            y,
+                            OperationType::Data,
+                            TileOpData::get(tile.data, tile.floor_data, tile.overlay_data),
+                        ));
+                        editor.add_tile_op(TileOp::get(
+                            x,
+                            y,
+                            OperationType::DataExtra,
+                            tile.extra_data,
+                        ));
+                    }
+                    let drawn = editor.draw_block.clone();
+                    if is_overlay {
+                        EditorTile::set_overlay(editor, world, x, y, drawn, false, access, frame)?;
+                    } else if is_floor {
+                        EditorTile::set_floor(editor, world, x, y, drawn, false, access, frame)?;
+                        if !world
+                            .resolve_block(&world.tiles.getn(x, y).overlay)
+                            .is_overlay()
+                            && !world
+                                .floor(&world.tiles.getn(x, y).floor)
+                                .unwrap()
+                                .supports_overlay
+                        {
+                            EditorTile::set_overlay(editor, world, x, y, air.clone(), false, access, frame)?;
+                        }
+                    } else {
+                        let team = editor.draw_team;
+                        EditorTile::set_block(
+                            editor, world, x, y, drawn, team, 0, false, combat, access, frame,
+                        )?;
+                    }
+                    if !world.resolve_block(&editor.draw_block).synthetic()
+                        && world.resolve_block(&editor.draw_block).save_config
+                    {
+                        place_ended(
+                            world,
+                            x,
+                            y,
+                            &editor.draw_block,
+                            rotation,
+                            combat,
+                            access,
+                            frame,
+                        )?;
+                        editor
+                            .invalidations
+                            .static_tiles
+                            .insert(world.tiles.getn(x, y).pos());
+                    }
+                }
+            }
+            Ok(())
+        },
+    )
+}
+
+fn fill_tiles(
+    editor: &mut MapEditor,
+    world: &mut World,
+    x: i32,
+    y: i32,
+    replace: bool,
+    track_visited: bool,
+    mut tester: impl FnMut(&World, &Tile) -> bool,
+    mut filler: impl FnMut(&mut MapEditor, &mut World, i32, i32) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let width = world.width();
+    let height = world.height();
+    if replace {
+        for x in 0..width {
+            for y in 0..height {
+                if tester(world, world.tiles.getn(x, y)) {
+                    filler(editor, world, x, y)?;
                 }
             }
         }
+        return Ok(());
+    }
+
+    let area = (width * height) as usize;
+    let mut visited = track_visited.then(|| vec![false; area]);
+    let mut stack = vec![(x, y)];
+    while !stack.is_empty() && stack.len() < area {
+        let (x, y) = stack.pop().unwrap();
+        let mut x1 = x;
+        while x1 >= 0 && fill_matches(world, x1, y, visited.as_deref(), &mut tester) {
+            x1 -= 1;
+        }
+        x1 += 1;
+        let mut span_above = false;
+        let mut span_below = false;
+        while x1 < width && fill_matches(world, x1, y, visited.as_deref(), &mut tester) {
+            if let Some(visited) = &mut visited {
+                visited[world.tiles.getn(x1, y).array(width)] = true;
+            }
+            filler(editor, world, x1, y)?;
+
+            if !span_above
+                && y > 0
+                && fill_matches(world, x1, y - 1, visited.as_deref(), &mut tester)
+            {
+                stack.push((x1, y - 1));
+                span_above = true;
+            } else if span_above
+                && !fill_matches(world, x1, y - 1, visited.as_deref(), &mut tester)
+            {
+                span_above = false;
+            }
+            if !span_below
+                && y < height - 1
+                && fill_matches(world, x1, y + 1, visited.as_deref(), &mut tester)
+            {
+                stack.push((x1, y + 1));
+                span_below = true;
+            } else if span_below
+                && y < height - 1
+                && !fill_matches(world, x1, y + 1, visited.as_deref(), &mut tester)
+            {
+                span_below = false;
+            }
+            x1 += 1;
+        }
     }
     Ok(())
+}
+
+fn fill_matches(
+    world: &World,
+    x: i32,
+    y: i32,
+    visited: Option<&[bool]>,
+    tester: &mut impl FnMut(&World, &Tile) -> bool,
+) -> bool {
+    let tile = world.tiles.getn(x, y);
+    visited.is_none_or(|visited| !visited[tile.array(world.width())]) && tester(world, tile)
 }

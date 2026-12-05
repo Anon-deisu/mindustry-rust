@@ -361,8 +361,9 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                     || self.world.time < bullet.timers[2])
             {
                 bullet.timers[2] = self.world.time;
+                let rotation = bullet.rotation();
                 for i in 0..definition.interval_bullets {
-                    let angle = bullet.rotation()
+                    let angle = rotation
                         + self.world.rng.range(definition.interval_random_spread)
                         + definition.interval_angle
                         + (i as f32 - (definition.interval_bullets as f32 - 1.0) / 2.0)
@@ -644,14 +645,11 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             bullet.rotation(),
             definition.hit_color,
         );
-        self.combat.events.push(CombatEvent::Sound {
-            name: definition.hit_sound.clone(),
-            x,
-            y,
-            pitch: definition.hit_sound_pitch
-                + self.world.rng.range(definition.hit_sound_pitch_range),
-            volume: definition.hit_sound_volume,
-        });
+        let pitch = definition.hit_sound_pitch
+            + self.world.rng.range(definition.hit_sound_pitch_range);
+        self.frame.services.sound_at(
+            &mut self.world.rng, &definition.hit_sound, x, y, pitch, definition.hit_sound_volume,
+        );
         self.combat.events.push(CombatEvent::Shake {
             x: bullet.x,
             y: bullet.y,
@@ -962,8 +960,12 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
     fn aim_building(&self, tile: TilePosition) -> Option<EntityId> {
         self.world.tile_at(tile).and_then(|tile| tile.build_id())
     }
-    fn building_collides(&mut self, _bullet: &Bullet, building: EntityId) -> bool {
-        let building = self.captured_building(building);
+    fn building_collides(&mut self, bullet: &Bullet, building: EntityId) -> bool {
+        let reference = self.capture_building(building);
+        self.building_collides_ref(bullet, &reference)
+    }
+    fn building_collides_ref(&mut self, _bullet: &Bullet, building: &crate::world::BuildingRef) -> bool {
+        let building = self.building_reference(building);
         self.world
             .defense
             .collides(building)
@@ -975,7 +977,11 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             .unwrap_or(true) // BuildingComp.collide for classes without an override.
     }
     fn type_test_collision(&mut self, bullet: &Bullet, building: EntityId) -> bool {
-        let target = self.captured_building(building);
+        let reference = self.capture_building(building);
+        self.type_test_collision_ref(bullet, &reference)
+    }
+    fn type_test_collision_ref(&mut self, bullet: &Bullet, building: &crate::world::BuildingRef) -> bool {
+        let target = self.building_reference(building);
         if let BulletDefinition::Rail(rail) = &self.combat.bullet_types[bullet.type_id as usize] {
             return rail.test_collision(bullet.team, target.team);
         }
@@ -991,6 +997,13 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         building: EntityId,
     ) -> std::io::Result<bool> {
         let reference = self.capture_building(building);
+        self.building_collision_ref(bullet, &reference)
+    }
+    fn building_collision_ref(
+        &mut self,
+        bullet: &mut Bullet,
+        reference: &crate::world::BuildingRef,
+    ) -> std::io::Result<bool> {
         let definition = self.combat.bullet_types[bullet.type_id as usize].clone();
         let target = self.building_reference(&reference);
         let was_dead = target.health <= 0.0;
@@ -1031,7 +1044,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             self.combat
                 .events
                 .push(CombatEvent::BuildingBulletDestroyed {
-                    building,
+                    building: reference.current_id(),
                     bullet: bullet.id,
                 });
         }
@@ -1129,13 +1142,17 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             shrapnel.collide_after_base_init(bullet, self)?;
         }
         let subtype = self.combat.bullet_types[bullet.type_id as usize].clone();
-        if let Some((continuous, length)) = subtype.continuous_state(bullet) {
-            let time_scale = bullet
-                .owner_building
-                .as_ref()
-                .map(|reference| self.building_reference(reference))
-                .map(|building| building.time_scale);
-            continuous.init_after_base(bullet, self, length, time_scale)?;
+        if let Some(continuous) = subtype.continuous_type() {
+            continuous.init_after_base(
+                bullet,
+                self,
+                |bullet| subtype.continuous_state(bullet).unwrap().1,
+                |context, bullet| {
+                    bullet.owner_building.as_ref().map(|reference| {
+                        context.building_reference(reference).time_scale
+                    })
+                },
+            )?;
         }
         if let BulletDefinition::Rail(rail) = &subtype {
             rail.init_after_base(bullet, self)?;
@@ -1184,15 +1201,19 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             laser.update(bullet, self, time, delta, headless)?;
             return Ok(());
         }
-        if let Some((continuous, length)) = subtype.continuous_state(bullet) {
+        if let Some(continuous) = subtype.continuous_type() {
             if continuous.continuous {
                 if continuous.damage_due(bullet, self.world.time) {
-                    let time_scale = bullet
-                        .owner_building
-                        .as_ref()
-                        .map(|reference| self.building_reference(reference))
-                        .map(|building| building.time_scale);
-                    continuous.apply_damage(bullet, self, length, time_scale)?;
+                    continuous.apply_damage(
+                        bullet,
+                        self,
+                        |bullet| subtype.continuous_state(bullet).unwrap().1,
+                        |context, bullet| {
+                            bullet.owner_building.as_ref().map(|reference| {
+                                context.building_reference(reference).time_scale
+                            })
+                        },
+                    )?;
                 }
                 if continuous.shake > 0.0 {
                     self.combat.events.push(CombatEvent::Shake {
@@ -1374,10 +1395,19 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         bullet: &mut Bullet,
         definition: &BulletType,
         target: EntityId,
+        health: f32,
+    ) -> std::io::Result<()> {
+        let reference = self.hit_units.borrow()[&target].clone();
+        self.hit_entity_ref(bullet, definition, &reference, health)
+    }
+    fn hit_entity_ref(
+        &mut self,
+        bullet: &mut Bullet,
+        definition: &BulletType,
+        reference: &crate::entities::UnitRef,
         mut health: f32,
     ) -> std::io::Result<()> {
         let units = &mut self.units;
-        let reference = self.hit_units.borrow()[&target].clone();
         let target_unit = units.resolve_ref(self.world, &reference, self.detached.as_deref());
         let was_dead = target_unit.dead;
         let mut amount = bullet.damage;
@@ -1487,7 +1517,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             Some(bullet),
         )?;
         self.combat.events.push(CombatEvent::EntityHit {
-            entity: target,
+            entity: reference.id(),
             bullet: bullet.id,
             damage: bullet.damage,
             pierce_armor: definition.pierce_armor,
@@ -1511,7 +1541,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
                 Some(bullet),
             )?;
             self.combat.events.push(CombatEvent::UnitBulletDestroyed {
-                unit: target,
+                unit: reference.id(),
                 bullet: bullet.id,
             });
         }
@@ -1535,28 +1565,36 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         initial_health: f32,
         direct: bool,
     ) -> std::io::Result<()> {
+        let reference = self.capture_building(building);
+        self.hit_tile_ref(bullet, definition, &reference, x, y, initial_health, direct)
+    }
+    fn hit_tile_ref(
+        &mut self,
+        bullet: &mut Bullet,
+        definition: &BulletType,
+        reference: &crate::world::BuildingRef,
+        x: f32,
+        y: f32,
+        initial_health: f32,
+        direct: bool,
+    ) -> std::io::Result<()> {
         if let BulletDefinition::Rail(rail) =
             self.combat.bullet_types[bullet.type_id as usize].clone()
         {
             rail.hit_tile(bullet, x, y, initial_health, self);
             return Ok(());
         }
-        let reference = self.capture_building(building);
-        let target = self.building_reference(&reference);
-        let (team, tx, ty, block, max_health) = (
-            target.team,
-            target.x,
-            target.y,
-            target.block.clone(),
-            target.max_health,
-        );
-        if definition.make_fire && team != bullet.team {
+        let target = self.building_reference(reference);
+        if definition.make_fire && target.team != bullet.team {
+            let (tx, ty) = (target.x, target.y);
             self.create_fire(tx, ty);
         }
+        let target = self.building_reference(reference);
         if definition.heals()
-            && team == bullet.team
-            && self.world.resolve_block(&block).subclass.as_deref() != Some("ConstructBlock")
+            && target.team == bullet.team
+            && self.world.resolve_block(&target.block).subclass.as_deref() != Some("ConstructBlock")
         {
+            let (tx, ty, block) = (target.x, target.y, target.block.clone());
             self.frame.emit_effect_data(
                 &self.world.timers,
                 &definition.heal_effect,
@@ -1564,29 +1602,25 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
                 ty,
                 0.0,
                 definition.heal_color,
-                Some(std::rc::Rc::new(crate::entities::effect::BlockEffectData {
-                    block: block,
-                })),
+                Some(std::rc::Rc::new(crate::entities::effect::BlockEffectData { block })),
                 None,
                 None,
             );
-            self.heal_building_reference(
-                &reference,
-                definition.heal_percent / 100.0 * max_health + definition.heal_amount,
-            )?;
-            self.combat.events.push(CombatEvent::Sound {
-                name: definition.heal_sound.clone(),
-                x: tx,
-                y: ty,
-                pitch: 1.0 + self.world.rng.range(0.1),
-                volume: definition.heal_sound_volume,
-            });
+            let amount = definition.heal_percent / 100.0 * self.building_reference(reference).max_health
+                + definition.heal_amount;
+            self.heal_building_reference(reference, amount)?;
+            let target = self.building_reference(reference);
+            let (tx, ty) = (target.x, target.y);
+            let pitch = 1.0 + self.world.rng.range(0.1);
+            self.frame.services.sound_at(
+                &mut self.world.rng, &definition.heal_sound, tx, ty, pitch, definition.heal_sound_volume,
+            );
             self.hit(bullet, definition, bullet.x, bullet.y)?;
-        } else if team != bullet.team && direct {
+        } else if target.team != bullet.team && direct {
             self.hit(bullet, definition, bullet.x, bullet.y)?;
             if definition.lifesteal > 0.0 {
                 if let Some(owner) = bullet.owner {
-                    let remaining = self.building_reference(&reference).health;
+                    let remaining = self.building_reference(reference).health;
                     let amount = remaining.min(definition.damage).max(0.0) * definition.lifesteal;
                     if let Some(reference) = &bullet.owner_unit {
                         self.units
@@ -1634,13 +1668,10 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             bullet.rotation(),
             definition.hit_color,
         );
-        self.combat.events.push(CombatEvent::Sound {
-            name: definition.despawn_sound.clone(),
-            x: bullet.x,
-            y: bullet.y,
-            pitch: 1.0 + self.world.rng.range(definition.hit_sound_pitch_range),
-            volume: 1.0,
-        });
+        let pitch = 1.0 + self.world.rng.range(definition.hit_sound_pitch_range);
+        self.frame.services.sound_at(
+            &mut self.world.rng, &definition.despawn_sound, bullet.x, bullet.y, pitch, 1.0,
+        );
         self.combat.events.push(CombatEvent::Shake {
             x: bullet.x,
             y: bullet.y,
@@ -2041,6 +2072,39 @@ impl crate::entities::bullet::point_bullet_type::PointContext for CombatContext<
 impl crate::entities::bullet::point_laser_bullet_type::PointLaserContext
     for CombatContext<'_, '_, '_, '_>
 {
+    fn point_laser_building_at(&self, x: i32, y: i32) -> Option<crate::world::BuildingRef> {
+        self.world.tile(x, y).and_then(|tile| tile.build.clone())
+    }
+    fn point_laser_units(&self, team: TeamId, rect: crate::arc::math::geom::Rect) -> Vec<crate::entities::UnitRef> {
+        self.units.enemy_units_in_rect(self.world, team, rect, self.detached.as_deref())
+    }
+    fn point_laser_unit_collides(&self, reference: &crate::entities::UnitRef, air: bool, ground: bool) -> bool {
+        let unit = self.units.resolve_ref(self.world, reference, self.detached.as_deref());
+        unit.check_target(air, ground) && unit.hittable(self.units.unit_type(unit.type_id))
+    }
+    fn point_laser_unit_collision(
+        &mut self,
+        reference: &crate::entities::UnitRef,
+        bullet: &mut Bullet,
+        x: f32,
+        y: f32,
+    ) -> std::io::Result<()> {
+        self.units.controller_hit_ref(
+            self.world,
+            reference,
+            bullet,
+            self.frame,
+            self.detached.as_deref(),
+            None,
+        );
+        self.combat.events.push(CombatEvent::UnitCollision {
+            unit: reference.id(),
+            bullet: bullet.id,
+            x,
+            y,
+        });
+        Ok(())
+    }
     fn point_laser_chance_delta(&mut self, chance: f32, delta: f32) -> bool {
         Mathf::chance_delta(&mut self.world.rng, chance as f64, delta)
     }
@@ -2173,21 +2237,9 @@ impl crate::entities::damage_laser::LineDamageContext for CombatContext<'_, '_, 
         y: f32,
     ) -> std::io::Result<()> {
         let reference = self.hit_units.borrow()[&unit].clone();
-        self.units.controller_hit_ref(
-            self.world,
-            &reference,
-            bullet,
-            self.frame,
-            self.detached.as_deref(),
-            None,
-        );
-        self.combat.events.push(CombatEvent::UnitCollision {
-            unit,
-            bullet: bullet.id,
-            x,
-            y,
-        });
-        Ok(())
+        crate::entities::bullet::point_laser_bullet_type::PointLaserContext::point_laser_unit_collision(
+            self, &reference, bullet, x, y,
+        )
     }
 }
 impl crate::entities::bullet::rail_bullet_type::RailEffectContext

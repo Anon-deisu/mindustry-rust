@@ -1,0 +1,9 @@
+[Bundled112] bundle=c05a0fd92b8d4f3a1fd21c4b4cca9de70a6786528ca7ad6df5944a80a3dfc22e cache=D:\MDT\mindustryrust\target\verification\bundled112-native-isolated\local\MindustryRust\BundledCache extraction=installed
+[Bundled112] embedded_game_sha256=2fd61ce60784c0d183456e0d21ae2f0909319b0fe040f0eb95c339033623f72f default_data=D:\MDT\mindustryrust\target\verification\bundled112-native-isolated\roaming\MindustryRust\user-data user_arguments=["--hidden", "--frames", "5", "--locale", "zh_CN", "--capture", "D:\\MDT\\mindustryrust\\target\\verification\\bundled112-native-menu.png"]
+[Bundled112] game_pid=53884 game=D:\MDT\mindustryrust\target\verification\bundled112-native-isolated\local\MindustryRust\BundledCache\runtime/Mindustry.exe
+[Audio] CPAL output: UGREEN (5- NVIDIA High Definition Audio) / 48000 Hz / 2 channels; 16 music, 205 sounds
+[GL] Total available VRAM: 11.5 GB
+[Desktop] OpenGL window, original fonts, sprites and menu cache initialized; visible=false
+Total time to load: 4212ms
+[Desktop] First native frame rendered: 2560x1494
+[Bundled112] game_exit=0

@@ -1,0 +1,109 @@
+// Source: core/src/mindustry/core/NetServer.java (custom packet and logic-data RPCs)
+// Source: annotations/src/main/java/mindustry/annotations/remote/CallGenerator.java
+use crate::{
+    core::{Logic, net_server::NetServer, runtime_context::RuntimeServices},
+    ctype::ContentType,
+    io::type_io,
+    net::{arc_net_provider::ConnectionId, rpc::RpcPacket, rpc_schema::RpcId},
+};
+use std::{cell::RefCell, io, rc::Rc};
+
+enum ServerPacket {
+    Text(Option<String>, Option<String>),
+    Binary(Option<String>, Vec<u8>),
+    LogicData(Option<String>, type_io::Object),
+    DebugStatus,
+}
+
+pub fn handles_server(id: RpcId) -> bool {
+    matches!(
+        id,
+        RpcId::ServerPacketReliable
+            | RpcId::ServerPacketUnreliable
+            | RpcId::ServerBinaryPacketReliable
+            | RpcId::ServerBinaryPacketUnreliable
+            | RpcId::ClientLogicDataReliable
+            | RpcId::ClientLogicDataUnreliable
+            | RpcId::RequestDebugStatus
+    )
+}
+
+/// Both desktop hosting and the dedicated server enter the same generated reader.
+/// Bind the sender once; callbacks retain the original Player even if its group changes.
+pub fn read_server_packet(
+    logic: &mut Logic,
+    services: &mut RuntimeServices<'_>,
+    connection: ConnectionId,
+    packet: &RpcPacket,
+) -> io::Result<()> {
+    let packet = match packet.id {
+        RpcId::ServerPacketReliable | RpcId::ServerPacketUnreliable => {
+            let (packet_type, contents) = packet.read(|input| {
+                Ok((type_io::read_string(input)?, type_io::read_string(input)?))
+            })?;
+            ServerPacket::Text(packet_type, contents)
+        }
+        RpcId::ServerBinaryPacketReliable | RpcId::ServerBinaryPacketUnreliable => {
+            let (packet_type, contents) = packet.read(|input| {
+                Ok((type_io::read_string(input)?, type_io::read_bytes(input)?))
+            })?;
+            ServerPacket::Binary(packet_type, contents)
+        }
+        RpcId::ClientLogicDataReliable | RpcId::ClientLogicDataUnreliable => {
+            let (channel, value) = packet.read(|input| {
+                let channel = type_io::read_string(input)?;
+                let value = type_io::read_object_net(
+                    input, &logic.world, &logic.units, services.registry, &|key| {
+                        let content = match key.content_type {
+                            ContentType::Block => &logic.world.block(key.id).content,
+                            ContentType::Item => &logic.world.items[key.id as usize].unlockable,
+                            ContentType::Liquid => &logic.world.liquids[key.id as usize].unlockable,
+                            ContentType::Unit => &logic.units.unit_type(key.id).unlockable,
+                            ContentType::Status => &logic.units.status_effects[key.id as usize].unlockable,
+                            ContentType::Weather => &logic.weather.definitions[key.id as usize].unlockable,
+                            ContentType::Planet => &services.planets[key.id as usize].unlockable,
+                            ContentType::Sector => &services.presets[key.id as usize].unlockable,
+                            kind => unreachable!("{kind} is not registered unlockable content"),
+                        };
+                        Ok(content.tech_node.is_some())
+                    },
+                )?;
+                Ok((channel, value))
+            })?;
+            ServerPacket::LogicData(channel, value)
+        }
+        RpcId::RequestDebugStatus => {
+            packet.read(|_| Ok(()))?;
+            ServerPacket::DebugStatus
+        }
+        _ => unreachable!("custom server packet reader only receives its registered RPCs"),
+    };
+    // Generated handled() decodes first; handleServer then checks the current
+    // connection and takes its actual player before invoking the method body.
+    let session = &services.net.connections[&connection];
+    let Some(player_id) = session.player.filter(|_| !session.kicked) else {
+        return Ok(());
+    };
+    let player = logic.players.player(player_id).reference.clone();
+    match packet {
+        ServerPacket::Text(packet_type, contents) => NetServer::server_packet(
+            logic, services, &player, packet_key(packet_type.as_deref())?, contents.as_deref(),
+        ),
+        ServerPacket::Binary(packet_type, contents) => NetServer::server_binary_packet(
+            logic, services, &player, packet_key(packet_type.as_deref())?,
+            &Rc::new(RefCell::new(contents)),
+        ),
+        ServerPacket::LogicData(channel, value) => NetServer::client_logic_data(
+            logic, services, &player, packet_key(channel.as_deref())?,
+            &Rc::new(RefCell::new(value)),
+        ),
+        ServerPacket::DebugStatus => {
+            services.net_server.request_debug_status(services.net, logic, connection)
+        }
+    }
+}
+
+/// ObjectMap.get(key)/containsKey(key) reject null before dispatching a listener.
+pub fn packet_key(key: Option<&str>) -> io::Result<&str> {
+    key.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "key cannot be null."))
+}

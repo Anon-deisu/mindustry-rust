@@ -1,5 +1,10 @@
 // Source: core/src/mindustry/maps/filters/EnemySpawnFilter.java
-use crate::{content::Blocks, core::World, ctype::ContentRef};
+use crate::{
+    content::Blocks,
+    core::{World, runtime_context::UnitFrameContext},
+    ctype::ContentRef,
+    entities::UnitCombatAccess,
+};
 
 #[derive(Clone, Debug)]
 pub struct EnemySpawnFilter {
@@ -15,7 +20,13 @@ impl EnemySpawnFilter {
     pub fn is_post(&self) -> bool {
         true
     }
-    pub fn apply(&self, world: &mut World, spawn: &ContentRef) {
+    pub fn apply(
+        &self,
+        world: &mut World,
+        spawn: &ContentRef,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
         let mut spawns: Vec<_> = world
             .tiles
             .iter()
@@ -35,7 +46,8 @@ impl EnemySpawnFilter {
                 .getn((position >> 16) as i16 as i32, position as i16 as i32)
                 .object_ref();
             let air = world.block_ref(Blocks::AIR);
-            world.set_overlay_on_tile(&tile, air);
+            world.set_overlay_on_tile(&tile, air, access, frame, None)?;
         }
+        Ok(())
     }
 }

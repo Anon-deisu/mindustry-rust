@@ -4,19 +4,19 @@ use crate::{
     arc::{graphics::Color, util::Time},
     core::{World, runtime_context::UnitFrameContext},
     ctype::ContentRef,
-    entities::{CombatWorld, combat_world::CombatEvent},
+    entities::CombatWorld,
     world::TileRef,
 };
 
 /// Runs at the original finish callback, before the build-end event/removal.
-/// The sound uses the native application's existing canonical audio consumer.
+/// The sound invokes the native audio host at this same source point.
 pub fn finish(
     world: &mut World,
     tile: &TileRef,
     block: &ContentRef,
     team: TeamId,
     breaking: bool,
-    combat: &mut CombatWorld,
+    _combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
 ) -> std::io::Result<()> {
     let visibility_team = if breaking {
@@ -74,17 +74,13 @@ pub fn finish(
         let current_block = world.resolve_block(&original.block);
         let (x, y) = (original.drawx(current_block), original.drawy(current_block));
         let definition = world.resolve_block(block);
-        combat.events.push(CombatEvent::Sound {
-            name: if breaking {
-                definition.break_sound.clone()
-            } else {
-                definition.place_sound.clone()
-            },
-            x,
-            y,
-            pitch,
-            volume: 1.0,
-        });
+        let sound = if breaking {
+            definition.break_sound.clone()
+        } else {
+            definition.place_sound.clone()
+        };
+        drop(definition);
+        frame.services.sound_at(&mut world.rng, &sound, x, y, pitch, 1.0);
     }
     Ok(())
 }

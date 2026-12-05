@@ -996,8 +996,11 @@ impl Mods {
         world: &mut crate::core::World,
         units: Option<&mut crate::entities::UnitWorld>,
         registry: &mut crate::content::ContentRegistry,
+        effects: &mut crate::entities::effect::EffectSystem,
+        sounds: &super::declared_sounds::DeclaredSounds,
+        headless: bool,
     ) -> io::Result<ModLoadReport> {
-        self.load_content_with_bundle(world, units, registry, None)
+        self.load_content_with_bundle(world, units, registry, None, effects, sounds, headless)
     }
     pub fn load_content_with_bundle(
         &mut self,
@@ -1005,8 +1008,11 @@ impl Mods {
         mut units: Option<&mut crate::entities::UnitWorld>,
         registry: &mut crate::content::ContentRegistry,
         bundle: Option<&mut crate::ui::Bundle>,
+        effects: &mut crate::entities::effect::EffectSystem,
+        sounds: &super::declared_sounds::DeclaredSounds,
+        headless: bool,
     ) -> io::Result<ModLoadReport> {
-        let mut report = self.prepare_content_with_bundle(world, units.as_deref_mut(), registry, bundle)?;
+        let mut report = self.prepare_content_with_bundle(world, units.as_deref_mut(), registry, bundle, effects, sounds, headless)?;
         let initialized = self.initialize_content(world, units)?;
         report.failures.extend(initialized.failures);
         report.warnings.extend(initialized.warnings);
@@ -1019,8 +1025,20 @@ impl Mods {
         mut units: Option<&mut crate::entities::UnitWorld>,
         registry: &mut crate::content::ContentRegistry,
         mut bundle: Option<&mut crate::ui::Bundle>,
+        effects: &mut crate::entities::effect::EffectSystem,
+        sounds: &super::declared_sounds::DeclaredSounds,
+        headless: bool,
     ) -> io::Result<ModLoadReport> {
         use super::content_parser::{ContentParser, unlockable_mut};
+        let effects = std::cell::RefCell::new(effects);
+        let effect_reader = |value: &crate::io::json_reader::Jval, warnings: &mut Vec<String>| {
+            ContentParser::read_effect(value, &mut effects.borrow_mut(), warnings, true)
+        };
+        let loaded_sounds = HashSet::new();
+        let mut assets = super::declared_assets::DeclaredReadAssets {
+            effect: &effect_reader, sounds, headless, allow_asset_loading: true,
+            loaded_sounds: &loaded_sounds,
+        };
         let (runs, warnings) = self.content_load_runs()?;
         let mut report = ModLoadReport {
             warnings,
@@ -1069,6 +1087,7 @@ impl Mods {
                 world,
                 units.as_deref_mut(),
                 registry,
+                &mut assets,
             ) {
                 Ok(warnings) => {
                     report.warnings.extend(warnings.into_iter().map(|warning| format!("{}: {warning}", run.file.display())));
@@ -1111,6 +1130,9 @@ impl Mods {
                 super::data_patcher::PatchTarget::Block(reference) if reference == &block.reference()
             )) {
                 block.check_content_array_capacity(world.item_count, world.liquid_count);
+                world.logistics.check_content_array_capacity(
+                    &block.reference(), world.item_count, world.liquid_count,
+                );
             }
         });
         world.processors.register_blocks(&world.blocks, registry);
@@ -1126,7 +1148,7 @@ impl Mods {
             .into_iter()
             .map(|(run, target)| (Some(run), target))
             .collect();
-        // These built-in transport objects have not run Block.init yet. Merge
+        // These built-in transport/campaign objects have not run Block.init yet. Merge
         // them with their possible no-type Mod overrides, keeping one init of
         // each original object after all declarations and field assignments.
         for reference in std::mem::take(&mut world.logistics.pending_content_initialization) {

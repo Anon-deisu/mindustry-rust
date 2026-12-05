@@ -38,6 +38,15 @@ impl Default for ItemsDisplay {
 }
 
 impl ItemsDisplay {
+    pub fn header_bounds(bounds: Bounds, metrics: &impl TextMetrics, scale: f32) -> Bounds {
+        let height = metrics.line_height(FontKind::Default, scale) + 24.0 * scale;
+        Bounds::new(
+            bounds.x + 12.0 * scale,
+            bounds.y + bounds.height - 15.0 * scale - height,
+            (bounds.width - 24.0 * scale).max(200.0 * scale),
+            height,
+        )
+    }
     pub fn rebuild(&mut self, content: &[Item], items: Option<&ItemSeq>, shine: Option<&[bool]>) {
         self.rows.clear();
         self.visible = items.is_some();
@@ -87,13 +96,7 @@ impl ItemsDisplay {
         }
         list.color = alpha(WHITE, parent_alpha);
         list.nine_patch("button", bounds.rect(), scale);
-        let header_height = metrics.line_height(FontKind::Default, scale) + 24.0 * scale;
-        let header = Bounds::new(
-            bounds.x + 12.0 * scale,
-            bounds.y + bounds.height - 15.0 * scale - header_height,
-            (bounds.width - 24.0 * scale).max(200.0 * scale),
-            header_height,
-        );
+        let header = Self::header_bounds(bounds, metrics, scale);
         let style = styles.get("flatTogglet");
         style
             .drawable(if self.collapsed { "checked" } else { "up" })

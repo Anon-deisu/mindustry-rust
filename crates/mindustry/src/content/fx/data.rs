@@ -131,7 +131,9 @@ fn debug_line(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, 
     d.color = e.color;
     d.stroke = 2.0;
     if points.len() == 2 {
-        d.line([points[0].x, points[0].y], [points[1].x, points[1].y]);
+        crate::entities::effect::lines::line(
+            d, points[0].x, points[0].y, points[1].x, points[1].y, true,
+        );
     } else {
         d.push(crate::graphics::draw::Primitive::Polyline {
             points: points.iter().map(|p| [p.x, p.y]).collect(),

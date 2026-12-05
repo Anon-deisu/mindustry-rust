@@ -645,17 +645,15 @@ impl Weapon {
                     Angles::trnsx(active.rotation() + 180.0, bullet.recoil * delta),
                     Angles::trnsy(active.rotation() + 180.0, bullet.recoil * delta),
                 ));
-                if self.shoot_sound != "none" {
-                    mount.sound_started = true;
-                    mount.events.push(WeaponEvent::SoundLoop {
-                        name: self.shoot_sound.clone(),
-                        unit: unit.id,
-                        mount: mount.weapon_index,
-                        x: bullet_x,
-                        y: bullet_y,
-                        playing: true,
-                        volume: 1.0,
-                    });
+                if self.shoot_sound != "none" && !frame.services.headless {
+                    if mount.sound.is_none() {
+                        mount.sound = frame.services.new_sound_loop(&self.shoot_sound, 1.0);
+                    }
+                    if let Some(sound) = &mut mount.sound {
+                        frame.services.update_sound_loop(
+                            &mut world.rng, sound, bullet_x, bullet_y, true, 1.0, delta,
+                        );
+                    }
                 }
                 let shoot_length =
                     Mathf::dst(bullet_x, bullet_y, mount.aim_x, mount.aim_y).min(bullet.range);
@@ -688,16 +686,10 @@ impl Weapon {
         } else {
             mount.heat =
                 (mount.heat - delta * unit.reload_multiplier / self.cooldown_time).max(0.0);
-            if mount.sound_started {
-                mount.events.push(WeaponEvent::SoundLoop {
-                    name: self.shoot_sound.clone(),
-                    unit: unit.id,
-                    mount: mount.weapon_index,
-                    x: bullet_x,
-                    y: bullet_y,
-                    playing: false,
-                    volume: 1.0,
-                });
+            if let Some(sound) = &mut mount.sound {
+                frame.services.update_sound_loop(
+                    &mut world.rng, sound, bullet_x, bullet_y, false, 1.0, delta,
+                );
             }
         }
         let was_flipped = mount.side;
@@ -715,12 +707,10 @@ impl Weapon {
             }
             mount.side = !mount.side;
         }
-        if self.active_sound != "none" && mount.shoot && can && mount.warmup >= self.min_warmup {
-            mount.events.push(WeaponEvent::ActiveSound {
-                name: self.active_sound.clone(),
-                unit: unit.id,
-                volume: self.active_sound_volume,
-            });
+        if !frame.services.headless && self.active_sound != "none" && mount.shoot && can && mount.warmup >= self.min_warmup {
+            frame.services.sound_loop_at(
+                &self.active_sound, unit.x, unit.y, self.active_sound_volume, 1.0,
+            );
         }
         let velocity = if unit.is_remote() {
             unit.vel.len()
@@ -799,13 +789,10 @@ impl Weapon {
         let bullet = &combat.bullet_types[self.bullet as usize];
         if self.shoot.base().first_shot_delay > 0.0 {
             mount.charging = true;
-            mount.events.push(WeaponEvent::Sound {
-                name: self.charge_sound.clone(),
-                x: shoot_x,
-                y: shoot_y,
-                pitch: world.rng.random(self.sound_pitch_min, self.sound_pitch_max),
-                volume: 1.0,
-            });
+            let pitch = world.rng.random(self.sound_pitch_min, self.sound_pitch_max);
+            frame.services.sound_at(
+                &mut world.rng, &self.charge_sound, shoot_x, shoot_y, pitch, 1.0,
+            );
             let parentize = bullet.keep_velocity || self.parentize_effects;
             frame.emit_effect_data_with_parent(
                 &world.timers,
@@ -943,17 +930,15 @@ impl Weapon {
                 combat.captured_bullet_mut(mount.bullet.as_ref().unwrap()).data_bullet = Some(target.clone());
             }
         }
-        mount.events.push(WeaponEvent::Sound {
-            name: if self.continuous {
-                self.initial_shoot_sound.clone()
-            } else {
-                self.shoot_sound.clone()
-            },
-            x: bullet_x,
-            y: bullet_y,
-            pitch: world.rng.random(self.sound_pitch_min, self.sound_pitch_max),
-            volume: self.shoot_sound_volume,
-        });
+        let sound = if self.continuous {
+            &self.initial_shoot_sound
+        } else {
+            &self.shoot_sound
+        };
+        let pitch = world.rng.random(self.sound_pitch_min, self.sound_pitch_max);
+        frame.services.sound_at(
+            &mut world.rng, sound, bullet_x, bullet_y, pitch, self.shoot_sound_volume,
+        );
         if mount.allow_shoot_effects {
             frame.emit_plain_effect(
                 &world.timers,

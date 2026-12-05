@@ -288,7 +288,7 @@ fn draw_assembler(
     draw_block_payload(building, &mut state.payload, draw, payload_draw);
     draw.z = Layer::BLOCK_OVER + 0.1;
     sprite(draw, &definition.region(block, "-top", regions), x, y, 0.0);
-    if state.payload.carried {
+    if building.tile_ref() == &world.empty_tile_ref() {
         return;
     }
 
@@ -337,7 +337,7 @@ fn draw_assembler(
     draw.color.a = (1.0 - state.invalid_warmup).min(state.warmup);
     for reference in &state.units {
         let unit = units.resolve_ref(world, reference, None);
-        let ControllerState::Assembler(ai) = &units.ai.controllers[&unit.id] else {
+        let Some(ControllerState::Assembler(ai)) = units.controller_ref(world, reference) else {
             unreachable!("Assembler drones have an AssemblerAI controller");
         };
         if !ai.in_position(unit) {

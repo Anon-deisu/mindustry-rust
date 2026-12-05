@@ -13,6 +13,16 @@ use crate::{
 use std::io;
 
 pub trait PointLaserContext: LineDamageContext {
+    fn point_laser_building_at(&self, x: i32, y: i32) -> Option<crate::world::BuildingRef>;
+    fn point_laser_units(&self, team: crate::TeamId, rect: Rect) -> Vec<crate::entities::UnitRef>;
+    fn point_laser_unit_collides(&self, unit: &crate::entities::UnitRef, air: bool, ground: bool) -> bool;
+    fn point_laser_unit_collision(
+        &mut self,
+        unit: &crate::entities::UnitRef,
+        bullet: &mut Bullet,
+        x: f32,
+        y: f32,
+    ) -> io::Result<()>;
     fn point_laser_chance_delta(&mut self, chance: f32, delta: f32) -> bool;
     fn point_laser_random_range(&mut self, range: f32) -> f32;
     fn point_laser_effect(&mut self, name: &str, x: f32, y: f32, rotation: f32, color: Color);
@@ -195,8 +205,9 @@ impl PointLaserBulletType {
     ) -> io::Result<()> {
         if let Some(id) = self.interval_bullet {
             if bullet.time >= self.interval_delay && timer(bullet, 2, self.bullet_interval, time) {
+                let rotation = bullet.rotation();
                 for i in 0..self.interval_bullets {
-                    let angle = bullet.rotation()
+                    let angle = rotation
                         + context.point_laser_random_range(self.interval_random_spread)
                         + self.interval_angle
                         + (i as f32 - (self.interval_bullets as f32 - 1.0) / 2.0)
@@ -212,24 +223,27 @@ impl PointLaserBulletType {
     pub fn collide_point(
         &self,
         bullet: &mut Bullet,
-        context: &mut impl LineDamageContext,
+        context: &mut impl PointLaserContext,
     ) -> io::Result<()> {
         let (x, y) = (bullet.aim_x, bullet.aim_y);
+        let team = bullet.team;
         if self.collides_ground {
-            if let Some(building) = context.building_at(World::to_tile(x), World::to_tile(y)) {
+            if let Some(building) = context.point_laser_building_at(World::to_tile(x), World::to_tile(y)) {
                 if bullet.damage > 0.0 {
-                    let health = building.target.health.unwrap();
-                    if building.target.team != Some(bullet.team)
-                        && context.building_collides(bullet, building.target.id)
+                    let reference = crate::entities::comp::bullet_comp::BulletPositionData::Building(building.clone());
+                    let target = context.resolve_target(&reference);
+                    let health = target.health.unwrap();
+                    if target.team != Some(team)
+                        && context.building_collides_ref(bullet, &building)
                     {
-                        context.building_collision(bullet, building.target.id)?;
+                        context.building_collision_ref(bullet, &building)?;
                         context.hit(bullet, &self.base, x, y)?;
                     }
-                    if context.type_test_collision(bullet, building.target.id) {
-                        context.hit_tile(
+                    if context.type_test_collision_ref(bullet, &building) {
+                        context.hit_tile_ref(
                             bullet,
                             &self.base,
-                            building.target.id,
+                            &building,
                             x,
                             y,
                             health,
@@ -239,15 +253,10 @@ impl PointLaserBulletType {
                 }
             }
         }
-        for unit in context.line_units(
-            bullet.team,
-            Rect::new(x - 0.5, y - 0.5, 1.0, 1.0),
-            self.collides_air,
-            self.collides_ground,
-        ) {
-            if unit.check_target && unit.hittable {
-                context.unit_collision(unit.target.id, bullet, x, y)?;
-                bullet.collision(&self.base, context, unit.target, x, y)?;
+        for unit in context.point_laser_units(team, Rect::new(x - 0.5, y - 0.5, 1.0, 1.0)) {
+            if context.point_laser_unit_collides(&unit, self.collides_air, self.collides_ground) {
+                context.point_laser_unit_collision(&unit, bullet, x, y)?;
+                bullet.collision_ref(&self.base, context, &unit, x, y)?;
             }
         }
         Ok(())

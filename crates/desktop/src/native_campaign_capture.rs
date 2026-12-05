@@ -1,0 +1,170 @@
+// Source: core/src/mindustry/core/Control.java (SectorCaptureEvent and checkAutoUnlocks)
+use mindustry::{
+    ContentId,
+    arc::events::EventListener,
+    content::{TechTree, runtime_context::unlockable_content_value_slices},
+    core::{Logic, runtime_context::{RuntimeServices, UnitFrameContext},
+        simulation_events::SimulationEvents},
+    ctype::{ContentValue, RuntimeUnlockContext, UnlockableContent},
+    entities::{application_tasks::ApplicationTask, simulation_timers::SimulationTask},
+    game::{ObjectiveContext, event_type::{SectorCaptureEvent, UnlockEvent}},
+    type_::Sector,
+};
+use std::io;
+
+impl crate::Application {
+    pub(super) fn initialize_campaign_capture_listener(&self) {
+        self.simulation_events.on(&EventListener::<SimulationEvents, SectorCaptureEvent>::new(
+            |_, context, event| {
+                context.world.app_tasks.post(ApplicationTask::CampaignAutoUnlock);
+                let sector = &context.planets[event.sector.planet as usize]
+                    .sectors[event.sector.id as usize];
+                if !context.net.client()
+                    && sector.preset.is_some_and(|preset| context.presets[preset as usize].is_last_sector)
+                    && event.initial_capture
+                {
+                    context.world.timers.run(
+                        60.0 * 2.0,
+                        SimulationTask::CampaignComplete(event.sector.planet),
+                    );
+                }
+                Ok(())
+            },
+        ));
+    }
+}
+
+/// Runs in the original application-task slot. Each unlock publishes before
+/// visiting the next node, with all owners available to synchronous listeners.
+pub(super) fn check_auto_unlocks(
+    tree: &TechTree,
+    logic: &mut Logic,
+    services: &mut RuntimeServices<'_>,
+) -> io::Result<()> {
+    if services.net.client() {
+        return Ok(());
+    }
+    let mut index = 0;
+    while index < tree.all.len() {
+        let content = {
+            let node = tree.get(tree.all[index]);
+            let view = AutoUnlockView { logic, services, tree };
+            let unlocked = |content| {
+                view.content(content).unlocked_rules(
+                    services.net.client(), &logic.state.rules.researched,
+                )
+            };
+            (!unlocked(&node.content)
+                && node.parent.is_none_or(|parent| unlocked(&tree.get(parent).content))
+                && node.requirements.is_empty()
+                && node.objectives.iter().all(|objective| objective.complete(&view)))
+                .then(|| node.content.clone())
+        };
+        if let Some(content) = content {
+            let mut unlocked = None;
+            unlockable_content_value_slices(
+                &logic.world,
+                &logic.units,
+                &logic.weather.definitions,
+                services.planets,
+                services.presets,
+                &content,
+            ).unlock(&mut RuntimeUnlockContext {
+                state: &logic.state,
+                network_client: services.net.client(),
+                settings: services.settings,
+                unlocked_event: |content| unlocked = Some(content),
+            });
+            if let Some(content) = unlocked {
+                UnitFrameContext {
+                    state: &mut logic.state,
+                    paths: &mut logic.pathfinder,
+                    fog: &mut logic.fog,
+                    players: &mut logic.players,
+                    effects: &mut logic.effects,
+                    spawner: &mut logic.spawner,
+                    unit_physics: &mut logic.physics,
+                    services,
+                }.fire_combat_event(
+                    &mut logic.world,
+                    &mut logic.units,
+                    &mut logic.combat,
+                    &mut UnlockEvent { content },
+                    None,
+                    None,
+                    None,
+                )?;
+            }
+        }
+        index += 1;
+    }
+    Ok(())
+}
+
+struct AutoUnlockView<'a, 'services> {
+    logic: &'a Logic,
+    services: &'a RuntimeServices<'services>,
+    tree: &'a TechTree,
+}
+
+impl AutoUnlockView<'_, '_> {
+    fn content(&self, content: &ContentValue) -> &UnlockableContent {
+        unlockable_content_value_slices(
+            &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
+            self.services.planets, self.services.presets, content,
+        )
+    }
+
+    fn sector(&self, preset: ContentId) -> &Sector {
+        let sector = self.services.presets[preset as usize].sector.unwrap();
+        &self.services.planets[sector.planet as usize].sectors[sector.id as usize]
+    }
+}
+
+impl ObjectiveContext for AutoUnlockView<'_, '_> {
+    fn unlocked_host(&self, content: &ContentValue) -> bool {
+        self.content(content).unlocked_now_host_rules(
+            true, self.services.net.client(), &self.logic.state.rules.researched,
+        )
+    }
+    fn research_parent(&self, content: &ContentValue) -> Option<ContentValue> {
+        self.content(content).tech_node
+            .and_then(|node| self.tree.get(node).parent)
+            .map(|parent| self.tree.get(parent).content.clone())
+    }
+    fn content_display(&self, content: &ContentValue) -> String {
+        let content = self.content(content);
+        format!("{} {}", self.services.announcement_text.as_ref().unwrap().icons.unicode_str(&content.name), content.localized_name)
+    }
+    fn content_name(&self, content: &ContentValue) -> &str {
+        &self.content(content).name
+    }
+    fn sector_has_save(&self, preset: ContentId) -> bool {
+        self.sector(preset).has_save()
+    }
+    fn sector_captured(&self, preset: ContentId) -> bool {
+        self.sector(preset).is_captured(&self.logic.state, self.services.net.client())
+    }
+    fn sector_has_base(&self, preset: ContentId) -> bool {
+        self.sector(preset).has_base(&self.logic.state)
+    }
+    fn planet_has_base(&self, planet: ContentId) -> bool {
+        self.services.planets[planet as usize].sectors.iter()
+            .any(|sector| sector.has_base(&self.logic.state))
+    }
+    fn sector_localized_name(&self, preset: ContentId) -> &str {
+        &self.services.presets[preset as usize].localized_name
+    }
+    fn planet_localized_name(&self, planet: ContentId) -> &str {
+        &self.services.planets[planet as usize].localized_name
+    }
+    fn sector_name(&self, preset: ContentId) -> &str {
+        &self.services.presets[preset as usize].name
+    }
+    fn planet_name(&self, planet: ContentId) -> &str {
+        &self.services.planets[planet as usize].name
+    }
+    fn format(&self, key: &str, argument: &str) -> String {
+        self.services.announcement_text.as_ref().unwrap().bundle.format(key, &[argument])
+    }
+}

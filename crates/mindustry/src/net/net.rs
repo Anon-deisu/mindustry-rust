@@ -28,6 +28,13 @@ pub const PACKET_ID_ASSET_REQUIREMENT_STREAM: u8 = 4;
 pub const PACKET_ID_ASSET_STREAM: u8 = 5;
 pub const PACKET_ID_TEXTURE_STREAM: u8 = 6;
 
+enum ReceivedPacket {
+    StreamBegin(StreamBegin),
+    StreamChunk(StreamChunk),
+    Connect(ConnectPacket),
+    Rpc(RpcPacket),
+}
+
 pub enum NetEvent {
     DosBlacklisted {
         connection: ConnectionId,
@@ -391,18 +398,39 @@ impl Net {
                     error,
                     server,
                 }),
+                TransportEvent::UdpDecodeError {
+                    id,
+                    address,
+                    error,
+                    server,
+                } => {
+                    self.handle_decode_error(id, address, error, false, server, &mut events)?;
+                }
                 TransportEvent::Received {
                     id,
                     frame,
                     address,
                     server,
-                    ..
+                    reliable,
                 } => {
+                    let packet = match decode_received(frame, server) {
+                        Ok(packet) => packet,
+                        Err(error) => {
+                            self.handle_decode_error(
+                                Some(id), address, error, reliable, server, &mut events,
+                            )?;
+                            self.event_pending.extend(events);
+                            if let Some(event) = self.event_pending.pop_front() {
+                                return Ok(Some(event));
+                            }
+                            continue;
+                        }
+                    };
                     if server && !self.check_packet_rate(id, &mut events)? {
                         self.event_pending.extend(events);
                         return Ok(self.event_pending.pop_front());
                     }
-                    if let Err(error) = self.handle_received(id, frame, server, &mut events) {
+                    if let Err(error) = self.handle_received(id, packet, server, &mut events) {
                         if server {
                             self.provider.disconnect(id, DisconnectReason::Error)?;
                         } else {
@@ -423,6 +451,39 @@ impl Net {
             }
         }
         Ok(None)
+    }
+    fn handle_decode_error(
+        &mut self,
+        id: Option<ConnectionId>,
+        address: SocketAddr,
+        error: io::Error,
+        reliable: bool,
+        server: bool,
+        events: &mut Vec<NetEvent>,
+    ) -> io::Result<()> {
+        if !reliable {
+            if server {
+                // Server.update logs UDP deserialization errors without closing
+                // the sender or forwarding a packet to its listeners.
+                eprintln!("Error reading UDP from connection {address}: {error}");
+                return Ok(());
+            }
+            if self.client() && self.provider.allow_client_udp_error(&error) {
+                return Ok(());
+            }
+        }
+        if server {
+            self.provider.disconnect(id.unwrap(), DisconnectReason::Error)?;
+        } else {
+            self.provider.disconnect_client()?;
+        }
+        events.push(NetEvent::ProtocolError {
+            connection: id,
+            address,
+            error,
+            server,
+        });
+        Ok(())
     }
     fn check_packet_rate(
         &mut self,
@@ -473,20 +534,12 @@ impl Net {
     fn handle_received(
         &mut self,
         sender: ConnectionId,
-        frame: Frame,
+        packet: ReceivedPacket,
         server: bool,
         events: &mut Vec<NetEvent>,
     ) -> io::Result<()> {
-        let Frame::Packet { id, payload } = frame else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Framework packet escaped Arc transport",
-            ));
-        };
-        let mut input = Reads::new(payload.as_slice());
-        match id {
-            PACKET_ID_STREAM_BEGIN if !server => {
-                let begin = StreamBegin::read(&mut input)?;
+        match packet {
+            ReceivedPacket::StreamBegin(begin) => {
                 if !matches!(
                     begin.type_id as u8,
                     PACKET_ID_WORLD_STREAM
@@ -506,8 +559,7 @@ impl Net {
                 self.streams.insert(begin.id, builder);
                 events.push(NetEvent::StreamBegin { begin, incremental });
             }
-            PACKET_ID_STREAM_CHUNK if !server => {
-                let chunk = StreamChunk::read(&mut input)?;
+            ReceivedPacket::StreamChunk(chunk) => {
                 let builder = self.streams.get_mut(&chunk.id).ok_or_else(|| {
                     io::Error::new(
                         io::ErrorKind::InvalidData,
@@ -529,28 +581,14 @@ impl Net {
                     }
                 }
             }
-            PACKET_ID_CONNECT if server => {
+            ReceivedPacket::Connect(packet) => {
                 events.push(NetEvent::ConnectPacket {
                     connection: sender,
-                    packet: ConnectPacket::read(&mut input)?,
+                    packet,
                 });
             }
-            0..=6 => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("Invalid built-in packet {id} for endpoint"),
-                ));
-            }
-            _ => {
-                let id = RpcId::from_packet_id(id)?;
-                let schema = id.schema();
-                if !schema.allow(server) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("Invalid RPC {} for endpoint", schema.signature),
-                    ));
-                }
-                let packet = RpcPacket { id, data: payload };
+            ReceivedPacket::Rpc(packet) => {
+                let schema = packet.schema();
                 if server {
                     let connection = self.connections.get(&sender).ok_or_else(|| {
                         io::Error::new(
@@ -575,18 +613,57 @@ impl Net {
                 } else if schema.priority != PRIORITY_LOW {
                     self.packet_queue.push_back(packet);
                 }
-                return Ok(());
             }
-        }
-        if input.position() as usize != payload.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Trailing built-in packet bytes",
-            ));
         }
         Ok(())
     }
 }
+
+/// PacketSerializer.read runs before Net's application handlers in Arc. Keep
+/// these codec failures separate from stream state and generated RPC failures.
+fn decode_received(frame: Frame, server: bool) -> io::Result<ReceivedPacket> {
+    let Frame::Packet { id, payload } = frame else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Framework packet escaped Arc transport",
+        ));
+    };
+    let mut input = Reads::new(payload.as_slice());
+    let packet = match id {
+        PACKET_ID_STREAM_BEGIN if !server => {
+            ReceivedPacket::StreamBegin(StreamBegin::read(&mut input)?)
+        }
+        PACKET_ID_STREAM_CHUNK if !server => {
+            ReceivedPacket::StreamChunk(StreamChunk::read(&mut input)?)
+        }
+        PACKET_ID_CONNECT if server => ReceivedPacket::Connect(ConnectPacket::read(&mut input)?),
+        0..=6 => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Invalid built-in packet {id} for endpoint"),
+            ));
+        }
+        _ => {
+            let id = RpcId::from_packet_id(id)?;
+            let schema = id.schema();
+            if !schema.allow(server) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Invalid RPC {} for endpoint", schema.signature),
+                ));
+            }
+            return Ok(ReceivedPacket::Rpc(RpcPacket { id, data: payload }));
+        }
+    };
+    if input.position() as usize != payload.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Trailing built-in packet bytes",
+        ));
+    }
+    Ok(packet)
+}
+
 pub fn now_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

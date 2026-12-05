@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/world/blocks/production/GenericCrafter.java
+// Source: core/src/mindustry/world/blocks/production/WallCrafter.java
 // Source: core/src/mindustry/world/blocks/production/Drill.java
 // Source: core/src/mindustry/world/blocks/production/BeamDrill.java
 // Source: core/src/mindustry/world/blocks/production/BurstDrill.java
@@ -38,9 +39,6 @@ impl ProductionRuntime {
             match &*definition {
                 ProductionBlock::Separator(separator) => block.stats.time_period = separator.craft_time,
                 ProductionBlock::Fracker(fracker) => block.stats.time_period = fracker.item_use_time,
-                ProductionBlock::WallCrafter(crafter) if crafter.item_consumer.is_some() => {
-                    block.stats.time_period = crafter.boost_item_use_time
-                }
                 _ => {}
             }
             block.set_stats(
@@ -226,6 +224,21 @@ impl ProductionRuntime {
                     60.0 / crafter.drill_time * block.size as f32,
                     StatUnit::ITEMS_SECOND,
                 );
+                if let Some(consumer) = &crafter.item_consumer {
+                    stats.time_period = crafter.boost_item_use_time;
+                    if let Consumer::Items(items) = &*consumer.borrow() {
+                        stats.replace(
+                            Stat::BOOSTER,
+                            StatValue::ItemBoosters {
+                                unit: format!("{{0}}{}", StatUnit::TIMES_SPEED.localized(&mut localize)),
+                                time_period: stats.time_period,
+                                speed_boost: crafter.item_boost_intensity,
+                                range_boost: 0.0,
+                                stacks: items.items.clone(),
+                            },
+                        );
+                    }
+                }
                 if crafter.liquid_boost_intensity != 1.0 {
                     append_speed_boosters(
                         &mut stats,

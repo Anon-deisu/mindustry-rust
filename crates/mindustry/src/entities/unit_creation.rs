@@ -39,7 +39,7 @@ pub struct UnitCreateContext<'operation, 'frame, 'services> {
 }
 
 type SpawnConsumer<'a> =
-    dyn FnMut(&mut UnitWorld, EntityId, &mut UnitCreateContext<'_, '_, '_>) -> io::Result<()> + 'a;
+    dyn FnMut(&mut UnitWorld, &UnitRef, &mut UnitCreateContext<'_, '_, '_>) -> io::Result<()> + 'a;
 
 impl UnitWorld {
     /// UnitType.create: constructor initializers precede controller timers and abilities.created.
@@ -321,7 +321,7 @@ impl UnitWorld {
         let reference = detached.unit.unit_ref();
         let id = self.add_detached(detached, context)?;
         if let Some(consumer) = &mut consumer {
-            consumer(self, id, context)?;
+            consumer(self, &reference, context)?;
         }
         if segmented {
             let mut last = id;
@@ -340,6 +340,7 @@ impl UnitWorld {
                 next.unit.x = x - Angles::trnsx(rotation, spacing * (index + 1) as f32) + offset.x;
                 next.unit.y = y - Angles::trnsy(rotation, spacing * (index + 1) as f32) + offset.y;
                 next.unit.rotation = rotation;
+                let next_reference = next.unit.unit_ref();
                 let next_id = self.add_detached(next, context)?;
                 if let Some(child) = self.units[&last].child_segment {
                     self.units.get_mut(&child).unwrap().parent_segment = None;
@@ -352,7 +353,7 @@ impl UnitWorld {
                     self.units.get_mut(&next_id).unwrap().parent_segment = Some(last);
                 }
                 if let Some(consumer) = &mut consumer {
-                    consumer(self, next_id, context)?;
+                    consumer(self, &next_reference, context)?;
                 }
                 last = next_id;
             }

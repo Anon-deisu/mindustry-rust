@@ -41,7 +41,7 @@ impl RemoveWall {
         combat: &mut crate::entities::CombatWorld,
         access: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-        detached_unit: Option<&mut crate::entities::Unit>,
+        mut detached_unit: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<()> {
         let air = world.block_ref(Blocks::AIR);
         world.set_block_on_tile(
@@ -52,12 +52,12 @@ impl RemoveWall {
             combat,
             access,
             frame,
-            detached_unit,
+            detached_unit.as_deref_mut(),
         )?;
         let overlay = world.resolve_tile(tile).overlay.clone();
         let wall_ore = world.floor(&overlay).unwrap().wall_ore;
         if wall_ore {
-            world.set_overlay_on_tile(tile, air);
+            world.set_overlay_on_tile(tile, air, access, frame, detached_unit)?;
         }
         Ok(())
     }

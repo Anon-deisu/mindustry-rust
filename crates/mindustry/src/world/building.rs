@@ -51,6 +51,9 @@ pub struct Building {
     pub last_damage_time: f32,
     pub sleeping: bool,
     pub update_group: Option<crate::entities::entity_group::EntityIdGroup>,
+    /// TurretBuild's actual generated field stays on the original Building while
+    /// subtype algorithms borrow their other state during synchronous callbacks.
+    pub sound_loop: Option<crate::audio::SoundLoop>,
     pub sleep_time: f32,
     pub dump_accum: f32,
     pub timers: Vec<f32>,
@@ -103,9 +106,15 @@ impl Building {
             last_damage_time: -300.0,
             sleeping: false,
             update_group: None,
+            sound_loop: None,
             sleep_time: 0.0,
             dump_accum: 0.0,
             timers: vec![0.0; block.timers as usize],
+        }
+    }
+    pub(crate) fn stop_sound_loop(&mut self) {
+        if let Some(sound) = &mut self.sound_loop {
+            sound.stop_local();
         }
     }
     pub fn object_ref(&self) -> super::building_ref::BuildingRef {
@@ -362,6 +371,35 @@ impl Building {
         extra: Option<impl FnOnce(&Building) -> f32>,
         multiplier: impl FnOnce(&mut Building),
     ) {
+        if self.prepare_consumption_internal(block, delta, state, content, &inputs, extra, multiplier) {
+            for consumer in &block.update_consumers {
+                consumer.update_with_multiplier(self, delta, content, inputs.multiplier);
+            }
+            inputs.update(self, delta);
+        }
+    }
+    /// The updateConsumption efficiency phase, before invoking any consumer.
+    /// Reference-owned callers execute the returned update pass with world
+    /// callbacks between consumers, without retaining a Building/Block borrow.
+    pub fn prepare_consumption_with_multiplier(
+        &mut self, block: &Block, delta: f32, state: ConsumptionState,
+        content: ConsumerContext<'_>, multiplier: impl FnOnce(&mut Building),
+    ) -> bool {
+        self.prepare_consumption_internal(
+            block, delta, state, content, &ConsumptionInputs::default(),
+            None::<fn(&Building) -> f32>, multiplier,
+        )
+    }
+    fn prepare_consumption_internal(
+        &mut self,
+        block: &Block,
+        delta: f32,
+        state: ConsumptionState,
+        content: ConsumerContext<'_>,
+        inputs: &ConsumptionInputs,
+        extra: Option<impl FnOnce(&Building) -> f32>,
+        multiplier: impl FnOnce(&mut Building),
+    ) -> bool {
         if (!block.has_consumers && !inputs.has_consumers() && extra.is_none()) || state.cheating {
             self.potential_efficiency = if self.enabled && state.production_valid {
                 1.0
@@ -376,14 +414,14 @@ impl Building {
             self.optional_efficiency = self.efficiency;
             self.should_consume_power = true;
             multiplier(self);
-            return;
+            return false;
         }
         if !self.enabled {
             self.potential_efficiency = 0.0;
             self.efficiency = 0.0;
             self.optional_efficiency = 0.0;
             self.should_consume_power = false;
-            return;
+            return false;
         }
         let update = state.should_consume && state.production_valid;
         self.efficiency = 1.0;
@@ -395,39 +433,35 @@ impl Building {
             if result <= 0.0000001 {
                 self.should_consume_power = false;
             }
-            min_efficiency = min_efficiency.min(result);
+            min_efficiency = crate::arc::math::Mathf::min(min_efficiency, result);
         }
         for consumer in &block.non_optional_consumers {
             let result = consumer.efficiency_with_multiplier(self, delta, state, content, inputs.multiplier);
             if !consumer.is_power() && result <= 0.0000001 {
                 self.should_consume_power = false;
             }
-            min_efficiency = min_efficiency.min(result);
+            min_efficiency = crate::arc::math::Mathf::min(min_efficiency, result);
         }
         for consumer in &block.optional_consumers {
-            self.optional_efficiency = self
-                .optional_efficiency
-                .min(consumer.efficiency_with_multiplier(self, delta, state, content, inputs.multiplier));
+            self.optional_efficiency = crate::arc::math::Mathf::min(
+                self.optional_efficiency,
+                consumer.efficiency_with_multiplier(self, delta, state, content, inputs.multiplier),
+            );
         }
         if inputs.has_consumers() {
             let result = inputs.efficiency(self, delta, state.trigger_valid, state.efficiency_scale);
             if result <= 0.0000001 { self.should_consume_power = false; }
-            min_efficiency = min_efficiency.min(result);
+            min_efficiency = crate::arc::math::Mathf::min(min_efficiency, result);
         }
         self.efficiency = min_efficiency;
-        self.optional_efficiency = self.optional_efficiency.min(min_efficiency);
+        self.optional_efficiency = crate::arc::math::Mathf::min(self.optional_efficiency, min_efficiency);
         self.potential_efficiency = self.efficiency;
         if !update {
             self.efficiency = 0.0;
             self.optional_efficiency = 0.0;
         }
         multiplier(self);
-        if update && self.efficiency > 0.0 {
-            for consumer in &block.update_consumers {
-                consumer.update_with_multiplier(self, delta, content, inputs.multiplier);
-            }
-            inputs.update(self, delta);
-        }
+        update && self.efficiency > 0.0
     }
     pub fn module_bitmask(&self) -> u8 {
         u8::from(self.items.is_some())

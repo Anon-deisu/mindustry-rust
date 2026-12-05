@@ -88,7 +88,7 @@ impl SectorLoader {
     ) -> io::Result<()> {
         let planet_index = key.planet as usize;
         let sector_index = key.id as usize;
-        let (preset_id, size, default_env, has_enemy_base, geometry, default_loadout) = {
+        let (preset_id, size, geometry, default_loadout) = {
             let resources = runtime.hooks.campaign_resources();
             self.set_sector_rules(
                 &mut runtime.logic.world,
@@ -107,10 +107,6 @@ impl SectorLoader {
             let sector = &planet.sectors[sector_index];
             let size = sector.get_size(planet);
             let preset_id = sector.preset;
-            let has_enemy_base = sector.has_enemy_base(
-                &runtime.logic.state,
-                preset_id.map(|id| &resources.presets[id as usize]),
-            );
             let default_loadout = self.generators.get(&key.planet)
                 .map(|generator| generator.default_loadout(&self.loadouts))
                 .ok_or_else(|| io::Error::other(format!(
@@ -118,8 +114,6 @@ impl SectorLoader {
             (
                 preset_id,
                 size,
-                planet.default_env,
-                has_enemy_base,
                 (sector.rect.rotation, sector.tile.corners.len(), size),
                 default_loadout,
             )
@@ -163,11 +157,6 @@ impl SectorLoader {
                     Ok(config.clone())
                 }
             };
-        let mut placed = |world: &mut World, id: EntityId| {
-            let position = world.buildings[&id].tile;
-            world.auto_link_power(position);
-            Ok(())
-        };
         runtime.logic.world.begin_map_load();
         runtime.logic.world.resize(size, size);
         if let Some(preset_id) = preset_id {
@@ -201,7 +190,6 @@ impl SectorLoader {
                 let mut callbacks = BaseGeneratorCallbacks {
                     point_config: &mut point_config,
                     configure: &mut configure,
-                    placed: &mut placed,
                 };
                 let registry = frame.services.registry;
                 self.generators.get_mut(&key.planet).unwrap().generate(
@@ -212,8 +200,6 @@ impl SectorLoader {
                     key,
                     &generation_environment,
                     &mut self.bases.borrow_mut(),
-                    default_env,
-                    has_enemy_base,
                     params,
                     registry,
                     |id, access| {
@@ -237,26 +223,19 @@ impl SectorLoader {
                 .waves = true;
         }
         if preset_id.is_none() {
-            with_frame(runtime, |world, _combat, access, frame| {
-                let mut configure = Self::configure;
-                let mut callbacks = BaseGeneratorCallbacks {
-                    point_config: &mut point_config,
-                    configure: &mut configure,
-                    placed: &mut placed,
-                };
+            with_frame(runtime, |world, combat, access, frame| {
                 let registry = frame.services.registry;
                 self.generators.get_mut(&key.planet).unwrap().post_generate(
                     world,
+                    combat,
                     access,
                     frame,
                     key,
-                    has_enemy_base,
                     registry,
                     |id, access| {
                         let unit = access.unit_type(id);
                         (unit.flying, unit.naval)
                     },
-                    &mut callbacks,
                     count_ground_spawns,
                 )
             })?;

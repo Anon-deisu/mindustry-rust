@@ -151,7 +151,7 @@ fn scan_payload_requirement(stack: &crate::type_::PayloadStack, g: &mut Graph, o
 fn scan_stat_value(g: &mut Graph, owner: Node, value: &crate::world::meta::StatValue) {
     use crate::world::meta::{SpeedBoosterLiquids, StatValue};
     match value {
-        StatValue::RequiredItems { stacks, .. } => {
+        StatValue::RequiredItems { stacks, .. } | StatValue::ItemBoosters { stacks, .. } => {
             scan_requirement_array(g, owner, stacks, |_, _, _| {});
         }
         StatValue::RequiredLiquids { stacks, .. } => {
@@ -782,6 +782,18 @@ fn scan_controller(g: &mut Graph, node: Node, controller: &crate::ai::types::Con
             if let Some(nested) = &ai.command_controller {
                 nested.visit_target_refs(&mut |target| scan_weapon_target(g, node, target));
                 nested.visit_building_refs(&mut |building| g.building(node, building));
+                nested.visit_unit_refs(&mut |unit| g.unit(node, unit));
+                nested.visit_block_refs(&mut |block| g.block(node, block));
+                nested.visit_block_plan_refs(&mut |plan| {
+                    let shared = Node::Shared(BLOCK_PLAN, plan.allocation_id());
+                    if g.shared(node, shared, plan.reference_count()) {
+                        let plan = plan.borrow();
+                        g.block(shared, &plan.block);
+                        if let Some(config) = &plan.config {
+                            scan_config(g, shared, config);
+                        }
+                    }
+                });
             }
             for target in ai.attack_target.iter().chain(ai.command_queue.iter().filter_map(|entry| {
                 match entry {

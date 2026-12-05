@@ -53,6 +53,7 @@ pub enum NativeUiFileRequest {
     EditorImport,
     EditorImageImport,
     EditorExport,
+    EditorImageExport,
     SchematicImport,
     SchematicExport {
         schematic: SchematicHandle,
@@ -431,7 +432,9 @@ impl super::Application {
                 self.schedule_editor_load(EditorLoadTask::Catalog(index));
                 self.ui.editor.map_load.hide();
             }
-            EditorCommand::Export => {
+            EditorCommand::Export => self.ui.editor.map_load.show_export(),
+            command @ (EditorCommand::ExportFile | EditorCommand::ExportImage) => {
+                let image = matches!(command, EditorCommand::ExportImage);
                 let name = self
                     .ui
                     .editor
@@ -439,8 +442,16 @@ impl super::Application {
                     .tags
                     .get("name")
                     .map_or("unknown", String::as_str);
-                let request = FileChooser::export_request(name, "msav", &self.ui.bundle)?;
-                self.queue_native_ui_file(request, NativeUiFileRequest::EditorExport)?;
+                let request = FileChooser::export_request(
+                    name, if image { "png" } else { "msav" }, &self.ui.bundle,
+                )?;
+                self.queue_native_ui_file(request, if image {
+                    NativeUiFileRequest::EditorImageExport
+                } else {
+                    NativeUiFileRequest::EditorExport
+                })?;
+                self.ui.editor.map_load.export_shown = false;
+                self.ui.editor.menu_shown = false;
             }
             EditorCommand::Playtest => {
                 let map = self.save_editor_map()?;
@@ -925,6 +936,16 @@ impl super::Application {
                     self.with_save_runtime(|runtime| {
                         mindustry::maps::maps::write_map(runtime, &mut map, true)
                     })?;
+                }
+                NativeUiFileRequest::EditorImageExport => {
+                    use image::ImageEncoder;
+                    let image = mindustry::io::map_io::write_image(&self.logic.world);
+                    let mut file = std::io::BufWriter::new(std::fs::File::create(&files[0])?);
+                    image::codecs::png::PngEncoder::new(&mut file).write_image(
+                        &image.pixels, image.width, image.height,
+                        image::ExtendedColorType::Rgba8,
+                    )?;
+                    std::io::Write::flush(&mut file)?;
                 }
                 NativeUiFileRequest::SchematicImport => {
                     for file in files {

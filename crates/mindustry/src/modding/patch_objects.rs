@@ -353,6 +353,7 @@ impl PatchObject for Block {
             "ambientSound" => Field::SoundName(&mut self.ambient_sound),
             "placeSound" => Field::SoundName(&mut self.place_sound),
             "breakSound" => Field::SoundName(&mut self.break_sound),
+            "destroySound" => Field::BlockDestroySound(&mut self.destroy_sound, &mut self.destroy_sound_choices),
             "cacheLayer" => Field::I32(&mut self.cache_layer),
             "subclass" => Field::OptionalText(&mut self.subclass),
             "requirements" => Field::ItemStacks(&mut self.requirements),

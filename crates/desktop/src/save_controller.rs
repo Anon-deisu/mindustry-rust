@@ -33,7 +33,7 @@ use mindustry::{
     },
 };
 
-type DesktopSaveRuntime<'a, 'hooks> = SaveRuntime<'a, DesktopCampaignHooks<'hooks>>;
+type DesktopSaveRuntime<'a, 'audio, 'hooks> = SaveRuntime<'a, DesktopCampaignHooks<'audio, 'hooks>>;
 use std::{
     collections::{HashMap, VecDeque},
     fs, io,
@@ -100,7 +100,7 @@ impl SavePreviewBackend for NativeSavePreviews<'_> {
 impl super::Application {
     pub(super) fn with_save_runtime<R>(
         &mut self,
-        action: impl FnOnce(&mut DesktopSaveRuntime<'_, '_>) -> io::Result<R>,
+        action: impl FnOnce(&mut DesktopSaveRuntime<'_, '_, '_>) -> io::Result<R>,
     ) -> io::Result<R> {
         let mods = self.mods.mod_strings();
         let directory = self.ui.settings.settings.get_data_directory().join("maps");
@@ -117,16 +117,21 @@ impl super::Application {
             self.camera.view(size.width, size.height)
         });
         let mut camera_position = Vec2::new(self.camera.x, self.camera.y);
+        let audio = crate::native_audio_host::NativeAudioAccess::new(&mut self.audio);
+        let declared_sounds = self.logic.declared_sounds.clone();
         let result = {
             let mut native_assets = self.native.as_mut().map(|native| NativeAssetRuntime {
                 owner: self.logic.state.data.clone(),
                 renderer: &mut native.renderer,
-                audio: self.audio.as_mut(),
+                audio: audio.clone(),
                 bundle: &mut self.ui.bundle,
                 state: &mut self.native_assets,
                 linear,
             });
             let mut hooks = DesktopCampaignHooks {
+                audio: audio.clone(),
+                sound: &mut self.sound,
+                declared_sounds: declared_sounds.clone(),
                 planets: &mut self.planets,
                 presets: &mut self.sector_presets,
                 tech_tree: &self.tech_tree,

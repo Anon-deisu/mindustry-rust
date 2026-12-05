@@ -91,6 +91,19 @@ impl Payload {
                         Ok(()) => Ok(Self::Build(payload)),
                         Err(error) => Err((super::runtime::PayloadRuntimeError::Event { block: payload.build.block.id(), error: error.to_string() }, Self::Build(payload))),
                     }
+                } else if world.defense.blocks.get(&payload.build.block.object_id()).is_some_and(|definition| matches!(&*definition.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::Wall(_))) {
+                    // WallBuild inherits Building.updatePayload and the empty updateTile.
+                    use crate::world::consumers::{ConsumerContext, ConsumptionState};
+                    payload.build.update_time_scale(delta);
+                    let mut consumption = ConsumptionState::base(&payload.build);
+                    consumption.cheating = rules.teams.get(payload.build.team).cheat;
+                    payload.build.update_consumption(
+                        world.resolve_block(&payload.build.block),
+                        delta,
+                        consumption,
+                        ConsumerContext { items: &world.items, liquids: &world.liquids },
+                    );
+                    Ok(Self::Build(payload))
                 } else if world.defense.blocks.get(&payload.build.block.object_id()).is_some_and(|definition| matches!(&*definition.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(_))) {
                     let crate::world::blocks::defense::runtime::DefenseState::BuildTurret(state) =
                         payload.defense.as_mut().unwrap().defense.as_mut().unwrap() else { unreachable!() };
@@ -191,8 +204,9 @@ impl Payload {
                         }
                         return Ok(Self::Build(payload));
                     }
-                    if matches!(payload.logistics.as_deref(), Some(crate::world::blocks::distribution::runtime::LogisticsState::LiquidBlock)) {
-                        // LiquidBuild inherits Building.updatePayload and the empty updateTile.
+                    if matches!(payload.logistics.as_deref(), Some(crate::world::blocks::distribution::runtime::LogisticsState::LiquidBlock | crate::world::blocks::distribution::runtime::LogisticsState::Storage { .. })) {
+                        // LiquidBuild and StorageBuild inherit Building.updatePayload
+                        // and the empty updateTile; CoreBuild has its own state and update.
                         use crate::world::consumers::{ConsumerContext, ConsumptionState};
                         payload.build.update_time_scale(delta);
                         let mut consumption = ConsumptionState::base(&payload.build);

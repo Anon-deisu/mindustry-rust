@@ -272,18 +272,12 @@ pub fn on_destroyed(
         && frame.services.planets[frame.state.rules.sector.unwrap().planet as usize]
             .enemy_core_spawn_replace
     {
-        let position = tile.position();
         // Tile.setOverlayQuiet deliberately does not recache or emit an overlay event.
         let spawn = world.block_ref(crate::content::Blocks::SPAWN);
         let target = world.resolve_tile_mut(tile.reference());
-        let previous = std::mem::replace(&mut target.overlay, spawn.clone());
-        if !frame.spawner.get_spawns().contains(&position) {
-            frame.spawner.overlay_changed(
-                position,
-                &previous,
-                &spawn,
-                &spawn,
-            );
+        target.overlay = spawn;
+        if !frame.spawner.get_spawns().contains(tile.reference()) {
+            frame.spawner.get_spawns_mut().push(tile.reference().clone());
         }
     }
 
@@ -334,14 +328,8 @@ pub fn play_destroy_sound(
         if !choices.is_empty() {
             name = choices[world.rng.next_int_bound(choices.len() as i32) as usize].clone();
         }
-        // Sound.play has no positional attenuation. The audio consumer applies
-        // the canonical Core.audio.sfxVolume exactly once, as Sound.at also does.
-        combat.events.push(CombatEvent::SoundGlobal {
-            name,
-            pitch,
-            volume,
-            pan: 0.0,
-        });
+        // Sound.play uses the current SFX volume without positional attenuation.
+        frame.services.sound_global(&mut world.rng, &name, volume, pitch, 0.0);
         Ok(())
     } else {
         block_unit_world::play_destroy_sound_base(

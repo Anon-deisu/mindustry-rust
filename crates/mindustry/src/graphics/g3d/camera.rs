@@ -1,5 +1,8 @@
 // Source: core/src/mindustry/graphics/g3d/PlanetRenderer.java
 // Source: core/src/mindustry/type/Planet.java
+// Source: Arc/extensions/g3d/src/arc/graphics/g3d/Camera3D.java
+// Source: Arc/extensions/g3d/src/arc/math/geom/Mat3D.java
+// Source: Arc/extensions/g3d/src/arc/math/geom/Intersector3D.java
 use crate::arc::math::Vec3;
 
 pub type Matrix4 = [f32; 16];
@@ -31,6 +34,65 @@ pub fn transform_point(matrix: &Matrix4, point: Vec3) -> Vec3 {
     )
 }
 
+// Arc Mat3D.inv: preserve the original determinant/cofactor evaluation order.
+fn inverse(val: &Matrix4) -> Matrix4 {
+    let determinant = val[3] * val[6] * val[9] * val[12] - val[2] * val[7] * val[9] * val[12] - val[3] * val[5]
+        * val[10] * val[12] + val[1] * val[7] * val[10] * val[12] + val[2] * val[5] * val[11] * val[12] - val[1]
+        * val[6] * val[11] * val[12] - val[3] * val[6] * val[8] * val[13] + val[2] * val[7] * val[8] * val[13]
+        + val[3] * val[4] * val[10] * val[13] - val[0] * val[7] * val[10] * val[13] - val[2] * val[4] * val[11]
+        * val[13] + val[0] * val[6] * val[11] * val[13] + val[3] * val[5] * val[8] * val[14] - val[1] * val[7]
+        * val[8] * val[14] - val[3] * val[4] * val[9] * val[14] + val[0] * val[7] * val[9] * val[14] + val[1]
+        * val[4] * val[11] * val[14] - val[0] * val[5] * val[11] * val[14] - val[2] * val[5] * val[8] * val[15]
+        + val[1] * val[6] * val[8] * val[15] + val[2] * val[4] * val[9] * val[15] - val[0] * val[6] * val[9]
+        * val[15] - val[1] * val[4] * val[10] * val[15] + val[0] * val[5] * val[10] * val[15];
+    assert!(determinant != 0.0, "non-invertible matrix");
+    let inverse_determinant = 1.0 / determinant;
+    let mut out = [0.0; 16];
+    out[0] = val[9] * val[14] * val[7] - val[13] * val[10] * val[7] + val[13] * val[6] * val[11] - val[5]
+        * val[14] * val[11] - val[9] * val[6] * val[15] + val[5] * val[10] * val[15];
+    out[4] = val[12] * val[10] * val[7] - val[8] * val[14] * val[7] - val[12] * val[6] * val[11] + val[4]
+        * val[14] * val[11] + val[8] * val[6] * val[15] - val[4] * val[10] * val[15];
+    out[8] = val[8] * val[13] * val[7] - val[12] * val[9] * val[7] + val[12] * val[5] * val[11] - val[4]
+        * val[13] * val[11] - val[8] * val[5] * val[15] + val[4] * val[9] * val[15];
+    out[12] = val[12] * val[9] * val[6] - val[8] * val[13] * val[6] - val[12] * val[5] * val[10] + val[4]
+        * val[13] * val[10] + val[8] * val[5] * val[14] - val[4] * val[9] * val[14];
+    out[1] = val[13] * val[10] * val[3] - val[9] * val[14] * val[3] - val[13] * val[2] * val[11] + val[1]
+        * val[14] * val[11] + val[9] * val[2] * val[15] - val[1] * val[10] * val[15];
+    out[5] = val[8] * val[14] * val[3] - val[12] * val[10] * val[3] + val[12] * val[2] * val[11] - val[0]
+        * val[14] * val[11] - val[8] * val[2] * val[15] + val[0] * val[10] * val[15];
+    out[9] = val[12] * val[9] * val[3] - val[8] * val[13] * val[3] - val[12] * val[1] * val[11] + val[0]
+        * val[13] * val[11] + val[8] * val[1] * val[15] - val[0] * val[9] * val[15];
+    out[13] = val[8] * val[13] * val[2] - val[12] * val[9] * val[2] + val[12] * val[1] * val[10] - val[0]
+        * val[13] * val[10] - val[8] * val[1] * val[14] + val[0] * val[9] * val[14];
+    out[2] = val[5] * val[14] * val[3] - val[13] * val[6] * val[3] + val[13] * val[2] * val[7] - val[1]
+        * val[14] * val[7] - val[5] * val[2] * val[15] + val[1] * val[6] * val[15];
+    out[6] = val[12] * val[6] * val[3] - val[4] * val[14] * val[3] - val[12] * val[2] * val[7] + val[0]
+        * val[14] * val[7] + val[4] * val[2] * val[15] - val[0] * val[6] * val[15];
+    out[10] = val[4] * val[13] * val[3] - val[12] * val[5] * val[3] + val[12] * val[1] * val[7] - val[0]
+        * val[13] * val[7] - val[4] * val[1] * val[15] + val[0] * val[5] * val[15];
+    out[14] = val[12] * val[5] * val[2] - val[4] * val[13] * val[2] - val[12] * val[1] * val[6] + val[0]
+        * val[13] * val[6] + val[4] * val[1] * val[14] - val[0] * val[5] * val[14];
+    out[3] = val[9] * val[6] * val[3] - val[5] * val[10] * val[3] - val[9] * val[2] * val[7] + val[1]
+        * val[10] * val[7] + val[5] * val[2] * val[11] - val[1] * val[6] * val[11];
+    out[7] = val[4] * val[10] * val[3] - val[8] * val[6] * val[3] + val[8] * val[2] * val[7] - val[0]
+        * val[10] * val[7] - val[4] * val[2] * val[11] + val[0] * val[6] * val[11];
+    out[11] = val[8] * val[5] * val[3] - val[4] * val[9] * val[3] - val[8] * val[1] * val[7] + val[0]
+        * val[9] * val[7] + val[4] * val[1] * val[11] - val[0] * val[5] * val[11];
+    out[15] = val[4] * val[9] * val[2] - val[8] * val[5] * val[2] + val[8] * val[1] * val[6] - val[0]
+        * val[9] * val[6] - val[4] * val[1] * val[10] + val[0] * val[5] * val[10];
+    out.map(|value| value * inverse_determinant)
+}
+
+fn project_point(matrix: &Matrix4, point: Vec3) -> Vec3 {
+    let inverse_w = 1.0
+        / (point.x * matrix[3] + point.y * matrix[7] + point.z * matrix[11] + matrix[15]);
+    Vec3::new(
+        (point.x * matrix[0] + point.y * matrix[4] + point.z * matrix[8] + matrix[12]) * inverse_w,
+        (point.x * matrix[1] + point.y * matrix[5] + point.z * matrix[9] + matrix[13]) * inverse_w,
+        (point.x * matrix[2] + point.y * matrix[6] + point.z * matrix[10] + matrix[14]) * inverse_w,
+    )
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Ray3 {
     pub origin: Vec3,
@@ -38,16 +100,18 @@ pub struct Ray3 {
 }
 impl Ray3 {
     pub fn intersect_sphere(&self, center: Vec3, radius: f32) -> Option<Vec3> {
-        let oc = *self.origin.cpy().sub(center);
-        let b = oc.dot(self.direction);
-        let c = oc.len2() - radius * radius;
-        let discriminant = b * b - c;
-        if discriminant < 0.0 {
+        let length = self.direction.dot(*center.cpy().sub(self.origin));
+        if length < 0.0 {
             return None;
         }
-        let t = -b - discriminant.sqrt();
-        let t = if t < 0.0 { -b + discriminant.sqrt() } else { t };
-        (t >= 0.0).then(|| *self.origin.cpy().add_scaled(self.direction, t))
+        let distance_squared = center.dst2(*self.origin.cpy().add_scaled(self.direction, length));
+        let radius_squared = radius * radius;
+        if distance_squared > radius_squared {
+            return None;
+        }
+        Some(*self.direction.cpy()
+            .scl(length - ((radius_squared - distance_squared) as f64).sqrt() as f32)
+            .add(self.origin))
     }
 }
 
@@ -62,17 +126,48 @@ pub struct Camera3D {
     pub far: f32,
     pub viewport: [u32; 2],
     pub combined: Matrix4,
+    pub inverse_projection_view: Matrix4,
     pub skybox: Matrix4,
 }
 impl Camera3D {
     pub fn new(position: Vec3, target: Vec3, viewport: [u32; 2]) -> Self {
-        Self::with_projection(position, target, viewport, 60.0, 0.1, 150.0)
+        Self::new_with_direction(position, target, viewport, Vec3::new(0.0, 0.0, -1.0))
+    }
+    pub(super) fn new_with_direction(
+        position: Vec3,
+        target: Vec3,
+        viewport: [u32; 2],
+        previous_direction: Vec3,
+    ) -> Self {
+        Self::with_direction(position, target, viewport, 60.0, 1.0, 150.0, previous_direction)
     }
     /// Explicit source Camera3D projection; startup uses its original 1/100 planes.
     pub fn with_projection(position: Vec3, target: Vec3, viewport: [u32; 2], fov: f32, near: f32, far: f32) -> Self {
-        let direction = *target.cpy().sub(position).nor();
-        let right = *direction.cpy().crs(Vec3::Y).nor();
-        let up = *right.cpy().crs(direction).nor();
+        Self::with_direction(position, target, viewport, fov, near, far, Vec3::new(0.0, 0.0, -1.0))
+    }
+    fn with_direction(
+        position: Vec3,
+        target: Vec3,
+        viewport: [u32; 2],
+        fov: f32,
+        near: f32,
+        far: f32,
+        previous_direction: Vec3,
+    ) -> Self {
+        let target_direction = *target.cpy().sub(position).nor();
+        let mut direction = previous_direction;
+        let mut up = Vec3::Y;
+        if !target_direction.is_zero() {
+            let dot = target_direction.dot(up);
+            if (dot - 1.0).abs() < 0.000000001 {
+                up = *direction.cpy().scl(-1.0);
+            } else if (dot + 1.0).abs() < 0.000000001 {
+                up = direction;
+            }
+            direction = target_direction;
+            up = *direction.cpy().crs(up).crs(direction).nor();
+        }
+        let right = *direction.cpy().crs(up).nor();
         let mut camera = Self {
             position,
             direction,
@@ -83,6 +178,7 @@ impl Camera3D {
             far,
             viewport,
             combined: IDENTITY,
+            inverse_projection_view: IDENTITY,
             skybox: IDENTITY,
         };
         let f = 1.0 / (camera.fov.to_radians() / 2.0).tan();
@@ -128,33 +224,33 @@ impl Camera3D {
         view[13] = -up.dot(position);
         view[14] = direction.dot(position);
         camera.combined = multiply(&projection, &view);
+        camera.inverse_projection_view = inverse(&camera.combined);
         camera
     }
     /// Screen coordinates, origin at the lower left, depth in [0, 1].
     pub fn project(&self, point: Vec3) -> [f32; 3] {
-        let v = transform_point(&self.combined, point);
-        let m = &self.combined;
-        let w = m[3] * point.x + m[7] * point.y + m[11] * point.z + m[15];
+        let point = project_point(&self.combined, point);
         [
-            (v.x / w + 1.0) * self.viewport[0] as f32 * 0.5,
-            (v.y / w + 1.0) * self.viewport[1] as f32 * 0.5,
-            (v.z / w + 1.0) * 0.5,
+            self.viewport[0] as f32 * (point.x + 1.0) / 2.0,
+            self.viewport[1] as f32 * (point.y + 1.0) / 2.0,
+            (point.z + 1.0) / 2.0,
         ]
     }
+    fn unproject(&self, x: f32, y: f32, depth: f32) -> Vec3 {
+        project_point(
+            &self.inverse_projection_view,
+            Vec3::new(
+                (2.0 * x) / self.viewport[0] as f32 - 1.0,
+                (2.0 * y) / self.viewport[1] as f32 - 1.0,
+                2.0 * depth - 1.0,
+            ),
+        )
+    }
     pub fn mouse_ray(&self, x: f32, y: f32) -> Ray3 {
-        let tangent = (self.fov.to_radians() / 2.0).tan();
-        let dx = (2.0 * x / self.viewport[0] as f32 - 1.0) * tangent * self.viewport[0] as f32
-            / self.viewport[1] as f32;
-        let dy = (2.0 * y / self.viewport[1] as f32 - 1.0) * tangent;
-        Ray3 {
-            origin: self.position,
-            direction: *self
-                .direction
-                .cpy()
-                .add_scaled(self.right, dx)
-                .add_scaled(self.up, dy)
-                .nor(),
-        }
+        let origin = self.unproject(x, y, 0.0);
+        let mut direction = self.unproject(x, y, 1.0);
+        direction.sub(origin).nor();
+        Ray3 { origin, direction }
     }
     pub fn contains_sphere(&self, center: Vec3, radius: f32) -> bool {
         let v = *center.cpy().sub(self.position);

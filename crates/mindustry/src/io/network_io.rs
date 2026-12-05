@@ -58,6 +58,7 @@ pub struct NetworkWriteContext<'a> {
 /// The original mutable DataPatchLoadEvent and application UUID source.
 /// Asset installation itself uses DataManager, not an application replacement.
 pub trait NetworkReadHooks {
+    fn block_post_init(&self, block: &mut crate::world::Block, items: &[crate::type_::Item]);
     fn random_uuid(&mut self) -> String;
     fn data_patch_load_event(&mut self, assets: &mut Vec<Asset>) -> io::Result<()>;
     /// Temporarily borrows the application's real synchronous event/network/
@@ -412,6 +413,12 @@ fn read_patches(
     if let Some(runtime) = context.asset_runtime.as_mut() {
         runtime.bind_owner(data.clone());
     }
+    let effects = std::cell::RefCell::new(&mut logic.effects);
+    let effect_reader = |value: &crate::io::json_reader::Jval, warnings: &mut Vec<String>| {
+        crate::modding::content_parser::ContentParser::read_effect(
+            value, &mut **effects.borrow_mut(), warnings, false,
+        )
+    };
     let mut patch_context = PatchContext {
         world: &mut logic.world,
         units: Some(&mut logic.units),
@@ -420,6 +427,9 @@ fn read_patches(
         headless: context.headless,
         editor: false,
         planet: planet.as_deref(),
+        block_post_init: &mut |block, items| context.hooks.block_post_init(block, items),
+        effect_reader: &effect_reader,
+        sounds: logic.declared_sounds.clone(),
         world_lifecycle: None,
         content_array_fix: data.borrow().content_array_fix.clone(),
     };

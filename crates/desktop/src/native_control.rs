@@ -14,11 +14,12 @@ use std::io;
 pub(super) struct NativeControlHost<'a> {
     camera: &'a mut crate::camera::Camera,
     audio: &'a mut Option<crate::audio_backend::NativeAudio>,
+    sound: &'a mut mindustry::audio::SoundControl,
+    declared_sounds: mindustry::modding::declared_sounds::DeclaredSounds,
     launch: &'a mut crate::launch_render::NativeLaunchState,
     ui_scale: f32,
     landing: &'a mindustry::core::control_landing::LandingBuildings,
     effects: &'a mut mindustry::entities::effect::EffectSystem,
-    spawner: &'a mut mindustry::ai::WaveSpawner,
     physics: &'a mut mindustry::asyncs::PhysicsProcess,
     net_server: &'a mut mindustry::core::net_server::NetServer,
     net_client: &'a mut mindustry::core::net_client::NetClient,
@@ -37,7 +38,11 @@ pub(super) struct NativeControlHost<'a> {
 }
 impl ControlEventHandler for NativeControlHost<'_> {
     fn handle(&mut self, scope: ControlEventScope<'_>, hosting: bool) -> io::Result<()> {
+        let mut sound = crate::native_audio_host::NativeSoundHost::new(
+            self.audio, self.sound, &self.declared_sounds,
+        );
         let mut services = RuntimeServices {
+            sound: Some(&mut sound),
             announcements: Some(self.announcements.clone()),
             announcement_text: Some(self.announcement_text),
             events: scope.events.clone(),
@@ -67,7 +72,7 @@ impl ControlEventHandler for NativeControlHost<'_> {
             fog: scope.fog,
             players: scope.players,
             effects: self.effects,
-            spawner: self.spawner,
+            spawner: scope.spawner,
             unit_physics: self.physics,
             services: &mut services,
         };
@@ -89,6 +94,11 @@ impl ControlEventHandler for NativeControlHost<'_> {
         let building = scope.world.resolve_building_ref(scope.units, &core, None);
         self.camera.x = building.x;
         self.camera.y = building.y;
+        frame.services.effect_viewport = Some(mindustry::graphics::Viewport {
+            x: self.camera.x,
+            y: self.camera.y,
+            ..self.viewport
+        });
         let player = frame.players.player_mut(scope.local_player_id);
         player.x = building.x;
         player.y = building.y;
@@ -104,16 +114,11 @@ impl ControlEventHandler for NativeControlHost<'_> {
                 mindustry::entities::comp::player_comp::Player::DEATH_DELAY - core_delay;
             if frame.services.settings.get_int("musicvol") > 0 {
                 if let Some(name) = &config.land_music {
-                    if let Some(audio) = self.audio.as_mut() {
-                        use mindustry::audio::MusicBackend;
-                        let music = audio.music_id(name);
-                        audio.music_stop(music);
-                        audio.music_play(music);
-                        audio.music_set_volume(
-                            music,
-                            frame.services.settings.get_int("musicvol") as f32 / 100.0,
-                        );
-                    }
+                    frame.services.play_music(
+                        name,
+                        frame.services.settings.get_int("musicvol") as f32 / 100.0,
+                        true,
+                    );
                 }
             }
             drop(config);
@@ -123,7 +128,6 @@ impl ControlEventHandler for NativeControlHost<'_> {
                 &mut frame,
                 &core,
                 self.camera,
-                self.audio,
                 self.ui_scale,
             );
         }
@@ -154,11 +158,12 @@ impl crate::Application {
         let mut control = NativeControlHost {
             camera: &mut self.camera,
             audio: &mut self.audio,
+            sound: &mut self.sound,
+            declared_sounds: self.logic.declared_sounds.clone(),
             launch: &mut self.native_launch,
             ui_scale: self.ui_scale,
             landing: &self.landing_buildings,
             effects: &mut self.logic.effects,
-            spawner: &mut self.logic.spawner,
             physics: &mut self.logic.physics,
             net_server: &mut self.net_server,
             net_client: &mut self.net_client,
@@ -181,6 +186,7 @@ impl crate::Application {
         let events = self.simulation_events.clone();
         let mut context = SimulationEventContext {
             control: Some(&mut control),
+            capture: None,
             world: &mut self.logic.world,
             units: UnitCombatAccess::new(&mut self.logic.units),
             combat: Some(CombatEventScope {
@@ -189,10 +195,12 @@ impl crate::Application {
             }),
             state: &mut self.logic.state,
             paths: &mut self.logic.pathfinder,
+            spawner: &mut self.logic.spawner,
             fog: &mut self.logic.fog,
             players: &mut self.logic.players,
             local_player_id: Some(self.local_player_id),
             planets: &mut self.planets.all,
+            presets: &self.sector_presets.all,
             net: &mut self.net,
             settings: &mut self.ui.settings.settings,
             service: self.service.as_mut(),

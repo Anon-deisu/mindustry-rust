@@ -21,7 +21,8 @@ pub fn accept_liquid<K: Copy + Eq>(
     let from = world.building(source);
     let to = world.building(position);
     state.accept_liquid(world, position, source, liquid)
-        && (world.is_conduit(source)
+        && (to.tile_ref_opt().is_none()
+            || world.is_conduit(source)
             || world.is_liquid_junction(source)
             || world.block(&from.block).subclass.as_deref() == Some("DirectionLiquidBridge")
             || world.relative_direction(source, position) == to.rotation

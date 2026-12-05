@@ -21,12 +21,26 @@ impl EditorTile {
         y: i32,
         floor: ContentRef,
         in_game: bool,
-    ) {
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
+        let tile = world.tiles.getn(x, y).object_ref();
+        Self::set_floor_ref(editor, world, &tile, floor, in_game, access, frame)
+    }
+
+    pub fn set_floor_ref(
+        editor: &mut MapEditor,
+        world: &mut World,
+        tile: &crate::world::TileRef,
+        floor: ContentRef,
+        in_game: bool,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
         if in_game || editor.is_loading() || world.is_generating() {
-            world.set_floor_ref(x, y, floor);
-            return;
+            return world.set_floor_on_tile(tile, floor, access, frame, None);
         }
-        let previous = world.tiles.getn(x, y).floor.clone();
+        let previous = world.resolve_tile(tile).floor.clone();
         if world.resolve_block(&floor).is_overlay() {
             let allowed = world
                 .floor(&previous)
@@ -34,20 +48,25 @@ impl EditorTile {
                 .has_surface(world.resolve_block(&previous))
                 || !world.floor(&floor).unwrap().needs_surface;
             if allowed {
-                Self::set_overlay(editor, world, x, y, floor, in_game);
+                Self::set_overlay_ref(editor, world, tile, floor, in_game, access, frame)?;
             }
-            return;
+            return Ok(());
         }
         if previous == floor {
-            return;
+            return Ok(());
         }
         editor.add_tile_op(TileOp::get(
-            x,
-            y,
+            tile.x(),
+            tile.y(),
             OperationType::Floor,
             world.resolve_block(&previous).id as i32,
         ));
-        world.set_floor_ref(x, y, floor);
+        world.floor_changes = world.floor_changes.wrapping_add(1);
+        world.resolve_tile_mut(tile).floor = floor.clone();
+        crate::world::blocks::environment::EnvironmentRuntime::floor_changed_content_on_tile(
+            world, &floor, tile, frame.services.headless,
+        );
+        Ok(())
     }
 
     pub fn set_overlay(
@@ -57,12 +76,26 @@ impl EditorTile {
         y: i32,
         overlay: ContentRef,
         in_game: bool,
-    ) {
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
+        let tile = world.tiles.getn(x, y).object_ref();
+        Self::set_overlay_ref(editor, world, &tile, overlay, in_game, access, frame)
+    }
+
+    pub fn set_overlay_ref(
+        editor: &mut MapEditor,
+        world: &mut World,
+        tile_ref: &crate::world::TileRef,
+        overlay: ContentRef,
+        in_game: bool,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
         if in_game || editor.is_loading() || world.is_generating() {
-            world.set_overlay_ref(x, y, overlay);
-            return;
+            return world.set_overlay_on_tile(tile_ref, overlay, access, frame, None);
         }
-        let tile = world.tiles.getn(x, y);
+        let tile = world.resolve_tile(tile_ref);
         let disallowed = {
             let floor = world.floor(&tile.floor).unwrap();
             let target = world.floor(&overlay).unwrap();
@@ -73,19 +106,27 @@ impl EditorTile {
                     || !target.supports_being_overlaid)
         };
         if disallowed {
-            return;
+            return Ok(());
         }
         if tile.overlay == overlay {
-            return;
+            return Ok(());
         }
         editor.add_tile_op(TileOp::get(
-            x,
-            y,
+            tile_ref.x(),
+            tile_ref.y(),
             OperationType::Overlay,
             world.resolve_block(&tile.overlay).id as i32,
         ));
-        world.set_overlay_ref(x, y, overlay);
+        // EditorTile.recache is suppressed in this normal-edit branch, while
+        // Tile.setOverlay's synchronous event and proximity call still run.
+        world.set_overlay_on_tile_with_recache(
+            tile_ref, overlay.clone(), access, frame, None, false,
+        )?;
         world.floor_changes = world.floor_changes.wrapping_add(1);
+        crate::world::blocks::environment::EnvironmentRuntime::floor_changed_content_on_tile(
+            world, &overlay, tile_ref, frame.services.headless,
+        );
+        Ok(())
     }
 
     pub fn set_block(

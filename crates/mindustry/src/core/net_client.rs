@@ -23,14 +23,27 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::read::ZlibDecoder;
 use std::{
-    collections::HashSet,
+    cell::RefCell,
+    collections::{HashMap, HashSet},
     io::{self, Read},
+    rc::Rc,
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
 };
 
 pub const ENTITY_SNAPSHOT_TIMEOUT: i64 = 20_000;
 pub const DATA_TIMEOUT: f32 = 60.0 * 30.0;
+
+pub type ClientPacketHandler =
+    Rc<dyn Fn(&mut NetClient, &mut Logic, &mut Net, Option<&str>) -> io::Result<()>>;
+pub type ClientPacketHandlers = Rc<RefCell<Vec<ClientPacketHandler>>>;
+/// All binary listeners receive the same byte array, which they may retain or mutate.
+pub type ClientBinaryPacketContents = Rc<RefCell<Vec<u8>>>;
+pub type ClientBinaryPacketHandler = Rc<
+    dyn Fn(&mut NetClient, &mut Logic, &mut Net, &ClientBinaryPacketContents) -> io::Result<()>,
+>;
+pub type ClientBinaryPacketHandlers = Rc<RefCell<Vec<ClientBinaryPacketHandler>>>;
+
 pub struct NetClient {
     ping: i64,
     connecting: bool,
@@ -44,6 +57,8 @@ pub struct NetClient {
     last_player_sync: i64,
     last_ping: i64,
     last_plan_sync: i64,
+    custom_packet_handlers: HashMap<String, ClientPacketHandlers>,
+    custom_binary_packet_handlers: HashMap<String, ClientBinaryPacketHandlers>,
 }
 impl Default for NetClient {
     fn default() -> Self {
@@ -65,7 +80,91 @@ impl NetClient {
             last_player_sync: 0,
             last_ping: 0,
             last_plan_sync: 0,
+            custom_packet_handlers: HashMap::new(),
+            custom_binary_packet_handlers: HashMap::new(),
         }
+    }
+    pub fn add_packet_handler(&mut self, packet_type: &str, handler: ClientPacketHandler) {
+        self.get_packet_handlers(packet_type).borrow_mut().push(handler);
+    }
+    pub fn get_packet_handlers(&mut self, packet_type: &str) -> ClientPacketHandlers {
+        self.custom_packet_handlers
+            .entry(packet_type.to_owned())
+            .or_default()
+            .clone()
+    }
+    pub fn add_binary_packet_handler(
+        &mut self,
+        packet_type: &str,
+        handler: ClientBinaryPacketHandler,
+    ) {
+        self.get_binary_packet_handlers(packet_type)
+            .borrow_mut()
+            .push(handler);
+    }
+    pub fn get_binary_packet_handlers(&mut self, packet_type: &str) -> ClientBinaryPacketHandlers {
+        self.custom_binary_packet_handlers
+            .entry(packet_type.to_owned())
+            .or_default()
+            .clone()
+    }
+    /// The reliable and unreliable RPCs share NetClient's one handler sequence.
+    pub fn client_packet(
+        &mut self,
+        logic: &mut Logic,
+        net: &mut Net,
+        packet_type: &str,
+        contents: Option<&str>,
+    ) -> io::Result<()> {
+        let Some(handlers) = self.custom_packet_handlers
+            .get(packet_type)
+            .cloned()
+        else {
+            return Ok(());
+        };
+        let mut index = 0;
+        loop {
+            // SeqIterator reads the current size and items for each next(), not
+            // a snapshot. Release the borrow before synchronous listener calls.
+            let Some(handler) = handlers.borrow().get(index).cloned() else {
+                break;
+            };
+            index += 1;
+            handler(self, logic, net, contents)?;
+        }
+        Ok(())
+    }
+    pub fn client_binary_packet(
+        &mut self,
+        logic: &mut Logic,
+        net: &mut Net,
+        packet_type: &str,
+        contents: Vec<u8>,
+    ) -> io::Result<()> {
+        self.client_binary_packet_ref(logic, net, packet_type, &Rc::new(RefCell::new(contents)))
+    }
+    pub fn client_binary_packet_ref(
+        &mut self,
+        logic: &mut Logic,
+        net: &mut Net,
+        packet_type: &str,
+        contents: &ClientBinaryPacketContents,
+    ) -> io::Result<()> {
+        let Some(handlers) = self.custom_binary_packet_handlers
+            .get(packet_type)
+            .cloned()
+        else {
+            return Ok(());
+        };
+        let mut index = 0;
+        loop {
+            let Some(handler) = handlers.borrow().get(index).cloned() else {
+                break;
+            };
+            index += 1;
+            handler(self, logic, net, contents)?;
+        }
+        Ok(())
     }
     pub fn is_connecting(&self) -> bool {
         self.connecting
@@ -725,7 +824,25 @@ pub fn state_snapshot(
         })?;
     if wave > logic.state.wave {
         logic.state.wave = wave;
-        logic.events.push(crate::core::logic::LogicEvent::Wave);
+        crate::core::runtime_context::UnitFrameContext {
+            state: &mut logic.state,
+            paths: &mut logic.pathfinder,
+            fog: &mut logic.fog,
+            players: &mut logic.players,
+            effects: &mut logic.effects,
+            spawner: &mut logic.spawner,
+            unit_physics: &mut logic.physics,
+            services,
+        }
+        .fire_combat_event(
+            &mut logic.world,
+            &mut logic.units,
+            &mut logic.combat,
+            &mut crate::game::event_type::WaveEvent,
+            None,
+            None,
+            None,
+        )?;
     }
     logic.state.game_over = game_over;
     logic.state.wavetime = wave_time;

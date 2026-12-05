@@ -12,7 +12,7 @@ use crate::{
     },
     arc::{graphics::Color, math::{Vec2, geom::Point2}},
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatEvent, CombatWorld, UnitRef, UnitWorld},
+    entities::{CombatWorld, UnitRef, UnitWorld},
     game::{
         Teams,
         event_type::{BuildRotateEvent, BuildingCommandEvent, ConfigEvent, TapEvent, Trigger},
@@ -1231,13 +1231,8 @@ fn rotate_block_body(
         Color::WHITE,
     );
     if !frame.services.headless {
-        combat.events.push(CombatEvent::Sound {
-            name: "blockRotate".into(),
-            x,
-            y,
-            pitch: 1.0 + world.rng.range(0.1),
-            volume: 1.0,
-        });
+        let pitch = 1.0 + world.rng.range(0.1);
+        frame.services.sound_at(&mut world.rng, "blockRotate", x, y, pitch, 1.0);
     }
     let unit = player.and_then(|player| frame.players.player(player).unit_id());
     frame.fire_combat_event(

@@ -9,7 +9,7 @@ use crate::{
         BuildingRef,
         blocks::{
             defense::block_unit_world,
-            distribution::runtime::LogisticsBlock,
+            distribution::runtime::{LogisticsBlock, LogisticsBlockKind},
             power::{consume_runtime, variable_runtime},
         },
     },
@@ -28,6 +28,7 @@ pub(crate) fn needs_reference_update(payload: &Payload, world: &World) -> Option
         LogisticsBlock::VariableReactor(_)
             | LogisticsBlock::ConsumeGenerator(_)
             | LogisticsBlock::HeaterGenerator(_)
+            | LogisticsBlock::ThermalGenerator(_)
     ))
     .then(|| payload.build.object_ref())
 }
@@ -64,13 +65,9 @@ pub(crate) fn update_power_payload_ref(
 
     // Retain the same configuration handle, but no RefCell guard across the
     // synchronous update. The family helper reborrows its original receiver.
-    let variable = match &*definition.borrow() {
-        LogisticsBlock::VariableReactor(_) => true,
-        LogisticsBlock::ConsumeGenerator(_) | LogisticsBlock::HeaterGenerator(_) => false,
-        _ => unreachable!("reference payload update is dispatched by its canonical type"),
-    };
-    match variable {
-        true => variable_runtime::update_payload_ref(
+    let kind = definition.borrow().kind();
+    match kind {
+        LogisticsBlockKind::VariableReactor => variable_runtime::update_payload_ref(
             world,
             combat,
             access,
@@ -79,7 +76,7 @@ pub(crate) fn update_power_payload_ref(
             delta,
             detached_unit,
         ),
-        false => {
+        LogisticsBlockKind::ConsumeGenerator | LogisticsBlockKind::HeaterGenerator => {
             consume_runtime::update_payload_ref(
                 world,
                 combat,
@@ -90,5 +87,14 @@ pub(crate) fn update_power_payload_ref(
                 detached_unit,
             )
         }
+        LogisticsBlockKind::ThermalGenerator => world.update_thermal_generator_payload_ref(
+            combat,
+            access,
+            frame,
+            receiver,
+            delta,
+            detached_unit,
+        ),
+        _ => unreachable!("reference payload update is dispatched by its canonical type"),
     }
 }

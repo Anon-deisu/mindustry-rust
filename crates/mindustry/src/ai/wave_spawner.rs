@@ -7,7 +7,7 @@ use crate::{
     ctype::ContentRef,
     entities::{UnitWorld, simulation_timers::SimulationTask},
     game::GameState,
-    world::{Building, TILE_SIZE, Tile, command_building::CommandPositionRef},
+    world::{Building, TILE_SIZE, Tile, TileRef, command_building::CommandPositionRef},
 };
 
 /// Runtime operations used by the spawner. Implementations create/register
@@ -73,7 +73,7 @@ pub fn core_command_position(
 
 #[derive(Clone, Debug, Default)]
 pub struct WaveSpawner {
-    spawns: Vec<TilePosition>,
+    spawns: Vec<TileRef>,
     spawning: bool,
 }
 
@@ -89,8 +89,11 @@ impl WaveSpawner {
     pub fn count_spawns(&self) -> usize {
         self.spawns.len()
     }
-    pub fn get_spawns(&self) -> &[TilePosition] {
+    pub fn get_spawns(&self) -> &[TileRef] {
         &self.spawns
+    }
+    pub fn get_spawns_mut(&mut self) -> &mut Vec<TileRef> {
+        &mut self.spawns
     }
     pub fn is_spawning(&self, network_client: bool) -> bool {
         self.spawning && !network_client
@@ -101,25 +104,25 @@ impl WaveSpawner {
         self.spawns.clear();
         for tile in world.tiles.iter() {
             if &tile.overlay == spawn_overlay {
-                self.spawns.push(tile.pos());
+                self.spawns.push(tile.object_ref());
             }
         }
     }
 
     pub fn overlay_changed(
         &mut self,
-        position: TilePosition,
+        tile: &TileRef,
         previous: &ContentRef,
         overlay: &ContentRef,
         spawn_overlay: &ContentRef,
     ) {
         if previous == spawn_overlay {
-            if let Some(index) = self.spawns.iter().position(|&spawn| spawn == position) {
+            if let Some(index) = self.spawns.iter().position(|spawn| spawn == tile) {
                 self.spawns.swap_remove(index);
             }
         }
         if overlay == spawn_overlay {
-            self.spawns.push(position);
+            self.spawns.push(tile.clone());
         }
     }
 
@@ -141,10 +144,8 @@ impl WaveSpawner {
     ) -> bool {
         state.has_spawns()
             && !player_dead
-            && self.spawns.iter().any(|&position| {
-                let tile = world
-                    .tile_at(position)
-                    .expect("Spawn overlays identify existing world tiles");
+            && self.spawns.iter().any(|reference| {
+                let tile = world.resolve_tile(reference);
                 let (dx, dy) = (tile.worldx() - x, tile.worldy() - y);
                 Mathf::sqrt(dx * dx + dy * dy) < state.rules.drop_zone_radius
                     && player_team != state.rules.wave_team
@@ -161,13 +162,11 @@ impl WaveSpawner {
     ) -> Vec<GroundSpawn> {
         let mut result = Vec::new();
         if state.has_spawns() {
-            for &position in &self.spawns {
-                if filter != -1 && filter != position {
+            for reference in &self.spawns {
+                if filter != -1 && filter != reference.pos() {
                     continue;
                 }
-                let spawn = world
-                    .tile_at(position)
-                    .expect("Spawn overlays identify existing world tiles");
+                let spawn = world.resolve_tile(reference);
                 result.push(GroundSpawn {
                     x: spawn.worldx(),
                     y: spawn.worldy(),
@@ -245,13 +244,11 @@ impl WaveSpawner {
         units: &UnitWorld,
     ) -> Vec<Vec2> {
         let mut result = Vec::new();
-        for &position in &self.spawns {
-            if filter != -1 && filter != position {
+        for reference in &self.spawns {
+            if filter != -1 && filter != reference.pos() {
                 continue;
             }
-            let tile = world
-                .tile_at(position)
-                .expect("Spawn overlays identify existing world tiles");
+            let tile = world.resolve_tile(reference);
             if !state.rules.air_use_spawns {
                 let angle = Angles::angle_between(
                     world.width() as f32 / 2.0,
@@ -325,10 +322,7 @@ impl WaveSpawner {
         if state.has_spawns() {
             let mut index = 0;
             while index < self.spawns.len() {
-                let position = self.spawns[index];
-                let spawn = world
-                    .tile_at(position)
-                    .expect("Spawn overlays identify existing world tiles");
+                let spawn = world.resolve_tile(&self.spawns[index]);
                 let (x, y) = (spawn.worldx(), spawn.worldy());
                 let team = state.rules.wave_team;
                 let radius = state.rules.drop_zone_radius;

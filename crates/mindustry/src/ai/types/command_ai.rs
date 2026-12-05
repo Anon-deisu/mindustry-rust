@@ -101,12 +101,16 @@ pub trait CommandBehavior {
     fn command_target(&mut self, _target: CommandTarget) {}
     fn visit_target_refs(&self, visitor: &mut dyn FnMut(&WeaponTargetRef));
     fn visit_building_refs(&self, visitor: &mut dyn FnMut(&crate::world::BuildingRef));
+    fn visit_unit_refs(&self, visitor: &mut dyn FnMut(&crate::entities::UnitRef));
+    fn visit_block_refs(&self, visitor: &mut dyn FnMut(&crate::ctype::ContentRef));
+    fn visit_block_plan_refs(&self, visitor: &mut dyn FnMut(&crate::game::teams::BlockPlanRef));
 }
 
 /// Concrete world operations are provided by the canonical runtime. This trait
 /// has no substitute pathfinding, pickup, payload-transfer, or controller behavior.
 pub trait CommandContext {
     fn ai(&self) -> AiContext<'_>;
+    fn kill_unit(&mut self, unit: &mut Unit, definition: &UnitType);
     fn commands(&self) -> &[UnitCommand];
     fn stances(&self) -> &UnitStances;
     fn network_client(&self) -> bool;
@@ -115,6 +119,13 @@ pub trait CommandContext {
         factory: ControllerFactory,
         unit: &Unit,
     ) -> Result<Box<dyn CommandBehavior>, CommandError>;
+    fn update_builder(
+        &mut self,
+        controller: &mut super::builder_ai::BuilderAI,
+        unit: &mut Unit,
+        definition: &UnitType,
+        stances: &StanceBits,
+    ) -> Result<(), CommandError>;
     fn path_position(
         &mut self,
         unit: &Unit,
@@ -139,7 +150,7 @@ pub trait CommandContext {
         carrier: &mut Unit,
         definition: &UnitType,
         target: &crate::entities::UnitRef,
-    );
+    ) -> Result<(), CommandError>;
     fn can_pickup_build_payload(
         &self,
         carrier: &Unit,
@@ -582,7 +593,7 @@ impl CommandAI {
         unit: &mut Unit,
         definition: &UnitType,
         context: &mut dyn CommandContext,
-    ) {
+    ) -> Result<(), CommandError> {
         let target = {
             let ai = context.ai();
             ai.closest_ally(
@@ -599,8 +610,9 @@ impl CommandAI {
             )
         };
         if let Some(target) = target {
-            context.pickup_unit(unit, definition, &target);
+            context.pickup_unit(unit, definition, &target)?;
         }
+        Ok(())
     }
     fn payload_capable(definition: &UnitType) -> bool {
         matches!(
@@ -621,7 +633,7 @@ impl CommandAI {
                 context.drop_payload(unit, definition)?;
             }
             if self.command == Some(UnitCommand::LOAD_UNITS) {
-                self.try_pickup_unit(unit, definition, context);
+                self.try_pickup_unit(unit, definition, context)?;
             }
             if self.command == Some(UnitCommand::LOAD_BLOCKS)
                 && self
@@ -1055,7 +1067,7 @@ impl CommandAI {
                     let mut previous = None;
                     while previous != Some(unit.payloads.len()) {
                         previous = Some(unit.payloads.len());
-                        self.try_pickup_unit(unit, definition, context);
+                        self.try_pickup_unit(unit, definition, context)?;
                     }
                     if !unit.has_payload() {
                         return Ok(());

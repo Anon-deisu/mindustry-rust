@@ -131,28 +131,72 @@ impl LiquidWorldView<RefKey> for TransferView<'_, '_> {
 }
 
 pub fn accept_liquid_ref(
-    world: &World,
-    access: &UnitCombatAccess<'_>,
+    world: &mut World,
+    access: &mut UnitCombatAccess<'_>,
     destination: &BuildingRef,
     source: &BuildingRef,
     liquid: ContentId,
-    detached_unit: Option<&Unit>,
-    detached_building: Option<&Building>,
+    mut detached_unit: Option<&mut Unit>,
+    mut detached_building: Option<&mut Building>,
 ) -> bool {
-    let view = TransferView::new(world, access, detached_unit, detached_building);
+    let conduit = {
+        let view = TransferView::new(
+            world, access, detached_unit.as_deref(), detached_building.as_deref(),
+        );
+        view.is_conduit(view.capture(destination))
+    };
+    if conduit {
+        // Conduit.acceptLiquid wakes before testing either liquid or direction.
+        resolve_building_mut(
+            world, access, destination,
+            detached_unit.as_deref_mut(), detached_building.as_deref_mut(),
+        ).no_sleep();
+    }
+    let view = TransferView::new(
+        world, access, detached_unit.as_deref(), detached_building.as_deref(),
+    );
     view.accept_liquid(view.capture(destination), view.capture(source), liquid)
 }
 pub fn liquid_destination_ref(
-    world: &World,
-    access: &UnitCombatAccess<'_>,
+    world: &mut World,
+    access: &mut UnitCombatAccess<'_>,
     destination: &BuildingRef,
     source: &BuildingRef,
     liquid: ContentId,
-    detached_unit: Option<&Unit>,
-    detached_building: Option<&Building>,
+    mut detached_unit: Option<&mut Unit>,
+    mut detached_building: Option<&mut Building>,
 ) -> BuildingRef {
-    let view = TransferView::new(world, access, detached_unit, detached_building);
-    view.reference(view.liquid_destination(view.capture(destination), view.capture(source), liquid))
+    let next = {
+        let view = TransferView::new(
+            world, access, detached_unit.as_deref(), detached_building.as_deref(),
+        );
+        let receiver = view.capture(destination);
+        if !view.is_liquid_junction(receiver)
+            || !ItemWorldView::building(&view, receiver).enabled
+        {
+            return destination.clone();
+        }
+        let direction = (view.relative_direction(view.capture(source), receiver) + 4) % 4;
+        view.nearby_key(receiver, direction).map(|next| view.reference(next))
+    };
+    let Some(next) = next else {
+        return destination.clone();
+    };
+    let accepted = accept_liquid_ref(
+        world, access, &next, destination, liquid,
+        detached_unit.as_deref_mut(), detached_building.as_deref_mut(),
+    );
+    if !accepted {
+        let view = TransferView::new(
+            world, access, detached_unit.as_deref(), detached_building.as_deref(),
+        );
+        if !view.is_liquid_junction(view.capture(&next)) {
+            return destination.clone();
+        }
+    }
+    liquid_destination_ref(
+        world, access, &next, destination, liquid, detached_unit, detached_building,
+    )
 }
 pub fn handle_liquid_ref(
     world: &mut World,
@@ -207,7 +251,6 @@ pub fn handle_liquid_ref(
     let building =
         resolve_building_mut(world, access, destination, detached_unit, detached_building);
     building.handle_liquid(liquid, amount);
-    building.no_sleep();
     Ok(())
 }
 pub fn transfer_liquid_ref(
@@ -238,8 +281,8 @@ pub fn transfer_liquid_ref(
         destination,
         source,
         liquid,
-        detached_unit.as_deref(),
-        detached_building.as_deref(),
+        detached_unit.as_deref_mut(),
+        detached_building.as_deref_mut(),
     ) {
         handle_liquid_ref(
             world,
@@ -363,8 +406,8 @@ pub fn dump_liquid_ref(
             &target,
             source,
             liquid,
-            detached_unit.as_deref(),
-            detached_building.as_deref(),
+            detached_unit.as_deref_mut(),
+            detached_building.as_deref_mut(),
         );
         let amount = {
             let view = TransferView::new(
@@ -428,34 +471,31 @@ pub fn move_liquid_ref(
         destination,
         source,
         liquid,
-        detached_unit.as_deref(),
-        detached_building.as_deref(),
+        detached_unit.as_deref_mut(),
+        detached_building.as_deref_mut(),
     );
-    let a = resolve_building(
-        world,
-        access,
-        source,
-        detached_unit.as_deref(),
-        detached_building.as_deref(),
-    );
-    let b = resolve_building(
-        world,
-        access,
-        &destination,
-        detached_unit.as_deref(),
-        detached_building.as_deref(),
-    );
-    let ab = world.resolve_block(&a.block);
-    let bb = world.resolve_block(&b.block);
-    let amount = a.liquids.as_ref().unwrap().get(liquid);
-    if b.team != a.team || !bb.has_liquids || amount <= 0.0 {
-        return Ok(0.0);
-    }
-    let other_fraction = b.liquids.as_ref().unwrap().get(liquid) / bb.liquid_capacity;
-    let fraction = amount / ab.liquid_capacity * ab.liquid_pressure;
-    let flow = ((fraction - other_fraction).clamp(0.0, 1.0) * ab.liquid_capacity)
-        .min(amount)
-        .min(bb.liquid_capacity - b.liquids.as_ref().unwrap().get(liquid));
+    let (other_fraction, fraction, flow) = {
+        let a = resolve_building(
+            world, access, source,
+            detached_unit.as_deref(), detached_building.as_deref(),
+        );
+        let b = resolve_building(
+            world, access, &destination,
+            detached_unit.as_deref(), detached_building.as_deref(),
+        );
+        let ab = world.resolve_block(&a.block);
+        let bb = world.resolve_block(&b.block);
+        let amount = a.liquids.as_ref().unwrap().get(liquid);
+        if b.team != a.team || !bb.has_liquids || amount <= 0.0 {
+            return Ok(0.0);
+        }
+        let other_fraction = b.liquids.as_ref().unwrap().get(liquid) / bb.liquid_capacity;
+        let fraction = amount / ab.liquid_capacity * ab.liquid_pressure;
+        let flow = ((fraction - other_fraction).clamp(0.0, 1.0) * ab.liquid_capacity)
+            .min(amount)
+            .min(bb.liquid_capacity - b.liquids.as_ref().unwrap().get(liquid));
+        (other_fraction, fraction, flow)
+    };
     if flow > 0.0
         && other_fraction <= fraction
         && accept_liquid_ref(
@@ -464,8 +504,8 @@ pub fn move_liquid_ref(
             &destination,
             source,
             liquid,
-            detached_unit.as_deref(),
-            detached_building.as_deref(),
+            detached_unit.as_deref_mut(),
+            detached_building.as_deref_mut(),
         )
     {
         handle_liquid_ref(
@@ -493,6 +533,15 @@ pub fn move_liquid_ref(
         .remove(liquid, flow);
         return Ok(flow);
     }
+    let a = resolve_building(
+        world, access, source,
+        detached_unit.as_deref(), detached_building.as_deref(),
+    );
+    let b = resolve_building(
+        world, access, &destination,
+        detached_unit.as_deref(), detached_building.as_deref(),
+    );
+    let bb = world.resolve_block(&b.block);
     if !bb.consumes_liquid(liquid)
         && b.liquids.as_ref().unwrap().current_amount() / bb.liquid_capacity > 0.1
         && fraction > 0.1
@@ -582,8 +631,7 @@ pub fn move_liquid_forward_ref(
     let Some(next) = world.tile(building.tile_x() + dx, building.tile_y() + dy) else {
         return Ok(0.0);
     };
-    if let Some(id) = next.build_id() {
-        let destination = world.buildings[&id].object_ref();
+    if let Some(destination) = next.build.clone() {
         return move_liquid_ref(
             world,
             combat,

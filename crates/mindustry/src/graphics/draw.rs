@@ -216,6 +216,62 @@ pub struct BuilderPlanDraw {
     transform: Mat,
     z_transform: Option<ZTransform>,
 }
+
+#[derive(Clone, Debug)]
+pub struct PayloadDrawState {
+    z: f32,
+    color: Color,
+    mix: Color,
+    blend: BlendMode,
+    stroke: f32,
+    scale: [f32; 2],
+    transform: Mat,
+    z_transform: Option<ZTransform>,
+    text_integer_positions: bool,
+    text_markup: bool,
+}
+impl PayloadDrawState {
+    pub fn capture(draw: &DrawList) -> Self {
+        Self {
+            z: draw.z, color: draw.color, mix: draw.mix, blend: draw.blend,
+            stroke: draw.stroke, scale: draw.scale, transform: draw.transform,
+            z_transform: draw.z_transform,
+            text_integer_positions: draw.text_integer_positions,
+            text_markup: draw.text_markup,
+        }
+    }
+    pub fn draw_list(&self) -> DrawList {
+        let mut draw = DrawList::new();
+        self.apply(&mut draw);
+        draw
+    }
+    pub fn apply(&self, draw: &mut DrawList) {
+        draw.z = self.z;
+        draw.color = self.color;
+        draw.mix = self.mix;
+        draw.blend = self.blend;
+        draw.stroke = self.stroke;
+        draw.scale = self.scale;
+        draw.transform = self.transform;
+        draw.z_transform = self.z_transform;
+        draw.text_integer_positions = self.text_integer_positions;
+        draw.text_markup = self.text_markup;
+    }
+}
+#[derive(Clone, Debug)]
+pub struct PayloadTransferDraw {
+    pub data: std::rc::Rc<crate::world::blocks::payloads::payload_mass_driver::PayloadMassDriverData>,
+    pub progress: f32,
+    pub rotation: f32,
+    pub command_index: usize,
+    pub state: PayloadDrawState,
+}
+#[derive(Clone, Debug)]
+pub struct PayloadHolderDraw {
+    pub building: crate::world::BuildingRef,
+    pub command_index: usize,
+    pub state: PayloadDrawState,
+}
 impl BuilderPlanDraw {
     pub fn draw_list(&self) -> DrawList {
         let mut draw = DrawList::new();
@@ -230,6 +286,8 @@ pub struct DrawList {
     pub commands: Vec<DrawCommand>,
     pub lights: Vec<super::light_renderer::LightRequest>,
     pub builder_plans: Vec<BuilderPlanDraw>,
+    pub payload_transfers: Vec<PayloadTransferDraw>,
+    pub payload_holders: Vec<PayloadHolderDraw>,
     pub z: f32,
     pub color: Color,
     pub mix: Color,
@@ -250,6 +308,8 @@ impl Default for DrawList {
             commands: Vec::new(),
             lights: Vec::new(),
             builder_plans: Vec::new(),
+            payload_transfers: Vec::new(),
+            payload_holders: Vec::new(),
             z: 0.0,
             color: Color {
                 r: 1.0,
@@ -296,6 +356,41 @@ impl DrawList {
             transform: self.transform,
             z_transform: self.z_transform,
         });
+    }
+    pub fn defer_payload_transfer(
+        &mut self,
+        data: std::rc::Rc<crate::world::blocks::payloads::payload_mass_driver::PayloadMassDriverData>,
+        progress: f32,
+        rotation: f32,
+    ) {
+        self.payload_transfers.push(PayloadTransferDraw {
+            data, progress, rotation, command_index: self.commands.len(),
+            state: PayloadDrawState::capture(self),
+        });
+    }
+    pub fn defer_payload_holder(&mut self, building: &crate::world::BuildingRef) {
+        self.payload_holders.push(PayloadHolderDraw {
+            building: building.clone(), command_index: self.commands.len(),
+            state: PayloadDrawState::capture(self),
+        });
+    }
+    /// Inserts a synchronous mutable draw at its original read-only submission
+    /// position, including the nested builder passes and generated lights.
+    pub fn insert_submission(&mut self, index: usize, mut submission: DrawList) -> usize {
+        let count = submission.commands.len();
+        for request in &mut self.builder_plans {
+            // Existing markers at this exact boundary were submitted before
+            // the synchronous payload request and remain before its commands.
+            if request.command_index > index { request.command_index += count; }
+        }
+        for request in &mut submission.builder_plans {
+            request.command_index += index;
+        }
+        self.builder_plans.append(&mut submission.builder_plans);
+        self.builder_plans.sort_by_key(|request| request.command_index);
+        self.lights.append(&mut submission.lights);
+        self.commands.splice(index..index, submission.commands);
+        count
     }
     /// Group.applyTransform composes the parent's transform with its local
     /// affine transform. Commands keep that matrix when later sorted by Z.

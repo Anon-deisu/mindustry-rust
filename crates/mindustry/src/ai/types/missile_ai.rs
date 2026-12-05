@@ -49,7 +49,7 @@ impl MissileAI {
         unit: &mut Unit,
         definition: &UnitType,
         context: &AiContext<'_>,
-    ) {
+    ) -> bool {
         let time = if definition.constructor == UnitEntityKind::TimedKill {
             unit.time
         } else {
@@ -91,9 +91,10 @@ impl MissileAI {
                     || !context.world.resolve_block(&building.block).under_bullets)
             {
                 unit.has_target = true;
-                unit.kill(definition);
+                return true;
             }
         }
+        false
     }
 }
 pub struct MissileTargeting;

@@ -693,12 +693,56 @@ impl World {
         receiver: &BuildingRef,
         delta: f32,
     ) -> std::io::Result<()> {
+        self.update_thermal_generator_ref_with_detached(combat, access, frame, receiver, delta, None)
+    }
+
+    /// Building.updatePayload runs the same consumption and updateTile on the
+    /// original generator held by its unit or building carrier.
+    pub fn update_thermal_generator_payload_ref(
+        &mut self,
+        combat: &mut crate::entities::CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        receiver: &BuildingRef,
+        delta: f32,
+        mut detached_unit: Option<&mut Unit>,
+    ) -> std::io::Result<()> {
+        let update = super::reactor_runtime::with_reactor_detached(
+            self,
+            access,
+            receiver,
+            detached_unit.as_deref_mut(),
+            |building, _, block, _, content, _, _| {
+                building.update_time_scale(delta);
+                let mut consumption = ConsumptionState::base(building);
+                consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
+                building.update_consumption(block, delta, consumption, content);
+                building.enabled || !block.no_update_disabled
+            },
+        );
+        if update {
+            self.update_thermal_generator_ref_with_detached(
+                combat, access, frame, receiver, delta, detached_unit,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn update_thermal_generator_ref_with_detached(
+        &mut self,
+        combat: &mut crate::entities::CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        receiver: &BuildingRef,
+        delta: f32,
+        mut detached_unit: Option<&mut Unit>,
+    ) -> std::io::Result<()> {
         use crate::world::blocks::{
             defense::block_unit_world::{resolve_building, resolve_building_mut},
             distribution::{runtime::LogisticsBlock, state_refs},
             liquid::transfer_refs::dump_liquid_ref,
         };
-        let block = resolve_building(self, access, receiver, None, None).block.clone();
+        let block = resolve_building(self, access, receiver, detached_unit.as_deref(), None).block.clone();
         let definition = self.logistics.definitions[&block.object_id()].clone();
         let environment = {
             let config = definition.borrow();
@@ -706,7 +750,7 @@ impl World {
             self.logistics.power_environment.attributes.get(config.attribute)
         };
         let LogisticsState::ThermalGenerator(state) =
-            state_refs::state_mut(self, access, receiver, None, None).unwrap()
+            state_refs::state_mut(self, access, receiver, detached_unit.as_deref_mut(), None).unwrap()
         else { unreachable!() };
         state.generator.production_efficiency = state.sum + environment;
         let production_efficiency = state.generator.production_efficiency;
@@ -717,7 +761,7 @@ impl World {
                 && crate::arc::math::Mathf::chance_delta(&mut self.rng, config.effect_chance as f64, delta)
         };
         if emit {
-            let building = resolve_building(self, access, receiver, None, None);
+            let building = resolve_building(self, access, receiver, detached_unit.as_deref(), None);
             let (x, y) = (building.x, building.y);
             let x = x + self.rng.range(3.0);
             let y = y + self.rng.range(3.0);
@@ -735,9 +779,9 @@ impl World {
         };
         if let Some(output) = output {
             if self.resolve_block(&block).has_liquids {
-                let building = resolve_building(self, access, receiver, None, None);
+                let building = resolve_building(self, access, receiver, detached_unit.as_deref(), None);
                 let LogisticsState::ThermalGenerator(state) =
-                    state_refs::state(self, access, receiver, None, None).unwrap()
+                    state_refs::state(self, access, receiver, detached_unit.as_deref(), None).unwrap()
                 else { unreachable!() };
                 let liquid = output.liquid;
                 let amount = crate::arc::math::Mathf::min(
@@ -745,9 +789,9 @@ impl World {
                     self.resolve_block(&block).liquid_capacity
                         - building.liquids.as_ref().unwrap().get(liquid),
                 );
-                resolve_building_mut(self, access, receiver, None, None)
+                resolve_building_mut(self, access, receiver, detached_unit.as_deref_mut(), None)
                     .liquids.as_mut().unwrap().add(liquid, amount);
-                dump_liquid_ref(self, combat, access, frame, receiver, liquid, 2.0, -1, None, None)?;
+                dump_liquid_ref(self, combat, access, frame, receiver, liquid, 2.0, -1, detached_unit.as_deref_mut(), None)?;
             }
         }
         Ok(())

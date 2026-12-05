@@ -151,7 +151,10 @@ impl AboutDialog {
             | UiInput::KeyTab
             | UiInput::KeyF5
             | UiInput::PointerRightDown => {}
-            UiInput::KeyShiftEnter | UiInput::PointerRightUp | UiInput::PointerMiddleDown => {}
+            UiInput::KeyShiftEnter
+            | UiInput::PointerRightUp
+            | UiInput::PointerMiddleDown
+            | UiInput::PointerMiddleUp => {}
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => self.back(),
             UiInput::Scroll { amount } => {

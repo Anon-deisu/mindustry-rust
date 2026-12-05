@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/entities/effect/ParticleEffect.java
-use super::{Effect, EffectContainer, EffectSystem};
+use super::{Effect, EffectContainer, EffectSystem, lines::line_angle};
 use crate::{
     arc::{
         graphics::Color,
@@ -388,30 +388,3 @@ fn render_particle(
         .render(e, draw, lights, lighting);
 }
 
-// Arc Lines.lineAngle(..., cap) uses square-ended quads, not the generic
-// polyline primitive. Preserve both its cap extension and zero-length arithmetic.
-fn line_angle(draw: &mut DrawList, x: f32, y: f32, angle: f32, length: f32, cap: bool) {
-    let mut vector = Vec2::ZERO;
-    vector.trns(angle, length);
-    let x2 = x + vector.x;
-    let y2 = y + vector.y;
-    let hstroke = draw.stroke / 2.0;
-    let len = Mathf::len(x2 - x, y2 - y);
-    let diffx = (x2 - x) / len * hstroke;
-    let diffy = (y2 - y) / len * hstroke;
-    if cap {
-        draw.quad([
-            [x - diffx - diffy, y - diffy + diffx],
-            [x - diffx + diffy, y - diffy - diffx],
-            [x2 + diffx + diffy, y2 + diffy - diffx],
-            [x2 + diffx - diffy, y2 + diffy + diffx],
-        ]);
-    } else {
-        draw.quad([
-            [x - diffy, y + diffx],
-            [x + diffy, y - diffx],
-            [x2 + diffy, y2 - diffx],
-            [x2 - diffy, y2 + diffx],
-        ]);
-    }
-}

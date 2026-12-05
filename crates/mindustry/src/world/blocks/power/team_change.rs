@@ -5,6 +5,8 @@ use std::{collections::BTreeSet, io};
 use crate::{
     TeamId, TilePosition,
     arc::structs::ObjectSet,
+    core::{World, runtime_context::UnitFrameContext},
+    entities::{CombatWorld, UnitCombatAccess},
     world::{Building, BuildingRef},
 };
 
@@ -18,6 +20,88 @@ pub struct TeamChangeScratch {
     /// Building references and Arc hash-table iteration, retaining capacity
     /// between invocations just as the source static ObjectSet does.
     pub tile_set: ObjectSet<BuildingRef>,
+    tile_iterators: [TileSetIterator; 2],
+}
+
+#[derive(Debug, Default)]
+struct TileSetIterator {
+    valid: bool,
+    next_index: Option<usize>,
+}
+
+impl TeamChangeScratch {
+    /// Arc ObjectSet.iterator alternates its two cached iterators and
+    /// invalidates the other one. Store the cursors without borrowing World
+    /// across updateProximity's synchronous callbacks.
+    pub(crate) fn begin_tiles(&mut self) -> usize {
+        let index = usize::from(self.tile_iterators[0].valid);
+        self.tile_iterators[index] = TileSetIterator {
+            valid: true,
+            next_index: self.tile_set.next_occupied_index(0),
+        };
+        self.tile_iterators[1 - index].valid = false;
+        index
+    }
+
+    pub(crate) fn next_tile(&mut self, iterator: usize) -> Option<BuildingRef> {
+        assert!(self.tile_iterators[iterator].valid, "#iterator() cannot be used nested.");
+        let index = self.tile_iterators[iterator].next_index?;
+        let reference = self.tile_set.key_at(index).unwrap().clone();
+        // Java next() locates the following slot before invoking the loop body.
+        self.tile_iterators[iterator].next_index = self.tile_set.next_occupied_index(index + 1);
+        Some(reference)
+    }
+}
+
+/// Concrete Tile.setTeams on the one World and original runtime services.
+pub fn set_teams_runtime(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    units: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    positions: Option<&[TilePosition]>,
+    team: TeamId,
+) -> io::Result<()> {
+    set_teams(&mut RuntimeTeamChange { world, combat, units, frame }, positions, team)
+}
+
+struct RuntimeTeamChange<'a, 'units, 'frame, 'services> {
+    world: &'a mut World,
+    combat: &'a mut CombatWorld,
+    units: &'a mut UnitCombatAccess<'units>,
+    frame: &'a mut UnitFrameContext<'frame, 'services>,
+}
+
+impl TeamChangeContext for RuntimeTeamChange<'_, '_, '_, '_> {
+    fn scratch(&self) -> &TeamChangeScratch { &self.world.team_change_scratch }
+    fn scratch_mut(&mut self) -> &mut TeamChangeScratch { &mut self.world.team_change_scratch }
+    fn build_at(&self, position: TilePosition) -> Option<BuildingRef> {
+        self.world.current_build_ref(position)
+    }
+    fn building(&self, reference: &BuildingRef) -> &Building {
+        crate::world::blocks::defense::block_unit_world::resolve_building(
+            self.world, self.units, reference, None, None,
+        )
+    }
+    fn building_mut(&mut self, reference: &BuildingRef) -> &mut Building {
+        crate::world::blocks::defense::block_unit_world::resolve_building_mut(
+            self.world, self.units, reference, None, None,
+        )
+    }
+    fn change_team(&mut self, reference: &BuildingRef, team: TeamId, update_power: bool) -> io::Result<()> {
+        crate::world::blocks::defense::block_unit_world::change_team(
+            self.world, self.combat, self.units.world, self.frame,
+            reference, team, update_power, None, None,
+        )
+    }
+    fn reflow_power_graph(&mut self, reference: &BuildingRef) -> io::Result<()> {
+        self.world.beam_reflow_power_ref(reference, self.units, None, None);
+        Ok(())
+    }
+    fn update_power_graph(&mut self, reference: &BuildingRef) -> io::Result<()> {
+        self.world.power_proximity_added_ref(reference, self.units, self.frame);
+        Ok(())
+    }
 }
 
 /// The adapter borrows the canonical World, unit store and synchronous frame.
@@ -84,10 +168,8 @@ pub fn set_teams(
         context.change_team(&build, team, false)?;
     }
 
-    // Graph.reflow/updatePowerGraph do not fire Events or alter Tile.tileSet.
-    // Copy only references in its original backing-slot order, never buildings.
-    let external = context.scratch().tile_set.to_seq();
-    for build in external {
+    let iterator = context.scratch_mut().begin_tiles();
+    while let Some(build) = context.scratch_mut().next_tile(iterator) {
         reflow_power(context, team, Some(&build))?;
     }
 

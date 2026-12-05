@@ -1,0 +1,87 @@
+{
+  "created_utc": "2026-12-05T04:28:33.443257+00:00",
+  "accepted": false,
+  "status": "campaign_entry_rules_json_error",
+  "actual_error_text": "Rules.bannedBlocks must be an array",
+  "failure_evidence": "Actual error dialog in choice frame55, selected frame95 and research frame130 captures; not inferred from planned filenames.",
+  "actual_route": "Main Play -> Campaign action -> real Rules JSON error dialog; Escape145 closes it; final returns to Main menu. Serpulo choice, Research and sector play were not reached.",
+  "source_snapshot": "diagnostic113b-src",
+  "source_manifest_sha256": "3f77c5d0e0e79d17d10d8149d3946915e89d2732bb58943f319ccebc4fd5ee02",
+  "executable_sha256": "fac6941bf98a7c5c1849378a0fcce1d82bf6bfd33845983f057936f697a17318",
+  "build_evidence_sha256": "a6e8fbcdbd0287c062c49847a81af53727fe8335f8115f5424ba27fc494eddd0",
+  "build_exit_code": 0,
+  "check_exit_code": 0,
+  "game_process_count": 1,
+  "run_record": "native113b-campaign-run.json",
+  "run_record_sha256": "b27ad73beb5d50114b723a331dc49a2ffa2b3a040687fe8679bd3dbe833e6cd1",
+  "pid": 4848,
+  "start_utc": "2026-12-05T04:26:19.165577+00:00",
+  "end_utc": "2026-12-05T04:26:42.592547+00:00",
+  "exit_code": 0,
+  "termination": "natural_exit",
+  "input_sha256": "bbb2c3f099527c018dc4c2854a3188d1690538696fde13ece0d867e24cf6ba7c",
+  "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stderr_sha256": "373578868d5968f14fbdf021ccb2d4669c4f7ed42b7fb3cf7c594b475886a6a3",
+  "captures": {
+    "native113b-campaign-choice.png": "52837a0313737d38bb8257d0a380f749cbd2483fad508d0715f7d0e2b7895e13",
+    "native113b-campaign-final.png": "2d506eaed4c0036d0c3cbc12b41293043cda4a8f102b2463da8e2caf09d0fbc4",
+    "native113b-campaign-landed.png": "2d506eaed4c0036d0c3cbc12b41293043cda4a8f102b2463da8e2caf09d0fbc4",
+    "native113b-campaign-research.png": "aa2fadfc49826c59acc955b7e96602155f09aa676cc1f7643b36aa6b17cf2768",
+    "native113b-campaign-sector-selected.png": "a4967939385add8a7179f06b3c0458be480072662ce95db8de795fb699345bfd"
+  },
+  "actual_trace_lines": [
+    "[InputTrace] label=\"campaign-choice\" frame=55 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]",
+    "[UiTrace] label=\"campaign-choice\" frame=55 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "[InputTrace] label=\"campaign-research\" frame=130 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]",
+    "[UiTrace] label=\"campaign-research\" frame=130 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "[InputTrace] label=\"campaign-landing\" frame=230 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]",
+    "[UiTrace] label=\"campaign-landing\" frame=230 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "[InputTrace] label=\"campaign-landed\" frame=280 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]",
+    "[UiTrace] label=\"campaign-landed\" frame=280 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "[InputTrace] label=\"campaign-running\" frame=400 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]",
+    "[UiTrace] label=\"campaign-running\" frame=400 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "[InputTrace] label=\"campaign-running-late\" frame=550 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]",
+    "[UiTrace] label=\"campaign-running-late\" frame=550 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+  ],
+  "all_trace_ticks_zero": true,
+  "all_ui_traces_menu": true,
+  "profile_state_file": "native113b-campaign-profile-state.json",
+  "profile_state_sha256": "e925c3ff64573477b514cfa5ac7e7242471e7eff8e97e923faeb895884ad5b24",
+  "actual_save_files": [],
+  "actual_campaign_settings": {
+    "campaignselect": {
+      "present": false,
+      "value": null
+    },
+    "serpulo-last-sector": {
+      "present": false,
+      "value": null
+    },
+    "serpulo-s-170-info": {
+      "present": false,
+      "value": null
+    },
+    "utimei": {
+      "present": false,
+      "value": null
+    },
+    "turn": {
+      "present": false,
+      "value": null
+    }
+  },
+  "universe_campaign_progress_observed": false,
+  "research_open_observed": false,
+  "sector_load_observed": false,
+  "logged_panic_or_gl_errors": [],
+  "native_slot_released": true,
+  "root_exe_unchanged": true,
+  "operations": {
+    "source_modified": false,
+    "cargo_or_tests_run_by_runner": false,
+    "git_used": false,
+    "root_executable_replaced": false,
+    "game_state_injected": false,
+    "repeat_attempts": 0
+  }
+}

@@ -60,6 +60,9 @@ pub(crate) fn resolve_class(
         "LiquidJunction" => Ok(BlockClass::LiquidJunction),
         "LongPowerNode" => Ok(BlockClass::LongPowerNode),
         "HeaterGenerator" => Ok(BlockClass::HeaterGenerator),
+        "LaunchPad" => Ok(BlockClass::LaunchPad),
+        "LandingPad" => Ok(BlockClass::LandingPad),
+        "Accelerator" => Ok(BlockClass::Accelerator),
         _ => Err(format!(
             "Concrete class '{simple}' has no native Block content constructor"
         )),

@@ -28,6 +28,7 @@ impl GenericCrafter {
         block.solid = true;
         block.has_items = true;
         block.sync = true;
+        block.ambient_sound = "loopMachine".into();
         block.ambient_sound_volume = 0.03;
         block.flags = vec![crate::world::meta::BlockFlag::Factory];
         block.draw_arrow = false;

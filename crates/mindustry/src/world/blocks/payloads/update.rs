@@ -29,7 +29,6 @@ pub enum PayloadEvent {
         x: f32,
         y: f32,
     },
-    SyncBuilding(EntityId),
 }
 
 impl PayloadRuntime {
@@ -247,20 +246,20 @@ impl PayloadRuntime {
                     detached.as_deref_mut(),
                     |_, state| state.take().unwrap(),
                 );
+                let unit_block = matches!(&*definition.borrow(), PayloadDefinition::Units(config) if config.is_unit_block());
                 let rotation = payload.rotation();
                 let (dx, dy) = (
                     Mathf::cos_deg(rotation) * 0.1,
                     Mathf::sin_deg(rotation) * 0.1,
                 );
-                payload.set(payload.x() + dx, payload.y() + dy, rotation);
-                let building = resolve_payload_build(world, units, receiver, detached.as_deref());
-                let unit_block = matches!(&*definition.borrow(), PayloadDefinition::Units(config) if config.is_unit_block());
+                if !unit_block {
+                    payload.set(payload.x() + dx, payload.y() + dy, rotation);
+                }
                 if unit_block && frame.services.net.client() {
                     let Payload::Unit(unit) = &mut payload else {
                         unreachable!("UnitBlock owns UnitPayload")
                     };
                     let accepted = units.check_unit_payload_dump(world, &frame.state, unit);
-                    payload.set(payload.x() - dx, payload.y() - dy, rotation);
                     with_payload_state(
                         world,
                         units,
@@ -286,7 +285,9 @@ impl PayloadRuntime {
                     }
                 })? {
                     Err(mut payload) => {
-                        payload.set(payload.x() - dx, payload.y() - dy, rotation);
+                        if !unit_block {
+                            payload.set(payload.x() - dx, payload.y() - dy, rotation);
+                        }
                         with_payload_state(
                             world,
                             units,
@@ -442,10 +443,45 @@ impl PayloadRuntime {
                             error: error.to_string(),
                         }
                     })? {
-                        Ok(()) => world
-                            .payloads
-                            .events
-                            .push(PayloadEvent::SyncBuilding(receiver.id())),
+                        Ok(()) => {
+                            let building = resolve_payload_build(
+                                world, units, receiver, detached.as_deref(),
+                            );
+                            let state = payload_state(world, units, receiver, detached.as_deref());
+                            let writer = crate::io::entity_save::EntityWriter {
+                                world,
+                                units,
+                                registry: frame.services.registry,
+                                fog: frame.state.rules.fog,
+                            };
+                            frame.services.net_server.sync_building(
+                                frame.services.net,
+                                building,
+                                |out| {
+                                    building.write_base(out, writer.fog)?;
+                                    world.payloads.write_payload_state(
+                                        &building.block,
+                                        state,
+                                        out,
+                                        &mut |out, payload| {
+                                            if let Some(unit) = detached.as_deref() {
+                                                writer.write_payload_scoped(
+                                                    out,
+                                                    payload,
+                                                    crate::io::entity_save::EntityWriteScope::Unit(unit),
+                                                )
+                                            } else {
+                                                writer.write_payload(out, payload)
+                                            }
+                                        },
+                                    )?;
+                                    Ok(())
+                                },
+                            ).map_err(|error| PayloadRuntimeError::Event {
+                                block: definition.content_ref().id(),
+                                error: error.to_string(),
+                            })?;
+                        }
                         Err(payload) => with_payload_state(
                             world,
                             units,

@@ -26,7 +26,7 @@ pub const DEFAULT_REBUILD_PERIOD: f32 = 120.0;
 pub struct BuilderEnvironment<'a> {
     pub build: &'a BuildEnvironment<'a>,
     pub players: &'a PlayerWorld,
-    pub near_enemy: &'a dyn Fn(TeamId, Rect) -> bool,
+    pub near_enemy: Option<&'a dyn Fn(TeamId, Rect) -> bool>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuilderFallbackKind {
@@ -95,7 +95,8 @@ impl BuilderAI {
         random: &mut Rand,
     ) {
         if Self::use_fallback(unit, state) && self.fallback.is_none() {
-            let base = AIController::new(unit.id, time, random);
+            let mut base = AIController::new(unit.id, time, random);
+            base.bind_unit_object(unit);
             self.fallback = Some(match Self::fallback_kind(unit, definition, state) {
                 BuilderFallbackKind::Prebuild => BuilderFallback::Prebuild(PrebuildAI::new(base)),
                 BuilderFallbackKind::Flying => BuilderFallback::Flying(FlyingAI::new(base)),
@@ -292,7 +293,7 @@ impl BuilderAI {
                     || if plan.breaking {
                         Build::valid_break(&build_context, unit.team, plan.x, plan.y)
                     } else {
-                        Build::valid_place(
+                        Build::valid_place_with_detached(
                             &build_context,
                             plan.block.as_ref().unwrap(),
                             unit.team,
@@ -301,6 +302,7 @@ impl BuilderAI {
                             plan.rotation,
                             true,
                             true,
+                            Some(unit),
                         )
                     });
             if valid {
@@ -431,7 +433,7 @@ impl BuilderAI {
                                 block.y as f32 * 8.0,
                                 definition.build_range,
                             ))
-                            && Build::valid_place(
+                            && Build::valid_place_with_detached(
                                 &build_context,
                                 &block.block,
                                 unit.team,
@@ -440,6 +442,7 @@ impl BuilderAI {
                                 block.rotation as i32,
                                 true,
                                 true,
+                                Some(unit),
                             )
                         {
                             unit.add_build(
@@ -470,7 +473,7 @@ impl BuilderAI {
                     {
                         plans.pop_front();
                     } else {
-                        if Build::valid_place(
+                        if Build::valid_place_with_detached(
                             &build_context,
                             &block.block,
                             unit.team,
@@ -479,8 +482,9 @@ impl BuilderAI {
                             block.rotation as i32,
                             true,
                             true,
+                            Some(unit),
                         ) && (!self.always_flee
-                            || !(environment.near_enemy)(
+                            || !(environment.near_enemy.unwrap())(
                                 unit.team,
                                 Rect::new(
                                     block.x as f32 * 8.0 - self.flee_range / 2.0,

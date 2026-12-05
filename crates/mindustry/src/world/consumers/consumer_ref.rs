@@ -40,6 +40,7 @@ impl ConsumerRef {
     }
     pub fn ignore(&self) -> bool { self.borrow().ignore() }
     pub fn is_power(&self) -> bool { self.borrow().is_power() }
+    pub fn is_item_explode(&self) -> bool { matches!(&*self.borrow(), Consumer::ItemExplode(_)) }
     pub fn is_item_filter(&self) -> bool { self.borrow().is_item_filter() }
     pub fn is_liquid_filter(&self) -> bool { self.borrow().is_liquid_filter() }
     pub fn is_liquid_base(&self) -> bool {
@@ -134,6 +135,7 @@ impl ConsumerRef {
         self.efficiency_with_multiplier(build, delta, state, content, None)
     }
     pub fn efficiency_with_multiplier(&self, build: &Building, delta: f32, state: ConsumptionState, content: ConsumerContext<'_>, multiplier: Option<f32>) -> f32 {
+        if self.is_item_explode() { return 1.0; }
         if self.is_item_filter() {
             return if state.trigger_valid || self.consumed_item(build, content.items).is_some() { 1.0 } else { 0.0 };
         }
@@ -150,7 +152,7 @@ impl ConsumerRef {
                 _ => unreachable!(),
             } * ed;
             let multiplier = multiplier.unwrap_or_else(|| self.multiplier(build));
-            return (available / (amount * multiplier)).min(1.0);
+            return crate::arc::math::Mathf::min(available / (amount * multiplier), 1.0);
         }
         let consumer = self.borrow();
         match &*consumer {
@@ -173,7 +175,7 @@ impl ConsumerRef {
                 let amount = c.amount * ed;
                 drop(consumer);
                 let multiplier = multiplier.unwrap_or_else(|| self.multiplier(build));
-                (available / (amount * multiplier)).min(1.0)
+                crate::arc::math::Mathf::min(available / (amount * multiplier), 1.0)
             }
             Consumer::Liquids(_) => {
                 drop(consumer);
@@ -212,6 +214,9 @@ impl ConsumerRef {
         }
         let consumer = self.borrow();
         match &*consumer {
+            // World callbacks run in the canonical consumer pass, not while
+            // this local-only update holds the consumer's RefCell borrow.
+            Consumer::ItemExplode(_) => unreachable!("ConsumeItemExplode updates through the canonical consumption pass"),
             Consumer::LandingPadLiquid(c) => {
                 let liquid = c.liquid.liquid;
                 let amount = c.liquid.amount * build.edelta(delta);
@@ -244,6 +249,7 @@ impl ConsumerRef {
         self.trigger_with_multiplier(build, content, None);
     }
     pub fn trigger_with_multiplier(&self, build: &mut Building, content: ConsumerContext<'_>, multiplier: Option<f32>) {
+        if self.is_item_explode() { return; }
         if self.is_item_filter() {
             if let Some(item) = self.consumed_item(build, content.items) {
                 build.items.as_mut().unwrap().remove(item, 1);

@@ -4,8 +4,10 @@ mod asset_runtime;
 mod startup_launcher;
 mod load_renderer_gpu;
 mod audio_backend;
+mod native_audio_host;
 mod camera;
 mod campaign_context;
+mod capture_save;
 mod construct_gpu;
 mod data_patch_editor;
 mod map_assets_editor;
@@ -30,13 +32,16 @@ mod launch_render;
 mod native_building_config;
 mod native_building_selection;
 mod native_builder_plan;
+mod native_payload_draw;
 mod native_campaign;
+mod native_campaign_capture;
 mod native_command_selection;
 mod native_file_dialog;
 mod native_network;
 mod native_control;
 mod native_draw_group;
 mod native_text;
+mod native_tooltips;
 mod native_ui_scene;
 mod performance_overlay;
 mod planet_gpu;
@@ -324,6 +329,7 @@ impl Application {
             statuses,
             loader.registry.count(mindustry::ctype::ContentType::Unit),
         );
+        NativeAudio::declare_sound_sources(&config.assets, &logic.declared_sounds)?;
         logic.weather.definitions = loader.weather_defs;
         mindustry::content::Bullets::load(&mut logic.combat);
         let units = mindustry::content::UnitTypes::load(
@@ -354,9 +360,11 @@ impl Application {
                 eprintln!("[{}] {}: {}", log.level, log.source, log.message);
             }
         }
+        let visual_effects = effects::VisualEffects::new(&mut logic);
         loading.stage_settings("modcontent", &mut ui.settings.settings).await?;
         mod_messages.extend(mod_load_messages(mods.prepare_content_with_bundle(
             &mut logic.world, Some(&mut logic.units), &mut loader.registry, Some(&mut ui.bundle),
+            &mut logic.effects, &logic.declared_sounds, false,
         )?));
         loading.stage_settings("research", &mut ui.settings.settings).await?;
         let universe = mindustry::game::Universe::new(&ui.settings.settings, logic.world.items.len());
@@ -401,13 +409,17 @@ impl Application {
             false,
         );
         loading.stage_settings("audio", &mut ui.settings.settings).await?;
-        let audio = if config.audio {
+        let mut audio = if config.audio {
             Some(NativeAudio::new_with_tree(
                 &config.assets, std::rc::Rc::clone(&file_tree), !mods.ordered_mods().is_empty(),
+                &logic.declared_sounds,
             )?)
         } else {
             None
         };
+        if let Some(audio) = &mut audio {
+            audio.load_content_sounds(&logic.declared_sounds)?;
+        }
         let mut sound = SoundControl::default();
         if let Some(audio) = &audio {
             sound.reload(|name| audio.music_id(name));
@@ -426,16 +438,22 @@ impl Application {
         logic.players.player_mut(local_player_id).color = mindustry::arc::graphics::Color::rgba8888(
             ui.settings.settings.get_int("color-0") as u32,
         );
-        let visual_effects = effects::VisualEffects::new(&mut logic);
         let simulation_events = mindustry::core::simulation_events::SimulationEventBus::new();
+        mindustry::core::simulation_events::register_tile_lifecycle(&simulation_events);
+        mindustry::core::simulation_events::register_universe_sector_capture(&simulation_events);
         mindustry::world::blocks::campaign::landing_runtime::register_reset_listener(&simulation_events);
+        mindustry::core::simulation_events::register_logic_block_destroyed_ghost(&simulation_events);
         mindustry::core::simulation_events::register_logic_block_built(&simulation_events);
         mindustry::core::simulation_events::register_logic_play(&simulation_events);
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
+        mindustry::core::campaign_capture::register(&simulation_events);
+        mindustry::game::team_cleanup_events::register(&simulation_events);
+        mindustry::core::simulation_events::register_logic_block_destroyed_stats(&simulation_events);
         mindustry::core::simulation_events::register_logic_unit_destroyed(&simulation_events);
         mindustry::core::simulation_events::register_logic_unit_created(&simulation_events);
         mindustry::core::simulation_events::register_native_control(&simulation_events);
         simulation_events.on(&ui.menus.texture_listener());
+        simulation_events.on(&ui.research_dialog.unlock_listener());
         ui.placement.flow.register(&simulation_events);
         let os_username = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" })?;
         let mut campaign_events = campaign_context::CampaignEvents::default();
@@ -636,11 +654,22 @@ impl Application {
         loading.stage_settings("modpatches", &mut self.ui.settings.settings).await?;
         {
             let content_array_fix = self.logic.state.data.borrow().content_array_fix.clone();
+            let effects = std::cell::RefCell::new(&mut self.logic.effects);
+            let effect_reader = |value: &mindustry::io::json_reader::Jval, warnings: &mut Vec<String>| {
+                mindustry::modding::content_parser::ContentParser::read_effect(
+                    value, &mut **effects.borrow_mut(), warnings, false,
+                )
+            };
             let mut patch_context = mindustry::modding::data_patcher::PatchContext {
                 world: &mut self.logic.world, units: Some(&mut self.logic.units),
                 combat: Some(&mut self.logic.combat), registry: &mut self.content,
                 headless: false, editor: self.logic.state.rules.editor,
                 planet: Some(self.planets.all[self.logic.state.rules.planet as usize].name.as_str()),
+                block_post_init: &mut |block, items| {
+                    block.post_init(items, &self.planets.all, mindustry::content::Planets::SUN);
+                },
+                effect_reader: &effect_reader,
+                sounds: self.logic.declared_sounds.clone(),
                 world_lifecycle: None,
                 content_array_fix,
             };
@@ -754,6 +783,7 @@ impl Application {
                 self.input.key_up(key);
             }
         }
+        self.button_native_tooltips(state, button);
         if button == MouseButton::Left {
             self.ui_input(
                 if state == ElementState::Pressed {
@@ -769,6 +799,8 @@ impl Application {
             self.ui_input(UiInput::PointerRightUp, event_loop);
         } else if button == MouseButton::Middle && state == ElementState::Pressed {
             self.ui_input(UiInput::PointerMiddleDown, event_loop);
+        } else if button == MouseButton::Middle && state == ElementState::Released {
+            self.ui_input(UiInput::PointerMiddleUp, event_loop);
         }
         if let Some(key) = mouse_key(button) {
             if let Err(error) = self.native_command_pointer_button(state, key, scene_handled) {
@@ -906,7 +938,9 @@ impl Application {
         event_loop.exit();
     }
     fn ui_input(&mut self, event: UiInput, event_loop: &ActiveEventLoop) {
+        self.input_native_tooltips(&event);
         self.ui_input_inner(event, event_loop);
+        self.sync_native_tooltips();
         self.sync_native_text_focus();
     }
     fn ui_input_inner(&mut self, event: UiInput, event_loop: &ActiveEventLoop) {
@@ -1270,7 +1304,12 @@ impl Application {
             .unwrap()
             .renderer
             .runtime_region_parts();
+        let declared_sounds = self.logic.declared_sounds.clone();
+        let mut sound = crate::native_audio_host::NativeSoundHost::new(
+            &mut self.audio, &mut self.sound, &declared_sounds,
+        );
         let mut services = mindustry::core::runtime_context::RuntimeServices {
+            sound: Some(&mut sound),
             announcements: Some(self.ui.announcements.clone()),
             announcement_text: Some(mindustry::ui::announcements::AnnouncementText { bundle: &self.ui.bundle, icons: regions.content_icons }),
             events: self.simulation_events.clone(),
@@ -1321,7 +1360,12 @@ impl Application {
             .unwrap()
             .renderer
             .runtime_region_parts();
+        let declared_sounds = self.logic.declared_sounds.clone();
+        let mut sound = crate::native_audio_host::NativeSoundHost::new(
+            &mut self.audio, &mut self.sound, &declared_sounds,
+        );
         let mut services = mindustry::core::runtime_context::RuntimeServices {
+            sound: Some(&mut sound),
             announcements: Some(self.ui.announcements.clone()),
             announcement_text: Some(mindustry::ui::announcements::AnnouncementText { bundle: &self.ui.bundle, icons: regions.content_icons }),
             events: self.simulation_events.clone(),
@@ -1404,7 +1448,7 @@ impl Application {
         Ok(())
     }
     fn play_map(&mut self, path: &Path, mode: Gamemode) -> Result<(), Box<dyn Error>> {
-        self.visual_effects.reset(&mut self.audio);
+        self.visual_effects.reset();
         self.ui.inventory.force_hide();
         let edited_rules = self.ui.custom.play.rules().cloned();
         self.load_custom_map(path, mode, edited_rules)?;
@@ -1707,8 +1751,7 @@ impl Application {
         self.dispatch_ui_actions(config_actions, event_loop);
         Ok(())
     }
-    fn update_audio(&mut self, delta: f32) {
-        self.keep_editor_audio_silent();
+    fn sync_audio_listener(&mut self) {
         let Some(audio) = &mut self.audio else {
             return;
         };
@@ -1723,15 +1766,30 @@ impl Application {
             width as f32 / self.camera.scale,
         );
         audio.set_sfx_volume(self.ui.settings.settings.get_int("sfxvol"));
+    }
+    fn update_audio(&mut self, delta: f32) {
+        self.keep_editor_audio_silent();
+        let Some(audio) = &mut self.audio else {
+            return;
+        };
+        let planet = &self.planets.all[self.logic.state.get_planet() as usize];
         let ambient = self.logic.state.rules.ambient_music.as_mut().map(|list| {
             list.iter_mut()
                 .filter_map(|music| music.get(|name| SoundControl::find_music(Some(name), audio)))
                 .collect::<Vec<_>>()
+        }).or_else(|| {
+            planet.ambient_music.as_ref().map(|tracks| {
+                tracks.iter().map(|name| audio.music_id(name)).collect::<Vec<_>>()
+            })
         });
         let dark = self.logic.state.rules.dark_music.as_mut().map(|list| {
             list.iter_mut()
                 .filter_map(|music| music.get(|name| SoundControl::find_music(Some(name), audio)))
                 .collect::<Vec<_>>()
+        }).or_else(|| {
+            planet.dark_music.as_ref().map(|tracks| {
+                tracks.iter().map(|name| audio.music_id(name)).collect::<Vec<_>>()
+            })
         });
         let state = &self.logic.state;
         let core_health = self
@@ -1741,27 +1799,25 @@ impl Application {
             .core(state, &self.logic.world, &self.logic.units)
             .map(|build| build.healthf());
         let frame = MusicFrame {
-            delta: delta * 60.0,
-            tick: state.tick as f32,
-            now_millis: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_millis() as i64,
+            delta: self.logic.time.delta,
+            tick: self.logic.time.time,
+            now_millis: mindustry::arc::util::time::Time::millis(),
             is_game: state.is_game(),
             is_menu: state.is_menu(),
             is_paused: state.is_paused(),
-            dialog_shown: self.ui.about.shown
-                || self.ui.custom.shown()
-                || self.ui.settings.shown
-                || self.ui.discord.shown,
+            dialog_shown: self.ui.has_dialog(),
             editor: state.is_editor(),
-            editor_shown: state.is_editor(),
+            editor_shown: self.ui.editor.shown,
             planet_shown: self.ui.planet_dialog.shown,
             menu_music: Some(audio.music_id("menu")),
             editor_music: Some(audio.music_id("editor")),
-            planet_launch_music: Some(audio.music_id("launch")),
+            planet_launch_music: Some(audio.music_id(
+                &self.planets.all[self.ui.planet_dialog.state.planet as usize].launch_music,
+            )),
             disable_music: state.rules.disable_music,
-            always_play_music: state.rules.always_play_music,
+            always_play_music: state.rules.always_play_music
+                || self.ui.settings.settings.get_bool("alwaysmusic")
+                || planet.always_play_music,
             has_boss: state.boss().is_some(),
             core_health_fraction: core_health,
             wave: state.wave,
@@ -1771,9 +1827,11 @@ impl Application {
             ambient_volume_percent: self.ui.settings.settings.get_int("ambientvol"),
             ambient_music: ambient.as_deref(),
             dark_music: dark.as_deref(),
-            boss_music: None,
+            boss_music: dark.as_deref(),
         };
-        self.sound.update(audio, &frame);
+        audio.with_random(&mut self.logic.world.rng, |audio| {
+            self.sound.update(audio, &frame);
+        });
         audio.sync_world_ambient(
             &self.logic.world,
             &state.env_attrs,
@@ -1781,7 +1839,7 @@ impl Application {
             state.is_playing(),
             &mut self.sound,
         );
-        audio.update(delta);
+        audio.with_random(&mut self.logic.world.rng, |audio| audio.update(delta));
     }
     fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
         let mut captures = Vec::new();
@@ -1845,7 +1903,7 @@ impl Application {
         self.update_input(delta, event_loop)?;
         self.sync_native_modal_pause()?;
         self.update_native_campaign(delta)?;
-        self.with_simulation(|logic, services| logic.update(delta, services))?;
+        self.update_simulation_with_capture_save(delta)?;
         if !self.logic.player_errors.is_empty() {
             let errors = self
                 .logic
@@ -1883,12 +1941,8 @@ impl Application {
             self.fog_renderer.handle_event(event);
         }
         self.ui.sync_game(&self.logic.state);
-        self.visual_effects.consume(
-            &mut self.logic,
-            &mut self.audio,
-            &mut self.sound,
-            delta * 60.0,
-        );
+        self.sync_audio_listener();
+        self.visual_effects.consume(&mut self.logic, &mut self.audio);
         self.update_audio(delta);
         self.ui.update(delta);
         self.ui.effects.update(self.logic.time.delta);
@@ -1903,6 +1957,8 @@ impl Application {
         self.draw_list.commands.clear();
         self.draw_list.lights.clear();
         self.draw_list.builder_plans.clear();
+        self.draw_list.payload_transfers.clear();
+        self.draw_list.payload_holders.clear();
         let mut builder_plan_textures = Vec::new();
         if self.logic.state.is_game() {
             self.camera.update(delta * 60.0);
@@ -2020,7 +2076,9 @@ impl Application {
             }
             if self.map_render_dirty {
                 native.renderer.prepare_world(&self.logic.world)?;
-                self.blocks.reload(&self.logic.world, &native.renderer);
+                self.blocks.reload(&self.logic.world, &native.renderer, |x, y| {
+                    map_darkness(&self.logic.world, &self.logic.state.rules, &self.planets, x, y)
+                });
                 self.map_render_dirty = false;
             }
             let view = world_view;
@@ -2048,10 +2106,13 @@ impl Application {
                 },
                 &mut self.draw_list,
             );
+            native.renderer.begin_logic_payload_frame(&self.logic.world, &self.logic.units);
+            let payload_lod = self.blocks.lod;
+            let payload_ui_scale = native.window.scale_factor() as f32 * self.ui_scale;
             self.blocks.draw_world_fog(
                 &mut self.logic.world,
-                &self.logic.units,
-                &native.renderer,
+                &mut self.logic.units,
+                &mut native.renderer,
                 view,
                 &mut self.draw_list,
                 &self.logic.fog,
@@ -2062,18 +2123,27 @@ impl Application {
                 self.logic.state.is_paused(),
                 self.logic.state.is_editor(),
                 self.ui.settings.settings.get_bool("animatedwater"),
-                &mut |world, event| {
+                &mut |world, units, event| {
                     self.visual_effects.emit_environment(
                         event,
                         world,
-                        &self.logic.units,
+                        units,
                         &self.logic.combat,
                         &mut self.logic.effects,
                         view,
                         effects_enabled,
                     )
                 },
-            );
+                &mut |world, units, renderer, random, draw| {
+                    let time = world.time;
+                    native_payload_draw::draw_holders(
+                        world, units, &self.logic.state, time, self.logic.time.delta,
+                        renderer, &payload_lod, random, &self.ui.settings.settings, &self.ui.bundle,
+                        payload_ui_scale,
+                        [size.width, size.height], draw,
+                    )
+                },
+            )?;
             let mut defense = std::mem::take(&mut self.logic.world.defense);
             defense.draw(
                 &mut self.logic.world,
@@ -2088,6 +2158,7 @@ impl Application {
             if !self.ui.settings.settings.get_bool("hidedisplays") {
                 native.renderer.process_displays(
                     &mut self.logic.world,
+                    &mut self.logic.units,
                     &self.blocks.logic_draw_requests,
                     size.width,
                     size.height,
@@ -2095,6 +2166,7 @@ impl Application {
             }
             native.renderer.draw_displays(
                 &mut self.logic.world,
+                &mut self.logic.units,
                 &self.blocks.logic_draw_requests,
                 &mut self.draw_list,
                 !self.ui.settings.settings.get_bool("hidedisplays"),
@@ -2128,7 +2200,10 @@ impl Application {
                 &self.ui.settings.settings,
                 draw_ui_scale,
                 self.camera.scale,
-            );
+                &mut self.blocks.random,
+                &self.ui.bundle,
+                [size.width, size.height],
+            )?;
             builder_plan_textures = native_builder_plan::draw_building_plans(
                 &self.logic, &self.desktop_input.handler, self.local_player_id,
                 &mut native.renderer,
@@ -2233,6 +2308,15 @@ impl Application {
                 );
             }
         }
+        if self.logic.state.is_game() {
+            self.blocks.draw_terrain_lights(
+                &self.logic.world,
+                world_view,
+                self.logic.players.player(self.local_player_id).team,
+                lighting.enabled(),
+                &mut self.draw_list,
+            );
+        }
         for request in &self.draw_list.lights {
             self.lights.enqueue(&lighting, request);
         }
@@ -2312,7 +2396,7 @@ impl Application {
             event_loop.exit();
         }
         self.update_native_network(delta);
-        self.with_simulation(|logic, services| logic.run_app_tasks(services))?;
+        self.run_native_app_tasks()?;
         let native = self.native.as_ref().unwrap();
         native.surface.swap_buffers(&native.context)?;
         self.input.end_frame();
@@ -2552,6 +2636,8 @@ impl ApplicationHandler for Application {
                 );
             }
             WindowEvent::CursorMoved { position, .. } => self.pointer_motion(position, event_loop),
+            WindowEvent::CursorLeft { .. } => self.leave_native_tooltips(),
+            WindowEvent::Touch(touch) => self.touch_native_tooltips(touch),
             WindowEvent::MouseInput { state, button, .. } => {
                 self.pointer_button(state, button, event_loop)
             }
@@ -2576,6 +2662,7 @@ impl ApplicationHandler for Application {
                 }
             }
             WindowEvent::Focused(false) => {
+                self.leave_native_tooltips();
                 if self.native_text_focus() {
                     use mindustry::arc::scene::ui::text_field::TextFieldInput;
                     self.ui_input(UiInput::TextField(TextFieldInput::NativeFocusLost), event_loop);

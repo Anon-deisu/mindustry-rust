@@ -1,4 +1,5 @@
 pub mod launch_pad;
+pub(crate) mod content_init;
 
 pub use launch_pad::{LaunchPad, LaunchPadBuild, LaunchPayload};
 

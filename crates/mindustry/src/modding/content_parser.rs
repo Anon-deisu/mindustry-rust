@@ -27,6 +27,15 @@ pub struct PendingContent {
 
 pub struct ContentParser;
 impl ContentParser {
+    pub fn read_effect(
+        value: &Jval,
+        effects: &mut crate::entities::effect::EffectSystem,
+        warnings: &mut Vec<String>,
+        allow_class_resolution: bool,
+    ) -> Result<String, String> {
+        super::effect_content::read(value, effects, warnings, allow_class_resolution)
+    }
+
     pub fn declare(
         asset: &mut ContentAsset,
         asset_index: usize,
@@ -296,9 +305,10 @@ impl ContentParser {
         world: &mut World,
         units: Option<&mut UnitWorld>,
         registry: &mut ContentRegistry,
+        assets: &mut super::declared_assets::DeclaredReadAssets<'_>,
     ) -> Result<Vec<String>, String> {
         registry.set_current_mod(Some(mod_name.into()));
-        let result = Self::read_definition_fields(world, units, &pending.target, &pending.fields, registry);
+        let result = Self::read_definition_fields(world, units, &pending.target, &pending.fields, registry, assets);
         registry.set_current_mod(None);
         result
     }
@@ -309,14 +319,16 @@ impl ContentParser {
         target: &PatchTarget,
         fields: &[(String, Jval)],
         registry: &ContentRegistry,
+        assets: &mut super::declared_assets::DeclaredReadAssets<'_>,
     ) -> Result<Vec<String>, String> {
         match target {
             PatchTarget::Block(reference) => {
-                super::block_content_fields::read_fields(world, reference, fields, registry)
+                super::block_content_fields::read_fields(world, reference, fields, registry, assets)
             }
             PatchTarget::Other(key) => {
-                Self::read_fields(definition_mut(world, units, *key)?, fields, registry)?;
-                Ok(Vec::new())
+                let mut warnings = Vec::new();
+                Self::read_fields(definition_mut(world, units, *key)?, fields, registry, assets, &mut warnings)?;
+                Ok(warnings)
             }
         }
     }
@@ -325,13 +337,15 @@ impl ContentParser {
         object: &mut dyn PatchObject,
         fields: &[(String, Jval)],
         registry: &ContentRegistry,
+        assets: &mut super::declared_assets::DeclaredReadAssets<'_>,
+        warnings: &mut Vec<String>,
     ) -> Result<(), String> {
         for (name, value) in fields {
             let mut field = Field::Object(object);
             for segment in name.replace(' ', "_").split('.') {
                 field = field.child(segment, registry)?;
             }
-            read_field(field, value, registry)?;
+            read_field(field, value, registry, assets, warnings)?;
         }
         Ok(())
     }
@@ -395,23 +409,20 @@ pub(crate) fn unlockable_mut<'a>(
     })
 }
 
-pub(crate) fn read_field(field: Field<'_>, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
+pub(crate) fn read_field(
+    field: Field<'_>, value: &Jval, registry: &ContentRegistry,
+    assets: &mut super::declared_assets::DeclaredReadAssets<'_>, warnings: &mut Vec<String>,
+) -> Result<(), String> {
     if field.nested() && !matches!(field, Field::Attributes(_)) {
         if let Jval::Object(children) = value {
-            // New content properties are ordinary ContentParser object reads,
-            // not DataPatcher append expressions.
             match field {
-                Field::Object(object) => {
-                    return ContentParser::read_fields(object, children, registry);
-                }
-                Field::Color(color) => {
-                    return ContentParser::read_fields(color, children, registry);
-                }
-                field => return field.assign(value, registry),
+                Field::Object(object) => return ContentParser::read_fields(object, children, registry, assets, warnings),
+                Field::Color(color) => return ContentParser::read_fields(color, children, registry, assets, warnings),
+                field => return assets.assign(field, value, registry, warnings),
             }
         }
     }
-    field.assign(value, registry)
+    assets.assign(field, value, registry, warnings)
 }
 
 pub(crate) fn definition_mut<'a>(
@@ -429,13 +440,18 @@ pub(crate) fn definition_mut<'a>(
     })
 }
 
-pub(crate) fn initialize(
+pub(crate) fn initialize_post(
     world: &mut World,
-    mut units: Option<&mut UnitWorld>,
+    units: Option<&mut UnitWorld>,
     target: &PatchTarget,
+    block_post_init: &mut super::data_patcher::BlockPostInit<'_>,
 ) -> Result<(), String> {
-    initialize_init(world, units.as_deref_mut(), target)?;
-    unlockable_mut(world, units, target)?.post_init();
+    match target {
+        PatchTarget::Block(reference) => {
+            block_post_init(world.blocks.resolve_mut(reference), &world.items);
+        }
+        _ => unlockable_mut(world, units, target)?.post_init(),
+    }
     Ok(())
 }
 

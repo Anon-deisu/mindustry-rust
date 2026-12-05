@@ -42,8 +42,9 @@ impl ConsumeLiquid {
         if ed <= 0.00000001 {
             return 0.0;
         }
-        (build.liquids.as_ref().unwrap().get(self.liquid)
-            / (self.amount * ed * multiplier))
-        .min(1.0)
+        crate::arc::math::Mathf::min(
+            build.liquids.as_ref().unwrap().get(self.liquid) / (self.amount * ed * multiplier),
+            1.0,
+        )
     }
 }

@@ -198,8 +198,7 @@ pub fn control(
             if super::payload_control::is_payload_unit(units, id) {
                 std::mem::swap(&mut world.processors, runtime);
                 let result = if p1.bool() {
-                    super::payload_control::take_unit(world, units, frame, id);
-                    Ok(())
+                    super::payload_control::take_unit(world, units, frame, id)
                 } else {
                     super::payload_control::take_building(world, units, combat, frame, id)
                 };

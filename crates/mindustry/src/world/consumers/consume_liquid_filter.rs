@@ -102,7 +102,9 @@ pub(crate) fn filter_efficiency_with_multiplier(amount: f32, build: &Building, d
         return 0.0;
     }
     liquid.map_or(0.0, |id| {
-        (build.liquids.as_ref().unwrap().get(id) / (amount * ed * multiplier))
-            .min(1.0)
+        crate::arc::math::Mathf::min(
+            build.liquids.as_ref().unwrap().get(id) / (amount * ed * multiplier),
+            1.0,
+        )
     })
 }

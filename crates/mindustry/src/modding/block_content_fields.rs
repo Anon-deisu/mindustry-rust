@@ -14,13 +14,15 @@ pub(crate) fn read_fields(
     reference: &ContentRef,
     fields: &[(String, Jval)],
     registry: &ContentRegistry,
+    assets: &mut super::declared_assets::DeclaredReadAssets<'_>,
 ) -> Result<Vec<String>, String> {
     let mut warnings = Vec::new();
     if let Some((_, value @ Jval::Object(_))) = fields.iter().find(|(name, _)| name == "consumes") {
-        warnings.extend(super::patch_consumers::read_declared(
+        warnings.extend(super::patch_consumers::read_declared_with_assets(
             world.resolve_block_mut(reference),
             value,
             registry,
+            assets,
         )?);
     }
     for (raw_name, value) in fields {
@@ -31,6 +33,11 @@ pub(crate) fn read_fields(
             continue;
         }
         let name = raw_name.replace(' ', "_");
+        // LaunchPad declares its own lightColor, shadowing Block.lightColor.
+        let launch_light_color = name == "lightColor"
+            && world.logistics.definition(reference).is_some_and(|definition| {
+                matches!(&*definition, crate::world::blocks::distribution::runtime::LogisticsBlock::LaunchPad(_))
+            });
         let block = world.resolve_block_mut(reference);
         match name.as_str() {
             // A non-object consumes property is not consumed by the special
@@ -45,25 +52,28 @@ pub(crate) fn read_fields(
             "hasPower" => Field::Bool(&mut block.has_power).assign(value, registry)?,
             "update" => Field::Bool(&mut block.update).assign(value, registry)?,
             "hasConsumers" => Field::Bool(&mut block.has_consumers).assign(value, registry)?,
-            "size" => assign_declared(Field::I32(&mut block.size), value, registry, &mut warnings)?,
+            "size" => assign_declared(Field::I32(&mut block.size), value, registry, assets, &mut warnings)?,
             "itemFilter" => Field::BoolVec(&mut block.item_filter).assign(value, registry)?,
             "liquidFilter" => Field::BoolVec(&mut block.liquid_filter).assign(value, registry)?,
             "mapColor" => assign_declared(
                 Field::Color(&mut block.map_color),
                 value,
                 registry,
+                assets,
                 &mut warnings,
             )?,
-            "lightColor" => assign_declared(
+            "lightColor" if !launch_light_color => assign_declared(
                 Field::Color(&mut block.light_color),
                 value,
                 registry,
+                assets,
                 &mut warnings,
             )?,
             "outlineColor" => assign_declared(
                 Field::Color(&mut block.outline_color),
                 value,
                 registry,
+                assets,
                 &mut warnings,
             )?,
             "category" => {
@@ -118,7 +128,7 @@ pub(crate) fn read_fields(
                 let known = known_field(world, reference, &name);
                 let block_name = world.resolve_block(reference).content.name.clone();
                 match super::patch_blocks::with_field(world, reference, &name, |field| {
-                    assign_declared(field, value, registry, &mut warnings)
+                    assign_declared(field, value, registry, assets, &mut warnings)
                 }) {
                     Ok(()) => {},
                     Err(error)
@@ -154,6 +164,7 @@ fn assign_declared(
     field: Field<'_>,
     value: &Jval,
     registry: &ContentRegistry,
+    assets: &mut super::declared_assets::DeclaredReadAssets<'_>,
     warnings: &mut Vec<String>,
 ) -> Result<(), String> {
     match field {
@@ -226,7 +237,7 @@ fn assign_declared(
             }
             Field::Color(color).assign(value, registry)
         }
-        field => field.assign(value, registry),
+        field => assets.assign(field, value, registry, warnings),
     }
 }
 
@@ -244,7 +255,7 @@ fn set_values(value: &Jval) -> Result<Vec<&Jval>, String> {
         _ => Err("Expected ObjectSet array or values object".into()),
     }
 }
-fn env_bits(name: &str) -> Result<i32, String> {
+pub(super) fn env_bits(name: &str) -> Result<i32, String> {
     use crate::world::meta::env;
     Ok(match name {
         "terrestrial" => env::TERRESTRIAL,

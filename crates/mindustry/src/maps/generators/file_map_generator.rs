@@ -151,11 +151,13 @@ impl FileMapGenerator {
                                             .item_drop
                                             .is_some()
                                         {
-                                            world.set_overlay(
-                                                tile.x() as i32,
-                                                tile.y() as i32,
-                                                Blocks::AIR,
-                                            );
+                                            world.set_overlay_on_tile(
+                                                &tile,
+                                                world.block_ref(Blocks::AIR),
+                                                &mut access,
+                                                &mut frame,
+                                                None,
+                                            )?;
                                         }
                                     }
                                 }

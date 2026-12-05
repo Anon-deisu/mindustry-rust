@@ -67,7 +67,8 @@ impl ConduitBuild {
         let b = world.building(position);
         let liquids = b.liquids.as_ref().unwrap();
         (liquids.current() == liquid || liquids.current_amount() < 0.2)
-            && (source == position
+            && (b.tile_ref_opt().is_none()
+                || source == position
                 || (world.relative_direction(source, position) + 2) % 4 != b.rotation)
     }
 

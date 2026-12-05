@@ -24,10 +24,12 @@ use std::{
     rc::Rc,
 };
 pub mod effect_state;
+pub(crate) mod lines;
 pub mod explosion_effect;
 pub use explosion_effect::ExplosionEffect;
 pub mod particle_effect;
 pub use particle_effect::ParticleEffect;
+pub mod payload_transfer;
 pub mod shockwave_dust;
 pub mod triangle_effect;
 pub use triangle_effect::TriangleEffect;
@@ -193,7 +195,7 @@ impl Effect {
     }
     pub fn decal(
         world: &mut crate::core::World,
-        regions: &impl crate::graphics::draw::RegionSource,
+        regions: &(impl crate::graphics::draw::RegionSource + ?Sized),
         headless: bool,
         region: Option<crate::graphics::TextureRegion>,
         x: f32,
@@ -214,7 +216,7 @@ impl Effect {
     }
     pub fn scorch(
         world: &mut crate::core::World,
-        regions: &impl crate::graphics::draw::RegionSource,
+        regions: &(impl crate::graphics::draw::RegionSource + ?Sized),
         headless: bool,
         x: f32,
         y: f32,
@@ -324,7 +326,7 @@ pub struct EffectSpawn {
 // Source: core/src/mindustry/entities/effect/WrapEffect.java
 // Source: core/src/mindustry/entities/effect/RadialEffect.java
 #[derive(Clone)]
-enum EffectCreation {
+pub(crate) enum EffectCreation {
     Multi(Vec<i32>),
     Wrap {
         effect: i32,
@@ -421,6 +423,13 @@ impl EffectSystem {
             next_effect: 0,
             creation: BTreeMap::new(),
         }
+    }
+    /// Private ContentParser names identify the one constructed definition.
+    pub(crate) fn inline_name(&self) -> String {
+        format!("@content-effect-{}", self.next_effect)
+    }
+    pub(crate) fn creation_mut(&mut self, id: i32) -> &mut EffectCreation {
+        self.creation.get_mut(&id).unwrap()
     }
     pub fn register(&mut self, mut effect: Effect) -> i32 {
         let id = self.next_effect;

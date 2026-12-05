@@ -296,10 +296,7 @@ impl WeatherWorld {
                 (definition.sound_vol + noise) * state.opacity,
                 definition.sound_vol_min,
             );
-            self.events.push(WeatherEvent::SoundLoop {
-                sound: definition.sound.clone(),
-                volume,
-            });
+            frame.services.sound_loop_global(&definition.sound, volume, 1.0);
         }
         if state.life < 0.0 {
             self.remove(world, id);

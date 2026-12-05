@@ -743,6 +743,19 @@ impl MapObjectiveFieldEditor {
             cell[1] * s - 4.0 * s,
         )
     }
+    fn selection_image_bounds(&self, index: usize, columns: usize, size: f32, pad: f32) -> Bounds {
+        let s = self.frame.scale;
+        let cell = size + 2.0 * pad;
+        // MapObjectivesDialog attaches the click listener to the Image, not its padded cell.
+        Bounds::new(
+            (self.frame.width - columns as f32 * cell * s) / 2.0
+                + ((index % columns) as f32 * cell + pad) * s,
+            self.frame.height - 100.0 * s - ((index / columns) + 1) as f32 * cell * s
+                + self.select_scroll + pad * s,
+            size * s,
+            size * s,
+        )
+    }
     fn alignment_pane(&self, path: &Path, hor: bool, ver: bool) -> Bounds {
         let index = self
             .rows
@@ -885,14 +898,14 @@ impl MapObjectiveFieldEditor {
                     return None;
                 }
                 for (i, key) in self.contents(*choice, context).into_iter().enumerate() {
-                    if has(self.selection_bounds(i, 10, [38.0, 38.0])) {
+                    if has(self.selection_image_bounds(i, 10, 32.0, 3.0)) {
                         return Some(Hit::PickContent(key));
                     }
                 }
             }
             Page::Team(_) => {
                 for (i, team) in Team::base_teams().iter().enumerate() {
-                    if has(self.selection_bounds(i, 6, [48.0, 48.0])) {
+                    if has(self.selection_image_bounds(i, 6, 40.0, 4.0)) {
                         return Some(Hit::PickTeam(team.id));
                     }
                 }
@@ -1842,7 +1855,7 @@ impl MapObjectiveFieldEditor {
                 let clip = self.selection_clip();
                 list.push_clip(clip.rect());
                 for (i, key) in self.contents(*choice, context).into_iter().enumerate() {
-                    let b = self.selection_bounds(i, 10, [38.0, 38.0]);
+                    let b = self.selection_image_bounds(i, 10, 32.0, 3.0);
                     self.content_icon(list, b, &key, context, assets);
                     if b.contains(self.frame.pointer[0], self.frame.pointer[1]) {
                         Self::label(
@@ -1863,9 +1876,9 @@ impl MapObjectiveFieldEditor {
             }
             Page::Team(_) => {
                 for (i, team) in Team::base_teams().iter().enumerate() {
-                    let b = self.selection_bounds(i, 6, [48.0, 48.0]);
+                    let b = self.selection_image_bounds(i, 6, 40.0, 4.0);
                     list.color = team.color;
-                    list.rect(b.x + 4.0 * s, b.y + 4.0 * s, 36.0 * s, 36.0 * s);
+                    list.rect(b.x, b.y, b.width, b.height);
                 }
             }
             Page::Alignment(..) => unreachable!(),

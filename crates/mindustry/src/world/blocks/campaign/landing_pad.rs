@@ -81,9 +81,9 @@ impl LandingPad {
                 self.consume_liquid_amount,
             )));
     }
-    /// Applied only to the current consumer-evaluation block view. The
-    /// anonymous consumer captures outer consumeLiquid for efficiency, while
-    /// its inherited liquid/amount continue to drive stats and consumption.
+    /// Refresh the anonymous consumer's outer-field capture after a patch.
+    /// Its inherited liquid/amount continue to drive stats and consumption;
+    /// changing the outer fields must not recreate the original consumer.
     pub fn prepare_consumption(&self, block: &mut Block) {
         for consumer in &block.consumers {
             if let Consumer::LandingPadLiquid(consumer) = &mut *consumer.borrow_mut() {

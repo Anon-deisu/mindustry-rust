@@ -24,14 +24,14 @@ impl LogicDefinition {
     /// Constructs a detached subclass. Display membership is installed only on placement.
     pub fn new_saved_state(
         &self,
-        id: EntityId,
+        reference: BuildingRef,
         privileged: bool,
         globals: &GlobalVars,
     ) -> LogicState {
         match self {
             Self::Canvas(definition) => LogicState::Canvas(super::CanvasBuild::new(definition)),
             Self::TileableDisplay(_) => {
-                LogicState::TileableDisplay(super::TileableLogicDisplayBuild::new(id, -1))
+                LogicState::TileableDisplay(super::TileableLogicDisplayBuild::new(reference, -1))
             }
             Self::Light(_) => {
                 LogicState::Light(crate::world::blocks::power::light_block::LightBuild::default())
@@ -43,7 +43,7 @@ impl LogicDefinition {
                 LogicState::Memory(MemoryBuild::new(definition.memory_capacity))
             }
             Self::Message(_) => LogicState::Message(MessageBuild::default()),
-            Self::Display(_) => LogicState::Display(LogicDisplayBuild::new(id, -1)),
+            Self::Display(_) => LogicState::Display(LogicDisplayBuild::new(reference, -1)),
         }
     }
 }

@@ -13,11 +13,11 @@ use super::{
 use crate::{
     arc::{
         graphics::Color,
-        math::{Mathf, Rand},
+        math::{Mathf, Rand, geom::{QuadTree, Rect}},
     },
     core::World,
     game::{Rules, Team, fog_control::FogControl},
-    world::{Block, Building, Tile},
+    world::{Block, Building, Tile, TileRef, TILE_SIZE},
 };
 
 struct UpdateRenderState {
@@ -27,6 +27,10 @@ struct UpdateRenderState {
 }
 pub struct BlockRenderer {
     update_floors: Vec<UpdateRenderState>,
+    floor_tree: QuadTree<TileRef>,
+    overlay_tree: QuadTree<TileRef>,
+    terrain_light_view: Vec<TileRef>,
+    terrain_view_key: Option<(i32, i32, i32, i32, crate::TeamId)>,
     pub floor: FloorRenderer,
     pub lod: Lod,
     pub random: Rand,
@@ -39,6 +43,10 @@ impl Default for BlockRenderer {
     fn default() -> Self {
         Self {
             update_floors: Vec::new(),
+            floor_tree: QuadTree::new(Rect::new(0.0, 0.0, 1.0, 1.0)),
+            overlay_tree: QuadTree::new(Rect::new(0.0, 0.0, 1.0, 1.0)),
+            terrain_light_view: Vec::new(),
+            terrain_view_key: None,
             floor: FloorRenderer::new(),
             lod: Lod::default(),
             random: Rand::new(0),
@@ -69,10 +77,29 @@ impl BlockRenderer {
     pub fn new() -> Self {
         Self::default()
     }
-    pub fn reload(&mut self, world: &World, regions: &impl RegionSource) {
+    pub fn reload(
+        &mut self,
+        world: &World,
+        regions: &impl RegionSource,
+        darkness: impl Fn(i32, i32) -> f32,
+    ) {
         self.floor.reload(world, regions, false);
         self.update_floors.clear();
+        let bounds = Rect::new(0.0, 0.0, world.unit_width(), world.unit_height());
+        self.floor_tree = QuadTree::new(bounds);
+        self.overlay_tree = QuadTree::new(bounds);
+        self.terrain_light_view.clear();
+        self.terrain_view_key = None;
         for tile in &world.tiles {
+            let reference = tile.object_ref();
+            if !world.resolve_block(&tile.block).obstructs_light {
+                if world.resolve_block(&tile.overlay).emit_light {
+                    self.add_overlay_index(world, &reference, darkness(tile.x as i32, tile.y as i32));
+                }
+                if world.resolve_block(&tile.floor).emit_light {
+                    self.add_floor_index(world, &reference, darkness(tile.x as i32, tile.y as i32));
+                }
+            }
             for floor in [&tile.floor, &tile.overlay] {
                 if world.environment.update_render(world, tile, floor) {
                     self.update_floors.push(UpdateRenderState {
@@ -84,6 +111,128 @@ impl BlockRenderer {
             }
         }
     }
+    fn index_floor(world: &World, tile: &TileRef, darkness: f32) -> bool {
+        let tile = world.resolve_tile(tile);
+        !world.resolve_block(&tile.block).obstructs_light
+            && world.resolve_block(&tile.floor).emit_light
+            && darkness < 3.0
+    }
+
+    fn index_overlay(world: &World, tile: &TileRef, darkness: f32) -> bool {
+        let tile = world.resolve_tile(tile);
+        !world.resolve_block(&tile.block).obstructs_light
+            && world.resolve_block(&tile.overlay).emit_light
+            && darkness < 3.0
+    }
+
+    fn floor_hitbox(world: &World, reference: TileRef) -> Rect {
+        let tile = world.resolve_tile(&reference);
+        let size = world.resolve_block(&tile.floor).light_clip_size;
+        Rect::new(tile.worldx() - size / 2.0, tile.worldy() - size / 2.0, size, size)
+    }
+
+    fn overlay_hitbox(world: &World, reference: TileRef) -> Rect {
+        let tile = world.resolve_tile(&reference);
+        let size = world.resolve_block(&tile.overlay).light_clip_size;
+        Rect::new(tile.worldx() - size / 2.0, tile.worldy() - size / 2.0, size, size)
+    }
+
+    /// The source tests the tile's current floor and hitbox, including when
+    /// Tile.setFloor has already assigned a different original Floor object.
+    pub fn remove_floor_index(&mut self, world: &World, tile: &TileRef, darkness: f32) {
+        if Self::index_floor(world, tile, darkness) {
+            self.floor_tree.remove(tile.clone(), &mut |tile| Self::floor_hitbox(world, tile));
+        }
+    }
+
+    pub fn add_floor_index(&mut self, world: &World, tile: &TileRef, darkness: f32) {
+        if Self::index_floor(world, tile, darkness) {
+            self.floor_tree.insert(tile.clone(), &mut |tile| Self::floor_hitbox(world, tile));
+        }
+    }
+
+    pub fn remove_overlay_index(&mut self, world: &World, tile: &TileRef, darkness: f32) {
+        if Self::index_overlay(world, tile, darkness) {
+            self.overlay_tree.remove(tile.clone(), &mut |tile| Self::overlay_hitbox(world, tile));
+        }
+    }
+
+    pub fn add_overlay_index(&mut self, world: &World, tile: &TileRef, darkness: f32) {
+        if Self::index_overlay(world, tile, darkness) {
+            self.overlay_tree.insert(tile.clone(), &mut |tile| Self::overlay_hitbox(world, tile));
+        }
+    }
+
+    pub fn invalidate_tile(&mut self, tile: &TileRef, camera: Viewport) {
+        let avg_x = (camera.x / TILE_SIZE) as i32;
+        let avg_y = (camera.y / TILE_SIZE) as i32;
+        let range_x = (camera.width / TILE_SIZE / 2.0) as i32 + 3;
+        let range_y = (camera.height / TILE_SIZE / 2.0) as i32 + 3;
+        if (avg_x - tile.x()).abs() <= range_x && (avg_y - tile.y()).abs() <= range_y {
+            self.terrain_view_key = None;
+        }
+    }
+
+    /// Terrain entries retain the source's floor-tree then overlay-tree order,
+    /// including repeated references when both indexes contain the same Tile.
+    /// Building lights continue through their existing native subclass dispatch.
+    pub fn draw_terrain_lights(
+        &mut self,
+        world: &World,
+        view: Viewport,
+        player_team: crate::TeamId,
+        enabled: bool,
+        draw: &mut DrawList,
+    ) {
+        let key = (
+            (view.x / TILE_SIZE) as i32,
+            (view.y / TILE_SIZE) as i32,
+            (view.width / TILE_SIZE / 2.0) as i32,
+            (view.height / TILE_SIZE / 2.0) as i32,
+            player_team,
+        );
+        if self.terrain_view_key != Some(key) {
+            self.terrain_light_view.clear();
+            let mut bounds = Rect::new(
+                view.x - view.width / 2.0,
+                view.y - view.height / 2.0,
+                view.width,
+                view.height,
+            );
+            bounds.grow(TILE_SIZE * 2.0);
+            self.floor_tree.intersect_into(
+                bounds, &mut |tile| Self::floor_hitbox(world, tile), &mut self.terrain_light_view,
+            );
+            self.overlay_tree.intersect_into(
+                bounds, &mut |tile| Self::overlay_hitbox(world, tile), &mut self.terrain_light_view,
+            );
+            self.terrain_view_key = Some(key);
+        }
+        if enabled {
+            for reference in &self.terrain_light_view {
+                let tile = world.resolve_tile(reference);
+                if !world.resolve_block(&tile.block).obstructs_light {
+                    let floor = world.resolve_block(&tile.floor);
+                    let overlay = world.resolve_block(&tile.overlay);
+                    if !floor.obstructs_light && overlay.emit_light {
+                        super::drawf::Drawf::light_circle(
+                            draw, tile.worldx(), tile.worldy(), overlay.light_radius,
+                            overlay.light_color, overlay.light_color.a,
+                        );
+                    }
+                    if world.floor(&tile.floor).unwrap().force_draw_light
+                        || (!overlay.obstructs_light && floor.emit_light)
+                    {
+                        super::drawf::Drawf::light_circle(
+                            draw, tile.worldx(), tile.worldy(), floor.light_radius,
+                            floor.light_color, floor.light_color.a,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     fn update_render(
         &mut self,
         world: &World,
@@ -106,11 +255,11 @@ impl BlockRenderer {
             }
         }
     }
-    pub fn draw_world(
+    pub fn draw_world<R: RegionSource>(
         &mut self,
         world: &mut World,
-        units: &crate::entities::UnitWorld,
-        regions: &impl RegionSource,
+        units: &mut crate::entities::UnitWorld,
+        regions: &mut R,
         view: Viewport,
         draw: &mut DrawList,
         delta: f32,
@@ -118,19 +267,20 @@ impl BlockRenderer {
         rules: &Rules,
         editor: bool,
         animate_shields: bool,
-        emit: &mut impl FnMut(&World, crate::world::blocks::environment::runtime::EnvironmentEffect),
-    ) {
-        self.update_render(world, delta, paused, emit);
+        emit: &mut impl FnMut(&World, &crate::entities::UnitWorld, crate::world::blocks::environment::runtime::EnvironmentEffect),
+        payload_draw: &mut impl FnMut(&mut World, &mut crate::entities::UnitWorld, &mut R, &mut Rand, &mut DrawList) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.update_render(world, delta, paused, &mut |world, event| emit(world, units, event));
         self.floor
             .draw_floor(world, regions, view, draw, true, false);
         self.floor.draw_walls(view, draw);
-        self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, rules, editor, animate_shields, |_, _| true);
+        self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, rules, editor, animate_shields, payload_draw, |_, _| true)
     }
-    pub fn draw_world_fog(
+    pub fn draw_world_fog<R: RegionSource>(
         &mut self,
         world: &mut World,
-        units: &crate::entities::UnitWorld,
-        regions: &impl RegionSource,
+        units: &mut crate::entities::UnitWorld,
+        regions: &mut R,
         view: Viewport,
         draw: &mut DrawList,
         fog: &FogControl,
@@ -141,25 +291,26 @@ impl BlockRenderer {
         paused: bool,
         editor: bool,
         animate_shields: bool,
-        emit: &mut impl FnMut(&World, crate::world::blocks::environment::runtime::EnvironmentEffect),
-    ) {
-        self.update_render(world, delta, paused, emit);
+        emit: &mut impl FnMut(&World, &crate::entities::UnitWorld, crate::world::blocks::environment::runtime::EnvironmentEffect),
+        payload_draw: &mut impl FnMut(&mut World, &mut crate::entities::UnitWorld, &mut R, &mut Rand, &mut DrawList) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.update_render(world, delta, paused, &mut |world, event| emit(world, units, event));
         self.floor
             .draw_floor(world, regions, view, draw, true, false);
         self.floor.draw_walls(view, draw);
-        self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, rules, editor, animate_shields, |world, build| {
+        self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, rules, editor, animate_shields, payload_draw, |world, build| {
             !world
                 .defense
                 .in_fog_to(build, player_team)
                 .unwrap_or_else(|| fog.building_in_fog(build, player_team, world, rules, campaign))
                 || build.was_visible
-        });
+        })
     }
-    pub fn draw_blocks(
+    pub fn draw_blocks<R: RegionSource>(
         &mut self,
         world: &mut World,
-        units: &crate::entities::UnitWorld,
-        regions: &impl RegionSource,
+        units: &mut crate::entities::UnitWorld,
+        regions: &mut R,
         view: Viewport,
         draw: &mut DrawList,
         delta: f32,
@@ -167,14 +318,15 @@ impl BlockRenderer {
         rules: &Rules,
         editor: bool,
         animate_shields: bool,
-    ) {
-        self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, rules, editor, animate_shields, |_, _| true);
+        payload_draw: &mut impl FnMut(&mut World, &mut crate::entities::UnitWorld, &mut R, &mut Rand, &mut DrawList) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, rules, editor, animate_shields, payload_draw, |_, _| true)
     }
-    fn draw_blocks_visible(
+    fn draw_blocks_visible<R: RegionSource>(
         &mut self,
         world: &mut World,
-        units: &crate::entities::UnitWorld,
-        regions: &impl RegionSource,
+        units: &mut crate::entities::UnitWorld,
+        regions: &mut R,
         view: Viewport,
         draw: &mut DrawList,
         delta: f32,
@@ -182,8 +334,9 @@ impl BlockRenderer {
         rules: &Rules,
         editor: bool,
         animate_shields: bool,
+        payload_draw: &mut impl FnMut(&mut World, &mut crate::entities::UnitWorld, &mut R, &mut Rand, &mut DrawList) -> Result<(), String>,
         visible: impl Fn(&World, &Building) -> bool,
-    ) {
+    ) -> Result<(), String> {
         use crate::world::blocks::distribution::runtime::LogisticsRuntime;
         self.logic_draw_requests.clear();
         for tile_index in 0..world.tiles.array.len() {
@@ -225,6 +378,7 @@ impl BlockRenderer {
                 continue;
             }
             draw.z = Layer::BLOCK;
+            let mut payload_result = Ok(());
             let handled =
                 build_id.is_some_and(|id| {
                     if let Some(state) = world.construction.states.get(&id) {
@@ -243,6 +397,11 @@ impl BlockRenderer {
                         crate::world::blocks::units::cargo_render::draw(
                             world, building, &state, units, regions, draw,
                         );
+                        return true;
+                    }
+                    if world.payloads.definitions.contains_key(&block_id.object_id()) {
+                        draw.defer_payload_holder(&world.buildings[&id].object_ref());
+                        payload_result = payload_draw(world, units, regions, &mut self.random, draw);
                         return true;
                     }
                     let gpu_base = world.processors.handles_building_draw(&block_id);
@@ -302,6 +461,7 @@ impl BlockRenderer {
                     self.laser_opacity,
                 )
                 });
+            payload_result?;
             let tile = world.tiles.geti(tile_index);
             let block = world.resolve_block(&block_id);
             if !handled {
@@ -334,6 +494,7 @@ impl BlockRenderer {
             draw.reset();
             draw.z = Layer::BLOCK;
         }
+        Ok(())
     }
     /// Source Block.getGeneratedIcons dispatch, preserving subclass layer order.
     pub fn generated_icons(

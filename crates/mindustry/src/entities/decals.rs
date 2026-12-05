@@ -145,7 +145,7 @@ impl Decals {
 
     pub fn decal(
         world: &mut World,
-        regions: &impl RegionSource,
+        regions: &(impl RegionSource + ?Sized),
         headless: bool,
         region: Option<TextureRegion>,
         x: f32,
@@ -179,7 +179,7 @@ impl Decals {
 
     pub fn scorch(
         world: &mut World,
-        regions: &impl RegionSource,
+        regions: &(impl RegionSource + ?Sized),
         headless: bool,
         x: f32,
         y: f32,

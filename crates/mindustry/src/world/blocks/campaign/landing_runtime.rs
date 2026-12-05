@@ -75,13 +75,7 @@ pub fn landed(
     pad.arriving = Some(item);
     pad.arriving_timer = 0.0;
     pad.liquid_removed = 0.0;
-    combat.events.push(CombatEvent::Sound {
-        name: land_sound,
-        x,
-        y,
-        pitch: 1.0,
-        volume: land_sound_volume,
-    });
+    frame.services.sound_at(&mut world.rng, &land_sound, x, y, 1.0, land_sound_volume);
     if frame.state.is_campaign() && team == frame.state.rules.default_team {
         let sector = frame.state.rules.sector.unwrap();
         frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
