@@ -113,7 +113,7 @@ pub fn draw_building_plans(
         }
         let at = request.command_index + inserted;
         inserted += commands.commands.len();
-        draw.commands.splice(at..at, commands.commands);
+        draw.insert_commands(at, commands.commands);
     }
     Ok(textures)
 }

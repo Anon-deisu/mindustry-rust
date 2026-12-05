@@ -1,0 +1,11 @@
+{
+  "candidate": "target/verification/wave115-candidate-src",
+  "manifest": "target/verification/wave115-candidate-src.json",
+  "manifest_sha256": "63267f837ed36d99acce9eb2275714413e1ce7060c41ea39a9ba10670f3129bb",
+  "source_files": 1790,
+  "changed_files": 73,
+  "added_files": 10,
+  "patch_sha256": "2e1ff6afc4b8b6cd8a225a6503dd9520322a85a1531467cc27d950b9cbc111cc",
+  "workspace_check": "NOT_RUN",
+  "native": "NOT_RUN"
+}

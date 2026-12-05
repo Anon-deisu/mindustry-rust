@@ -1,0 +1,36 @@
+{
+  "status": "CHECK_BUILD_SUCCESS_READY_FOR_ROOT_NATIVE_RECHECK",
+  "completed_utc": "2026-12-05T07:15:04.154040+00:00",
+  "snapshot": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115c-src",
+  "manifest_sha256": "44d2badee7c4713972e0e227db4dfb547891a2c25f358e0485b914a7b1d373b9",
+  "executable": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115c-bin\\Mindustry.exe",
+  "executable_sha256": "e9bc5f00acb81b476475da9bc76613f779319fc5353b1422ce5bc767e2c5ef7b",
+  "check_exit_code": 0,
+  "build_exit_code": 0,
+  "errors": 0,
+  "source_files": 1790,
+  "base_manifest_sha256": "1564cd82eefc772a04382b9ed0080823e670b6d77fb68477f7de2864d09986c8",
+  "additional_modified_files": [
+    "crates/mindustry/src/io/save_runtime.rs"
+  ],
+  "hashes": {
+    "diagnostic115c-src.json": "44d2badee7c4713972e0e227db4dfb547891a2c25f358e0485b914a7b1d373b9",
+    "check115c-evidence.json": "65ab308c9cf4e85d954166523bd2689c5c502bbd85e6a2e0884c00401e49401e",
+    "check115c-command.json": "95af4b0681bcfa241911fbc2b0eb4d6d3fa20674a4d452c1a68a0c86fde52c09",
+    "check115c-stdout.log": "914d3a30919ac9e09edf232bf9a591a92ca8cb14eca19cc5b55a36e45ec7f066",
+    "check115c-stderr.log": "0033a350d243d276db97294ac5fee9600f537acc8d3e9fffd751ac426100c6bc",
+    "check115c-errors.json": "a5338d955b09046ec0b16f3a9625b7955c763aae07dc722e474e6078745f932f",
+    "build115c-evidence.json": "a6ca914681ee5f78be6eb17dcea9bea128946b7be00371c0aaeff2eb5e49b0bb",
+    "build115c-command.json": "8bdd437cceedc916663ee05aec8299b73bdc2d7eaf62d625c439c16d57cb2633",
+    "build115c-stdout.log": "55114d3a3bc5285b29cbddb5c97d02e0f61d73284af10a18548bd0b76eb87546",
+    "build115c-stderr.log": "91ac3a9721a2044b0fdac9935cd1ed88cc6d39b72732dfc240a720216abcaedf",
+    "build115c-errors.json": "a5338d955b09046ec0b16f3a9625b7955c763aae07dc722e474e6078745f932f",
+    "diagnostic115c-bin/Mindustry.exe": "e9bc5f00acb81b476475da9bc76613f779319fc5353b1422ce5bc767e2c5ef7b",
+    "native115b-acceptance.json": "8a58efa45f2ef4630e6b4f441c8a58cdbd914cac57d7f48dfbadeab6d4e83eab"
+  },
+  "warm_target_dir": "D:\\MDT\\mindustryrust\\target\\diagnostic35",
+  "root_and_dist_114c_executables_not_written": true,
+  "ran_tests": false,
+  "ran_native": false,
+  "ran_git": false
+}

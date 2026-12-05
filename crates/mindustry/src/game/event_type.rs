@@ -262,9 +262,9 @@ event!(UnitChangeEvent {
     player: EntityHandle,
     unit: Option<crate::entities::unit_ref::UnitRef>
 });
-event!(PlayerConnectionConfirmed { player: EntityId });
-event!(PlayerJoin { player: EntityId });
-event!(PlayerConnect { player: EntityId });
+event!(PlayerConnectionConfirmed { player: EntityHandle });
+event!(PlayerJoin { player: EntityHandle });
+event!(PlayerConnect { player: EntityHandle });
 event!(PlayerLeave { player: EntityId });
 event!(PlayerBanEvent { player: Option<EntityId>, uuid: String });
 event!(PlayerUnbanEvent { player: Option<EntityId>, uuid: String });

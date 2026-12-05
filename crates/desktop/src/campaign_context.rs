@@ -42,7 +42,7 @@ use std::io;
 macro_rules! borrow_services {
     ($hooks:ident, $registry:expr, $resources:expr, $sound:expr) => {{
         let (regions, minimap, announcement_text) = match $resources {
-            Some((regions, minimap, text)) => (Some(regions), Some(minimap), Some(text)),
+            Some((regions, minimap, text)) => (Some(regions), Some(minimap as &mut dyn mindustry::graphics::minimap_renderer::MinimapMutation), Some(text)),
             None => (None, None, None),
         };
         RuntimeServices {
@@ -140,6 +140,7 @@ pub(super) fn prepare_campaign_save(
                     presets,
                     &logic.world,
                     logic.network_client,
+                    &logic.world.app_tasks,
                 );
             },
         );

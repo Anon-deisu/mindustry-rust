@@ -57,7 +57,7 @@ pub fn update(
     let Logic { state, world, units, combat, pathfinder, fog, players, spawner, .. } = logic;
     let RuntimeServices {
         universe, planets, presets, settings, registry, net, events,
-        local_player_id, service, achievement, ..
+        local_player_id, service, achievement, headless, blocks, minimap, regions, effect_viewport, ..
     } = services;
     let network_client = net.client();
     let network_server = net.server();
@@ -67,6 +67,17 @@ pub fn update(
         |event, scope| {
             let UniverseEventScope { state, world, units, planets, settings, .. } = scope;
             let mut context = SimulationEventContext {
+                universe_draw: None,
+                render: if *headless {
+                    None
+                } else {
+                    Some(crate::core::simulation_events::TileRenderContext {
+                        blocks: blocks.as_deref_mut().unwrap(),
+                        minimap: minimap.as_deref_mut().unwrap(),
+                        regions: regions.unwrap(),
+                        viewport: effect_viewport.unwrap(),
+                    })
+                },
                 control: None,
             capture: None,
                 world,

@@ -307,6 +307,13 @@ impl Target {
     }
 }
 
+/// Invocation-local values read before UniverseDrawBegin, like the original
+/// renderer's w/h locals and Bloom.blending assignment.
+pub(crate) struct PlanetRenderFrame {
+    pub size: [u32; 2],
+    pub blending: bool,
+}
+
 pub struct PlanetGpu {
     meshes: BTreeMap<ContentId, PlanetAllocation>,
     lit: glow::Program,
@@ -447,16 +454,12 @@ impl PlanetGpu {
         color: Color,
     ) {
         unsafe {
-            gl.enable(glow::CULL_FACE);
-            gl.cull_face(glow::BACK);
-            gl.disable(glow::DEPTH_TEST);
-            gl.enable(glow::BLEND);
-            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            gl.depth_mask(false);
         }
         self.planes
             .draw(gl, &scene.camera.combined, texture, uv, points, color);
         unsafe {
-            gl.disable(glow::CULL_FACE);
+            gl.depth_mask(true);
         }
     }
     /// Called on every native frame, even while the planet dialog is closed.
@@ -466,8 +469,9 @@ impl PlanetGpu {
         gl: &glow::Context,
         renderer: &mut PlanetRenderer,
     ) -> Result<(), Box<dyn Error>> {
-        renderer.collect_meshes();
-        for (&id, mesh) in &renderer.meshes {
+        let meshes = renderer.meshes.lock().unwrap();
+        for (&id, slot) in meshes.iter() {
+            let mesh = slot.mesh.lock().unwrap();
             if self
                 .meshes
                 .get(&id)
@@ -514,17 +518,14 @@ impl PlanetGpu {
         }
         Ok(())
     }
-    /// Render before the 2D dialog projection/icon pass. The caller restores its
-    /// sprite shader/VAO after this method, just as Arc Draw.flush does upstream.
-    pub fn render(
-        &mut self,
+    /// Establish the real default-framebuffer state before UniverseDrawBegin.
+    pub(crate) fn begin_scene(
+        &self,
         gl: &glow::Context,
-        _renderer: &PlanetRenderer,
         scene: &PlanetScene,
-    ) -> Result<(), Box<dyn Error>> {
-        let size = scene.camera.viewport;
-        self.scene.bind(gl, size)?;
+    ) -> PlanetRenderFrame {
         unsafe {
+            gl.clear(glow::DEPTH_BUFFER_BIT);
             gl.disable(glow::SCISSOR_TEST);
             gl.enable(glow::DEPTH_TEST);
             gl.depth_func(glow::LESS);
@@ -540,19 +541,43 @@ impl PlanetGpu {
                 glow::ONE,
                 glow::ONE_MINUS_SRC_ALPHA,
             );
+        }
+        PlanetRenderFrame {
+            size: scene.camera.viewport,
+            blending: !scene.draw_skybox,
+        }
+    }
+    /// Bloom capture and skybox execute after UniverseDrawBegin returns.
+    pub(crate) fn capture_scene(
+        &mut self,
+        gl: &glow::Context,
+        scene: &mut PlanetScene,
+        frame: &PlanetRenderFrame,
+    ) -> Result<(), Box<dyn Error>> {
+        self.scene.bind(gl, frame.size)?;
+        unsafe {
             gl.clear_color(0., 0., 0., 0.);
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
             if scene.draw_skybox {
+                let last_position = scene.camera.position;
+                scene.camera.position = Vec3::ZERO;
+                scene.camera.update();
                 gl.depth_mask(false);
                 gl.use_program(Some(self.sky_program));
-                matrix(gl, self.sky_program, "u_proj", &scene.camera.skybox);
+                matrix(gl, self.sky_program, "u_proj", &scene.camera.combined);
                 gl.active_texture(glow::TEXTURE0);
                 gl.bind_texture(glow::TEXTURE_CUBE_MAP, Some(self.cubemap));
                 integer(gl, self.sky_program, "u_cubemap", 0);
                 self.sky.draw(gl);
                 gl.depth_mask(true);
+                scene.camera.position = last_position;
+                scene.camera.update();
             }
         }
+        Ok(())
+    }
+    /// Original surface/transparent/over-projection submission after UniverseDraw.
+    pub(crate) fn draw_scene(&mut self, gl: &glow::Context, scene: &PlanetScene) {
         // Source interface sector fills/borders precede the grid and atmosphere;
         // orbit/over-projection geometry is submitted after transparent planets.
         for draw in &scene.draws {
@@ -574,8 +599,15 @@ impl PlanetGpu {
         {
             self.draw_overlay(gl, scene, overlay);
         }
+    }
+    /// Keep the source Bloom state through the subsequent UniverseDrawEnd slot.
+    pub(crate) fn compose_bloom(
+        &mut self,
+        gl: &glow::Context,
+        frame: &PlanetRenderFrame,
+    ) -> Result<(), Box<dyn Error>> {
+        let size = frame.size;
         unsafe {
-            gl.disable(glow::CULL_FACE);
             gl.disable(glow::DEPTH_TEST);
             gl.depth_mask(false);
             gl.disable(glow::BLEND);
@@ -616,7 +648,7 @@ impl PlanetGpu {
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
             gl.viewport(0, 0, size[0] as i32, size[1] as i32);
-            if !scene.draw_skybox {
+            if frame.blending {
                 gl.enable(glow::BLEND);
                 gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
             }
@@ -629,11 +661,20 @@ impl PlanetGpu {
             scalar(gl, composite, "OriginalIntensity", 1.);
             gl.draw_arrays(glow::TRIANGLES, 0, 6);
             gl.active_texture(glow::TEXTURE0);
-            gl.depth_mask(true);
-            gl.enable(glow::BLEND);
-            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
         }
         Ok(())
+    }
+    pub(crate) fn begin_projections(&self, gl: &glow::Context) {
+        unsafe {
+            gl.enable(glow::BLEND);
+        }
+    }
+    /// Called only after the actual projection batch has completed.
+    pub(crate) fn end_scene(&self, gl: &glow::Context) {
+        unsafe {
+            gl.disable(glow::CULL_FACE);
+            gl.disable(glow::DEPTH_TEST);
+        }
     }
     fn draw(&self, gl: &glow::Context, scene: &PlanetScene, draw: &PlanetDraw) {
         let atmosphere = matches!(draw.geometry, PlanetGeometry::Atmosphere);
@@ -716,14 +757,31 @@ impl PlanetGpu {
         }
     }
     fn draw_overlay(&mut self, gl: &glow::Context, scene: &PlanetScene, overlay: &PlanetOverlay) {
+        self.draw_mesh(
+            gl,
+            &scene.camera.combined,
+            &overlay.mesh,
+            &overlay.transform,
+            overlay.cull,
+        );
+    }
+    /// Execute a real VertexBatch3D mesh in the current trigger's render phase.
+    pub(crate) fn draw_mesh(
+        &mut self,
+        gl: &glow::Context,
+        projection: &Matrix4,
+        mesh: &MeshData,
+        transform: &Matrix4,
+        cull: bool,
+    ) {
         unsafe {
-            if !overlay.cull {
+            if !cull {
                 gl.disable(glow::CULL_FACE);
             }
             gl.use_program(Some(self.unlit));
-            matrix(gl, self.unlit, "u_proj", &scene.camera.combined);
-            matrix(gl, self.unlit, "u_trans", &overlay.transform);
-            self.overlay.upload(gl, &overlay.mesh, glow::STREAM_DRAW);
+            matrix(gl, self.unlit, "u_proj", projection);
+            matrix(gl, self.unlit, "u_trans", transform);
+            self.overlay.upload(gl, mesh, glow::STREAM_DRAW);
             self.overlay.draw(gl);
             gl.enable(glow::CULL_FACE);
         }

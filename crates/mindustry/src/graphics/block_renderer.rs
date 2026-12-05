@@ -2,8 +2,9 @@
 // Source: core/src/mindustry/world/Block.java
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
 // Source: core/src/mindustry/world/blocks/environment/StaticWall.java
-//! Shared default block drawing and world wiring. Subclass draw dispatch, fog,
-//! shadow framebuffer, destroyed plans and cached building meshes remain.
+//! Source block traversal, mutable subclass drawing, cache and shadow lifecycle.
+#[path = "block_draw.rs"]
+pub mod draw;
 use super::{
     Layer, Lod,
     cache_layer::CacheLayer,
@@ -21,17 +22,26 @@ use crate::{
 };
 
 struct UpdateRenderState {
-    tile: crate::TilePosition,
+    tile: TileRef,
     floor: crate::ctype::ContentRef,
     data: f32,
 }
 pub struct BlockRenderer {
+    building_cache: super::building_cache::BuildingCaches,
     shadows: std::rc::Rc<std::cell::RefCell<super::block_shadow::BlockShadows>>,
     update_floors: Vec<UpdateRenderState>,
     floor_tree: QuadTree<TileRef>,
     overlay_tree: QuadTree<TileRef>,
-    terrain_light_view: Vec<TileRef>,
-    terrain_view_key: Option<(i32, i32, i32, i32, crate::TeamId)>,
+    block_tree: QuadTree<TileRef>,
+    block_cached_tree: QuadTree<TileRef>,
+    block_light_tree: QuadTree<TileRef>,
+    tile_view: Vec<TileRef>,
+    extra_cached_view: Vec<crate::world::BuildingRef>,
+    consumer_view: Vec<crate::world::BuildingRef>,
+    light_view: Vec<TileRef>,
+    chunks_to_draw: Vec<(i32, i32)>,
+    chunks_to_draw_set: std::collections::HashSet<(i32, i32)>,
+    view_key: Option<(i32, i32, i32, i32, crate::TeamId)>,
     pub floor: FloorRenderer,
     pub lod: Lod,
     pub random: Rand,
@@ -43,12 +53,21 @@ pub struct BlockRenderer {
 impl Default for BlockRenderer {
     fn default() -> Self {
         Self {
+            building_cache: super::building_cache::BuildingCaches::new(),
             shadows: std::rc::Rc::new(std::cell::RefCell::new(super::block_shadow::BlockShadows::default())),
             update_floors: Vec::new(),
             floor_tree: QuadTree::new(Rect::new(0.0, 0.0, 1.0, 1.0)),
             overlay_tree: QuadTree::new(Rect::new(0.0, 0.0, 1.0, 1.0)),
-            terrain_light_view: Vec::new(),
-            terrain_view_key: None,
+            block_tree: QuadTree::new(Rect::new(0.0, 0.0, 1.0, 1.0)),
+            block_cached_tree: QuadTree::new(Rect::new(0.0, 0.0, 1.0, 1.0)),
+            block_light_tree: QuadTree::new(Rect::new(0.0, 0.0, 1.0, 1.0)),
+            tile_view: Vec::new(),
+            extra_cached_view: Vec::new(),
+            consumer_view: Vec::new(),
+            light_view: Vec::new(),
+            chunks_to_draw: Vec::new(),
+            chunks_to_draw_set: std::collections::HashSet::new(),
+            view_key: None,
             floor: FloorRenderer::new(),
             lod: Lod::default(),
             random: Rand::new(0),
@@ -79,7 +98,8 @@ impl BlockRenderer {
     pub fn new() -> Self {
         Self::default()
     }
-    /// The native renderer installs the same GPU allocation used by sorted draws.
+
+    /// Core updates and sorted draws share the same actual mask allocations.
     pub fn attach_block_mask_backend(&mut self, backend: std::rc::Rc<dyn super::block_shadow::BlockMaskBackend>) {
         self.shadows.borrow_mut().attach_backend(backend);
     }
@@ -91,94 +111,74 @@ impl BlockRenderer {
         self.shadows.borrow_mut().update_darkness(world, rules, darkness)
     }
 
-    /// This is the original WorldLoad event slot, not the first rendered frame.
-    pub fn register_darkness_listener(&self, events: &crate::core::simulation_events::SimulationEventBus) {
-        use crate::{
-            arc::events::EventListener,
-            core::simulation_events::SimulationEvents,
-            game::event_type::WorldLoadEvent,
-        };
-        let shadows = self.shadows.clone();
-        events.on(&EventListener::<SimulationEvents, WorldLoadEvent>::new(move |_, context, _| {
-            let rules = &context.state.rules;
-            let planets = &*context.planets;
-            shadows.borrow_mut().reload_darkness(context.world, rules, |world, x, y| {
-                match rules.sector {
-                    Some(key) => {
-                        let planet = &planets[key.planet as usize];
-                        world.get_darkness_sector(x, y, rules, &planet.sectors[key.id as usize], planet)
-                    }
-                    None => world.get_darkness(x, y, rules),
-                }
-            })
-        }));
-    }
-
-    fn draw_darkness(&self, view: Viewport, draw: &mut DrawList) {
-        let z = draw.z;
-        draw.z = Layer::DARKNESS;
-        draw.push(super::draw::Primitive::BlockMask {
-            kind: super::block_shadow::BlockMaskKind::Darkness,
-            view: [view.x, view.y, view.width, view.height],
-        });
-        draw.z = z;
-    }
-
     pub fn reload(
         &mut self,
-        world: &World,
-        regions: &impl RegionSource,
-        darkness: impl Fn(i32, i32) -> f32,
-    ) {
-        self.floor.reload(world, regions, false);
+        world: &mut World,
+        units: &mut crate::entities::UnitWorld,
+        regions: &dyn RegionSource,
+        rules: &Rules,
+        player_team: crate::TeamId,
+        darkness: impl Fn(&World, i32, i32) -> f32,
+    ) -> std::io::Result<()> {
+        self.floor.reload(world, &SourceRegions(regions), false);
+        self.building_cache.reload(world.width(), world.height());
+        self.shadows.borrow_mut().begin_reload(world.width(), world.height(), rules);
         self.update_floors.clear();
         let bounds = Rect::new(0.0, 0.0, world.unit_width(), world.unit_height());
         self.floor_tree = QuadTree::new(bounds);
         self.overlay_tree = QuadTree::new(bounds);
-        self.terrain_light_view.clear();
-        self.terrain_view_key = None;
-        for tile in &world.tiles {
-            let reference = tile.object_ref();
-            if !world.resolve_block(&tile.block).obstructs_light {
-                if world.resolve_block(&tile.overlay).emit_light {
-                    self.add_overlay_index(world, &reference, darkness(tile.x as i32, tile.y as i32));
-                }
-                if world.resolve_block(&tile.floor).emit_light {
-                    self.add_floor_index(world, &reference, darkness(tile.x as i32, tile.y as i32));
-                }
-            }
+        self.block_tree = QuadTree::new(bounds);
+        self.block_cached_tree = QuadTree::new(bounds);
+        self.block_light_tree = QuadTree::new(bounds);
+        self.tile_view.clear();
+        self.extra_cached_view.clear();
+        self.consumer_view.clear();
+        self.light_view.clear();
+        self.chunks_to_draw.clear();
+        self.chunks_to_draw_set.clear();
+        self.view_key = None;
+        let reload_tiles: Vec<_> = world.tiles.iter().map(Tile::object_ref).collect();
+        for reference in reload_tiles {
+            let tile = world.resolve_tile(&reference);
+            let center = tile.build.as_ref().is_none_or(|building| {
+                world.resolve_building_ref(units, building, None).tile_ref() == &reference
+            });
+            self.record_index(world, &reference, darkness(world, tile.x as i32, tile.y as i32), center);
             for floor in [&tile.floor, &tile.overlay] {
                 if world.environment.update_render(world, tile, floor) {
                     self.update_floors.push(UpdateRenderState {
-                        tile: tile.pos(),
+                        tile: tile.object_ref(),
                         floor: floor.clone(),
                         data: 0.0,
                     });
                 }
             }
+            self.shadows.borrow_mut().reload_tile(world, units, rules, player_team, &reference);
         }
+        self.shadows.borrow_mut().finish_reload_shadows()?;
+        self.shadows.borrow_mut().update_darkness(world, rules, darkness)
     }
-    fn index_floor(world: &World, tile: &TileRef, darkness: f32) -> bool {
+    pub(crate) fn index_floor(world: &World, tile: &TileRef, darkness: f32) -> bool {
         let tile = world.resolve_tile(tile);
         !world.resolve_block(&tile.block).obstructs_light
             && world.resolve_block(&tile.floor).emit_light
             && darkness < 3.0
     }
 
-    fn index_overlay(world: &World, tile: &TileRef, darkness: f32) -> bool {
+    pub(crate) fn index_overlay(world: &World, tile: &TileRef, darkness: f32) -> bool {
         let tile = world.resolve_tile(tile);
         !world.resolve_block(&tile.block).obstructs_light
             && world.resolve_block(&tile.overlay).emit_light
             && darkness < 3.0
     }
 
-    fn floor_hitbox(world: &World, reference: TileRef) -> Rect {
+    pub(crate) fn floor_hitbox(world: &World, reference: TileRef) -> Rect {
         let tile = world.resolve_tile(&reference);
         let size = world.resolve_block(&tile.floor).light_clip_size;
         Rect::new(tile.worldx() - size / 2.0, tile.worldy() - size / 2.0, size, size)
     }
 
-    fn overlay_hitbox(world: &World, reference: TileRef) -> Rect {
+    pub(crate) fn overlay_hitbox(world: &World, reference: TileRef) -> Rect {
         let tile = world.resolve_tile(&reference);
         let size = world.resolve_block(&tile.overlay).light_clip_size;
         Rect::new(tile.worldx() - size / 2.0, tile.worldy() - size / 2.0, size, size)
@@ -216,68 +216,193 @@ impl BlockRenderer {
         let range_x = (camera.width / TILE_SIZE / 2.0) as i32 + 3;
         let range_y = (camera.height / TILE_SIZE / 2.0) as i32 + 3;
         if (avg_x - tile.x()).abs() <= range_x && (avg_y - tile.y()).abs() <= range_y {
-            self.terrain_view_key = None;
+            self.view_key = None;
         }
     }
 
-    /// Terrain entries retain the source's floor-tree then overlay-tree order,
-    /// including repeated references when both indexes contain the same Tile.
-    /// Building lights continue through their existing native subclass dispatch.
-    pub fn draw_terrain_lights(
-        &mut self,
-        world: &World,
-        view: Viewport,
-        player_team: crate::TeamId,
-        enabled: bool,
-        draw: &mut DrawList,
+    pub(crate) fn index_block(world: &World, reference: &TileRef, center: bool) -> bool {
+        let tile = world.resolve_tile(reference);
+        let block = world.resolve_block(&tile.block);
+        center && !block.is_air() && block.cache_layer == CacheLayer::NORMAL
+    }
+
+    pub(crate) fn index_block_cached(world: &World, reference: &TileRef, center: bool) -> bool {
+        center && world.resolve_block(&world.resolve_tile(reference).block).draw_cached
+    }
+
+    pub(crate) fn block_hitbox(world: &World, reference: TileRef) -> Rect {
+        let tile = world.resolve_tile(&reference);
+        let block = world.resolve_block(&tile.block);
+        Rect::new(tile.drawx(block) - block.clip_size / 2.0,
+            tile.drawy(block) - block.clip_size / 2.0, block.clip_size, block.clip_size)
+    }
+
+    pub(crate) fn block_light_hitbox(world: &World, reference: TileRef) -> Rect {
+        let tile = world.resolve_tile(&reference);
+        let block = world.resolve_block(&tile.block);
+        Rect::new(tile.drawx(block) - block.light_clip_size / 2.0,
+            tile.drawy(block) - block.light_clip_size / 2.0,
+            block.light_clip_size, block.light_clip_size)
+    }
+
+    pub(crate) fn record_index(
+        &mut self, world: &World, tile: &TileRef, darkness: f32, center: bool,
     ) {
-        let key = (
-            (view.x / TILE_SIZE) as i32,
-            (view.y / TILE_SIZE) as i32,
-            (view.width / TILE_SIZE / 2.0) as i32,
-            (view.height / TILE_SIZE / 2.0) as i32,
-            player_team,
-        );
-        if self.terrain_view_key != Some(key) {
-            self.terrain_light_view.clear();
-            let mut bounds = Rect::new(
-                view.x - view.width / 2.0,
-                view.y - view.height / 2.0,
-                view.width,
-                view.height,
-            );
-            bounds.grow(TILE_SIZE * 2.0);
-            self.floor_tree.intersect_into(
-                bounds, &mut |tile| Self::floor_hitbox(world, tile), &mut self.terrain_light_view,
-            );
-            self.overlay_tree.intersect_into(
-                bounds, &mut |tile| Self::overlay_hitbox(world, tile), &mut self.terrain_light_view,
-            );
-            self.terrain_view_key = Some(key);
+        if Self::index_block(world, tile, center) {
+            self.block_tree.insert(tile.clone(), &mut |tile| Self::block_hitbox(world, tile));
+            self.block_light_tree.insert(tile.clone(), &mut |tile| Self::block_light_hitbox(world, tile));
         }
-        if enabled {
-            for reference in &self.terrain_light_view {
-                let tile = world.resolve_tile(reference);
-                if !world.resolve_block(&tile.block).obstructs_light {
-                    let floor = world.resolve_block(&tile.floor);
-                    let overlay = world.resolve_block(&tile.overlay);
-                    if !floor.obstructs_light && overlay.emit_light {
-                        super::drawf::Drawf::light_circle(
-                            draw, tile.worldx(), tile.worldy(), overlay.light_radius,
-                            overlay.light_color, overlay.light_color.a,
-                        );
-                    }
-                    if world.floor(&tile.floor).unwrap().force_draw_light
-                        || (!overlay.obstructs_light && floor.emit_light)
-                    {
-                        super::drawf::Drawf::light_circle(
-                            draw, tile.worldx(), tile.worldy(), floor.light_radius,
-                            floor.light_color, floor.light_color.a,
-                        );
+        if Self::index_block_cached(world, tile, center) {
+            self.block_cached_tree.insert(tile.clone(), &mut |tile| Self::block_hitbox(world, tile));
+        }
+        self.add_overlay_index(world, tile, darkness);
+        self.add_floor_index(world, tile, darkness);
+    }
+
+    /// Source processBlocks: the retained view changes only when its camera,
+    /// range or team key changes, or a synchronous renderer event invalidates it.
+    pub fn process_blocks(
+        &mut self, world: &World, units: &crate::entities::UnitWorld,
+        view: Viewport, player_team: crate::TeamId,
+    ) {
+        use crate::world::blocks::distribution::runtime::LogisticsBlock;
+        let key = ((view.x / TILE_SIZE) as i32, (view.y / TILE_SIZE) as i32,
+            (view.width / TILE_SIZE / 2.0) as i32, (view.height / TILE_SIZE / 2.0) as i32, player_team);
+        if self.view_key == Some(key) {
+            return;
+        }
+        self.chunks_to_draw.clear();
+        self.chunks_to_draw_set.clear();
+        self.tile_view.clear();
+        self.extra_cached_view.clear();
+        self.consumer_view.clear();
+        self.light_view.clear();
+        let mut proc_links = std::collections::HashSet::new();
+        let mut proc_lights = std::collections::HashSet::new();
+        let mut bounds = Rect::new(view.x - view.width / 2.0, view.y - view.height / 2.0,
+            view.width, view.height);
+        bounds.grow(TILE_SIZE * 2.0);
+        self.floor_tree.intersect_into(bounds, &mut |tile| Self::floor_hitbox(world, tile), &mut self.light_view);
+        self.overlay_tree.intersect_into(bounds, &mut |tile| Self::overlay_hitbox(world, tile), &mut self.light_view);
+        self.block_light_tree.intersect_each(bounds, &mut |tile| Self::block_light_hitbox(world, tile), &mut |reference| {
+            let tile = world.resolve_tile(&reference);
+            if world.resolve_block(&tile.block).emit_light && tile.build.as_ref().is_none_or(|building| {
+                proc_lights.insert(world.resolve_building_ref(units, building, None).pos())
+            }) {
+                self.light_view.push(reference);
+            }
+        });
+        self.block_tree.intersect_each(bounds, &mut |tile| Self::block_hitbox(world, tile), &mut |reference| {
+            let tile = world.resolve_tile(&reference);
+            let block = world.resolve_block(&tile.block);
+            let building = tile.build.as_ref().map(|reference| world.resolve_building_ref(units, reference, None));
+            if block.draw_cached {
+                let chunk = (tile.x as i32 / Self::CHUNK_SIZE, tile.y as i32 / Self::CHUNK_SIZE);
+                if self.chunks_to_draw_set.insert(chunk) {
+                    self.chunks_to_draw.push(chunk);
+                }
+            }
+            if let Some(building) = building {
+                if block.has_consumers && building.team == player_team {
+                    self.consumer_view.push(building.object_ref());
+                }
+            }
+            if !block.draw_dynamic {
+                if let Some(building) = building {
+                    self.extra_cached_view.push(building.object_ref());
+                }
+                return;
+            }
+            if building.is_none_or(|building| proc_links.insert(building.id)) {
+                self.tile_view.push(reference);
+            }
+            if let Some(building) = building {
+                if building.power.as_ref().is_some_and(|power| !power.links.is_empty()) {
+                    for other in crate::world::blocks::distribution::runtime::power_connections_of(world, building, None) {
+                        let other = world.resolve_building_ref(units, &other, None);
+                        let is_node = matches!(world.logistics.definition(&other.block).as_deref(),
+                            Some(LogisticsBlock::PowerNode(_) | LogisticsBlock::LongPowerNode(_) | LogisticsBlock::PowerSource(_)));
+                        if is_node && proc_links.insert(other.id) {
+                            self.tile_view.push(other.tile_ref().clone());
+                        }
                     }
                 }
             }
+        });
+        self.building_cache.set_visible_chunks(&self.chunks_to_draw, player_team);
+        self.view_key = Some(key);
+    }
+
+    /// The source concatenates floor, overlay and block-light query results;
+    /// repeated tiles in the first two trees are intentionally retained.
+    pub fn light_view(&self) -> &[TileRef] {
+        &self.light_view
+    }
+
+    pub fn consumer_view(&self) -> &[crate::world::BuildingRef] {
+        &self.consumer_view
+    }
+
+    pub(crate) fn cached_tiles_in_chunk(&self, world: &World, cx: i32, cy: i32) -> Vec<TileRef> {
+        let size = Self::CHUNK_SIZE as f32 * TILE_SIZE;
+        self.block_cached_tree.intersect(
+            Rect::new(cx as f32 * size, cy as f32 * size, size, size),
+            &mut |tile| Self::block_hitbox(world, tile),
+        )
+    }
+
+    /// BlockRenderer's TilePreChangeEvent callback. The caller supplies the
+    /// current Tile.isCenter result from the same original Building, including
+    /// the event context's detached building/unit owners.
+    pub fn before_tile_change(
+        &mut self,
+        world: &World,
+        tile: &TileRef,
+        darkness: f32,
+        center: bool,
+    ) {
+        let block = world.resolve_block(&world.resolve_tile(tile).block);
+        if block.draw_cached {
+            self.recache_building(block.building_cache_layer, tile);
         }
+        if Self::index_block(world, tile, center) {
+            self.block_tree.remove(tile.clone(), &mut |tile| Self::block_hitbox(world, tile));
+            self.block_light_tree.remove(tile.clone(), &mut |tile| Self::block_light_hitbox(world, tile));
+        }
+        if Self::index_block_cached(world, tile, center) {
+            self.block_cached_tree.remove(tile.clone(), &mut |tile| Self::block_hitbox(world, tile));
+        }
+        self.remove_floor_index(world, tile, darkness);
+        self.remove_overlay_index(world, tile, darkness);
+    }
+
+    /// The listener has just assigned the original Building.wasVisible from
+    /// its actual inFogTo result. All subsequent event work stays in this slot.
+    pub fn after_tile_change(
+        &mut self,
+        world: &World,
+        tile: &TileRef,
+        camera: Viewport,
+        darkness: f32,
+        visible: bool,
+        center: bool,
+    ) {
+        let block = world.resolve_block(&world.resolve_tile(tile).block);
+        if block.draw_cached {
+            self.recache_building(block.building_cache_layer, tile);
+        }
+        if visible {
+            self.update_shadow_tile(tile);
+        }
+        let avg_x = (camera.x / TILE_SIZE) as i32;
+        let avg_y = (camera.y / TILE_SIZE) as i32;
+        let range_x = (camera.width / TILE_SIZE / 2.0) as i32 + 2;
+        let range_y = (camera.height / TILE_SIZE / 2.0) as i32 + 2;
+        if (avg_x - tile.x()).abs() <= range_x && (avg_y - tile.y()).abs() <= range_y {
+            self.view_key = None;
+        }
+        self.invalidate_tile(tile, camera);
+        self.record_index(world, tile, darkness, center);
     }
 
     fn update_render(
@@ -289,7 +414,7 @@ impl BlockRenderer {
     ) {
         if !paused {
             for state in &mut self.update_floors {
-                let tile = world.tile_at(state.tile).unwrap();
+                let tile = world.resolve_tile(&state.tile);
                 if let Some(effect) = world.environment.render_update(
                     world,
                     tile,
@@ -302,29 +427,33 @@ impl BlockRenderer {
             }
         }
     }
-    pub fn draw_world<R: RegionSource>(
+    pub fn draw_world<R: draw::BlockGraphics>(
         &mut self,
         world: &mut World,
         units: &mut crate::entities::UnitWorld,
         regions: &mut R,
         view: Viewport,
+        player_team: crate::TeamId,
         draw: &mut DrawList,
         delta: f32,
         paused: bool,
         rules: &Rules,
+        game: &crate::game::GameState,
+        draw_status: bool,
         editor: bool,
         animate_shields: bool,
         emit: &mut impl FnMut(&World, &crate::entities::UnitWorld, crate::world::blocks::environment::runtime::EnvironmentEffect),
+        on_visible: &mut impl FnMut(&World, &mut R, &TileRef),
         payload_draw: &mut impl FnMut(&mut World, &mut crate::entities::UnitWorld, &mut R, &mut Rand, &mut DrawList) -> Result<(), String>,
+        draw_context: &draw::BuildingDrawContext<'_>,
     ) -> Result<(), String> {
         self.update_render(world, delta, paused, &mut |world, event| emit(world, units, event));
         self.floor
             .draw_floor(world, regions, view, draw, true, false);
         self.floor.draw_walls(view, draw);
-        self.draw_darkness(view, draw);
-        self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, rules, editor, animate_shields, payload_draw, |_, _| true)
+        self.draw_blocks_visible(world, units, regions, view, player_team, draw, delta, paused, rules, game, draw_status, editor, animate_shields, on_visible, payload_draw, draw_context, |_, _| true)
     }
-    pub fn draw_world_fog<R: RegionSource>(
+    pub fn draw_world_fog<R: draw::BlockGraphics>(
         &mut self,
         world: &mut World,
         units: &mut crate::entities::UnitWorld,
@@ -333,6 +462,8 @@ impl BlockRenderer {
         draw: &mut DrawList,
         fog: &FogControl,
         rules: &Rules,
+        game: &crate::game::GameState,
+        draw_status: bool,
         player_team: crate::TeamId,
         campaign: bool,
         delta: f32,
@@ -340,182 +471,113 @@ impl BlockRenderer {
         editor: bool,
         animate_shields: bool,
         emit: &mut impl FnMut(&World, &crate::entities::UnitWorld, crate::world::blocks::environment::runtime::EnvironmentEffect),
+        on_visible: &mut impl FnMut(&World, &mut R, &TileRef),
         payload_draw: &mut impl FnMut(&mut World, &mut crate::entities::UnitWorld, &mut R, &mut Rand, &mut DrawList) -> Result<(), String>,
+        draw_context: &draw::BuildingDrawContext<'_>,
     ) -> Result<(), String> {
         self.update_render(world, delta, paused, &mut |world, event| emit(world, units, event));
         self.floor
             .draw_floor(world, regions, view, draw, true, false);
         self.floor.draw_walls(view, draw);
-        self.draw_darkness(view, draw);
-        self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, rules, editor, animate_shields, payload_draw, |world, build| {
+        self.draw_blocks_visible(world, units, regions, view, player_team, draw, delta, paused, rules, game, draw_status, editor, animate_shields, on_visible, payload_draw, draw_context, |world, build| {
             !world
                 .defense
                 .in_fog_to(build, player_team)
                 .unwrap_or_else(|| fog.building_in_fog(build, player_team, world, rules, campaign))
-                || build.was_visible
         })
     }
-    pub fn draw_blocks<R: RegionSource>(
+    pub fn draw_blocks<R: draw::BlockGraphics>(
         &mut self,
         world: &mut World,
         units: &mut crate::entities::UnitWorld,
         regions: &mut R,
         view: Viewport,
+        player_team: crate::TeamId,
         draw: &mut DrawList,
         delta: f32,
         paused: bool,
         rules: &Rules,
+        game: &crate::game::GameState,
+        draw_status: bool,
         editor: bool,
         animate_shields: bool,
+        on_visible: &mut impl FnMut(&World, &mut R, &TileRef),
         payload_draw: &mut impl FnMut(&mut World, &mut crate::entities::UnitWorld, &mut R, &mut Rand, &mut DrawList) -> Result<(), String>,
+        draw_context: &draw::BuildingDrawContext<'_>,
     ) -> Result<(), String> {
-        self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, rules, editor, animate_shields, payload_draw, |_, _| true)
+        self.draw_blocks_visible(world, units, regions, view, player_team, draw, delta, paused, rules, game, draw_status, editor, animate_shields, on_visible, payload_draw, draw_context, |_, _| true)
     }
-    fn draw_blocks_visible<R: RegionSource>(
+    fn draw_blocks_visible<R: draw::BlockGraphics>(
         &mut self,
         world: &mut World,
         units: &mut crate::entities::UnitWorld,
         regions: &mut R,
         view: Viewport,
+        player_team: crate::TeamId,
         draw: &mut DrawList,
         delta: f32,
         paused: bool,
         rules: &Rules,
+        game: &crate::game::GameState,
+        draw_status: bool,
         editor: bool,
         animate_shields: bool,
+        on_visible: &mut impl FnMut(&World, &mut R, &TileRef),
         payload_draw: &mut impl FnMut(&mut World, &mut crate::entities::UnitWorld, &mut R, &mut Rand, &mut DrawList) -> Result<(), String>,
+        draw_context: &draw::BuildingDrawContext<'_>,
         visible: impl Fn(&World, &Building) -> bool,
     ) -> Result<(), String> {
-        use crate::world::blocks::distribution::runtime::LogisticsRuntime;
+        self.process_blocks(world, units, view, player_team);
+        self.prepare_building_cache(
+            world, units, regions, draw_context.fog, draw_context.campaign,
+            player_team, draw_context, false, payload_draw,
+        )?;
+        for layer in 0..super::building_cache_layer::BuildingCacheLayer::AMOUNT {
+            if !self.building_cache.draw_batches(layer).is_empty() {
+                draw.z = super::building_cache_layer::BuildingCacheLayer::LAYERS[layer];
+                draw.defer_world(super::draw::WorldDrawKind::BuildingCacheLayer { layer });
+            }
+        }
+        draw.z = Layer::BLOCK - 1.0;
+        draw.defer_world(super::draw::WorldDrawKind::BlockMask {
+            kind: super::block_shadow::BlockMaskKind::Shadows,
+            view: [view.x, view.y, view.width, view.height],
+        });
+        draw.z = Layer::DARKNESS;
+        draw.defer_world(super::draw::WorldDrawKind::BlockMask {
+            kind: super::block_shadow::BlockMaskKind::Darkness,
+            view: [view.x, view.y, view.width, view.height],
+        });
         self.logic_draw_requests.clear();
-        for tile_index in 0..world.tiles.array.len() {
-            // Retain only addresses/coordinates across a mutable subclass draw;
-            // the Building and runtime state remain their canonical objects.
-            let (block_id, build_id, x, y, clip) = {
-                let tile = world.tiles.geti(tile_index);
-                if world.resolve_block(&tile.block).is_air() {
+        for index in 0..self.tile_view.len() {
+            let reference = self.tile_view[index].clone();
+            // Tile and Building handles survive subtype calls; read the current
+            // original Tile at the same point as Java's tileview iteration.
+            let (block_id, build_ref, x, y, actually_visible) = {
+                let tile = world.resolve_tile(&reference);
+                let block = world.resolve_block(&tile.block);
+                if block.is_air() {
                     continue;
                 }
-                let content = tile.build_id().map_or_else(
-                    || tile.block.clone(),
-                    |id| world.buildings[&id].block.clone(),
-                );
-                let block = world.resolve_block(&content);
-                if block.cache_layer == CacheLayer::WALLS {
+                let building = tile.build.as_ref().map(|building| world.resolve_building_ref(units, building, None));
+                let actually_visible = building.is_none_or(|building| visible(world, building));
+                if !actually_visible && !building.unwrap().was_visible {
                     continue;
                 }
-                if let Some(id) = tile.build_id() {
-                    if world.buildings[&id].tile != tile.pos()
-                        || !visible(world, &world.buildings[&id])
-                    {
-                        continue;
-                    }
-                }
-                (
-                    content,
-                    tile.build_id(),
-                    tile.drawx(block),
-                    tile.drawy(block),
-                    block.clip_size / 2.0,
-                )
+                (tile.block.clone(), tile.build.clone(), tile.drawx(block), tile.drawy(block), actually_visible)
             };
-            if x + clip < view.x - view.width / 2.0
-                || x - clip > view.x + view.width / 2.0
-                || y + clip < view.y - view.height / 2.0
-                || y - clip > view.y + view.height / 2.0
-            {
-                continue;
-            }
             draw.z = Layer::BLOCK;
-            let mut payload_result = Ok(());
-            let handled =
-                build_id.is_some_and(|id| {
-                    if let Some(state) = world.construction.states.get(&id) {
-                        let icons = Self::generated_icons(world, &state.current, regions);
-                        return world.construction.draw(
-                            world,
-                            &world.buildings[&id],
-                            regions,
-                            &icons,
-                            draw,
-                        );
-                    }
-                    if world.cargo.definitions.contains_key(&block_id.object_id()) {
-                        let building = &world.buildings[&id];
-                        let state = world.cargo.state_ref(&building.object_ref());
-                        crate::world::blocks::units::cargo_render::draw(
-                            world, building, &state, units, regions, draw,
-                        );
-                        return true;
-                    }
-                    if world.payloads.definitions.contains_key(&block_id.object_id()) {
-                        draw.defer_payload_holder(&world.buildings[&id].object_ref());
-                        payload_result = payload_draw(world, units, regions, &mut self.random, draw);
-                        return true;
-                    }
-                    let gpu_base = world.processors.handles_building_draw(&block_id);
-                    let display = matches!(
-                        world.processors.definitions.get(&block_id.object_id()).map(|definition| definition.borrow()).as_deref(),
-                        Some(crate::world::blocks::logic::runtime::LogicDefinition::Display(_))
-                    );
-                    if gpu_base || display {
-                        self.logic_draw_requests.push(id);
-                        if gpu_base {
-                            return true;
-                        }
-                    }
-                    crate::world::blocks::defense::runtime::DefenseRuntime::draw_repair_turret(
-                        world, units, id, regions, draw, &self.lod,
-                    ) || LogisticsRuntime::draw_reactor(
-                    world,
-                    id,
-                    delta,
-                    paused,
-                    regions,
-                    draw,
-                    &mut self.random,
-                    &self.lod,
-                ) || crate::world::blocks::defense::turrets::runtime::TurretRuntime::draw_building(
-                    world,
-                    &world.buildings[&id],
-                    regions,
-                    draw,
-                    &mut self.random,
-                    self.lod,
-                ) || crate::world::blocks::defense::runtime::DefenseRuntime::draw_building(
-                    world, units, &world.buildings[&id], regions, draw, &mut self.random, self.lod,
-                    rules, editor, animate_shields,
-                ) || world.production.draw(
-                    world,
-                    &world.buildings[&id],
-                    regions,
-                    draw,
-                    &mut self.random,
-                    &self.lod,
-                ) || LogisticsRuntime::draw_item_bridge(
-                    world,
-                    &world.buildings[&id],
-                    regions,
-                    draw,
-                    &self.lod,
-                    self.bridge_opacity,
-                ) || LogisticsRuntime::draw(
-                    world,
-                    units,
-                    &world.buildings[&id],
-                    regions,
-                    draw,
-                    &mut self.random,
-                    &self.lod,
-                    self.laser_opacity,
-                )
-                });
-            payload_result?;
-            let tile = world.tiles.geti(tile_index);
-            let block = world.resolve_block(&block_id);
-            if !handled {
-                Self::draw_default_tile(world, tile, regions, draw);
+            if let Some(building) = build_ref.as_ref() {
+                Self::draw_building_pass(
+                    world, units, building, regions, draw, &mut self.random, self.lod,
+                    crate::world::blocks::distribution::payload_render::PayloadDrawPhase::Dynamic,
+                    draw_context, payload_draw,
+                )?;
+            } else {
+                Self::draw_default_tile(world, world.resolve_tile(&reference), regions, draw);
             }
+            let tile = world.resolve_tile(&reference);
+            let block = world.resolve_block(&block_id);
             if block.custom_shadow && !world.environment.draws_own_shadow(&block_id) {
                 draw.z = Layer::BLOCK - 1.0;
                 draw.color = Self::SHADOW_COLOR;
@@ -527,24 +589,126 @@ impl BlockRenderer {
                 sprite(regions, draw, &name, x, y, 0.0);
                 draw.reset();
             }
-            if let Some(id) = build_id {
-                let building = &world.buildings[&id];
+            if let Some(reference) = &build_ref {
+                if actually_visible {
+                    self.mark_visible(world, units, regions, reference, player_team, false, on_visible);
+                }
+                let building = world.resolve_building_ref(units, reference, None);
+                let block = world.resolve_block(&building.block);
                 if building.health < building.max_health
-                    && world
-                        .defense
-                        .draws_cracks(building)
-                        .unwrap_or(block.draw_cracks)
+                    && world.defense.draws_cracks(building).unwrap_or(block.draw_cracks)
                     && !world.production.draws_own_cracks(&building.block)
                 {
                     draw.z = Layer::BLOCK_CRACKS;
                     Self::draw_cracks(building, block, regions, draw);
                 }
+                if building.team != player_team && block.draw_team_overlay {
+                    Self::draw_team(building, block, regions, draw);
+                    draw.z = Layer::BLOCK;
+                }
             }
             draw.reset();
             draw.z = Layer::BLOCK;
         }
+        for index in 0..self.extra_cached_view.len() {
+            let reference = self.extra_cached_view[index].clone();
+            let building = world.resolve_building_ref(units, &reference, None);
+            let actually_visible = visible(world, building);
+            if actually_visible || building.was_visible {
+                if actually_visible {
+                    self.mark_visible(world, units, regions, &reference, player_team, true, on_visible);
+                }
+                let building = world.resolve_building_ref(units, &reference, None);
+                let block = world.resolve_block(&building.block);
+                if building.health < building.max_health {
+                    draw.z = Layer::BLOCK_CRACKS;
+                    Self::draw_cracks(building, block, regions, draw);
+                }
+            }
+        }
+        if draw_status && self.lod.l2 {
+            for reference in &self.consumer_view {
+                let building = world.resolve_building_ref(units, reference, None);
+                if building.was_visible {
+                    Self::draw_status(world, units, building, game, &self.lod, draw);
+                }
+            }
+        }
         Ok(())
     }
+    fn mark_visible<R: draw::BlockGraphics>(
+        &mut self, world: &mut World, units: &mut crate::entities::UnitWorld,
+        regions: &mut R, building: &crate::world::BuildingRef,
+        player_team: crate::TeamId,
+        recache_always: bool,
+        on_visible: &mut impl FnMut(&World, &mut R, &TileRef),
+    ) {
+        let first_visible = {
+            let building = world.resolve_building_ref_mut(units, building, None);
+            building.visible_flags |= 1i64.wrapping_shl(player_team as u32);
+            let first = !building.was_visible;
+            if first {
+                building.was_visible = true;
+            }
+            first
+        };
+        if first_visible {
+            let receiver = world.resolve_building_ref(units, building, None);
+            let block = world.resolve_block(&receiver.block);
+            let tile = receiver.tile_ref().clone();
+            let layer = block.building_cache_layer;
+            let cached = block.draw_cached;
+            self.update_shadow(world, receiver);
+            on_visible(world, regions, &tile);
+            if cached || recache_always {
+                self.recache_building(layer, &tile);
+            }
+        }
+    }
+
+    fn draw_status(
+        world: &World, units: &crate::entities::UnitWorld, building: &Building,
+        game: &crate::game::GameState, lod: &Lod, draw: &mut DrawList,
+    ) {
+        let block = world.resolve_block(&building.block);
+        if !block.enable_draw_status || block.consumers.is_empty() {
+            return;
+        }
+        let multiplier = if block.size > 1 { 1.0 } else { 0.64 };
+        let x = building.x + block.size as f32 * TILE_SIZE / 2.0 - TILE_SIZE * multiplier / 2.0;
+        let y = building.y - block.size as f32 * TILE_SIZE / 2.0 + TILE_SIZE * multiplier / 2.0;
+        draw.z = Layer::POWER + 1.0;
+        draw.color = super::Pal::GRAY;
+        draw.color.a = lod.alpha2;
+        Self::status_square(draw, x, y, 2.5 * multiplier);
+        let status = if let Some(definition) = world.payloads.definitions.get(&building.block.object_id()) {
+            let definition = definition.borrow();
+            match (&*definition, crate::world::blocks::payloads::update::payload_state(world, units, &building.reference, None)) {
+                (crate::world::blocks::payloads::PayloadDefinition::Units(config), crate::world::blocks::payloads::PayloadState::Units(state)) => {
+                    config.status(state, world, building, units, game)
+                }
+                _ => crate::ai::types::building_status(world, units, building, game),
+            }
+        } else {
+            crate::ai::types::building_status(world, units, building, game)
+        };
+        draw.color = status.color();
+        draw.color.a = lod.alpha2;
+        Self::status_square(draw, x, y, 1.5 * multiplier);
+        draw.color = Color::WHITE;
+    }
+
+    fn status_square(draw: &mut DrawList, x: f32, y: f32, radius: f32) {
+        let cos = Mathf::cos_deg(45.0);
+        let sin = Mathf::sin_deg(45.0);
+        draw.quad([
+            [x + (-radius * cos + radius * sin), y + (-radius * sin - radius * cos)],
+            [x + (radius * cos + radius * sin), y + (radius * sin - radius * cos)],
+            [x + (radius * cos - radius * sin), y + (radius * sin + radius * cos)],
+            [x + (-radius * cos - radius * sin), y + (-radius * sin + radius * cos)],
+        ]);
+    }
+
     /// Source Block.getGeneratedIcons dispatch, preserving subclass layer order.
     pub fn generated_icons(
         world: &World,
@@ -872,4 +1036,11 @@ fn sprite(
 ) {
     let r = regions.region(name);
     draw.sprite(name, x, y, r.width * r.scale, r.height * r.scale, rotation);
+}
+
+struct SourceRegions<'a>(&'a dyn RegionSource);
+impl RegionSource for SourceRegions<'_> {
+    fn region(&self, name: &str) -> super::draw::TextureRegion { self.0.region(name) }
+    fn has_region(&self, name: &str) -> bool { self.0.has_region(name) }
+    fn is_found(&self, region: &super::draw::TextureRegion) -> bool { self.0.is_found(region) }
 }

@@ -824,6 +824,9 @@ impl CustomRulesDialog {
             },
         }
     }
+    pub fn has_field_focus(&self) -> bool {
+        self.shown && self.focused.is_some() && !self.edit_shown && !self.has_content_child()
+    }
     pub fn has_content_child(&self) -> bool {
         self.loadout.shown
             || self.banned_blocks.shown

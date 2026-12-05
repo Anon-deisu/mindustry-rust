@@ -1,3 +1,7 @@
+# Latest checkpoint: 115c (fixed source and accepted native scopes)
+
+Fixed115c check/build passed. The actual1100-frame original build/save/reset/load plus cached CopperWall route and separate160-frame Planet/Research-return route passed. Root EXE is115c; the delivered bundle remains114c. No115c Campaign Launch was run. See [115c scope and evidence](docs/SNAPSHOT115C.md). Earlier records below retain their original dates/scopes.
+
 # Latest checkpoint: 114c (source and accepted runtime milestone)
 
 Fixed114c workspace check/build passed. The actual Campaign entry/Universe progression and existing840-frame build/save/reset/load baseline passed on the same EXE; root and bundled installations now match114c. SpawnWave, SetRule, Cutscene and darkness connections are implemented. See [114c scope, evidence and remaining work](docs/SNAPSHOT114C.md). Earlier checkpoint sections below retain their original dates and scopes.

@@ -42,6 +42,18 @@ impl EditorTool {
             Self::Spray => "spray",
         }
     }
+    pub fn key(self) -> crate::input::Key {
+        use crate::input::Key;
+        match self {
+            Self::Zoom => Key::V,
+            Self::Pick => Key::I,
+            Self::Line => Key::L,
+            Self::Pencil => Key::B,
+            Self::Eraser => Key::E,
+            Self::Fill => Key::G,
+            Self::Spray => Key::R,
+        }
+    }
     pub fn modes(self) -> &'static [&'static str] {
         match self {
             Self::Line => &["replace", "orthogonal"],
@@ -64,7 +76,7 @@ impl EditorTool {
     pub fn edits(self) -> bool {
         matches!(
             self,
-            Self::Line | Self::Pencil | Self::Eraser | Self::Fill | Self::Spray
+            Self::Pencil | Self::Eraser | Self::Fill | Self::Spray
         )
     }
     pub fn touched(

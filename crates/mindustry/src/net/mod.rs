@@ -31,3 +31,5 @@ pub mod construction_calls;
 pub mod tile_calls;
 pub mod custom_packet_calls;
 pub mod map_area_calls;
+
+pub mod logic_calls;

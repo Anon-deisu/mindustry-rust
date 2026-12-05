@@ -3,7 +3,8 @@
 // Source: Arc/extensions/g3d/src/arc/graphics/g3d/Camera3D.java
 // Source: Arc/extensions/g3d/src/arc/math/geom/Mat3D.java
 // Source: Arc/extensions/g3d/src/arc/math/geom/Intersector3D.java
-use crate::arc::math::Vec3;
+// Source: Arc/extensions/g3d/src/arc/math/geom/Frustum.java
+use crate::arc::math::{Vec3, geom::Plane};
 
 pub type Matrix4 = [f32; 16];
 pub const IDENTITY: Matrix4 = [
@@ -128,6 +129,10 @@ pub struct Camera3D {
     pub combined: Matrix4,
     pub inverse_projection_view: Matrix4,
     pub skybox: Matrix4,
+    /// Original near, far, left, right, top and bottom clipping planes.
+    pub frustum_planes: [Plane; 6],
+    /// Original near/far clip rectangles, counterclockwise from bottom-left.
+    pub frustum_points: [Vec3; 8],
 }
 impl Camera3D {
     pub fn new(position: Vec3, target: Vec3, viewport: [u32; 2]) -> Self {
@@ -180,11 +185,21 @@ impl Camera3D {
             combined: IDENTITY,
             inverse_projection_view: IDENTITY,
             skybox: IDENTITY,
+            frustum_planes: [Plane::default(); 6],
+            frustum_points: [Vec3::ZERO; 8],
         };
-        let f = 1.0 / (camera.fov.to_radians() / 2.0).tan();
-        let (n, z) = (camera.near, camera.far);
+        camera.update();
+        camera
+    }
+    /// Arc Camera3D.update reads the camera's current position/direction/up.
+    pub fn update(&mut self) {
+        let view_direction = *self.position.cpy().add(self.direction).sub(self.position).nor();
+        self.right = *view_direction.cpy().crs(self.up).nor();
+        let view_up = *self.right.cpy().crs(view_direction).nor();
+        let f = (1.0 / ((self.fov as f64 * (std::f64::consts::PI / 180.0)) / 2.0).tan()) as f32;
+        let (n, z) = (self.near.abs(), self.far.abs());
         let projection = [
-            f / (viewport[0] as f32 / viewport[1] as f32),
+            f / (self.viewport[0] as f32 / self.viewport[1] as f32),
             0.,
             0.,
             0.,
@@ -198,34 +213,60 @@ impl Camera3D {
             -1.,
             0.,
             0.,
-            2.0 * z * n / (n - z),
+            (2.0 * z * n) / (n - z),
             0.,
         ];
         let mut view = [
-            right.x,
-            up.x,
-            -direction.x,
+            self.right.x,
+            view_up.x,
+            -view_direction.x,
             0.,
-            right.y,
-            up.y,
-            -direction.y,
+            self.right.y,
+            view_up.y,
+            -view_direction.y,
             0.,
-            right.z,
-            up.z,
-            -direction.z,
+            self.right.z,
+            view_up.z,
+            -view_direction.z,
             0.,
             0.,
             0.,
             0.,
             1.,
         ];
-        camera.skybox = multiply(&projection, &view);
-        view[12] = -right.dot(position);
-        view[13] = -up.dot(position);
-        view[14] = direction.dot(position);
-        camera.combined = multiply(&projection, &view);
-        camera.inverse_projection_view = inverse(&camera.combined);
-        camera
+        self.skybox = multiply(&projection, &view);
+        view[12] = -self.right.dot(self.position);
+        view[13] = -view_up.dot(self.position);
+        view[14] = view_direction.dot(self.position);
+        self.combined = multiply(&projection, &view);
+        self.inverse_projection_view = inverse(&self.combined);
+        let clip_points = [
+            Vec3::new(-1.0, -1.0, -1.0),
+            Vec3::new(1.0, -1.0, -1.0),
+            Vec3::new(1.0, 1.0, -1.0),
+            Vec3::new(-1.0, 1.0, -1.0),
+            Vec3::new(-1.0, -1.0, 1.0),
+            Vec3::new(1.0, -1.0, 1.0),
+            Vec3::new(1.0, 1.0, 1.0),
+            Vec3::new(-1.0, 1.0, 1.0),
+        ];
+        for (point, clip) in self.frustum_points.iter_mut().zip(clip_points) {
+            *point = project_point(&self.inverse_projection_view, clip);
+        }
+        for (plane, [a, b, c]) in self.frustum_planes.iter_mut().zip([
+            [1, 0, 2],
+            [4, 5, 7],
+            [0, 4, 3],
+            [5, 1, 6],
+            [2, 3, 6],
+            [4, 0, 1],
+        ]) {
+            plane.set_from_points(
+                self.frustum_points[a],
+                self.frustum_points[b],
+                self.frustum_points[c],
+            );
+        }
     }
     /// Screen coordinates, origin at the lower left, depth in [0, 1].
     pub fn project(&self, point: Vec3) -> [f32; 3] {
@@ -253,14 +294,15 @@ impl Camera3D {
         Ray3 { origin, direction }
     }
     pub fn contains_sphere(&self, center: Vec3, radius: f32) -> bool {
-        let v = *center.cpy().sub(self.position);
-        let z = v.dot(self.direction);
-        let tangent = (self.fov.to_radians() / 2.0).tan();
-        let horizontal = tangent * self.viewport[0] as f32 / self.viewport[1] as f32;
-        z + radius >= self.near
-            && z - radius <= self.far
-            && v.dot(self.up).abs() <= z * tangent + radius * (1.0 + tangent * tangent).sqrt()
-            && v.dot(self.right).abs()
-                <= z * horizontal + radius * (1.0 + horizontal * horizontal).sqrt()
+        for plane in &self.frustum_planes {
+            if plane.normal.x * center.x
+                + plane.normal.y * center.y
+                + plane.normal.z * center.z
+                < -radius - plane.d
+            {
+                return false;
+            }
+        }
+        true
     }
 }

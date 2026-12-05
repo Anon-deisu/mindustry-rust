@@ -1,8 +1,8 @@
 pub mod atlas;
 pub mod block_icons;
 pub mod block_renderer;
-pub mod block_shadow;
 pub mod building_selection;
+pub mod building_lights;
 pub mod building_cache_layer;
 pub mod cache_layer;
 pub mod content_icons;
@@ -44,3 +44,7 @@ pub use menu_renderer::MenuRenderer;
 pub use pal::Pal;
 pub use trail::Trail;
 pub use unit_renderer::UnitRenderer;
+
+pub mod building_cache;
+pub mod block_shadow;
+pub use block_renderer::draw as block_draw;

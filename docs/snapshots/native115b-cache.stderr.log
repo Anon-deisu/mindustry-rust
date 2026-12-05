@@ -1,0 +1,7 @@
+[Audio] CPAL output: UGREEN (5- NVIDIA High Definition Audio) / 48000 Hz / 2 channels; 16 music, 205 sounds
+[GL] Total available VRAM: 11.5 GB
+[Desktop] OpenGL window, original fonts, sprites and menu cache initialized; visible=false
+
+thread 'main' (3112) panicked at crates\mindustry\src\core\simulation_events.rs:321:67:
+called `Option::unwrap()` on a `None` value
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

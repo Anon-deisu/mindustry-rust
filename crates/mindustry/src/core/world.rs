@@ -656,6 +656,21 @@ impl World {
         use crate::world::blocks::storage::core_lifecycle;
 
         self.resolve_tile_mut(&original_tile).changing = true;
+        if self.resolve_block(&block_ref).is_static()
+            || self.resolve_block(&self.resolve_tile(&original_tile).block).is_static()
+        {
+            // Tile.recache is virtual; normal EditorTile editing suppresses it.
+            if !self.resolve_tile(&original_tile).is_editor_tile() || should_add || frame.state.is_game() {
+                self.recache_terrain_tile(&original_tile, frame);
+            }
+            // EditorTile does not override recacheWall.
+            if !frame.services.headless && !self.generating {
+                let minimap = frame.services.minimap.as_deref_mut().unwrap();
+                frame.services.blocks.as_deref_mut().unwrap().recache_wall(
+                    self, &original_tile, |tile| minimap.update_pixel(self.resolve_tile(&tile)),
+                );
+            }
+        }
         let team = self.blocks.resolve(&block_ref).force_team.unwrap_or(team);
         if !self.generating && (!self.resolve_tile(&original_tile).is_editor_tile() || frame.state.is_game()) {
             frame.fire_event(
@@ -908,6 +923,11 @@ impl World {
                 detached_unit.as_deref_mut(),
                 None,
             )?;
+        }
+        if (!self.resolve_tile(&original_tile).is_editor_tile() || frame.state.is_game())
+            && self.resolve_block(&self.resolve_tile(&original_tile).block).is_static()
+        {
+            self.recache_terrain_tile(&original_tile, frame);
         }
         self.resolve_tile_mut(&original_tile).changing = false;
         crate::world::blocks::environment::EnvironmentRuntime::block_changed_on_tile(self, &original_tile);

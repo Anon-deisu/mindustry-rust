@@ -57,6 +57,72 @@ struct PreviewSubmission {
     scale: [f32; 2],
 }
 
+/// All renderer capabilities in this synchronous event scope borrow the same
+/// original Renderer. Each method releases its Ref before another listener runs.
+struct NativeUniverseRegions<'scope, 'renderer> {
+    renderer: &'scope std::cell::RefCell<&'renderer mut crate::renderer::Renderer>,
+}
+impl mindustry::graphics::draw::RegionSource for NativeUniverseRegions<'_, '_> {
+    fn region(&self, name: &str) -> TextureRegion {
+        mindustry::graphics::draw::RegionSource::region(&**self.renderer.borrow(), name)
+    }
+    fn has_region(&self, name: &str) -> bool {
+        mindustry::graphics::draw::RegionSource::has_region(&**self.renderer.borrow(), name)
+    }
+    fn is_found(&self, region: &TextureRegion) -> bool {
+        mindustry::graphics::draw::RegionSource::is_found(&**self.renderer.borrow(), region)
+    }
+}
+struct NativeUniverseMinimap<'scope, 'renderer> {
+    renderer: &'scope std::cell::RefCell<&'renderer mut crate::renderer::Renderer>,
+}
+impl mindustry::graphics::minimap_renderer::MinimapMutation for NativeUniverseMinimap<'_, '_> {
+    fn update_tile(
+        &mut self, world: &mindustry::core::World, tile: &mindustry::world::Tile, is_game: bool,
+    ) {
+        self.renderer.borrow_mut().minimap.update_tile(world, tile, is_game);
+    }
+    fn update_pixel(&mut self, tile: &mindustry::world::Tile) {
+        self.renderer.borrow_mut().minimap.update_pixel(tile);
+    }
+    fn update_all(&mut self, context: &mindustry::graphics::minimap_renderer::MinimapWorld<'_>) {
+        self.renderer.borrow_mut().minimap.update_all(context);
+    }
+}
+struct NativeUniverseDrawHost<'scope, 'renderer> {
+    renderer: &'scope std::cell::RefCell<&'renderer mut crate::renderer::Renderer>,
+    scene: &'scope mut PlanetScene,
+    params: &'scope mut mindustry::graphics::g3d::PlanetParams,
+}
+impl mindustry::graphics::g3d::UniverseDrawHost for NativeUniverseDrawHost<'_, '_> {
+    fn camera(&self) -> &mindustry::graphics::g3d::Camera3D { &self.scene.camera }
+    fn camera_mut(&mut self) -> &mut mindustry::graphics::g3d::Camera3D { &mut self.scene.camera }
+    fn params(&self) -> &mindustry::graphics::g3d::PlanetParams { self.params }
+    fn params_mut(&mut self) -> &mut mindustry::graphics::g3d::PlanetParams { self.params }
+    fn region(&self, name: &str) -> TextureRegion {
+        mindustry::graphics::draw::RegionSource::region(&**self.renderer.borrow(), name)
+    }
+    fn draw_mesh(
+        &mut self,
+        mesh: &mindustry::graphics::g3d::mesh_builder::MeshData,
+        transform: &mindustry::graphics::g3d::camera::Matrix4,
+        cull: bool,
+    ) {
+        self.renderer.borrow_mut().draw_universe_mesh(self.scene, mesh, transform, cull);
+    }
+    fn draw_commands(&mut self, commands: &mut DrawList) -> io::Result<()> {
+        self.renderer.borrow_mut().draw_universe_commands(commands, self.scene.camera.viewport)
+            .map_err(|error| io::Error::other(error.to_string()))
+    }
+    fn draw_projection(
+        &mut self,
+        projection: &mindustry::graphics::g3d::planet_renderer::PlanetProjection,
+    ) -> io::Result<()> {
+        self.renderer.borrow_mut().draw_universe_projection(self.scene, projection)
+            .map_err(|error| io::Error::other(error.to_string()))
+    }
+}
+
 impl Application {
     fn refresh_native_content_cursor(&self) {
         let visibility = super::visibility(&self.logic);
@@ -83,6 +149,11 @@ impl Application {
     }
 
     pub(super) fn input_context_ui(&mut self, event: UiInput) -> io::Result<Option<ContextInput>> {
+        if matches!(&event, UiInput::KeyEscape) && self.ui.editor.shown
+            && !self.ui.editor_scene_active()
+        {
+            self.ui.editor.consume_shortcut_event();
+        }
         if self.ui.loading.captures_input()
             || self.ui.error_message.text.is_some()
             || self.ui.menus.shown()
@@ -541,6 +612,7 @@ impl Application {
         let scene = self.prepare_campaign_scene(delta_ticks);
         if scene.is_some() {
             self.draw_list.commands.clear();
+            self.draw_list.world_requests.clear();
             self.draw_list.lights.clear();
         } else {
             self.draw_game_ui();
@@ -874,7 +946,7 @@ impl Application {
                 region.width * fit * request.scale[0],
                 region.height * fit * request.scale[1],
             ];
-            self.draw_list.commands.insert(
+            self.draw_list.insert_command(
                 request.index,
                 DrawCommand {
                     z: request.z,
@@ -905,14 +977,101 @@ impl Application {
             self.ui_scale,
             self.ui.bundle.locale(),
         );
-        if let Some(scene) = scene {
-            native
-                .renderer
-                .sync_planet_meshes(&mut self.planet_renderer)?;
-            native
-                .renderer
-                .render_planet_scene(&self.planet_renderer, &scene)?;
-            native.renderer.render_planet_projections(&scene)?;
+        if let Some(mut scene) = scene {
+            use mindustry::{
+                core::simulation_events::{CombatEventScope, SimulationEventContext, TileRenderContext},
+                entities::UnitCombatAccess,
+                graphics::g3d::UniverseDrawPhase,
+                service::AchievementContext,
+            };
+            native.renderer.sync_planet_meshes(&mut self.planet_renderer)?;
+            let events = self.simulation_events.clone();
+            let logic = &mut self.logic;
+            let planets = &mut self.planets;
+            let presets = &self.sector_presets;
+            let planet_renderer = &mut self.planet_renderer;
+            let planet_dialog = &mut self.ui.planet_dialog;
+            let settings = &mut self.ui.settings.settings;
+            let bundle = &self.ui.bundle;
+            let tree = &self.tech_tree;
+            let net = &mut self.net;
+            let service = &mut self.service;
+            let username = &self.os_username;
+            let local_player_id = self.local_player_id;
+            let pointer = self.input.pointer;
+            let universe = &self.universe;
+            let blocks = &mut self.blocks;
+            let window_size = native.window.inner_size();
+            let tile_viewport = self.camera.view(window_size.width, window_size.height);
+            native.renderer.render_planet_scene(&mut scene, |phase, renderer, scene| {
+                {
+                    let renderer_cell = std::cell::RefCell::new(&mut *renderer);
+                    let regions = NativeUniverseRegions { renderer: &renderer_cell };
+                    let mut minimap = NativeUniverseMinimap { renderer: &renderer_cell };
+                    let mut draw = NativeUniverseDrawHost {
+                        renderer: &renderer_cell,
+                        scene: &mut *scene,
+                        params: &mut planet_dialog.state,
+                    };
+                    let mut context = SimulationEventContext {
+                        universe_draw: Some(&mut draw),
+                        render: Some(TileRenderContext {
+                            blocks: &mut *blocks,
+                            minimap: &mut minimap,
+                            regions: &regions,
+                            viewport: tile_viewport,
+                        }),
+                        control: None,
+                        capture: None,
+                        world: &mut logic.world,
+                        units: UnitCombatAccess::new(&mut logic.units),
+                        combat: Some(CombatEventScope { combat: &mut logic.combat, detached_bullet: None }),
+                        state: &mut logic.state,
+                        paths: &mut logic.pathfinder,
+                        spawner: &mut logic.spawner,
+                        fog: &mut logic.fog,
+                        players: &mut logic.players,
+                        local_player_id: Some(local_player_id),
+                        planets: &mut planets.all,
+                        presets: &presets.all,
+                        net: &mut *net,
+                        settings: &mut *settings,
+                        service: service.as_mut(),
+                        achievement: AchievementContext { console_shown: false, username },
+                        detached_units: Vec::new(),
+                        detached_buildings: Vec::new(),
+                    };
+                    events.fire_trigger(&mut context, phase.trigger())?;
+                }
+                match phase {
+                    UniverseDrawPhase::Begin => {
+                        scene.draw_skybox = planet_dialog.state.draw_skybox;
+                    }
+                    UniverseDrawPhase::Draw => {
+                        planet_renderer.refresh_scene(
+                            scene,
+                            &planet_dialog.state,
+                            &planets.all,
+                            universe.secondsf(logic.network_client),
+                            logic.time.global_time,
+                            settings.get_bool("atmosphere"),
+                        );
+                        let planet = &planets.all[planet_dialog.state.planet as usize];
+                        if planet.has_grid() && planet_dialog.state.draw_ui && planet_dialog.state.ui_alpha > 0.02 {
+                            planet_renderer.update_mouse(scene, planet, pointer[0], pointer[1]);
+                        }
+                        let view = CampaignView { logic, planets, presets, tree, bundle };
+                        planet_dialog.add_overlays(scene, &view, logic.time.global_time);
+                    }
+                    UniverseDrawPhase::End => {
+                        scene.projections.clear();
+                        let view = CampaignView { logic, planets, presets, tree, bundle };
+                        planet_dialog.populate_projections(scene, &view, |name| renderer.large_icon_region(name));
+                    }
+                }
+                Ok(())
+            })?;
+            planet_renderer.finish_scene(&scene);
             let size = native.window.inner_size();
             native
                 .renderer
@@ -926,7 +1085,15 @@ impl Application {
     pub(super) fn run_native_app_tasks(&mut self) -> std::io::Result<()> {
         let queue = self.logic.world.app_tasks.clone();
         queue.try_run(|task| {
-            self.with_campaign_control(|logic, services, host| logic.run_app_task(task, services, Some(host)))?;
+            match task {
+                mindustry::entities::application_tasks::ApplicationTask::PlanetMeshReady(ready) => {
+                    ready.install();
+                    self.native.as_mut().unwrap().renderer
+                        .sync_planet_meshes(&mut self.planet_renderer)
+                        .map_err(|error| io::Error::other(error.to_string()))?;
+                }
+                task => self.with_campaign_control(|logic, services, host| logic.run_app_task(task, services, Some(host)))?,
+            }
             self.ui.research_dialog.apply_pending_unlock(&CampaignView {
                 logic: &self.logic,
                 planets: &self.planets,
@@ -958,17 +1125,14 @@ impl Application {
             self.ui.show_info_fade(text);
         }
         let size = self.native.as_ref().unwrap().window.inner_size();
-        let mut scene = self.planet_renderer.scene(
+        let scene = self.planet_renderer.begin_scene(
             &mut self.ui.planet_dialog.state,
             &self.planets.all,
             seconds,
-            self.logic.time.global_time,
             [size.width, size.height],
-            self.ui.settings.settings.get_bool("atmosphere"),
         );
         let planet = &self.planets.all[self.ui.planet_dialog.state.planet as usize];
         let [x, y] = self.input.pointer;
-        self.planet_renderer.update_mouse(&mut scene, planet, x, y);
         if planet.has_grid() {
             let covered = self.ui.research_dialog.shown
                 || self.ui.planet_dialog.loadouts.shown
@@ -993,25 +1157,6 @@ impl Application {
             self.ui.planet_dialog.set_hovered(None);
             self.ui.planet_dialog.selected = None;
         }
-        let view = CampaignView {
-            logic: &self.logic,
-            planets: &self.planets,
-            presets: &self.sector_presets,
-            tree: &self.tech_tree,
-            bundle: &self.ui.bundle,
-        };
-        self.ui
-            .planet_dialog
-            .add_overlays(&mut scene, &view, self.logic.time.global_time);
-        self.ui
-            .planet_dialog
-            .populate_projections(&mut scene, &view, |name| {
-                self.native
-                    .as_ref()
-                    .unwrap()
-                    .renderer
-                    .large_icon_region(name)
-            });
         Some(scene)
     }
 

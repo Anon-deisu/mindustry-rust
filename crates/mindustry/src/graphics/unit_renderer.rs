@@ -1,7 +1,8 @@
 // Source: core/src/mindustry/type/UnitType.java
 // Source: core/src/mindustry/type/Weapon.java
-//! Shared unit drawing with the original Mech leg/base and body-sway branch.
-//! Tank/Legs/Crawl chassis and payload contents remain separate source branches.
+//! Shared unit drawing with the original Mech, Tank, Legs and Crawl phases.
+mod chassis;
+
 use super::{
     DrawList, Drawf, Layer, Pal,
     draw::{BlendMode, RegionSource, TextureRegion},
@@ -14,7 +15,7 @@ use crate::{
     core::World,
     entities::{comp::unit_comp::Unit, part::PartParams, units::weapon_mount::WeaponMount},
     game::Team,
-    type_::{UnitType, Weapon},
+    type_::{UnitEntityKind, UnitType, Weapon},
 };
 
 /// Read-only world/configuration inputs used while the canonical current Unit
@@ -37,7 +38,7 @@ pub struct UnitDrawContext<'a> {
 
 pub struct UnitRenderer;
 impl UnitRenderer {
-    /// UnitType.draw's shared and Mech phases. The translation affects the one
+    /// UnitType.draw's chassis and shared phases. The translation affects the one
     /// live Unit for its body/weapons/abilities, then is undone as in the source.
     pub fn draw(
         unit: &mut Unit,
@@ -138,6 +139,12 @@ impl UnitRenderer {
         };
         unit.x += offset.x;
         unit.y += offset.y;
+        if unit.entity_kind == UnitEntityKind::Tank {
+            Self::draw_tank(unit, def, context.world, regions, draw);
+        }
+        if unit.legs.is_some() && unit.added {
+            Self::draw_legs(unit, def, context.world, regions, draw);
+        }
         Some((z, offset))
     }
     fn draw_after_payload(
@@ -149,8 +156,30 @@ impl UnitRenderer {
         z: f32,
         offset: Vec2,
     ) {
-        draw.z = z;
-        Self::draw_body_prefix(unit, def, regions, draw, context.linear, z);
+        Self::draw_body_shadow(unit, def, regions, draw, context.linear, z);
+        if unit.crawl.is_some() {
+            if !unit.added {
+                unit.crawl.as_mut().unwrap().segment_rot = unit.rotation;
+            }
+            let head_crawl_time = if unit.entity_kind == UnitEntityKind::Segment {
+                unit.head_segment.as_ref().and_then(|reference| {
+                    context.units.resolve_ref(context.world, reference, Some(unit))
+                        .crawl.as_ref().map(|crawl| crawl.crawl_time)
+                })
+            } else {
+                None
+            };
+            Self::draw_crawl(
+                unit,
+                def,
+                context.world,
+                head_crawl_time,
+                regions,
+                draw,
+                context.time,
+            );
+        }
+        Self::draw_body_prefix(unit, def, regions, draw, z);
         if def.trail_length > 0 && !def.naval && (unit.is_flying() || !def.use_engine_elevation) {
             Self::draw_trail(unit, def, draw, context.time);
         }
@@ -276,6 +305,11 @@ impl UnitRenderer {
             current
         } else if unit.elevation > 0.5 || (def.flying && unit.dead) {
             def.flying_layer
+        } else if unit.entity_kind == UnitEntityKind::Segment {
+            def.ground_layer
+                + unit.segment_index as f32 / 4000.0
+                    * if def.segment_layer_order { 1.0 } else { -1.0 }
+                + if def.segment_layer_order { 0.0 } else { 0.01 }
         } else {
             def.ground_layer + (def.hit_size / 4000.0).clamp(0.0, 0.01)
         }
@@ -598,10 +632,11 @@ impl UnitRenderer {
         linear: bool,
     ) {
         let z = Self::layer(unit, def, draw.z);
-        Self::draw_body_prefix(unit, def, regions, draw, linear, z);
+        Self::draw_body_shadow(unit, def, regions, draw, linear, z);
+        Self::draw_body_prefix(unit, def, regions, draw, z);
         Self::draw_body_suffix(unit, def, regions, draw, time, z);
     }
-    fn draw_body_prefix(
+    fn draw_body_shadow(
         unit: &Unit,
         def: &UnitType,
         regions: &impl RegionSource,
@@ -614,6 +649,14 @@ impl UnitRenderer {
             Self::draw_soft_shadow(unit, def, regions, draw, linear, 1.0);
         }
         draw.z = z;
+    }
+    fn draw_body_prefix(
+        unit: &Unit,
+        def: &UnitType,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        z: f32,
+    ) {
         if def.draw_body {
             Self::draw_outline(unit, def, regions, draw);
         }
@@ -642,7 +685,7 @@ impl UnitRenderer {
         if def.draw_body {
             Self::draw_body(unit, def, regions, draw);
         }
-        if def.draw_cell {
+        if def.draw_cell && unit.crawl.is_none() {
             Self::draw_cell(unit, def, regions, draw, time);
         }
     }
@@ -992,6 +1035,22 @@ impl UnitRenderer {
         }
         unit.abilities = abilities;
         draw.reset();
+    }
+    pub(super) fn apply_chassis_color(
+        unit: &Unit,
+        def: &UnitType,
+        world: &World,
+        draw: &mut DrawList,
+    ) {
+        Self::apply_color(unit, def, draw);
+        if unit.drown_time > 0.0 {
+            if let Some(floor) = &unit.last_drown_floor {
+                let mut color = world.resolve_block(floor).map_color;
+                color.mul(0.83);
+                color.a = unit.drown_time * 0.9;
+                draw.mix = color;
+            }
+        }
     }
     pub fn apply_color(unit: &Unit, def: &UnitType, draw: &mut DrawList) {
         draw.color = Color::WHITE;

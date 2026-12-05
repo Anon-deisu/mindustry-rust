@@ -20,6 +20,12 @@ pub(crate) mod mod_atlas;
 mod mod_catalog_gpu;
 #[path = "logic_gpu.rs"]
 mod logic_gpu;
+#[path = "building_cache_gpu.rs"]
+mod building_cache_gpu;
+#[path = "block_shadow_gpu.rs"]
+mod block_shadow_gpu;
+#[path = "block_cache_frame.rs"]
+pub(crate) mod block_cache_frame;
 #[path = "schematic_gpu.rs"]
 mod schematic_gpu;
 #[path = "minimap_gpu.rs"]
@@ -32,8 +38,6 @@ mod effect_assets;
 mod effect_preview;
 #[path = "pixelator_gpu.rs"]
 mod pixelator_gpu;
-#[path = "block_shadow_gpu.rs"]
-mod block_shadow_gpu;
 #[path = "env_renderers_gpu.rs"]
 mod env_renderers_gpu;
 #[path = "nv_gpu_info.rs"]
@@ -46,7 +50,7 @@ use mindustry::{
         atlas::{TextureAtlas, index_loose_sprites},
         draw::{
             BlendMode, DrawCommand, DrawList, FontKind, Primitive, RegionIdentity, RegionSource, TextureRegion,
-            align,
+            WorldDrawKind, WorldDrawRequest, align,
         },
     },
 };
@@ -55,6 +59,23 @@ use std::{
     error::Error,
     path::{Path, PathBuf},
 };
+
+enum RenderOperation<'a, T> {
+    Command(&'a DrawCommand),
+    World(T),
+}
+struct RenderStep<'a, T> {
+    z: f32,
+    command_index: usize,
+    request_order: Option<usize>,
+    operation: RenderOperation<'a, T>,
+}
+impl<'a, T> RenderStep<'a, T> {
+    fn command(command_index: usize, command: &'a DrawCommand) -> Self {
+        Self { z: command.z, command_index, request_order: None,
+            operation: RenderOperation::Command(command) }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Texture {
@@ -170,10 +191,12 @@ pub struct Renderer {
     linear: bool,
     fog: crate::fog_gpu::FogGpu,
     logic_gpu: logic_gpu::LogicGpu,
+    building_caches: building_cache_gpu::BuildingCacheGpu,
+    building_cache_capture: std::cell::RefCell<Option<building_cache_gpu::BuildingCacheCapture>>,
+    block_shadows: std::rc::Rc<block_shadow_gpu::BlockShadowGpu>,
     light: crate::light_gpu::LightGpu,
     light_ambient: Option<Color>,
     pixelator: pixelator_gpu::PixelatorGpu,
-    block_shadows: std::rc::Rc<block_shadow_gpu::BlockShadowGpu>,
     environment: env_renderers_gpu::EnvironmentGpu,
     construction: crate::construct_gpu::ConstructGpu,
     effect_bubbles: Vec<TextureRegion>,
@@ -349,10 +372,11 @@ impl Renderer {
         let fog = crate::fog_gpu::FogGpu::new(&gl)?;
         let light = crate::light_gpu::LightGpu::new(&gl)?;
         let pixelator = pixelator_gpu::PixelatorGpu::new(&gl)?;
-        let block_shadows = std::rc::Rc::new(block_shadow_gpu::BlockShadowGpu::new(gl.clone(), files)?);
         let environment = env_renderers_gpu::EnvironmentGpu::new(&gl, assets, files)?;
         let construction = crate::construct_gpu::ConstructGpu::new(&gl)?;
         let planets = crate::planet_gpu::PlanetGpu::new(&gl, assets)?;
+        let building_caches = building_cache_gpu::BuildingCacheGpu::new(std::rc::Rc::clone(&gl))?;
+        let block_shadows = std::rc::Rc::new(block_shadow_gpu::BlockShadowGpu::new(gl.clone(), files)?);
         let (program, vao, buffer, viewport, mix_uniform, transform_uniform, white) = unsafe {
             let program = gl.create_program()?;
             let vertex = shader(
@@ -454,10 +478,12 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             linear: true,
             fog,
             logic_gpu: logic_gpu::LogicGpu::default(),
+            building_caches,
+            building_cache_capture: std::cell::RefCell::new(None),
+            block_shadows,
             light,
             light_ambient: None,
             pixelator,
-            block_shadows,
             environment,
             construction,
             effect_bubbles: Vec::new(),
@@ -506,13 +532,71 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
 
     pub fn render_planet_scene(
         &mut self,
-        renderer: &mindustry::graphics::g3d::PlanetRenderer,
-        scene: &mindustry::graphics::g3d::PlanetScene,
+        scene: &mut mindustry::graphics::g3d::PlanetScene,
+        mut fire: impl FnMut(
+            mindustry::graphics::g3d::UniverseDrawPhase,
+            &mut Renderer,
+            &mut mindustry::graphics::g3d::PlanetScene,
+        ) -> std::io::Result<()>,
     ) -> Result<(), Box<dyn Error>> {
-        self.planets.render(&self.gl, renderer, scene)?;
+        use mindustry::graphics::g3d::UniverseDrawPhase;
+        let frame = self.planets.begin_scene(&self.gl, scene);
+        fire(UniverseDrawPhase::Begin, self, scene)?;
+        self.planets.capture_scene(&self.gl, scene, &frame)?;
+        fire(UniverseDrawPhase::Draw, self, scene)?;
+        self.planets.draw_scene(&self.gl, scene);
+        self.planets.compose_bloom(&self.gl, &frame)?;
+        fire(UniverseDrawPhase::End, self, scene)?;
+        self.planets.begin_projections(&self.gl);
+        self.render_planet_projections(scene)?;
+        self.planets.end_scene(&self.gl);
+        scene.camera.update();
         unsafe {
             self.gl.use_program(Some(self.program));
             self.gl.bind_vertex_array(Some(self.vao));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn draw_universe_mesh(
+        &mut self,
+        scene: &mindustry::graphics::g3d::PlanetScene,
+        mesh: &mindustry::graphics::g3d::mesh_builder::MeshData,
+        transform: &mindustry::graphics::g3d::camera::Matrix4,
+        cull: bool,
+    ) {
+        self.planets.draw_mesh(&self.gl, &scene.camera.combined, mesh, transform, cull);
+    }
+
+    pub(crate) fn draw_universe_projection(
+        &mut self,
+        scene: &mindustry::graphics::g3d::PlanetScene,
+        projection: &mindustry::graphics::g3d::planet_renderer::PlanetProjection,
+    ) -> Result<(), Box<dyn Error>> {
+        let (region, texture) = self.region(&projection.region)?;
+        self.planets.projection_quad(
+            &self.gl, scene, texture.id, region.uv, projection.points, projection.color,
+        );
+        Ok(())
+    }
+
+    /// Consume the real sprite command stream at a universe trigger's current
+    /// framebuffer/depth/cull state, rather than postponing it to the UI pass.
+    pub(crate) fn draw_universe_commands(
+        &mut self,
+        list: &mut DrawList,
+        viewport: [u32; 2],
+    ) -> Result<(), Box<dyn Error>> {
+        unsafe {
+            self.gl.use_program(Some(self.program));
+            self.gl.bind_vertex_array(Some(self.vao));
+            self.gl.uniform_2_f32(Some(&self.viewport), viewport[0] as f32, viewport[1] as f32);
+            self.gl.uniform_matrix_3_f32_slice(Some(&self.transform_uniform), false, &Mat::new().val);
+        }
+        self.clips.clear();
+        list.commands.sort_by(|left, right| left.z.total_cmp(&right.z));
+        for command in &list.commands {
+            self.command(command)?;
         }
         Ok(())
     }
@@ -594,6 +678,61 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         )>,
         pixel_size: Option<[u32; 2]>,
     ) -> Result<(), Box<dyn Error>> {
+        let steps: Vec<RenderStep<'_, std::convert::Infallible>> = list.commands.iter()
+            .enumerate().map(|(index, command)| RenderStep::command(index, command)).collect();
+        self.draw_steps(steps, width, height, fog, pixel_size,
+            |_, value: std::convert::Infallible, _, _| match value {})
+    }
+    pub(crate) fn draw_world_with_blocks(
+        &mut self,
+        list: &mut DrawList,
+        width: u32,
+        height: u32,
+        fog: Option<(
+            &mindustry::graphics::fog_renderer::FogFrame,
+            mindustry::graphics::Viewport,
+        )>,
+        pixel_size: Option<[u32; 2]>,
+        blocks: &mut block_cache_frame::BlockFrame<'_>,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut steps: Vec<RenderStep<'_, &WorldDrawRequest>> = list.commands.iter()
+            .enumerate().map(|(index, command)| RenderStep::command(index, command)).collect();
+        steps.extend(list.world_requests.iter().enumerate().map(|(order, request)| RenderStep {
+            z: request.z,
+            command_index: request.command_index,
+            request_order: Some(order),
+            operation: RenderOperation::World(request),
+        }));
+        self.draw_steps(steps, width, height, fog, pixel_size,
+            |renderer, request, outer, extent| {
+                let mut transform = request.transform;
+                if let Some(outer) = outer { transform.mul_left(outer); }
+                renderer.set_draw_state(request.mix, request.blend, &transform);
+                match &request.kind {
+                    WorldDrawKind::BuildingCacheLayer { layer } => {
+                        blocks.draw_cached_layer(renderer, *layer, &transform, extent)
+                    }
+                    WorldDrawKind::BlockMask { kind, view } => {
+                        blocks.draw_mask(renderer, *kind, mindustry::graphics::Viewport {
+                            x: view[0], y: view[1], width: view[2], height: view[3],
+                        }, &transform)
+                    }
+                }
+            })
+    }
+    fn draw_steps<T>(
+        &mut self,
+        mut steps: Vec<RenderStep<'_, T>>,
+        width: u32,
+        height: u32,
+        fog: Option<(
+            &mindustry::graphics::fog_renderer::FogFrame,
+            mindustry::graphics::Viewport,
+        )>,
+        pixel_size: Option<[u32; 2]>,
+        mut world_request: impl FnMut(&mut Self, T, Option<&Mat>, [u32; 2]) -> Result<(), Box<dyn Error>>,
+    ) -> Result<(), Box<dyn Error>> {
+        self.building_caches.collect();
         if let Some((frame, _)) = fog {
             self.fog.prepare(&self.gl, frame)?;
         }
@@ -628,12 +767,22 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             );
         }
         self.clips.clear();
-        list.commands.sort_by(|a, b| a.z.total_cmp(&b.z));
+        // Requests occupy their original submission positions before the
+        // primitive at command_index. Preserve same-Z request and primitive
+        // ordering without mutating the source indices after one draw.
+        steps.sort_by(|a, b| a.z.total_cmp(&b.z)
+            .then_with(|| a.command_index.cmp(&b.command_index))
+            .then_with(|| match (a.request_order, b.request_order) {
+                (Some(a), Some(b)) => a.cmp(&b),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            }));
         let mut composited = false;
         let mut light_composited = false;
         let mut pixel_finished = pixel_size.is_none();
-        for command in &list.commands {
-            if !light_composited && command.z >= mindustry::graphics::Layer::LIGHT {
+        for step in steps {
+            if !light_composited && step.z >= mindustry::graphics::Layer::LIGHT {
                 if let Some(ambient) = self.light_ambient {
                     self.light.composite(&self.gl, ambient, extent[0], extent[1], target);
                     unsafe {
@@ -643,7 +792,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 }
                 light_composited = true;
             }
-            if !composited && command.z >= mindustry::graphics::Layer::FOG_OF_WAR {
+            if !composited && step.z >= mindustry::graphics::Layer::FOG_OF_WAR {
                 if let Some((frame, view)) = fog {
                     self.fog.composite(&self.gl, frame, view, extent[0], extent[1], target);
                     unsafe {
@@ -655,7 +804,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             }
             // register() is queued at Layer.end, before world end overlays and
             // the full-resolution UI. Fog/light must remain inside the same FBO.
-            if !pixel_finished && command.z >= mindustry::graphics::Layer::END {
+            if !pixel_finished && step.z >= mindustry::graphics::Layer::END {
                 self.pixelator.end(&self.gl, [width, height]);
                 extent = [width, height];
                 target = None;
@@ -666,7 +815,11 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                     self.gl.uniform_2_f32(Some(&self.viewport), width as f32, height as f32);
                 }
             }
-            self.command_with_transform(command, if pixel_finished { None } else { pixel_transform.as_ref() })?;
+            let outer = if pixel_finished { None } else { pixel_transform.as_ref() };
+            match step.operation {
+                RenderOperation::Command(command) => self.command_with_transform(command, outer)?,
+                RenderOperation::World(request) => world_request(self, request, outer, extent)?,
+            }
         }
         if !light_composited {
             if let Some(ambient) = self.light_ambient {
@@ -1504,25 +1657,20 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         self.command_with_transform(command, None)
     }
 
-    fn command_with_transform(
-        &mut self,
-        command: &DrawCommand,
-        outer: Option<&Mat>,
-    ) -> Result<(), Box<dyn Error>> {
-        let mut transform = command.transform;
-        if let Some(outer) = outer {
-            transform.mul_left(outer);
-        }
-        self.set_transform(Some(&transform));
+    fn set_command_state(&self, command: &DrawCommand, transform: &Mat) {
+        self.set_draw_state(command.mix, command.blend, transform);
+    }
+    fn set_draw_state(&self, mix: Color, blend: BlendMode, transform: &Mat) {
+        self.set_transform(Some(transform));
         unsafe {
             self.gl.uniform_4_f32(
                 Some(&self.mix_uniform),
-                command.mix.r,
-                command.mix.g,
-                command.mix.b,
-                command.mix.a,
+                mix.r,
+                mix.g,
+                mix.b,
+                mix.a,
             );
-            match command.blend {
+            match blend {
                 BlendMode::Normal => {
                     self.gl.enable(glow::BLEND);
                     self.gl
@@ -1535,14 +1683,19 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 BlendMode::Disabled => self.gl.disable(glow::BLEND),
             }
         }
+    }
+
+    fn command_with_transform(
+        &mut self,
+        command: &DrawCommand,
+        outer: Option<&Mat>,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut transform = command.transform;
+        if let Some(outer) = outer {
+            transform.mul_left(outer);
+        }
+        self.set_command_state(command, &transform);
         match &command.primitive {
-            Primitive::BlockMask { kind, view } => {
-                let view = mindustry::graphics::Viewport {
-                    x: view[0], y: view[1], width: view[2], height: view[3],
-                };
-                let quad = self.block_shadows.quad(*kind, view);
-                self.draw_block_mask(*kind, quad, &transform);
-            }
             Primitive::TextureSprite { texture_path, center, size, uv, rotation } => {
                 let texture = self.environment.texture(texture_path);
                 let mut points = rect(center[0] - size[0] / 2.0, center[1] - size[1] / 2.0, size[0], size[1]);
@@ -2180,6 +2333,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         self.submit(&vertices, texture);
     }
     fn submit(&self, vertices: &[f32], texture: Texture) {
+        if self.capture_building_vertices(vertices, texture) { return; }
         unsafe {
             self.gl.active_texture(glow::TEXTURE0);
             self.gl.bind_texture(glow::TEXTURE_2D, texture.binding());
@@ -2238,11 +2392,11 @@ impl Drop for Renderer {
         self.fog.dispose(&self.gl);
         self.light.dispose(&self.gl);
         self.pixelator.dispose(&self.gl);
-        self.block_shadows.dispose(&self.gl);
         self.environment.dispose(&self.gl);
         self.construction.dispose(&self.gl);
         self.planets.dispose(&self.gl);
         self.logic_gpu.dispose(&self.gl);
+        self.block_shadows.dispose(&self.gl);
         unsafe {
             for texture in self.textures.values() {
                 if !texture.disposed {

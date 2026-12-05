@@ -19,6 +19,17 @@ pub enum LInstruction {
         action: super::CutsceneAction,
         params: [VarRef; 4],
     },
+    Explosion {
+        team: VarRef,
+        x: VarRef,
+        y: VarRef,
+        radius: VarRef,
+        damage: VarRef,
+        air: VarRef,
+        ground: VarRef,
+        pierce: VarRef,
+        effect: VarRef,
+    },
     Spawn {
         unit_type: VarRef,
         x: VarRef,
@@ -186,6 +197,18 @@ pub struct LogicAccess {
 /// LReadable/LWritable/LPrintable/Senseable, not a second simulation model.
 pub trait LogicHost {
     fn cutscene(&mut self, action: super::CutsceneAction, params: &[VarRef; 4]);
+    fn explosion(
+        &mut self,
+        team: &VarRef,
+        x: &VarRef,
+        y: &VarRef,
+        radius: &VarRef,
+        damage: &VarRef,
+        air: &VarRef,
+        ground: &VarRef,
+        pierce: &VarRef,
+        effect: &VarRef,
+    ) -> Result<(), LogicExecutionError>;
     fn spawn_unit(
         &mut self,
         unit_type: &VarRef,
@@ -432,6 +455,9 @@ impl LExecutor {
     ) -> Result<(), LogicExecutionError> {
         match instruction {
             LInstruction::Cutscene { action, params } => host.cutscene(action, &params),
+            LInstruction::Explosion { team, x, y, radius, damage, air, ground, pierce, effect } => {
+                host.explosion(&team, &x, &y, &radius, &damage, &air, &ground, &pierce, &effect)?;
+            }
             LInstruction::Spawn { unit_type, x, y, rotation, team, result, effect } => {
                 host.spawn_unit(&unit_type, &x, &y, &rotation, &team, &result, &effect)?;
             }

@@ -143,6 +143,11 @@ fn scan_instruction(graph: &mut Graph, owner: Node, instruction: &LInstruction) 
                 scan_variable(graph, owner, variable);
             }
         }
+        LInstruction::Explosion { team, x, y, radius, damage, air, ground, pierce, effect } => {
+            for variable in [team, x, y, radius, damage, air, ground, pierce, effect] {
+                scan_variable(graph, owner, variable);
+            }
+        }
         LInstruction::Spawn { unit_type, x, y, rotation, team, result, effect } => {
             for variable in [unit_type, x, y, rotation, team, result, effect] {
                 scan_variable(graph, owner, variable);

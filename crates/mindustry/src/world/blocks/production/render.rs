@@ -571,49 +571,58 @@ impl ProductionRuntime {
         true
     }
     pub fn draw_light(
-        &self,
-        world: &World,
-        building: &Building,
-        regions: &impl RegionSource,
-        lights: &mut LightRenderer,
-        lighting: &Lighting,
-        lod: &Lod,
+        &self, world: &World, building: &Building, regions: &impl RegionSource,
+        lights: &mut LightRenderer, lighting: &Lighting, lod: &Lod,
     ) {
-        if !self.blocks.contains_key(&building.block.object_id()) {
-            return;
+        if self.blocks.contains_key(&building.block.object_id()) {
+            self.draw_light_fields(world, building, &self.states[&building.id],
+                self.heat_states.get(&building.id), regions, lights, lighting, lod);
         }
+    }
+    pub fn draw_payload_light(
+        &self, world: &World, building: &Building, state: &ProductionPayloadState,
+        regions: &impl RegionSource, lights: &mut LightRenderer, lighting: &Lighting, lod: &Lod,
+    ) {
+        self.draw_light_fields(world, building, &state.state, state.heat.as_ref(),
+            regions, lights, lighting, lod);
+    }
+    /// Shared original drawer light operation; the caller already performed
+    /// BuildingComp.drawLight and supplies the canonical subtype fields.
+    pub fn draw_light_fields(
+        &self, world: &World, building: &Building, state: &ProductionState,
+        heat: Option<&crate::world::blocks::heat::runtime::HeatState>,
+        regions: &impl RegionSource, lights: &mut LightRenderer, lighting: &Lighting, lod: &Lod,
+    ) {
         let definition = self.blocks[&building.block.object_id()].borrow();
-        if let Some((drawer, context)) = Self::drawer_context(
-            &definition,
-            world,
-            building,
-            &self.states[&building.id],
-            self.heat_states.get(&building.id),
-            lod,
+        // SolidPump shadows PumpBuild.warmup but does not override warmup(),
+        // progress() or totalProgress(). Its update never calls Pump.updateTile;
+        // these three inherited fields retain their constructor zeros. The
+        // SolidPump visual warmup/pumpTime must not be substituted into them.
+        let inherited_pump = match &*definition {
+            ProductionBlock::SolidPump(config) => Some(&config.pump),
+            ProductionBlock::Fracker(config) => Some(&config.pump.pump),
+            _ => None,
+        };
+        if let Some(pump) = inherited_pump {
+            let liquid_drop = match state {
+                ProductionState::SolidPump { liquid_drop, .. }
+                | ProductionState::Fracker { liquid_drop, .. } => *liquid_drop,
+                _ => unreachable!(),
+            };
+            let context = DrawContext {
+                world, building, block: world.resolve_block(&building.block), lod: *lod,
+                warmup: 0.0, progress: 0.0, total_progress: 0.0, heat: 0.0,
+                heat_fraction: 0.0, heat_requirement: 0.0, side_heat: [0.0; 4],
+                liquid_drop, output_liquids: &[], liquid_output_directions: &[],
+            };
+            pump.drawer.draw_light(&context, regions, lights, lighting);
+        } else if let Some((drawer, context)) = Self::drawer_context(
+            &definition, world, building, state, heat, lod,
         ) {
             drawer.draw_light(&context, regions, lights, lighting);
         }
     }
-    pub fn draw_payload_light(
-        &self,
-        world: &World,
-        building: &Building,
-        state: &ProductionPayloadState,
-        regions: &impl RegionSource,
-        lights: &mut LightRenderer,
-        lighting: &Lighting,
-        lod: &Lod,
-    ) {
-        let Some(handle) = self.blocks.get(&building.block.object_id()) else {
-            return;
-        };
-        let definition = handle.borrow();
-        if let Some((drawer, context)) =
-            Self::drawer_context(&definition, world, building, &state.state, state.heat.as_ref(), lod)
-        {
-            drawer.draw_light(&context, regions, lights, lighting);
-        }
-    }
+
 }
 
 fn draw_drill_item(

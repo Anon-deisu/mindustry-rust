@@ -148,11 +148,12 @@ impl LogisticsRuntime {
         true
     }
 
-    /// The light pass is separate because Nuclear smoothLight advances in
-    /// drawLight, while Impact inherits the generator's base and drawer lights.
-    pub fn draw_reactor_light(
-        world: &mut World,
-        id: crate::EntityId,
+    /// Original PowerGenerator/Battery and concrete generator drawLight bodies
+    /// over the retained receiver and its actual live/carried subtype state.
+    pub fn draw_power_light_fields(
+        world: &World,
+        building: &mut Building,
+        state: &mut LogisticsState,
         delta: f32,
         regions: &impl RegionSource,
         draw: &mut DrawList,
@@ -160,94 +161,65 @@ impl LogisticsRuntime {
         lighting: &Lighting,
         lod: &Lod,
     ) -> bool {
-        let building = &world.buildings[&id];
-        let definition = world.logistics.definitions.get(&building.block.object_id())
-            .map(|definition| definition.borrow());
-        match definition.as_deref() {
-            Some(LogisticsBlock::NuclearReactor(config)) => {
-                let LogisticsState::NuclearReactor(state) =
-                    world.logistics.states.get_ref_mut(&building.reference).unwrap()
-                else {
-                    unreachable!();
-                };
+        let Some(definition) = world.logistics.definition(&building.block) else { return false; };
+        let block = world.resolve_block(&building.block);
+        match (&*definition, state) {
+            (LogisticsBlock::NuclearReactor(config), LogisticsState::NuclearReactor(state)) => {
                 state.draw_light(config, building, world.time, delta, draw);
-                true
             }
-            Some(LogisticsBlock::HeaterGenerator(config)) => {
-                let LogisticsState::HeaterGenerator(state) =
-                    world.logistics.states.get_ref(&building.reference).unwrap()
-                else {
-                    unreachable!();
-                };
+            (LogisticsBlock::ThermalGenerator(_), LogisticsState::ThermalGenerator(state)) => {
+                Drawf::light_circle(draw, building.x, building.y,
+                    (40.0 + Mathf::absin(world.time, 10.0, 5.0))
+                        * Mathf::min(state.generator.production_efficiency, 2.0) * block.size as f32,
+                    Color::SCARLET, 0.4);
+            }
+            (LogisticsBlock::ConsumeGenerator(config), LogisticsState::ConsumeGenerator(state)) => {
+                let mut context = reactor_draw_context(world, building, *lod,
+                    state.warmup, state.total_time, 0.0, 0.0);
+                context.output_liquids = config.output_liquid.as_slice();
+                config.generator.drawer.draw_light(&context, regions, lights, lighting);
+                Drawf::light_circle(draw, building.x, building.y,
+                    (60.0 + Mathf::absin(world.time, 10.0, 5.0)) * block.size as f32,
+                    Color::ORANGE, 0.5 * state.warmup);
+            }
+            (LogisticsBlock::HeaterGenerator(config), LogisticsState::HeaterGenerator(state)) => {
                 let context = heater_draw_context(world, building, config, state, *lod);
                 config.consumer.generator.drawer.draw_light(&context, regions, lights, lighting);
-                Drawf::light_circle(
-                    draw,
-                    building.x,
-                    building.y,
-                    (60.0 + Mathf::absin(world.time, 10.0, 5.0)) * world.resolve_block(&building.block).size as f32,
-                    Color::ORANGE,
-                    0.5 * state.consumer.warmup,
-                );
-                true
+                Drawf::light_circle(draw, building.x, building.y,
+                    (60.0 + Mathf::absin(world.time, 10.0, 5.0)) * block.size as f32,
+                    Color::ORANGE, 0.5 * state.consumer.warmup);
             }
-            Some(LogisticsBlock::ImpactReactor(_) | LogisticsBlock::VariableReactor(_)) => {
-                // PowerGenerator.drawLight calls BuildingComp.drawLight first.
-                let building = world.buildings.get_mut(&id).unwrap();
-                let block = world.blocks.resolve(&building.block);
-                if block.has_liquids && block.draw_liquid_light {
-                    let module = building.liquids.as_ref().unwrap();
-                    let liquid = &world.liquids
-                        [block.light_liquid.unwrap_or_else(|| module.current()) as usize];
-                    if liquid.light_color.a > 0.001 {
-                        building.visual_liquid = Mathf::lerp_delta(
-                            building.visual_liquid,
-                            if module.get(liquid.id) >= 0.01 {
-                                1.0
-                            } else {
-                                0.0
-                            },
-                            0.06,
-                            delta,
-                        );
-                        if building.visual_liquid > 0.01 {
-                            lights.add(
-                                lighting,
-                                building.x,
-                                building.y,
-                                block.size as f32 * 30.0,
-                                liquid.light_color,
-                                liquid.light_color.a * building.visual_liquid,
-                            );
-                        }
-                    }
-                }
-                let building = &world.buildings[&id];
-                let (drawer, context) = match (
-                    definition.as_deref().unwrap(),
-                    world.logistics.states.get_ref(&building.reference).unwrap(),
-                ) {
-                    (LogisticsBlock::ImpactReactor(config), LogisticsState::ImpactReactor(state)) => (
-                        &config.generator.drawer,
-                        reactor_draw_context(world, building, *lod, state.warmup(),
-                            state.total_progress(), 0.0, 0.0),
-                    ),
-                    (LogisticsBlock::VariableReactor(config), LogisticsState::VariableReactor(state)) => {
-                        let mut context = reactor_draw_context(world, building, *lod,
-                            state.warmup, state.total_progress, state.heat,
-                            state.heat / config.max_heat);
-                        context.side_heat = state.side_heat;
-                        context.heat_requirement = config.max_heat;
-                        (&config.generator.drawer, context)
-                    }
-                    _ => unreachable!(),
-                };
-                drawer.draw_light(&context, regions, lights, lighting);
-                true
+            (LogisticsBlock::Battery(config), LogisticsState::Battery) => {
+                crate::graphics::building_lights::draw_base_light(world, building, delta, lights, lighting);
+                let context = reactor_draw_context(world, building, *lod,
+                    building.power.as_ref().unwrap().status, world.time, 0.0, 0.0);
+                config.drawer.as_ref().unwrap().draw_light(&context, regions, lights, lighting);
             }
-            _ => false,
+            (LogisticsBlock::SolarGenerator(config), LogisticsState::SolarGenerator(state)) => {
+                crate::graphics::building_lights::draw_base_light(world, building, delta, lights, lighting);
+                let context = reactor_draw_context(world, building, *lod,
+                    state.warmup(building.enabled), world.time, 0.0, 0.0);
+                config.generator.drawer.draw_light(&context, regions, lights, lighting);
+            }
+            (LogisticsBlock::ImpactReactor(config), LogisticsState::ImpactReactor(state)) => {
+                crate::graphics::building_lights::draw_base_light(world, building, delta, lights, lighting);
+                let context = reactor_draw_context(world, building, *lod,
+                    state.warmup(), state.total_progress(), 0.0, 0.0);
+                config.generator.drawer.draw_light(&context, regions, lights, lighting);
+            }
+            (LogisticsBlock::VariableReactor(config), LogisticsState::VariableReactor(state)) => {
+                crate::graphics::building_lights::draw_base_light(world, building, delta, lights, lighting);
+                let mut context = reactor_draw_context(world, building, *lod,
+                    state.warmup, state.total_progress, state.heat, state.heat / config.max_heat);
+                context.side_heat = state.side_heat;
+                context.heat_requirement = config.max_heat;
+                config.generator.drawer.draw_light(&context, regions, lights, lighting);
+            }
+            _ => return false,
         }
+        true
     }
+
     pub fn draw(
         world: &World,
         units: &crate::entities::UnitWorld,
@@ -320,10 +292,8 @@ impl LogisticsRuntime {
                 true
             }
             (LogisticsBlock::BeamNode(config), LogisticsState::BeamNode(state)) => {
-                if phase.cached() || (!block.draw_cached && phase.dynamic()) {
-                    crate::graphics::BlockRenderer::draw_building_default(building, block, regions, draw);
-                }
-                if !phase.dynamic() || Mathf::zero(laser_opacity) || building.team == crate::game::team::DERELICT {
+                crate::graphics::BlockRenderer::draw_building_default(building, block, regions, draw);
+                if Mathf::zero(laser_opacity) || building.team == crate::game::team::DERELICT {
                     return true;
                 }
                 draw.z = Layer::POWER;
@@ -371,15 +341,7 @@ impl LogisticsRuntime {
                 let config = definition.power_node().unwrap();
                 if phase.cached() {
                     draw.z = Layer::BLOCK;
-                    let region = regions.region(&block.name);
-                    draw.sprite(
-                        &region.name,
-                        building.x,
-                        building.y,
-                        region.width * region.scale,
-                        region.height * region.scale,
-                        0.0,
-                    );
+                    crate::graphics::BlockRenderer::draw_building_default(building, block, regions, draw);
                 }
                 if phase.dynamic()
                     && !carried
@@ -490,16 +452,7 @@ impl LogisticsRuntime {
                     },
                     config.output_liquid.as_slice(),
                 );
-                Drawf::light_circle(
-                    draw,
-                    building.x,
-                    building.y,
-                    (40.0 + Mathf::absin(world.time, 10.0, 5.0))
-                        * state.generator.production_efficiency.min(2.0)
-                        * block.size as f32,
-                    Color::SCARLET,
-                    0.4,
-                );
+
                 true
             }
             (LogisticsBlock::ConsumeGenerator(config), LogisticsState::ConsumeGenerator(state)) => {
@@ -515,30 +468,14 @@ impl LogisticsRuntime {
                     state.total_time,
                     config.output_liquid.as_slice(),
                 );
-                Drawf::light_circle(
-                    draw,
-                    building.x,
-                    building.y,
-                    (60.0 + Mathf::absin(world.time, 10.0, 5.0)) * block.size as f32,
-                    Color::ORANGE,
-                    0.5 * state.warmup,
-                );
+
                 true
             }
             (LogisticsBlock::HeaterGenerator(config), LogisticsState::HeaterGenerator(state)) => {
                 let context = heater_draw_context(world, building, config, state, *lod);
                 draw.z = Layer::BLOCK;
                 config.consumer.generator.drawer.draw(&context, regions, draw, random);
-                if carried {
-                    Drawf::light_circle(
-                        draw,
-                        building.x,
-                        building.y,
-                        (60.0 + Mathf::absin(world.time, 10.0, 5.0)) * block.size as f32,
-                        Color::ORANGE,
-                        0.5 * state.consumer.warmup,
-                    );
-                }
+
                 true
             }
             _ => {

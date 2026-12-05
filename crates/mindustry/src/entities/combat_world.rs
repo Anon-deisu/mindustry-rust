@@ -1521,6 +1521,26 @@ impl CombatWorld {
             world, units, team, x, y, radius, amount, complete, air, ground, None, None, frame,
         )
     }
+    /// Damage.damage(..., scaled=true, source=null) used by logicExplosion.
+    pub fn damage_area_scaled_with(
+        &mut self,
+        world: &mut World,
+        units: &mut super::UnitCombatAccess<'_>,
+        team: Option<TeamId>,
+        x: f32,
+        y: f32,
+        radius: f32,
+        amount: f32,
+        complete: bool,
+        air: bool,
+        ground: bool,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> io::Result<()> {
+        self.damage_area_with_options(
+            world, units, team, x, y, radius, amount, complete, air, ground, true,
+            None, None, frame,
+        )
+    }
     pub fn damage_area_with_detached(
         &mut self,
         world: &mut World,
@@ -1533,6 +1553,28 @@ impl CombatWorld {
         complete: bool,
         air: bool,
         ground: bool,
+        detached: Option<&mut super::Unit>,
+        detached_building: Option<&mut Building>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> io::Result<()> {
+        self.damage_area_with_options(
+            world, units, team, x, y, radius, amount, complete, air, ground, false,
+            detached, detached_building, frame,
+        )
+    }
+    fn damage_area_with_options(
+        &mut self,
+        world: &mut World,
+        units: &mut super::UnitCombatAccess<'_>,
+        team: Option<TeamId>,
+        x: f32,
+        y: f32,
+        radius: f32,
+        amount: f32,
+        complete: bool,
+        air: bool,
+        ground: bool,
+        scaled: bool,
         mut detached: Option<&mut super::Unit>,
         mut detached_building: Option<&mut Building>,
         frame: &mut UnitFrameContext<'_, '_>,
@@ -1548,11 +1590,16 @@ impl CombatWorld {
             if Some(unit.team) == team
                 || !unit.check_target(air, ground)
                 || !unit.hittable(units.unit_type(unit.type_id))
-                || !unit.within(x, y, radius)
+                || !unit.within(x, y, radius + if scaled { unit.hit_size / 2.0 } else { 0.0 })
             {
                 continue;
             }
             let distance = Mathf::dst(unit.x, unit.y, x, y);
+            let distance = if scaled {
+                (distance - units.unit_type(unit.type_id).hit_size / 2.0).max(0.0)
+            } else {
+                distance
+            };
             units.damage_ref_frame(
                 world,
                 self,

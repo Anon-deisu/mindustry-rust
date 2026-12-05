@@ -45,7 +45,7 @@ pub struct RuntimeServices<'a> {
     pub regions: Option<&'a dyn RegionSource>,
     pub blocks: Option<&'a mut crate::graphics::BlockRenderer>,
     pub fog_renderer: Option<&'a mut crate::graphics::fog_renderer::FogRenderer>,
-    pub minimap: Option<&'a mut crate::graphics::minimap_renderer::MinimapRenderer>,
+    pub minimap: Option<&'a mut dyn crate::graphics::minimap_renderer::MinimapMutation>,
     pub player_units: &'a mut dyn PlayerUnitResolver,
     /// None is the headless application without Control's local Player.
     /// Its current team is read from frame.players when a listener executes.
@@ -201,8 +201,10 @@ impl UnitFrameContext<'_, '_> {
                 .blocks
                 .as_deref_mut()
                 .unwrap()
-                .floor
-                .recache_tile(building.tile_x(), building.tile_y());
+                .recache_building(
+                    world.resolve_block(&building.block).building_cache_layer,
+                    building.tile_ref(),
+                );
         }
     }
 

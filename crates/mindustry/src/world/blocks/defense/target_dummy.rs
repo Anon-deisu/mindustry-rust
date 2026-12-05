@@ -256,7 +256,7 @@ impl TargetDummyBuild {
         &self,
         block: &TargetDummy,
         round: bool,
-        display: &impl TargetDummyDisplay,
+        display: &dyn TargetDummyDisplay,
     ) -> String {
         let value = if self.time > 0.0 {
             if round {
@@ -273,7 +273,7 @@ impl TargetDummyBuild {
         };
         display.format("bar.dps", &[value])
     }
-    pub fn display_total(&self, block: &TargetDummy, display: &impl TargetDummyDisplay) -> String {
+    pub fn display_total(&self, block: &TargetDummy, display: &dyn TargetDummyDisplay) -> String {
         let values = if self.time > 0.0 {
             [
                 Mathf::round(self.total_display).to_string(),
@@ -284,7 +284,7 @@ impl TargetDummyBuild {
         };
         display.format("bar.damagetimetotal", &values)
     }
-    pub fn display_hits(&self, block: &TargetDummy, display: &impl TargetDummyDisplay) -> String {
+    pub fn display_hits(&self, block: &TargetDummy, display: &dyn TargetDummyDisplay) -> String {
         display.format(
             "bar.hits",
             &[if self.time > 0.0 {
@@ -320,7 +320,7 @@ impl TargetDummyBuild {
         team_color: Color,
         lod: &Lod,
         ui_scale: f32,
-        display: &impl TargetDummyDisplay,
+        display: &dyn TargetDummyDisplay,
         draw: &mut DrawList,
     ) {
         if let (Some(tether), Some(unit)) = (tether, unit) {

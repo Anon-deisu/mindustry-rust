@@ -1,0 +1,123 @@
+{
+  "executable": "Mindustry.exe",
+  "launcher": "Play-Mindustry.cmd",
+  "snapshot": "diagnostic115c",
+  "source_snapshot": "diagnostic115c-src",
+  "base_source_commit": "f385ab7de5b2ea658ead3514c445ca0927fb423b",
+  "source_manifest": "target/verification/diagnostic115c-src.json",
+  "source_manifest_sha256": "44d2badee7c4713972e0e227db4dfb547891a2c25f358e0485b914a7b1d373b9",
+  "sha256": "e9bc5f00acb81b476475da9bc76613f779319fc5353b1422ce5bc767e2c5ef7b",
+  "assets": "target/assets",
+  "verification": [
+    "target/verification/diagnostic115c-src.json",
+    "target/verification/check115c-exit.txt",
+    "target/verification/check115c-evidence.json",
+    "target/verification/build115c-exit.txt",
+    "target/verification/build115c-evidence.json",
+    "target/verification/native115c-await-build.json",
+    "target/verification/native115c-cache-acceptance.json",
+    "target/verification/native115c-cache-run.json",
+    "target/verification/native115c-cache-metadata.json",
+    "target/verification/native115c-planet-acceptance.json",
+    "target/verification/native115c-planet-run.json",
+    "target/verification/native115c-planet-profile-state.json",
+    "target/verification/native115c-combined-acceptance.json"
+  ],
+  "verification_sha256": {
+    "diagnostic115c-src.json": "44d2badee7c4713972e0e227db4dfb547891a2c25f358e0485b914a7b1d373b9",
+    "check115c-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "check115c-evidence.json": "65ab308c9cf4e85d954166523bd2689c5c502bbd85e6a2e0884c00401e49401e",
+    "build115c-exit.txt": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "build115c-evidence.json": "a6ca914681ee5f78be6eb17dcea9bea128946b7be00371c0aaeff2eb5e49b0bb",
+    "native115c-await-build.json": "63a70b85328638ee34d56c42a13f4002c5720117725881cc860a583da0e98564",
+    "native115c-cache-acceptance.json": "8d4f6b03ffa2c284538a302afb55ba2055db6c207f834de6155e3f407684e7c1",
+    "native115c-cache-run.json": "4c19a67733721c43a7927a82bb6f34efcaa91c62553a81b41b8880467a982838",
+    "native115c-cache-metadata.json": "361c35ed9cccb3b03586febc5bc7cf9481a96ba8b2bb06f1d72ee9f88203a9fc",
+    "native115c-planet-acceptance.json": "1d75b9a65997057aa166da571b335b29c9fcf8fbd5401d8ed12973fbeceb241d",
+    "native115c-planet-run.json": "37eb85cd1c599e9661c9a2259a4f5a5e92b6fc15c18717f528e4d4252ac28de1",
+    "native115c-planet-profile-state.json": "dee70d881502ddf56fe0418d53179c47f66c6481abdfdac33d6439b717340fff",
+    "native115c-combined-acceptance.json": "e020ecf6527e14fef8a1e0002d7ae772771e80cfcdb774f1403ec48190f92117"
+  },
+  "verified_scope": "115c actual original840-frame maze baseline plus cached CopperWall tail passed in one1100-frame process: build/save165+Duo250/core1100 -> demolish183 -> reset empty -> load165+Duo250 -> post-load demolish183; actual cached CopperWall(114,84)320HP appears then disappears, copper183->177->180 with actual cost1/refund.5. Separately dated160-frame original UI route shows campaign choice, GroundZero selection, Research and Escape return; no Launch. Root personally viewed cache wall/final and Planet selected/research/final, and accepted these two narrow scenarios.",
+  "performance_feature": "OS sampler and settings were historically verified at base44a; no new standalone performance acceptance was run in114c.",
+  "visual_fidelity": "Root accepted observed115c dynamic/cached building appearance/removal and Planet/Research return. No exact full original visual fidelity, custom GPU callback mutation, async mesh ordering or perfectly overlapped draw-call count is inferred.",
+  "previous_sha256": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8",
+  "previous_snapshot": "diagnostic114c",
+  "previous_current_build_sha256": "28a9c45759b42600724904060513e9386b74a95769cf3e598b03dd3c5d2b72c4",
+  "previous_artifact_record": "target/verification/root-artifact-114c.json",
+  "updated_utc": "2026-12-05T07:20:24.696539+00:00",
+  "replacement_policy": "Replace only after successful build, native startup and previously working basic build interaction; otherwise retain verified artifact.",
+  "installed_from": "target/verification/diagnostic115c-bin/Mindustry.exe",
+  "installed_root_sha256": "e9bc5f00acb81b476475da9bc76613f779319fc5353b1422ce5bc767e2c5ef7b",
+  "copied_bytes": 47475200,
+  "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
+  "bundled_artifact_version_unchanged": "diagnostic114c",
+  "bundled114c_sha256_unchanged": "78d107358a5ac17fec080d759b4673d59edbafd9d0ed07c2d659a1e53347949e",
+  "native_evidence_dates": {
+    "native109a-startup": {
+      "start_utc": "2026-12-05T03:34:01.713563+00:00",
+      "end_utc": "2026-12-05T03:34:06.757074+00:00",
+      "pid": 48948,
+      "exit_code": 0
+    },
+    "native109a-save": {
+      "start_utc": "2026-12-05T03:34:11.981816+00:00",
+      "end_utc": "2026-12-05T03:34:44.344489+00:00",
+      "pid": 5948,
+      "exit_code": 0
+    },
+    "native109b-editor": {
+      "start_utc": "2026-12-05T03:41:15.603213+00:00",
+      "end_utc": "2026-12-05T03:41:56.543698+00:00",
+      "pid": 51312,
+      "exit_code": 0
+    },
+    "native112-save": {
+      "start_utc": "2026-12-05T03:49:13.109958+00:00",
+      "end_utc": "2026-12-05T03:49:45.504972+00:00",
+      "pid": 6116,
+      "exit_code": 0
+    },
+    "native114c-campaign": {
+      "start_utc": "2026-12-05T06:02:40.568769+00:00",
+      "end_utc": "2026-12-05T06:03:04.405295+00:00",
+      "pid": 51572,
+      "exit_code": 0
+    },
+    "native114c-save": {
+      "start_utc": "2026-12-05T06:09:44.251249+00:00",
+      "end_utc": "2026-12-05T06:10:16.887618+00:00",
+      "pid": 52100,
+      "exit_code": 0
+    },
+    "native115c-cache": {
+      "start_utc": "2026-12-05T07:15:33.107620+00:00",
+      "end_utc": "2026-12-05T07:16:14.774746+00:00",
+      "pid": 51552,
+      "exit_code": 0
+    },
+    "native115c-planet": {
+      "start_utc": "2026-12-05T07:17:08.568882+00:00",
+      "end_utc": "2026-12-05T07:17:17.911050+00:00",
+      "pid": 35068,
+      "exit_code": 0
+    }
+  },
+  "root_visual_approval": {
+    "authority": "root explicit115c install authorization after viewing cached wall/final and Planet selected/research/final plus actual state evidence",
+    "captures": {
+      "native115c-cache-wall.png": "650fb88de8d8a2c8f57af26975699175f07459139d53b266fd7b325c549800f0",
+      "native115c-cache-final.png": "9040b882e28de467d4fe0df0f669579018e9522454a7dfed1395e5ddc3207622",
+      "native115c-planet-sector-selected.png": "34864bfe708d663aa60eeaf36bc48d4012034b60b0896e6b9a589c709a3f75ed",
+      "native115c-planet-research.png": "710b3be53926f0cfdba5a2beaa21f619ff5df39bcd1bc3fabfaf110ab5ccbdb9",
+      "native115c-planet-final.png": "1196cd708b11d55cd9747ab74c00208cac3ad9a88967a70db0ea9a6c2731a1cb"
+    }
+  },
+  "retained_failure_evidence": {
+    "native113b-acceptance.json": "099984dba51901e81c2e3436a9a8c22f2a28a836e0e8e6ab5be0fa6a623928fc",
+    "native113c-acceptance.json": "069e102ebc3bca2d9b66e07d1f5b929ae96e1d21ac9e4f618eafa09621552396",
+    "native115b-acceptance.json": "8a58efa45f2ef4630e6b4f441c8a58cdbd914cac57d7f48dfbadeab6d4e83eab"
+  },
+  "historical_evidence_note": "114c actual580-frame GroundZero Launch/simulation evidence retains its original timestamps/PID and is not relabelled115c. 115c only reran the stated1100+160 routes. Old112/109a/109b evidence remains historical.",
+  "installation_scope": "Only root Mindustry.exe/current-build.json, verification/root-artifact-115c.json and combined115c install status updated. Launcher/user data/assets/dist114c/old failures unchanged; no new native/Cargo/Git."
+}

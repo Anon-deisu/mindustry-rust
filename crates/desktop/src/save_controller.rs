@@ -878,6 +878,7 @@ impl super::Application {
                     &self.sector_presets.all,
                     &self.logic.world,
                     self.logic.network_client,
+                    &self.logic.world.app_tasks,
                 )?;
             }
         }

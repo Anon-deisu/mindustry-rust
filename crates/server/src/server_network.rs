@@ -42,6 +42,8 @@ impl ChatContext<'_> {
     ) -> io::Result<()> {
         self.events.fire(
             &mut SimulationEventContext {
+                universe_draw: None,
+                render: None,
                 control: None,
             capture: None,
                 world: &mut logic.world,

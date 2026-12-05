@@ -192,6 +192,17 @@ impl LAssembler {
                 action: super::CutsceneAction::from_name(&f[0]).unwrap(),
                 params: std::array::from_fn(|index| self.var(&f[index + 1])),
             },
+            "explosion" => LInstruction::Explosion {
+                team: self.var(&f[0]),
+                x: self.var(&f[1]),
+                y: self.var(&f[2]),
+                radius: self.var(&f[3]),
+                damage: self.var(&f[4]),
+                air: self.var(&f[5]),
+                ground: self.var(&f[6]),
+                pierce: self.var(&f[7]),
+                effect: self.var(&f[8]),
+            },
             "spawn" => LInstruction::Spawn {
                 unit_type: self.var(&f[0]),
                 x: self.var(&f[1]),

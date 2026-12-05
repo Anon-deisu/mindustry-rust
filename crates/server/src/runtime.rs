@@ -334,7 +334,7 @@ impl ServerRuntime {
                     connection: id,
                     packet,
                 } => {
-                    if self
+                    if let Some(player) = self
                         .net_server
                         .connect_packet(
                             &mut self.network,
@@ -345,10 +345,15 @@ impl ServerRuntime {
                             &self.version,
                             &self.mods.mod_strings(),
                         )?
-                        .is_some()
                     {
+                        let player = self.logic.players.player(player).reference.clone();
                         self.with_world_writer(|server, net, logic, _, writer| {
                             server.send_world_and_assets(net, logic, id, writer)
+                        })?;
+                        self.with_runtime_services(|logic, services| {
+                            mindustry::core::net_server::NetServer::player_connected(
+                                logic, services, &player,
+                            )
                         })?;
                     }
                 }

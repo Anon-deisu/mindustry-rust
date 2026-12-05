@@ -102,7 +102,7 @@ impl mindustry::core::campaign_capture::CampaignControlHost for CaptureSaveHost<
         presets: &[mindustry::type_::SectorPreset],
         world: &mindustry::core::World,
     ) -> io::Result<()> {
-        self.planet_renderer.reload_mesh_async(planet, state, presets, world, false)
+        self.planet_renderer.reload_mesh_async(planet, state, presets, world, false, &world.app_tasks)
     }
     fn show_complete(&mut self, planet: mindustry::ContentId, logic: &mut Logic, services: &mut RuntimeServices<'_>) -> io::Result<()> {
         self.campaign_complete.show(&services.planets[planet as usize], self.saves);

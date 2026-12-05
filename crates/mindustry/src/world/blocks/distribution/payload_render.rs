@@ -26,6 +26,52 @@ impl PayloadDrawPhase {
     }
 }
 impl LogisticsRuntime {
+    pub(crate) fn draw_world_phase(
+        world: &mut World,
+        units: &mut crate::entities::UnitWorld,
+        reference: &crate::world::BuildingRef,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        random: &mut Rand,
+        lod: Lod,
+        phase: PayloadDrawPhase,
+        context: &crate::graphics::block_draw::BuildingDrawContext<'_>,
+    ) -> bool {
+        let building = world.resolve_building_ref(units, reference, None);
+        let Some(definition) = world.logistics.definitions.get(&building.block.object_id()) else {
+            return false;
+        };
+        let definition = definition.clone();
+        if matches!(&*definition.borrow(), LogisticsBlock::NuclearReactor(_)
+            | LogisticsBlock::ImpactReactor(_) | LogisticsBlock::VariableReactor(_))
+        {
+            let tile = building.tile;
+            let mut state = world.logistics.states.remove_ref(reference).unwrap();
+            Self::draw_reactor_state(
+                world, world.resolve_building_ref(units, reference, None), &mut state,
+                context.delta, context.paused, regions, draw, random, &lod,
+            );
+            world.logistics.states.insert_for(reference, tile, state);
+        } else {
+            draw_immutable_phase(
+                world,
+                units,
+                building,
+                &definition.borrow(),
+                world.logistics.states.get_ref(reference).unwrap(),
+                regions,
+                draw,
+                random,
+                &lod,
+                context.laser_opacity,
+                context.bridge_opacity,
+                phase,
+                false,
+            );
+        }
+        true
+    }
+
     pub fn draw_payload(
         world: &World,
         units: &crate::entities::UnitWorld,
@@ -77,6 +123,7 @@ impl LogisticsRuntime {
                 delta,
                 paused,
                 PayloadDrawPhase::Cached,
+                true,
             );
         }
         if block.draw_dynamic {
@@ -96,6 +143,7 @@ impl LogisticsRuntime {
                 delta,
                 paused,
                 PayloadDrawPhase::Dynamic,
+                true,
             );
         }
         true
@@ -116,8 +164,34 @@ fn draw_phase(
     delta: f32,
     paused: bool,
     phase: PayloadDrawPhase,
+    carried: bool,
 ) {
-    let handled = match (definition, &mut *state) {
+    if LogisticsRuntime::draw_reactor_state(
+        world, building, state, delta, paused, regions, draw, random, lod,
+    ) {
+        return;
+    }
+    draw_immutable_phase(
+        world, units, building, definition, state, regions, draw, random, lod,
+        laser_opacity, bridge_opacity, phase, carried,
+    );
+}
+fn draw_immutable_phase(
+    world: &World,
+    units: &crate::entities::UnitWorld,
+    building: &Building,
+    definition: &LogisticsBlock,
+    state: &LogisticsState,
+    regions: &impl RegionSource,
+    draw: &mut DrawList,
+    random: &mut Rand,
+    lod: &Lod,
+    laser_opacity: f32,
+    bridge_opacity: f32,
+    phase: PayloadDrawPhase,
+    carried: bool,
+) {
+    let handled = match (definition, state) {
         (LogisticsBlock::Core(config), LogisticsState::Core(state)) => {
             if state.thruster_time > 0.0 {
                 crate::graphics::launch_renderer::draw_core_idle(
@@ -167,11 +241,6 @@ fn draw_phase(
     if handled {
         return;
     }
-    if LogisticsRuntime::draw_reactor_state(
-        world, building, state, delta, paused, regions, draw, random, lod,
-    ) {
-        return;
-    }
     if LogisticsRuntime::draw_bridge_state(
         world,
         building,
@@ -197,7 +266,7 @@ fn draw_phase(
         lod,
         laser_opacity,
         phase,
-        true,
+        carried,
     ) {
         return;
     }

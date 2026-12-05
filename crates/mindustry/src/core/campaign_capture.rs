@@ -45,6 +45,7 @@ where
 }
 
 pub struct CaptureEventScope<'a> {
+    pub render: Option<crate::core::simulation_events::TileRenderContext<'a>>,
     pub events: &'a SimulationEventBus,
     pub world: &'a mut World,
     pub units: &'a mut crate::entities::UnitWorld,
@@ -67,6 +68,7 @@ pub fn register(events: &SimulationEventBus) {
     events.on(&crate::arc::events::EventListener::<SimulationEvents, SectorCaptureEvent>::new(
         |events, context, event| {
             context.capture.as_deref_mut().unwrap().handle(CaptureEventScope {
+                render: context.render.as_mut().map(crate::core::simulation_events::TileRenderContext::reborrow),
                 events,
                 world: context.world,
                 units: context.units.world,
@@ -109,7 +111,14 @@ pub fn fire(
         regions, blocks, fog_renderer, minimap, player_units, local_player_id,
         command_selection, cutscene, headless, effect_viewport, sound,
     } = services;
-    let mut listener = |scope: CaptureEventScope<'_>, event: &SectorCaptureEvent| {
+    let mut listener = |mut scope: CaptureEventScope<'_>, event: &SectorCaptureEvent| {
+        // Reborrow for this invocation before combining with captured services.
+        let render = scope.render.as_mut()
+            .map(crate::core::simulation_events::TileRenderContext::reborrow);
+        let (render_blocks, render_minimap, render_regions, render_viewport) = match render {
+            Some(render) => (Some(render.blocks), Some(render.minimap), Some(render.regions), Some(render.viewport)),
+            None => (None, None, None, None),
+        };
         let mut services = RuntimeServices {
             announcements: announcements.clone(),
             placement: placement.clone(),
@@ -125,16 +134,16 @@ pub fn fire(
             settings: scope.settings,
             service: scope.service,
             achievement: scope.achievement,
-            regions: *regions,
-            blocks: blocks.as_deref_mut(),
+            regions: render_regions,
+            blocks: render_blocks,
             fog_renderer: fog_renderer.as_deref_mut(),
-            minimap: minimap.as_deref_mut(),
+            minimap: render_minimap,
             player_units: &mut **player_units,
             local_player_id: scope.local_player_id,
             command_selection: command_selection.clone(),
             cutscene: cutscene.clone(),
             headless: *headless,
-            effect_viewport: *effect_viewport,
+            effect_viewport: render_viewport,
             sound: sound.as_mut().map(|host| &mut **host as &mut dyn crate::audio::playback::SoundPlayback),
         };
         let mut frame = UnitFrameContext {
@@ -154,6 +163,15 @@ pub fn fire(
         }
     };
     let mut context = SimulationEventContext {
+        universe_draw: None,
+        render: if *headless { None } else {
+            Some(crate::core::simulation_events::TileRenderContext {
+                blocks: blocks.as_deref_mut().unwrap(),
+                minimap: minimap.as_deref_mut().unwrap(),
+                regions: regions.unwrap(),
+                viewport: effect_viewport.unwrap(),
+            })
+        },
         control: None,
         capture: Some(&mut listener),
         world,

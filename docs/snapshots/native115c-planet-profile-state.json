@@ -1,0 +1,33 @@
+{
+  "settings": {
+    "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115c-planet-profile\\settings.bin",
+    "sha256": "cc37e4644f50172a48553bdabaf89eb40225b0deae8dfe9bbb225a0f2cc6f9a9",
+    "values": {
+      "ambientvol": 100,
+      "bloomblur": 2,
+      "bloomintensity": 6,
+      "bridgeopacity": 100,
+      "campaignselect": true,
+      "chatopacity": 100,
+      "fpscap": 240,
+      "lasersopacity": 100,
+      "lastBuild": -1,
+      "lastBuildString": "custom",
+      "maxmagnificationmultiplierpercent": 100,
+      "maxzoomingamemultiplier": 1.0,
+      "minmagnificationmultiplierpercent": 100,
+      "minzoomingamemultiplier": 1.0,
+      "musicvol": 100,
+      "preferredlaseropacity": 100,
+      "saveinterval": 60,
+      "screenshake": 4,
+      "sfxvol": 100,
+      "swapdiagonal": false,
+      "uiEdgePadding": 0,
+      "uiscale": 100,
+      "uiscalechanged": false,
+      "unitlaseropacity": 100
+    }
+  },
+  "save_files": []
+}

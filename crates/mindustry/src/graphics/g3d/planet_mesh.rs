@@ -8,6 +8,7 @@
 // Source: core/src/mindustry/graphics/g3d/ShaderSphereMesh.java
 // Source: core/src/mindustry/content/Planets.java
 use super::mesh_builder::{HexMesher, MeshData, build_hex, build_planet_grid};
+use std::sync::Arc;
 use crate::{
     ContentId,
     arc::{
@@ -47,7 +48,7 @@ pub struct PlanetMeshes {
     pub planet: ContentId,
     pub revision: u64,
     pub auxiliary_revision: u64,
-    pub surface: Vec<PlanetMeshPart>,
+    pub surface: Arc<Vec<PlanetMeshPart>>,
     pub clouds: Vec<PlanetMeshPart>,
     pub grid: Option<MeshData>,
 }
@@ -341,7 +342,7 @@ impl PlanetMeshJob {
             planet: self.planet,
             revision,
             auxiliary_revision: revision,
-            surface,
+            surface: Arc::new(surface),
             clouds: self
                 .clouds
                 .into_iter()

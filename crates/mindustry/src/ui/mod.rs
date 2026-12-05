@@ -666,7 +666,7 @@ impl Ui {
     pub fn draw_editor(&self, list: &mut DrawList, world: &crate::core::World) {
         if self.editor.shown {
             list.z = crate::graphics::Layer::MAX + 1.0;
-            self.editor.draw(list, world, &self.bundle, &self.styles);
+            self.editor.draw(list, world, &self.bundle, &self.styles, self.menu.platform.mobile);
         }
     }
     pub fn input_schematics(
@@ -1104,7 +1104,7 @@ impl Ui {
         self.set_game_state(state.is_menu(), state.is_paused());
         self.paused_dialog.sync(state);
     }
-    pub fn has_dialog(&self) -> bool {
+    fn has_dialog_outside_editor(&self) -> bool {
         self.content_info.shown
             || self.database.shown
             || self.loading.captures_input()
@@ -1119,7 +1119,6 @@ impl Ui {
             || self.about.shown
             || self.custom.shown()
             || self.game_rules.shown
-            || self.editor.shown
             || self.editor_maps.shown()
             || self.wave_info.shown
             || self.editor.processors.shown
@@ -1149,6 +1148,12 @@ impl Ui {
             || self.message_config.shown
             || self.planet_dialog.campaign_rules.shown
             || self.planet_dialog.loadouts.shown
+    }
+    pub fn has_dialog(&self) -> bool {
+        self.editor.shown || self.has_dialog_outside_editor()
+    }
+    pub fn editor_scene_active(&self) -> bool {
+        self.editor.shown && !self.has_dialog_outside_editor() && !self.editor.has_child_dialog()
     }
     pub fn input_game(&mut self, event: UiInput, logic: &mut crate::core::Logic) -> Vec<UiAction> {
         if let Some(actions) = self.input_overlay(&event) {

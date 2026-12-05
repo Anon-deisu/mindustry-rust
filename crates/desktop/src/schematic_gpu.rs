@@ -152,22 +152,27 @@ impl SchematicGpu {
 
 /// Projection/clip state lives in the renderer, while the FBO is a GL binding.
 /// Restoring these makes previews legal during a parent framebuffer pass too.
-struct TargetState {
+pub(super) struct TargetState {
     framebuffer: Option<glow::Framebuffer>,
     viewport: [i32; 4],
     projection: [f32; 2],
     transform: [f32; 9],
+    mix: [f32; 4],
+    blend_enabled: bool,
+    blend_factors: [u32; 4],
+    blend_equations: [u32; 2],
     scissor: [i32; 4],
     scissor_enabled: bool,
     clips: Vec<[f32; 4]>,
 }
 impl TargetState {
-    fn capture(renderer: &mut Renderer) -> Self {
+    pub(super) fn capture(renderer: &mut Renderer) -> Self {
         unsafe {
             let mut viewport = [0; 4];
             let mut scissor = [0; 4];
             let mut projection = [0.0; 2];
             let mut transform = [0.0; 9];
+            let mut mix = [0.0; 4];
             renderer
                 .gl
                 .get_parameter_i32_slice(glow::VIEWPORT, &mut viewport);
@@ -182,6 +187,7 @@ impl TargetState {
                 &renderer.transform_uniform,
                 &mut transform,
             );
+            renderer.gl.get_uniform_f32(renderer.program, &renderer.mix_uniform, &mut mix);
             Self {
                 framebuffer: renderer
                     .gl
@@ -189,13 +195,25 @@ impl TargetState {
                 viewport,
                 projection,
                 transform,
+                mix,
+                blend_enabled: renderer.gl.is_enabled(glow::BLEND),
+                blend_factors: [
+                    renderer.gl.get_parameter_i32(glow::BLEND_SRC_RGB) as u32,
+                    renderer.gl.get_parameter_i32(glow::BLEND_DST_RGB) as u32,
+                    renderer.gl.get_parameter_i32(glow::BLEND_SRC_ALPHA) as u32,
+                    renderer.gl.get_parameter_i32(glow::BLEND_DST_ALPHA) as u32,
+                ],
+                blend_equations: [
+                    renderer.gl.get_parameter_i32(glow::BLEND_EQUATION_RGB) as u32,
+                    renderer.gl.get_parameter_i32(glow::BLEND_EQUATION_ALPHA) as u32,
+                ],
                 scissor,
                 scissor_enabled: renderer.gl.is_enabled(glow::SCISSOR_TEST),
                 clips: std::mem::take(&mut renderer.clips),
             }
         }
     }
-    fn restore(self, renderer: &mut Renderer) {
+    pub(super) fn restore(self, renderer: &mut Renderer) {
         unsafe {
             renderer
                 .gl
@@ -218,6 +236,16 @@ impl TargetState {
                 false,
                 &self.transform,
             );
+            renderer.gl.uniform_4_f32(Some(&renderer.mix_uniform), self.mix[0], self.mix[1], self.mix[2], self.mix[3]);
+            renderer.gl.blend_func_separate(
+                self.blend_factors[0], self.blend_factors[1], self.blend_factors[2], self.blend_factors[3],
+            );
+            renderer.gl.blend_equation_separate(self.blend_equations[0], self.blend_equations[1]);
+            if self.blend_enabled {
+                renderer.gl.enable(glow::BLEND);
+            } else {
+                renderer.gl.disable(glow::BLEND);
+            }
             renderer.gl.scissor(
                 self.scissor[0],
                 self.scissor[1],

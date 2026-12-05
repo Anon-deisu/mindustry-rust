@@ -159,7 +159,7 @@ impl NetworkReadHooks for DesktopReadHooks<'_, '_> {
         action: &mut dyn FnMut(&mut Logic, &mut RuntimeServices<'_>) -> io::Result<()>,
     ) -> io::Result<()> {
         let (regions, minimap, announcement_text) = match resources {
-            Some((regions, minimap, text)) => (Some(regions), Some(minimap), Some(text)),
+            Some((regions, minimap, text)) => (Some(regions), Some(minimap as &mut dyn mindustry::graphics::minimap_renderer::MinimapMutation), Some(text)),
             None => (None, None, None),
         };
         let mut sound = crate::native_audio_host::NativeSoundHost::with_access(
@@ -265,6 +265,7 @@ struct DesktopClientContext<'a> {
 }
 
 struct DesktopServerChatContext<'a> {
+    render: mindustry::core::simulation_events::TileRenderContext<'a>,
     registry: &'a ContentRegistry,
     cache: &'a DataAssetCache,
     chunks: &'a mut CustomChunks,
@@ -295,6 +296,8 @@ impl DesktopServerChatContext<'_> {
         };
         self.events.fire(
             &mut mindustry::core::simulation_events::SimulationEventContext {
+                universe_draw: None,
+                render: Some(self.render.reborrow()),
                 control: None,
             capture: None,
                 world: &mut logic.world,
@@ -1095,7 +1098,7 @@ impl super::Application {
                 }
                 NetEvent::ConnectPacket { connection, packet } => {
                     let mods = self.mods.mod_strings();
-                    if self
+                    if let Some(player) = self
                         .net_server
                         .connect_packet(
                             &mut self.net,
@@ -1106,9 +1109,12 @@ impl super::Application {
                             &Version::custom(),
                             &mods,
                         )?
-                        .is_some()
                     {
+                        let player = self.logic.players.player(player).reference.clone();
                         self.send_network_world(connection, WorldRequest::Initial)?;
+                        self.with_simulation(|logic, services| {
+                            NetServer::player_connected(logic, services, &player)
+                        })?;
                     }
                 }
                 NetEvent::Rpc {
@@ -1149,7 +1155,13 @@ impl super::Application {
                         self.net_client.begin_asset_stream(stream)?;
                     }
                 }
-                NetEvent::StreamProgress { progress, .. } => self.ui.loading.set_progress(progress),
+                NetEvent::StreamProgress { progress, .. } => {
+                    if self.ui.loading.showing_progress() {
+                        self.ui.loading.set_progress(progress);
+                        self.ui.loading.snap_progress();
+                    }
+                    self.net_client.reset_timeout();
+                }
                 NetEvent::Stream(stream) => self.receive_network_stream(stream)?,
                 NetEvent::Disconnected {
                     connection,
@@ -1296,7 +1308,19 @@ impl super::Application {
                                 logic.set_state(mindustry::game::State::Playing, services)
                             })
                         },
+                        |context| context.ui.join.connected(),
                         receive_client_rpc,
+                        |logic, context| {
+                            logic.world.app_tasks.post(
+                                mindustry::entities::application_tasks::ApplicationTask::ClientConnectConfirm,
+                            );
+                            let loading = context.ui.loading.clone();
+                            logic.world.app_tasks.post(
+                                mindustry::entities::application_tasks::ApplicationTask::Runnable(
+                                    Rc::new(move || loading.hide()),
+                                ),
+                            );
+                        },
                     )
                 })?;
                 // A queued high-level call may have kicked or redirected the
@@ -1304,8 +1328,6 @@ impl super::Application {
                 if !self.net.client() {
                     return Ok(());
                 }
-                self.ui.loading.hide();
-                self.ui.join.connected();
                 self.fog_renderer.world_loaded();
                 self.ui
                     .placement
@@ -1678,7 +1700,13 @@ impl super::Application {
     }
 
     fn receive_chat_message(&mut self, actor: EntityId, message: Option<&str>) -> io::Result<()> {
+        let size = self.native.as_ref().unwrap().window.inner_size();
+        let viewport = self.camera.view(size.width, size.height);
+        let (regions, minimap) = self.native.as_mut().unwrap().renderer.runtime_region_parts();
         let mut context = DesktopServerChatContext {
+            render: mindustry::core::simulation_events::TileRenderContext {
+                blocks: &mut self.blocks, minimap, regions: &regions, viewport,
+            },
             registry: &self.content,
             cache: &self.asset_cache,
             chunks: &mut self.custom_chunks,
@@ -1942,7 +1970,7 @@ fn admin_request(
                 regions: *regions,
                 blocks: blocks.as_deref_mut(),
                 fog_renderer: fog_renderer.as_deref_mut(),
-                minimap: minimap.as_deref_mut(),
+                minimap: minimap.as_mut().map(|minimap| &mut **minimap as &mut dyn mindustry::graphics::minimap_renderer::MinimapMutation),
                 player_units: &mut **player_units,
                 local_player_id: *local_player_id,
                 command_selection: command_selection.clone(),
@@ -2488,6 +2516,13 @@ fn receive_client_rpc(
         id if mindustry::net::input_calls::handles(id) => {
             context.with_services(client, logic, net, |logic, services| {
                 receive_input_rpc(logic, services, None, &packet)
+            })?;
+        }
+        RpcId::LogicExplosion => {
+            context.with_frame(client, logic, net, |world, units, combat, frame| {
+                mindustry::net::logic_calls::read_logic_explosion(
+                    world, units, combat, frame, &packet,
+                )
             })?;
         }
         id if mindustry::net::item_transfer_calls::handles(id) => {

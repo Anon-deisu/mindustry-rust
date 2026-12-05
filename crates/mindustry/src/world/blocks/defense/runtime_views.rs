@@ -265,6 +265,51 @@ impl DefenseRuntime {
         }
         true
     }
+    /// Building.drawCached / draw on the selected original Building and subclass state.
+    pub(crate) fn draw_world_phase(
+        world: &mut World,
+        units: &mut UnitWorld,
+        reference: &crate::world::BuildingRef,
+        regions: &impl crate::graphics::draw::RegionSource,
+        draw: &mut DrawList,
+        random: &mut crate::arc::math::Rand,
+        lod: crate::graphics::Lod,
+        phase: crate::world::blocks::distribution::payload_render::PayloadDrawPhase,
+        context: &crate::graphics::block_draw::BuildingDrawContext<'_>,
+    ) -> bool {
+        use crate::world::building_ref::{BuildingRefTarget, with_building_ref};
+        let building = world.resolve_building_ref(units, reference, None);
+        if !world.defense.handles(&building.block) {
+            return false;
+        }
+        with_building_ref(world, units, reference, |target, world, units| {
+            match target {
+                BuildingRefTarget::Live(id) => {
+                    // Borrow only the actual draw state; pickup's reset hooks do not run.
+                    let mut state = DefensePayloadState {
+                        defense: world.defense.states.remove(&id),
+                        turret: world.defense.turrets.states.remove(&id),
+                        point: world.defense.turrets.point_states.remove(&id),
+                        tractor: world.defense.turrets.tractor_states.remove(&id),
+                    };
+                    let handled = Self::draw_phase_fields(
+                        world, &world.buildings[&id], &mut state, regions, draw, random,
+                        lod, phase, context.delta, context.animate_shields, units,
+                        context.rules, context.editor, context.paused, context.ui_scale,
+                        context.display,
+                    );
+                    world.defense.restore_payload_state(id, state);
+                    handled
+                }
+                BuildingRefTarget::Payload(payload) => Self::draw_phase_fields(
+                    world, &payload.build, payload.defense.as_deref_mut().unwrap(),
+                    regions, draw, random, lod, phase, context.delta,
+                    context.animate_shields, units, context.rules, context.editor,
+                    context.paused, context.ui_scale, context.display,
+                ),
+            }
+        })
+    }
     /// Building.payloadDraw over the exact carried subclass state and its original Building.
     pub fn draw_payload(
         world: &World,
@@ -281,14 +326,38 @@ impl DefenseRuntime {
         editor: bool,
         paused: bool,
         ui_scale: f32,
-        display: &impl super::target_dummy::TargetDummyDisplay,
+        display: &dyn super::target_dummy::TargetDummyDisplay,
+    ) -> bool {
+        Self::draw_phase_fields(
+            world, building, state, regions, draw, random, lod,
+            crate::world::blocks::distribution::payload_render::PayloadDrawPhase::Complete,
+            delta, animate_shields, units, rules, editor, paused, ui_scale, display,
+        )
+    }
+    fn draw_phase_fields(
+        world: &World,
+        building: &Building,
+        state: &mut DefensePayloadState,
+        regions: &dyn crate::graphics::draw::RegionSource,
+        draw: &mut DrawList,
+        random: &mut crate::arc::math::Rand,
+        lod: crate::graphics::Lod,
+        phase: crate::world::blocks::distribution::payload_render::PayloadDrawPhase,
+        delta: f32,
+        animate_shields: bool,
+        units: &UnitWorld,
+        rules: &crate::game::Rules,
+        editor: bool,
+        paused: bool,
+        ui_scale: f32,
+        display: &dyn super::target_dummy::TargetDummyDisplay,
     ) -> bool {
         if !world.defense.handles(&building.block) {
             return false;
         }
         let block = world.resolve_block(&building.block);
         let previous_z = draw.z;
-        if block.draw_cached {
+        if phase.cached() && block.draw_cached {
             draw.z = block.building_cache_layer.layer();
             let configuration = world
                 .defense
@@ -368,7 +437,7 @@ impl DefenseRuntime {
                 );
             }
         }
-        if block.draw_dynamic {
+        if phase.dynamic() && block.draw_dynamic {
             draw.z = previous_z;
             Self::draw_payload_dynamic(
                 world,
@@ -418,7 +487,7 @@ impl DefenseRuntime {
         units: &UnitWorld,
         id: EntityId,
         regions: &dyn crate::graphics::draw::RegionSource,
-        display: &impl super::target_dummy::TargetDummyDisplay,
+        display: &dyn super::target_dummy::TargetDummyDisplay,
         ui_scale: f32,
         lod: &crate::graphics::Lod,
         draw: &mut DrawList,
@@ -446,7 +515,7 @@ impl DefenseRuntime {
         config: &super::target_dummy::TargetDummy,
         state: &super::target_dummy::TargetDummyBuild,
         regions: &dyn crate::graphics::draw::RegionSource,
-        display: &impl super::target_dummy::TargetDummyDisplay,
+        display: &dyn super::target_dummy::TargetDummyDisplay,
         ui_scale: f32,
         lod: &crate::graphics::Lod,
         draw: &mut DrawList,
@@ -1281,7 +1350,7 @@ impl DefenseRuntime {
         editor: bool,
         paused: bool,
         ui_scale: f32,
-        display: &impl super::target_dummy::TargetDummyDisplay,
+        display: &dyn super::target_dummy::TargetDummyDisplay,
     ) {
         let block = world.resolve_block(&building.block);
         if let Some(turret) = state.turret.as_ref() {

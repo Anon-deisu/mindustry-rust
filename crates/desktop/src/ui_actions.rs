@@ -339,6 +339,7 @@ impl super::Application {
 
     pub(super) fn editor_command(&mut self, command: EditorCommand) -> Result<(), Box<dyn Error>> {
         match command {
+            EditorCommand::ToggleGrid => self.ui.editor.grid = !self.ui.editor.grid,
             EditorCommand::EditInGame => self.schedule_editor_in_game(),
             EditorCommand::SectorGenerate => self.show_sector_generate(),
             EditorCommand::Assets => self.show_editor_assets()?,

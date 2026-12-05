@@ -1,0 +1,34 @@
+{
+  "settings": {
+    "file": "D:\\MDT\\mindustryrust\\target\\verification\\native115b-cache-profile\\settings.bin",
+    "sha256": "f83c0469c46eed94e77fa4ea718f5087ae6fd549d34179a8099515e4f801acd7",
+    "values": {
+      "ambientvol": 100,
+      "bloomblur": 2,
+      "bloomintensity": 6,
+      "bridgeopacity": 100,
+      "chatopacity": 100,
+      "fpscap": 240,
+      "lasersopacity": 100,
+      "maxmagnificationmultiplierpercent": 100,
+      "maxzoomingamemultiplier": 1.0,
+      "minmagnificationmultiplierpercent": 100,
+      "minzoomingamemultiplier": 1.0,
+      "musicvol": 100,
+      "preferredlaseropacity": 100,
+      "saveinterval": 60,
+      "screenshake": 4,
+      "sfxvol": 100,
+      "swapdiagonal": false,
+      "uiEdgePadding": 0,
+      "uiscale": 100,
+      "uiscalechanged": false,
+      "unitlaseropacity": 100
+    }
+  },
+  "save_files": [],
+  "trace_lines": [],
+  "captures": {},
+  "loading_framebuffer_announcement": false,
+  "last_logged_stage": "OpenGL window, original fonts, sprites and menu cache initialized; visible=false"
+}

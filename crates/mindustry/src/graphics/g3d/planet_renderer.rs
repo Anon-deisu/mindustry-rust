@@ -8,13 +8,19 @@ use super::{
 };
 use crate::{
     ContentId,
-    arc::{graphics::Color, math::Vec3},
+    arc::{graphics::Color, math::Vec3, util::TaskQueue},
     core::World,
+    ctype::ContentRef,
+    entities::application_tasks::ApplicationTask,
     game::GameState,
     graphics::pal::Pal,
     type_::{Planet, Sector, SectorId, SectorPreset},
 };
-use std::{collections::BTreeMap, io, thread::JoinHandle};
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    io,
+    sync::{Arc, Mutex},
+};
 
 pub const OUTLINE_RAD: f32 = 1.17;
 pub const CAM_LENGTH: f32 = 4.0;
@@ -158,11 +164,42 @@ impl PlanetScene {
     }
 }
 
-/// One CPU mesh owner. Jobs capture visual data, build off-thread, and are
-/// installed here on the application thread before the GPU provider uploads them.
+#[derive(Clone)]
+pub struct PlanetMeshSlot {
+    pub owner: ContentRef,
+    pub mesh: Arc<Mutex<PlanetMeshes>>,
+}
+impl PlanetMeshSlot {
+    fn new(owner: ContentRef, mesh: PlanetMeshes) -> Self {
+        Self {
+            owner,
+            mesh: Arc::new(Mutex::new(mesh)),
+        }
+    }
+}
+
+pub type PlanetMeshStore = Arc<Mutex<BTreeMap<ContentId, PlanetMeshSlot>>>;
+
+/// The actual result and original destination captured by Planet.reloadMeshAsync's
+/// Core.app.post runnable. Cloning the task retains this same generated surface.
+#[derive(Clone)]
+pub struct PlanetMeshReady {
+    slot: PlanetMeshSlot,
+    revision: u64,
+    surface: Arc<Vec<super::planet_mesh::PlanetMeshPart>>,
+}
+impl PlanetMeshReady {
+    pub fn install(&self) {
+        let mut current = self.slot.mesh.lock().unwrap();
+        current.revision = self.revision;
+        current.surface = Arc::clone(&self.surface);
+    }
+}
+
+/// One shared CPU mesh store. Background jobs post completed surfaces to the
+/// original application queue; rendering only reads the store installed there.
 pub struct PlanetRenderer {
-    pub meshes: BTreeMap<ContentId, PlanetMeshes>,
-    pending: Vec<(ContentId, u64, JoinHandle<PlanetMeshes>)>,
+    pub meshes: PlanetMeshStore,
     next_revision: u64,
     grid_mouse: Vec3,
     camera_direction: Vec3,
@@ -170,8 +207,7 @@ pub struct PlanetRenderer {
 impl Default for PlanetRenderer {
     fn default() -> Self {
         Self {
-            meshes: BTreeMap::new(),
-            pending: Vec::new(),
+            meshes: Arc::new(Mutex::new(BTreeMap::new())),
             next_revision: 0,
             grid_mouse: Vec3::ZERO,
             camera_direction: Vec3::new(0.0, 0.0, -1.0),
@@ -204,11 +240,24 @@ impl PlanetRenderer {
             self.next_revision += 1;
             let mesh = PlanetMeshJob::snapshot(planet, state, presets, world, network_client)
                 .build(self.next_revision);
-            self.meshes.insert(planet.id, mesh);
+            let owner = planet.reference();
+            let mut store = self.meshes.lock().unwrap();
+            match store.entry(planet.id) {
+                Entry::Occupied(mut entry) => {
+                    if entry.get().owner == owner {
+                        *entry.get().mesh.lock().unwrap() = mesh;
+                    } else {
+                        entry.insert(PlanetMeshSlot::new(owner, mesh));
+                    }
+                }
+                Entry::Vacant(entry) => {
+                    entry.insert(PlanetMeshSlot::new(owner, mesh));
+                }
+            }
         }
     }
-    /// Source Planet.reloadMeshAsync: snapshot campaign-owned visual inputs,
-    /// rebuild the actual mesh off-thread, replace it on the render thread.
+    /// Source Planet.reloadMeshAsync: build off-thread and post each completed
+    /// result directly into Core.app's original ordered task queue.
     pub fn reload_mesh_async(
         &mut self,
         planet: &Planet,
@@ -216,45 +265,28 @@ impl PlanetRenderer {
         presets: &[SectorPreset],
         world: &World,
         network_client: bool,
+        tasks: &TaskQueue<ApplicationTask>,
     ) -> io::Result<()> {
         let job =
             PlanetMeshJob::snapshot(planet, state, presets, world, network_client).surface_only();
         self.next_revision += 1;
         let revision = self.next_revision;
-        let worker = std::thread::Builder::new()
+        let owner = planet.reference();
+        let slot = self.meshes.lock().unwrap().values()
+            .find(|slot| slot.owner == owner).unwrap().clone();
+        let poster = tasks.thread_poster();
+        std::thread::Builder::new()
             .name(format!("planet-mesh-{}", planet.name))
-            .spawn(move || job.build(revision))?;
-        self.pending.push((planet.id, revision, worker));
+            .spawn(move || {
+                let mesh = job.build(revision);
+                let ready = PlanetMeshReady {
+                    slot,
+                    revision: mesh.revision,
+                    surface: mesh.surface,
+                };
+                poster.post(move || ApplicationTask::PlanetMeshReady(ready.clone()));
+            })?;
         Ok(())
-    }
-    pub fn collect_meshes(&mut self) {
-        let mut index = 0;
-        while index < self.pending.len() {
-            if !self.pending[index].2.is_finished() {
-                index += 1;
-                continue;
-            }
-            let (planet, revision, worker) = self.pending.remove(index);
-            let mut mesh = worker
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-            // Concurrent reloads may finish out of order; never replace a newer snapshot.
-            if self
-                .meshes
-                .get(&planet)
-                .is_none_or(|current| current.revision < revision)
-            {
-                if let Some(old) = self.meshes.remove(&planet) {
-                    mesh.clouds = old.clouds;
-                    mesh.grid = old.grid;
-                    mesh.auxiliary_revision = old.auxiliary_revision;
-                }
-                self.meshes.insert(planet, mesh);
-            }
-        }
-    }
-    pub fn pending_meshes(&self) -> usize {
-        self.pending.len()
     }
     pub fn scene(
         &mut self,
@@ -265,7 +297,19 @@ impl PlanetRenderer {
         viewport: [u32; 2],
         atmosphere: bool,
     ) -> PlanetScene {
-        self.collect_meshes();
+        let mut scene = self.begin_scene(params, planets, seconds, viewport);
+        self.refresh_scene(&mut scene, params, planets, seconds, global_time, atmosphere);
+        scene
+    }
+    /// Camera setup precedes UniverseDrawBegin; geometry is read only after
+    /// the synchronous UniverseDraw listeners have returned on the GPU thread.
+    pub fn begin_scene(
+        &mut self,
+        params: &mut PlanetParams,
+        planets: &[Planet],
+        seconds: f32,
+        viewport: [u32; 2],
+    ) -> PlanetScene {
         let planet = &planets[params.planet as usize];
         let viewport = [
             if params.view_w <= 0 {
@@ -294,7 +338,7 @@ impl PlanetRenderer {
         self.camera_direction = camera.direction;
         params.cam_up = camera.up;
         params.cam_dir = camera.direction;
-        let mut scene = PlanetScene {
+        PlanetScene {
             camera,
             draw_skybox: params.draw_skybox,
             draws: Vec::new(),
@@ -302,18 +346,29 @@ impl PlanetRenderer {
             projections: Vec::new(),
             grid_mouse: self.grid_mouse,
             seconds,
-        };
-        self.surface(planet.solar_system, planets, seconds, &mut scene);
+        }
+    }
+    pub fn refresh_scene(
+        &self,
+        scene: &mut PlanetScene,
+        params: &PlanetParams,
+        planets: &[Planet],
+        seconds: f32,
+        global_time: f32,
+        atmosphere: bool,
+    ) {
+        scene.camera.update();
+        scene.seconds = seconds;
+        scene.draws.clear();
+        scene.overlays.clear();
+        let solar_system = planets[params.planet as usize].solar_system;
+        self.surface(solar_system, planets, seconds, scene);
         self.transparent(
-            planet.solar_system,
-            planets,
-            params,
-            seconds,
-            global_time,
-            atmosphere,
-            &mut scene,
+            solar_system, planets, params, seconds, global_time, atmosphere, scene,
         );
-        scene
+    }
+    pub fn finish_scene(&mut self, scene: &PlanetScene) {
+        self.camera_direction = scene.camera.direction;
     }
     pub fn update_mouse(&mut self, scene: &mut PlanetScene, planet: &Planet, x: f32, y: f32) {
         scene.set_mouse(planet, x, y);
@@ -342,7 +397,8 @@ impl PlanetRenderer {
             .camera
             .contains_sphere(planet.position, planet.clip_radius)
         {
-            let meshes = &self.meshes[&id];
+            let store = self.meshes.lock().unwrap();
+            let meshes = store[&id].mesh.lock().unwrap();
             for (index, mesh) in meshes.surface.iter().enumerate() {
                 let mut draw = Self::draw(
                     planet,
@@ -375,8 +431,9 @@ impl PlanetRenderer {
         if !planet.visible {
             return;
         }
-        let meshes = &self.meshes[&id];
         if id != params.planet || (1.0 - params.ui_alpha).abs() > 0.01 {
+            let store = self.meshes.lock().unwrap();
+            let meshes = store[&id].mesh.lock().unwrap();
             for (index, cloud) in meshes.clouds.iter().enumerate() {
                 let mut draw = Self::draw(
                     planet,

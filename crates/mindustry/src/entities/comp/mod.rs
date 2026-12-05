@@ -29,6 +29,7 @@ pub mod payload_comp;
 pub mod miner_comp;
 pub mod block_unit_comp;
 pub mod mech_comp;
+pub mod tank_comp;
 pub use block_unit_comp::BlockUnitComp;
 pub use weather_comp::WeatherState;
 pub use player_comp::Player;

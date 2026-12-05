@@ -9,6 +9,7 @@ use crate::{
         graphics::Color,
         math::{Angles, Mathf, Vec2},
     },
+    core::World,
     entities::Unit,
     graphics::{
         DrawList, Drawf, Pal,
@@ -18,22 +19,22 @@ use crate::{
 };
 
 impl UnitRenderer {
-    /// `tread_time` is TankComp's accumulated movement, supplied by its owner.
+    /// TankComp's original transient state selects the tread animation frame.
     pub(super) fn draw_tank(
         unit: &Unit,
         def: &UnitType,
-        tread_time: f32,
+        world: &crate::core::World,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        Self::apply_color(unit, def, draw);
+        Self::apply_chassis_color(unit, def, world, draw);
         let tread = def
             .tread_region
             .as_ref()
             .expect("UnitType regions loaded before rendering");
         region(draw, tread, unit.x, unit.y, unit.rotation - 90.0);
         if regions.is_found(tread) {
-            let frame = (tread_time as i32 % def.tread_frames) as usize;
+            let frame = (unit.tread_time as i32 % def.tread_frames) as usize;
             for (index, rect) in def.tread_rects.iter().enumerate() {
                 let region = &def.tread_regions[index][frame];
                 let x_offset = -(rect.x + rect.width / 2.0);
@@ -58,10 +59,11 @@ impl UnitRenderer {
     pub(super) fn draw_legs(
         unit: &Unit,
         def: &UnitType,
+        world: &World,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        Self::apply_color(unit, def, draw);
+        Self::apply_chassis_color(unit, def, world, draw);
         let mix = draw.mix;
         let state = unit.legs.as_ref().unwrap();
         let foot = def
@@ -167,12 +169,13 @@ impl UnitRenderer {
     pub(super) fn draw_crawl(
         unit: &Unit,
         def: &UnitType,
+        world: &World,
         head_crawl_time: Option<f32>,
         regions: &impl RegionSource,
         draw: &mut DrawList,
         time: f32,
     ) {
-        Self::apply_color(unit, def, draw);
+        Self::apply_chassis_color(unit, def, world, draw);
         let crawl = unit.crawl.as_ref().unwrap();
         let crawl_time = match (unit.entity_kind, head_crawl_time) {
             (UnitEntityKind::Segment, Some(head_time)) => {

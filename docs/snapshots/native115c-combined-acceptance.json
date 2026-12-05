@@ -1,0 +1,43 @@
+{
+  "created_utc": "2026-12-05T07:19:51.315909+00:00",
+  "accepted": true,
+  "snapshot": "diagnostic115c-src",
+  "manifest_sha256": "44d2badee7c4713972e0e227db4dfb547891a2c25f358e0485b914a7b1d373b9",
+  "executable_sha256": "e9bc5f00acb81b476475da9bc76613f779319fc5353b1422ce5bc767e2c5ef7b",
+  "runs": [
+    {
+      "scope": "baseline_and_cached_wall",
+      "record": "native115c-cache-run.json",
+      "acceptance": "native115c-cache-acceptance.json",
+      "acceptance_sha256": "8d4f6b03ffa2c284538a302afb55ba2055db6c207f834de6155e3f407684e7c1",
+      "pid": 51552,
+      "frames": 1100
+    },
+    {
+      "scope": "planet_research_return",
+      "record": "native115c-planet-run.json",
+      "acceptance": "native115c-planet-acceptance.json",
+      "acceptance_sha256": "1d75b9a65997057aa166da571b335b29c9fcf8fbd5401d8ed12973fbeceb241d",
+      "pid": 35068,
+      "frames": 160
+    }
+  ],
+  "root_visual_acceptance": {
+    "cache": "passed",
+    "planet": "passed"
+  },
+  "root_visual_captures": {
+    "native115c-cache-wall.png": "650fb88de8d8a2c8f57af26975699175f07459139d53b266fd7b325c549800f0",
+    "native115c-cache-final.png": "9040b882e28de467d4fe0df0f669579018e9522454a7dfed1395e5ddc3207622",
+    "native115c-planet-sector-selected.png": "34864bfe708d663aa60eeaf36bc48d4012034b60b0896e6b9a589c709a3f75ed",
+    "native115c-planet-research.png": "710b3be53926f0cfdba5a2beaa21f619ff5df39bcd1bc3fabfaf110ab5ccbdb9",
+    "native115c-planet-final.png": "1196cd708b11d55cd9747ab74c00208cac3ad9a88967a70db0ea9a6c2731a1cb"
+  },
+  "root_artifact_replaced": true,
+  "root_exe_sha256": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8",
+  "dist_sha256": "78d107358a5ac17fec080d759b4673d59edbafd9d0ed07c2d659a1e53347949e",
+  "scope_limit": "Only the two executed routes; not all cached subtypes/chassis, custom GPU listener mutations, async ordering or full-game completion.",
+  "installed_utc": "2026-12-05T07:20:24.696539+00:00",
+  "installed_root_sha256": "e9bc5f00acb81b476475da9bc76613f779319fc5353b1422ce5bc767e2c5ef7b",
+  "previous_root_sha256": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8"
+}

@@ -1,0 +1,25 @@
+{
+  "prepared_utc": "2026-12-05T07:15:32.952506+00:00",
+  "source_snapshot": "diagnostic115c-src",
+  "source_manifest_sha256": "44d2badee7c4713972e0e227db4dfb547891a2c25f358e0485b914a7b1d373b9",
+  "source_files_checked": 1790,
+  "source_hash_mismatches": [],
+  "source_changes_from115b": [
+    "crates/mindustry/src/io/save_runtime.rs"
+  ],
+  "input_source": "native115b-cache.events",
+  "input_source_sha256": "73a8e7497ec91b07834978a9c50d52a7615935ed0ad1f42bdc378bee11692324",
+  "input_sha256": "165f9cdaa0e63ffb07e48fe073e9219beefc44453401134816f17b0bf776cc27",
+  "input_changes": "output prefix only; all original1100-frame actions and timings preserved",
+  "build_status": "check0/build0 final immutable EXE delivered",
+  "prior_failure": "native115b-acceptance.json",
+  "prior_failure_sha256": "8a58efa45f2ef4630e6b4f441c8a58cdbd914cac57d7f48dfbadeab6d4e83eab",
+  "first_run_gate_for_planet": "run Planet160 only after baseline/cache actual PASS",
+  "executed": false,
+  "executable_sha256": "e9bc5f00acb81b476475da9bc76613f779319fc5353b1422ce5bc767e2c5ef7b",
+  "profile": "native115c-cache-profile",
+  "profile_initial_files": [],
+  "root_exe_sha256_before": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8",
+  "build_evidence_sha256": "a6ca914681ee5f78be6eb17dcea9bea128946b7be00371c0aaeff2eb5e49b0bb",
+  "root_authorization": "Original approved1100-frame combined baseline/cache route after actual115b panic correction; no input timing changed"
+}

@@ -57,9 +57,6 @@ impl LogisticsRuntime {
         let block = world.resolve_block(&build.block);
         match (config, state) {
             (LogisticsBlock::LiquidBlock, LogisticsState::LiquidBlock) => {
-                if !phase.dynamic() {
-                    return true;
-                }
                 let rotation = if block.rotate { build.rotation as f32 * 90.0 } else { 0.0 };
                 sprite(regions, draw, &format!("{}-bottom", block.name), build.x, build.y, rotation);
                 let liquids = build.liquids.as_ref().unwrap();
@@ -78,9 +75,6 @@ impl LogisticsRuntime {
                 true
             }
             (LogisticsBlock::LiquidSource(_), LogisticsState::LiquidSource(state)) => {
-                if !phase.dynamic() {
-                    return true;
-                }
                 // LiquidSourceBuild.draw invokes Building.draw before its
                 // source-bottom, fluid/cross and final foreground region.
                 crate::graphics::BlockRenderer::draw_building_default(build, block, regions, draw);

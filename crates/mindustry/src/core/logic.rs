@@ -1053,6 +1053,7 @@ impl Logic {
                     capture_save.unwrap().check_auto_unlocks(self, services)?;
                 }
                 crate::entities::application_tasks::ApplicationTask::Runnable(runnable) => runnable(),
+                crate::entities::application_tasks::ApplicationTask::PlanetMeshReady(ready) => ready.install(),
                 crate::entities::application_tasks::ApplicationTask::FinishLaunch { remaining_posts, path, version } => {
                     if remaining_posts > 1 {
                         self.world.app_tasks.post(crate::entities::application_tasks::ApplicationTask::FinishLaunch {
@@ -1064,6 +1065,14 @@ impl Logic {
                 }
                 crate::entities::application_tasks::ApplicationTask::SetState(state) => {
                     self.set_state(state, services)?
+                }
+                crate::entities::application_tasks::ApplicationTask::ClientConnectConfirm => {
+                    if services.net.transmits(crate::net::rpc_schema::RpcId::ConnectConfirm) {
+                        services.net.send_rpc(&crate::net::rpc::RpcPacket::new(
+                            crate::net::rpc_schema::RpcId::ConnectConfirm,
+                            |_| Ok(()),
+                        )?)?;
+                    }
                 }
                 crate::entities::application_tasks::ApplicationTask::PayloadUnitId(task) => {
                     self.units.run_payload_unit_id_task(&mut self.world, task);

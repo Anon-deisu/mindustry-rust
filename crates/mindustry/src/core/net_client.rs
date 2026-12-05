@@ -270,8 +270,8 @@ impl NetClient {
         };
         net.send_connect(&packet, version.build)
     }
-    /// Only a successful canonical NetworkIO load enables normal packets and sends
-    /// connectConfirm. Queued RPC bodies run before the confirmation, as in Net.java.
+    /// A successful NetworkIO load hides Join before delivering queued packets.
+    /// The host posts connectConfirm to the real application queue afterwards.
     pub fn receive_world<C>(
         &mut self,
         net: &mut Net,
@@ -286,6 +286,7 @@ impl NetClient {
             &mut C,
         ) -> io::Result<()>,
         set_playing: impl FnOnce(&mut NetClient, &mut Logic, &mut Net, &mut C) -> io::Result<()>,
+        hide_join: impl FnOnce(&mut C),
         mut deliver_queued: impl FnMut(
             &mut NetClient,
             &mut Logic,
@@ -293,6 +294,7 @@ impl NetClient {
             RpcPacket,
             &mut C,
         ) -> io::Result<()>,
+        post_connected: impl FnOnce(&mut Logic, &mut C),
     ) -> io::Result<()> {
         let mut input = ZlibDecoder::new(stream.stream);
         load_world(self, logic, net, &mut input, context)?;
@@ -304,15 +306,14 @@ impl NetClient {
         }
         set_playing(self, logic, net, context)?;
         self.connecting = false;
+        hide_join(context);
         for event in net.set_client_loaded(true) {
             match event {
                 NetEvent::Rpc { packet, .. } => deliver_queued(self, logic, net, packet, context)?,
                 _ => unreachable!("Client loading queue only holds generated RPCs"),
             }
         }
-        if net.transmits(RpcId::ConnectConfirm) {
-            net.send_rpc(&RpcPacket::new(RpcId::ConnectConfirm, |_| Ok(()))?)?;
-        }
+        post_connected(logic, context);
         self.last_snapshot_timestamp = now_millis();
         Ok(())
     }

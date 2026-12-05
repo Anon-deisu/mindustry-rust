@@ -693,6 +693,39 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             CutsceneAction::SetHud => cutscene.set_hide_hud(!params[0].borrow().bool()),
         }
     }
+    fn explosion(
+        &mut self,
+        team: &VarRef,
+        x: &VarRef,
+        y: &VarRef,
+        radius: &VarRef,
+        damage: &VarRef,
+        air: &VarRef,
+        ground: &VarRef,
+        pierce: &VarRef,
+        effect: &VarRef,
+    ) -> Result<(), LogicExecutionError> {
+        if self.frame.services.net.client() {
+            return Ok(());
+        }
+        let team = team.borrow().team();
+        let x = x.borrow().numf_world();
+        let y = y.borrow().numf_world();
+        let radius = radius.borrow().numf().min(100.0) * 8.0;
+        let damage = damage.borrow().numf();
+        let air = air.borrow().bool();
+        let ground = ground.borrow().bool();
+        let pierce = pierce.borrow().bool();
+        let effect = effect.borrow().bool();
+        // Damage and its synchronous listeners observe the actual processor runtime.
+        std::mem::swap(&mut self.world.processors, self.runtime);
+        let result = crate::net::logic_calls::logic_explosion(
+            self.world, self.units, self.combat, self.frame, team, x, y, radius, damage,
+            air, ground, pierce, effect,
+        );
+        std::mem::swap(&mut self.world.processors, self.runtime);
+        result.map_err(Into::into)
+    }
     fn spawn_unit(
         &mut self,
         unit_type: &VarRef,

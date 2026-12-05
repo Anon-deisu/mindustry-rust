@@ -166,10 +166,11 @@ enum Registration {
     Connected,
 }
 struct OutgoingStream {
-    begin: StreamBegin,
+    total: i32,
+    type_id: i8,
+    id: Option<i32>,
     data: Vec<u8>,
     position: usize,
-    started: bool,
 }
 struct Peer {
     id: ConnectionId,
@@ -296,13 +297,20 @@ impl Peer {
             let Some(stream) = self.streams.front_mut() else {
                 break;
             };
-            let frame = if !stream.started {
-                stream.started = true;
-                packet_frame(0, &stream.begin)?
-            } else if stream.position < stream.data.len() {
+            if stream.id.is_none() {
+                // ArcConnection allocates StreamBegin when TcpIdleSender.start
+                // actually runs, not when the stream listener is queued.
+                let begin = StreamBegin::new(stream.total, stream.type_id);
+                stream.id = Some(begin.id);
+                self.send_tcp(&packet_frame(0, &begin)?)?;
+            }
+            // TcpIdleSender uses do/while after start: the first next() runs
+            // even when StreamBegin has crossed the idle-buffer threshold.
+            let stream = self.streams.front_mut().unwrap();
+            let frame = if stream.position < stream.data.len() {
                 let end = (stream.position + 1024).min(stream.data.len());
                 let chunk = StreamChunk {
-                    id: stream.begin.id,
+                    id: stream.id.unwrap(),
                     data: stream.data[stream.position..end].to_vec(),
                 };
                 stream.position = end;
@@ -689,10 +697,11 @@ impl ArcNetProvider {
             )
         })?;
         peer.streams.push_back(OutgoingStream {
-            begin: StreamBegin::new(total, type_id as i8),
+            total,
+            type_id: type_id as i8,
+            id: None,
             data,
             position: 0,
-            started: false,
         });
         Ok(())
     }

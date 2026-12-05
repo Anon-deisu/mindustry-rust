@@ -1,0 +1,75 @@
+{
+  "prepared_utc": "2026-12-05T07:04:25.482960+00:00",
+  "source_snapshot": "diagnostic115b-src",
+  "source_manifest_sha256": "1564cd82eefc772a04382b9ed0080823e670b6d77fb68477f7de2864d09986c8",
+  "source_files_checked": 1790,
+  "source_hash_mismatches": [],
+  "executable_sha256": "2668167bf8581039357d0ae239a30eaa8b60743e94bbfc13f1a00fe1c6f86936",
+  "source_input": "native114c-save.events",
+  "source_input_sha256": "242bae3005cdd305e8f0fa06b11bc0c746bf58854120333db81d2ae4c2f10b75",
+  "input_sha256": "73a8e7497ec91b07834978a9c50d52a7615935ed0ad1f42bdc378bee11692324",
+  "original_action_prefix_preserved": true,
+  "input_extension": "Original0-840 unchanged, then real category6+block1 CopperWall build at(114,84), clear selection, capture, right-drag demolition, final capture; total1100frames.",
+  "frames": 1100,
+  "profile": "native115b-cache-profile",
+  "profile_initial_files": [],
+  "root_authorization": "root explicitly approved same-process CopperWall cached build/demolish tail; Planet160 only after first run passes",
+  "selection_source": [
+    "type_/category.rs Category::ALL Defense index5",
+    "input/binding.rs BlockSelect06=Num6, BlockSelect01=Num1",
+    "ui/fragments/placement_fragment.rs::grid_update category then first block within400ms",
+    "content/blocks.rs first Defense declaration is copper-wall; cost copper6; health320; Wall.init sets draw_cached=true,draw_dynamic=false"
+  ],
+  "expected_resource_derivation": {
+    "prior_baseline_post_demolish_copper": 183,
+    "wall_requirements_copper": 6,
+    "rules_build_cost_multiplier": 1.0,
+    "rules_refund_multiplier": 0.5,
+    "rule_source": "fixed Rules defaults and actual accepted114c maze save JSON; actual new-run saved rules will be checked",
+    "expected_after_build": 177,
+    "expected_after_demolish": 180,
+    "formula": "183-round(6*1)=177;177+round(6*1*.5)=180; block.build_cost_multiplier6 affects build_time, not item count"
+  },
+  "target_tile": [
+    114,
+    84
+  ],
+  "physical_click": [
+    771,
+    525
+  ],
+  "map_sha256": "a7b4443a153c1e0100ec0ab23d2536272f9dfa864fea3c340110f329523b51fb",
+  "expected_captures": [
+    "native115b-cache-saved.png",
+    "native115b-cache-reset.png",
+    "native115b-cache-loaded.png",
+    "native115b-cache-baseline-final.png",
+    "native115b-cache-wall.png",
+    "native115b-cache-final.png"
+  ],
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115b-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native115b-cache-profile",
+    "--hidden",
+    "--frames",
+    "1100",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native115b-cache-final.png",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native115b-cache.events",
+    "--map",
+    "D:\\MDT\\mindustryrust\\target\\assets\\maps\\default\\maze.msav"
+  ],
+  "root_exe_sha256_before": "f91bc40dbf4258542c7ecaca2ac7d589ed06273c617b6a6571f2cf741d06fda8"
+}

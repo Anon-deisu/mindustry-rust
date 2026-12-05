@@ -1,3 +1,5 @@
+> Latest115c: fixed check/build, original build/save/reset/load plus cached CopperWall, and Planet/Research-return passed. Root EXE115c; bundle114c. No115c Launch. See [SNAPSHOT115C](SNAPSHOT115C.md); older records below retain their original dates and scopes.
+
 > Latest114c: fixed check/build, actual Campaign-entry/Universe progression and existing build/save/reset/load baseline passed; installed root and bundle are114c. See [SNAPSHOT114C](SNAPSHOT114C.md) for exact evidence, preserved historical failures and remaining work. Older records below retain their original dates and scopes.
 
 > 最新114b仅为源码进度检查点：workspace check通过，未build/native；根EXE与内嵌版保持112。具体新范围、历史失败和脚本缺口见 [SNAPSHOT114B](SNAPSHOT114B.md)。以下旧记录保留原时间及范围。

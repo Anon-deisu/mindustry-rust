@@ -15,6 +15,12 @@ use mindustry::{
 use std::{error::Error, path::Path};
 
 impl Renderer {
+    pub fn minimap_building_visible(
+        &mut self, world: &mindustry::core::World, tile: &mindustry::world::TileRef, is_game: bool,
+    ) {
+        self.minimap.update_tile(world, world.resolve_tile(tile), is_game);
+    }
+
     pub fn minimap_pixmap(&self) -> Option<&RgbaImage> { self.minimap.get_pixmap() }
     pub fn minimap_texture(&self) -> Option<TextureRegion> {
         self.regions.get(TEXTURE_NAME).map(|region| TextureRegion::with_identity(

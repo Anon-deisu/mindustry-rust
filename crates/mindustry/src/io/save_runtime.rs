@@ -880,31 +880,43 @@ pub fn reset_game_with_hooks<H: SaveRuntimeHooks>(
                     .with_runtime_services(logic, registry, None, &mut clear),
             }
         },
-        |logic, registry| {
-            hooks.borrow_mut().with_runtime_services(
-                logic,
-                registry,
-                None,
-                &mut |logic, services| {
-                    let mut frame = UnitFrameContext {
-                        state: &mut logic.state,
-                        paths: &mut logic.pathfinder,
-                        fog: &mut logic.fog,
-                        players: &mut logic.players,
-                        effects: &mut logic.effects,
-                        spawner: &mut logic.spawner,
-                        unit_physics: &mut logic.physics,
-                        services,
-                    };
-                    frame.fire_event(
-                        &mut logic.world,
-                        &mut logic.units,
-                        &mut crate::game::event_type::ResetEvent,
-                        None,
-                        None,
-                    )
-                },
-            )?;
+        |logic, registry, runtime| {
+            let mut reset = |logic: &mut Logic, services: &mut RuntimeServices<'_>| {
+                let mut frame = UnitFrameContext {
+                    state: &mut logic.state,
+                    paths: &mut logic.pathfinder,
+                    fog: &mut logic.fog,
+                    players: &mut logic.players,
+                    effects: &mut logic.effects,
+                    spawner: &mut logic.spawner,
+                    unit_physics: &mut logic.physics,
+                    services,
+                };
+                frame.fire_event(
+                    &mut logic.world,
+                    &mut logic.units,
+                    &mut crate::game::event_type::ResetEvent,
+                    None,
+                    None,
+                )
+            };
+            // ResetEvent runs before DataManager.unload, with the same live
+            // renderer resources as clear_groups and the subsequent map load.
+            match runtime {
+                Some(runtime) => {
+                    runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
+                        hooks.borrow_mut().with_runtime_services(
+                            logic,
+                            registry,
+                            Some((regions, minimap, announcement_text)),
+                            &mut reset,
+                        )
+                    })
+                }
+                None => hooks
+                    .borrow_mut()
+                    .with_runtime_services(logic, registry, None, &mut reset),
+            }?;
             hooks.borrow_mut().reset_event(logic, registry, client)
         },
         |logic, registry, event| hooks.borrow_mut().reset_completed(logic, registry, event),
@@ -923,7 +935,11 @@ pub fn reset_game(
         &ContentRegistry,
         Option<&mut dyn DataAssetRuntime>,
     ) -> io::Result<()>,
-    reset_event: impl FnOnce(&mut Logic, &ContentRegistry) -> io::Result<()>,
+    reset_event: impl FnOnce(
+        &mut Logic,
+        &ContentRegistry,
+        Option<&mut dyn DataAssetRuntime>,
+    ) -> io::Result<()>,
     reset_completed: impl FnOnce(
         &mut Logic,
         &ContentRegistry,
@@ -945,7 +961,16 @@ pub fn reset_game(
                         .map(|runtime| &mut **runtime as &mut dyn DataAssetRuntime),
                 )
             },
-            |logic| reset_event(logic, &registry.borrow()),
+            |logic| {
+                let mut runtime = runtime.borrow_mut();
+                reset_event(
+                    logic,
+                    &registry.borrow(),
+                    runtime
+                        .as_mut()
+                        .map(|runtime| &mut **runtime as &mut dyn DataAssetRuntime),
+                )
+            },
             |logic| {
                 let data = logic.state.data.clone();
                 let mut registry = registry.borrow_mut();

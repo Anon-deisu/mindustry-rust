@@ -95,9 +95,9 @@ impl Camera {
             p[1] = (p[1] - self.y) * self.scale + height as f32 * 0.5;
         };
         for command in &mut list.commands {
-            if matches!(&command.primitive, Primitive::GlyphDrawable { .. } | Primitive::BlockMask { .. }) {
-                // Native glyph vertices and framebuffer quads are generated at
-                // submission. Keep their actual C * M transform.
+            if matches!(&command.primitive, Primitive::GlyphDrawable { .. }) {
+                // Glyph placement and sorted world callbacks create their vertices
+                // natively; retain local coordinates and compose the actual C * M.
                 command.transform.mul_left(&camera);
             } else {
                 // Vertices are projected here, so the shader needs C * M * C^-1.
@@ -105,7 +105,7 @@ impl Camera {
             }
             match &mut command.primitive {
                 // Native glyph drawing owns the local integer placement.
-                Primitive::GlyphDrawable { .. } | Primitive::Caustics { .. } | Primitive::BlockMask { .. } => {}
+                Primitive::GlyphDrawable { .. } | Primitive::Caustics { .. } => {}
                 Primitive::Quad(points) | Primitive::TexturedQuad { points, .. } => {
                     for p in points {
                         point(p);
@@ -182,6 +182,10 @@ impl Camera {
                 Primitive::PopClip => {}
             }
         }
+        for request in &mut list.world_requests {
+            // World callbacks generate vertices at their sorted execution slot.
+            request.transform.mul_left(&camera);
+        }
     }
 
     /// Apply an explicit camera extent. Pixelator truncates width and height
@@ -201,6 +205,9 @@ impl Camera {
         ]);
         for command in &mut list.commands {
             command.transform.mul_left(&correction);
+        }
+        for request in &mut list.world_requests {
+            request.transform.mul_left(&correction);
         }
     }
 }

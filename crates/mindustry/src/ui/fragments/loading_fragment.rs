@@ -13,7 +13,15 @@ use crate::{
     },
 };
 
+use std::{cell::RefCell, rc::Rc};
+
+/// Clones retain the one loading UI owner for application-posted actions.
+#[derive(Clone)]
 pub struct LoadingFragment {
+    state: Rc<RefCell<LoadingState>>,
+}
+
+struct LoadingState {
     visible: bool,
     touchable: bool,
     label: String,
@@ -21,9 +29,9 @@ pub struct LoadingFragment {
     alpha: f32,
     fading: Option<(f32, f32)>,
     progress_value: f32,
-    progress: Option<Box<dyn FnMut() -> f32>>,
+    progress: Option<Rc<dyn Fn() -> f32>>,
     showing_progress: bool,
-    cancel: Option<Box<dyn FnMut()>>,
+    cancel: Option<Rc<dyn Fn()>>,
     button_visible: bool,
     bar: Bar,
     warning: WarningBar,
@@ -35,7 +43,7 @@ pub struct LoadingFragment {
     pointer: [f32; 2],
     pressed: bool,
 }
-impl Default for LoadingFragment {
+impl Default for LoadingState {
     fn default() -> Self {
         Self {
             visible: false,
@@ -61,7 +69,7 @@ impl Default for LoadingFragment {
         }
     }
 }
-impl LoadingFragment {
+impl LoadingState {
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
         self.height = height;
@@ -83,20 +91,6 @@ impl LoadingFragment {
         self.label = text.into();
         self.label_color = color;
     }
-    pub fn set_progress_provider(&mut self, progress: impl FnMut() -> f32 + 'static) {
-        self.progress = Some(Box::new(progress));
-        self.bar.reset(0.0);
-        self.showing_progress = true;
-        let value = self.sample_progress();
-        self.bar
-            .set(format!("{}%", (value * 100.0) as i32), value, Pal::ACCENT);
-    }
-    fn sample_progress(&mut self) -> f32 {
-        match &mut self.progress {
-            Some(provider) => provider(),
-            None => self.progress_value,
-        }
-    }
     pub fn set_progress(&mut self, progress: f32) {
         self.progress_value = progress;
         if !self.showing_progress {
@@ -114,14 +108,6 @@ impl LoadingFragment {
                 Pal::ACCENT,
             );
         }
-    }
-    pub fn snap_progress(&mut self) {
-        let value = self.sample_progress();
-        self.bar.snap(value);
-    }
-    pub fn set_button(&mut self, listener: impl FnMut() + 'static) {
-        self.button_visible = true;
-        self.cancel = Some(Box::new(listener));
     }
     pub fn show(&mut self, text: impl Into<String>) {
         self.button_visible = false;
@@ -151,48 +137,15 @@ impl LoadingFragment {
             }
         }
     }
-    pub fn input(&mut self, event: UiInput) {
-        if !self.captures_input() {
-            return;
-        }
-        match event {
-            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
-            UiInput::PointerDown => {
-                self.pressed = self.button_visible
-                    && self
-                        .button_bounds
-                        .contains(self.pointer[0], self.pointer[1])
-            }
-            UiInput::PointerUp => {
-                let click = self.pressed
-                    && self
-                        .button_bounds
-                        .contains(self.pointer[0], self.pointer[1]);
-                self.pressed = false;
-                if click {
-                    if let Some(cancel) = &mut self.cancel {
-                        cancel();
-                    }
-                }
-            }
-            UiInput::KeyEscape if self.button_visible => {
-                if let Some(cancel) = &mut self.cancel {
-                    cancel();
-                }
-            }
-            _ => {}
-        }
-    }
-    pub fn draw(
+    fn draw_prefix(
         &mut self,
         list: &mut DrawList,
         bundle: &Bundle,
         styles: &Styles,
-        atlas: &impl RegionSource,
         metrics: &impl TextMetrics,
-    ) {
+    ) -> Option<(Bounds, bool)> {
         if !self.visible {
-            return;
+            return None;
         }
         list.z = crate::graphics::Layer::MAX + 1.0;
         styles.drawables["black8"].draw(
@@ -234,8 +187,18 @@ impl LoadingFragment {
             500.0 * self.scale,
             40.0 * self.scale,
         );
-        if self.showing_progress {
-            let progress = self.sample_progress();
+        Some((progress_bounds, self.showing_progress))
+    }
+    fn draw_suffix(
+        &mut self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        atlas: &impl RegionSource,
+        progress_bounds: Bounds,
+        progress: Option<f32>,
+    ) {
+        if let Some(progress) = progress {
             self.bar.name = format!("{}%", (progress * 100.0) as i32);
             self.bar.draw(
                 list,
@@ -279,5 +242,127 @@ impl LoadingFragment {
             );
         }
         list.reset();
+    }
+}
+
+impl Default for LoadingFragment {
+    fn default() -> Self {
+        Self { state: Rc::new(RefCell::new(LoadingState::default())) }
+    }
+}
+
+impl LoadingFragment {
+    pub fn resize(&self, width: f32, height: f32, scale: f32) {
+        self.state.borrow_mut().resize(width, height, scale);
+    }
+    pub fn shown(&self) -> bool {
+        self.state.borrow().shown()
+    }
+    pub fn captures_input(&self) -> bool {
+        self.state.borrow().captures_input()
+    }
+    pub fn showing_progress(&self) -> bool {
+        self.state.borrow().showing_progress()
+    }
+    pub fn set_text(&self, text: impl Into<String>) {
+        let text = text.into();
+        self.state.borrow_mut().set_text(text);
+    }
+    pub fn set_text_color(&self, text: impl Into<String>, color: Color) {
+        let text = text.into();
+        self.state.borrow_mut().set_text_color(text, color);
+    }
+    pub fn set_progress_provider(&self, progress: impl Fn() -> f32 + 'static) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.progress = Some(Rc::new(progress));
+            state.bar.reset(0.0);
+            state.showing_progress = true;
+        }
+        let value = self.sample_progress();
+        self.state.borrow_mut().bar
+            .set(format!("{}%", (value * 100.0) as i32), value, Pal::ACCENT);
+    }
+    fn sample_progress(&self) -> f32 {
+        let (provider, value) = {
+            let state = self.state.borrow();
+            (state.progress.clone(), state.progress_value)
+        };
+        match provider {
+            Some(provider) => provider(),
+            None => value,
+        }
+    }
+    pub fn set_progress(&self, progress: f32) {
+        self.state.borrow_mut().set_progress(progress);
+    }
+    pub fn show_progress_bar(&self) {
+        self.state.borrow_mut().show_progress_bar();
+    }
+    pub fn snap_progress(&self) {
+        let value = self.sample_progress();
+        self.state.borrow_mut().bar.snap(value);
+    }
+    pub fn set_button(&self, listener: impl Fn() + 'static) {
+        let mut state = self.state.borrow_mut();
+        state.button_visible = true;
+        state.cancel = Some(Rc::new(listener));
+    }
+    pub fn show(&self, text: impl Into<String>) {
+        let text = text.into();
+        self.state.borrow_mut().show(text);
+    }
+    pub fn hide(&self) {
+        self.state.borrow_mut().hide();
+    }
+    pub fn update(&self, delta_seconds: f32) {
+        self.state.borrow_mut().update(delta_seconds);
+    }
+    pub fn input(&self, event: UiInput) {
+        let cancel = {
+            let mut state = self.state.borrow_mut();
+            if !state.captures_input() {
+                return;
+            }
+            match event {
+                UiInput::PointerMoved { x, y } => {
+                    state.pointer = [x, y];
+                    None
+                }
+                UiInput::PointerDown => {
+                    state.pressed = state.button_visible
+                        && state.button_bounds.contains(state.pointer[0], state.pointer[1]);
+                    None
+                }
+                UiInput::PointerUp => {
+                    let click = state.pressed
+                        && state.button_bounds.contains(state.pointer[0], state.pointer[1]);
+                    state.pressed = false;
+                    if click { state.cancel.clone() } else { None }
+                }
+                UiInput::KeyEscape if state.button_visible => state.cancel.clone(),
+                _ => None,
+            }
+        };
+        if let Some(cancel) = cancel {
+            cancel();
+        }
+    }
+    pub fn draw(
+        &self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        atlas: &impl RegionSource,
+        metrics: &impl TextMetrics,
+    ) {
+        let prefix = self.state.borrow_mut().draw_prefix(list, bundle, styles, metrics);
+        let Some((progress_bounds, showing_progress)) = prefix else {
+            return;
+        };
+        let progress = showing_progress.then(|| self.sample_progress());
+        self.state.borrow_mut().draw_suffix(
+            list, bundle, styles, atlas, progress_bounds, progress,
+        );
     }
 }

@@ -994,6 +994,9 @@ impl UnitWorld {
                     return Err(error);
                 }
             }
+            if unit.entity_kind == UnitEntityKind::Tank {
+                unit.update_tank_treads(frame.services.net.client());
+            }
             if unit.entity_kind == UnitEntityKind::TargetDummy {
                 if let Err(error) = unit.update_target_dummy(
                     world,

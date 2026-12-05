@@ -142,8 +142,12 @@ impl LogisticsRuntime {
                 true
             }
             (LogisticsBlock::StackConveyor(config), LogisticsState::StackConveyor(state)) => {
-                state.draw_cached(world, building, regions, draw);
-                state.draw(config, world, building, regions, draw);
+                if phase.cached() {
+                    state.draw_cached(world, building, regions, draw);
+                }
+                if phase.dynamic() {
+                    state.draw(config, world, building, regions, draw);
+                }
                 true
             }
             (LogisticsBlock::LaunchPad(config), LogisticsState::LaunchPad(state)) => {
@@ -283,6 +287,9 @@ impl LogisticsRuntime {
             }
             (LogisticsBlock::Duct(config), LogisticsState::Duct(state)) => {
                 for under in [true, false] {
+                    if (under && !phase.cached()) || (!under && !phase.dynamic()) {
+                        continue;
+                    }
                     draw.z = Layer::BLOCK_UNDER + 0.2;
                     for i in 0..4 {
                         if state.blending & (1 << i) != 0 {

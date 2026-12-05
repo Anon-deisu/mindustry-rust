@@ -110,8 +110,9 @@ impl EffectPreviewGeometry for Renderer {
                 rotate(&mut points, *center, *rotation);
                 out.extend(points);
             }
-            // Draw.blit goes directly to the full-screen mesh, not BoundsBatch.
-            Primitive::Caustics { .. } | Primitive::BlockMask { .. } => {}
+            // Native full-screen meshes and sorted Draw callbacks submit no
+            // BoundsBatch sprite geometry while computing effect preview bounds.
+            Primitive::Caustics { .. } => {}
             Primitive::Sprite {
                 region,
                 center,

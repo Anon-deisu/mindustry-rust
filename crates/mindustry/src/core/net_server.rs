@@ -617,6 +617,20 @@ impl NetServer {
         session.receiving_assets = false;
         self.send_world_data(net, logic, connection, write_world)
     }
+    /// Called after the initial world/asset send, at NetServer's PlayerConnect site.
+    /// The host retains this handle before serialization and invokes the event on
+    /// the same Player even when synchronous world writers change group membership.
+    pub fn player_connected(
+        logic: &mut Logic,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+        player: &crate::entities::entity_pool::EntityHandle,
+    ) -> io::Result<()> {
+        fire_network_event(
+            logic,
+            services,
+            &mut crate::game::event_type::PlayerConnect { player: player.clone() },
+        )
+    }
     pub fn connect_confirm(
         logic: &mut Logic,
         services: &mut crate::core::runtime_context::RuntimeServices<'_>,
@@ -625,7 +639,7 @@ impl NetServer {
         if services.net.connections[&connection].kicked {
             return Ok(());
         }
-        let player = services.net.connections[&connection]
+        let player_id = services.net.connections[&connection]
             .player
             .ok_or_else(|| {
                 io::Error::new(
@@ -633,11 +647,12 @@ impl NetServer {
                     "connectConfirm has no canonical player",
                 )
             })?;
-        logic.players.add(player);
+        let player = logic.players.player(player_id).reference.clone();
+        logic.players.add_handle(&player);
         fire_network_event(
             logic,
             services,
-            &mut crate::game::event_type::PlayerConnectionConfirmed { player },
+            &mut crate::game::event_type::PlayerConnectionConfirmed { player: player.clone() },
         )?;
         if services.net.connections[&connection].has_connected {
             return Ok(());
@@ -655,7 +670,7 @@ impl NetServer {
                 "[accent]{}[accent] has connected.",
                 logic
                     .players
-                    .player(player)
+                    .resolve_handle(&player)
                     .name
                     .as_deref()
                     .unwrap_or("null")
@@ -678,11 +693,10 @@ impl NetServer {
         fire_network_event(
             logic,
             services,
-            &mut crate::game::event_type::PlayerJoin { player },
+            &mut crate::game::event_type::PlayerJoin { player: player.clone() },
         )?;
         if !services.net.connections[&connection].kicked {
-            let handle = logic.players.player(player).reference.clone();
-            logic.players.resolve_handle_mut(&handle).death_timer =
+            logic.players.resolve_handle_mut(&player).death_timer =
                 crate::entities::comp::player_comp::Player::DEATH_DELAY;
             let mut frame = crate::core::runtime_context::UnitFrameContext {
                 state: &mut logic.state,
@@ -699,7 +713,7 @@ impl NetServer {
                 &mut logic.units,
                 &mut logic.combat,
                 &mut frame,
-                &handle,
+                &player,
                 logic.time.delta,
             )?;
         }

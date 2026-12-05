@@ -1,4 +1,6 @@
 // Source: core/src/mindustry/entities/comp/PayloadComp.java
+// Source: core/src/mindustry/type/Planet.java
+// Source: core/src/mindustry/core/NetClient.java (finishConnecting)
 // Source: Arc/arc-core/src/arc/util/TaskQueue.java
 //! Closures posted to Core.app, separate from simulation Time.run callbacks.
 use super::comp::payload_comp::PayloadUnitIdTask;
@@ -8,9 +10,11 @@ pub enum ApplicationTask {
     TeamCleanup(crate::game::team_cleanup_events::TeamCleanupAppTask),
     CampaignAutoUnlock,
     Runnable(std::rc::Rc<dyn Fn()>),
+    PlanetMeshReady(crate::graphics::g3d::planet_renderer::PlanetMeshReady),
     FinishLaunch { remaining_posts: u8, path: std::path::PathBuf, version: crate::core::Version },
     PayloadUnitId(PayloadUnitIdTask),
     SetState(crate::game::State),
+    ClientConnectConfirm,
     UnitDestroy(super::unit_ref::UnitRef),
 }
 

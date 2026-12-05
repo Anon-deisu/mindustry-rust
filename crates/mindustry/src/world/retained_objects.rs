@@ -391,6 +391,9 @@ fn scan_building(g: &mut Graph, build: &Building) {
 fn scan_unit(g: &mut Graph, unit: &Unit) {
     let node = Node::Unit(unit.object_id);
     g.object(node, unit.reference.reference_count());
+    if let Some(head) = &unit.head_segment {
+        g.unit(node, head);
+    }
     if let Some(power) = &unit.payload_power {
         g.ownership(node, Node::PowerGraph(power.id()));
         scan_power_graph(g, power);

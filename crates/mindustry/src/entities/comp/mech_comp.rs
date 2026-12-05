@@ -44,7 +44,9 @@ impl Unit {
     }
 
     pub fn approach(&mut self, vector: Vec2, definition: &UnitType, floor_speed: f32, delta: f32) {
-        if self.is_mech && !vector.is_zero_margin(0.001) {
+        if (self.is_mech || self.entity_kind == crate::type_::UnitEntityKind::Tank)
+            && !vector.is_zero_margin(0.001)
+        {
             self.walked = true;
         }
         let acceleration = definition.accel * self.speed(definition, floor_speed);

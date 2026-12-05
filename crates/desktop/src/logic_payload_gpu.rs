@@ -38,6 +38,7 @@ impl Renderer {
         self.logic_gpu.payload_buffers.clear();
         self.logic_gpu.payload_canvases.clear();
         self.retain_payload_logic_resources(world, units);
+        self.collect_logic_resources(world);
     }
 
     /// Source Draw.draw callbacks defer GPU mutation. Keep the original receiver,
@@ -51,13 +52,19 @@ impl Renderer {
         draw_displays: bool,
         _screen_size: [u32; 2],
     ) -> Result<(), Box<dyn Error>> {
+        self.queue_logic_building_draw(&building.object_ref(), draw, draw_displays);
+        Ok(())
+    }
+
+    pub(crate) fn queue_logic_building_draw(
+        &mut self, reference: &BuildingRef, draw: &DrawList, draw_displays: bool,
+    ) {
         self.logic_gpu.payload_requests.push(PayloadLogicDraw {
-            building: building.object_ref(),
+            building: reference.clone(),
             command_index: draw.commands.len(),
             state: PayloadDrawState::capture(draw),
             draw_displays,
         });
-        Ok(())
     }
 
     /// Called immediately after the mutable payload draw restores its original

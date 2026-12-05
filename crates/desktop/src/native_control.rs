@@ -3,7 +3,7 @@ use mindustry::{
     core::{
         runtime_context::{RuntimeServices, UnitFrameContext},
         simulation_events::{
-            CombatEventScope, ControlEventHandler, ControlEventScope, SimulationEventContext,
+            CombatEventScope, ControlEventHandler, ControlEventScope, SimulationEventContext, TileRenderContext,
         },
     },
     entities::UnitCombatAccess,
@@ -27,9 +27,7 @@ pub(super) struct NativeControlHost<'a> {
     universe: &'a mut mindustry::game::Universe,
     registry: &'a mindustry::content::ContentRegistry,
     regions: &'a dyn mindustry::graphics::draw::RegionSource,
-    blocks: &'a mut mindustry::graphics::BlockRenderer,
     fog_renderer: &'a mut mindustry::graphics::fog_renderer::FogRenderer,
-    minimap: &'a mut mindustry::graphics::minimap_renderer::MinimapRenderer,
     player_units: &'a mut dyn mindustry::io::player_serialization::PlayerUnitResolver,
     command_selection: mindustry::input::CommandSelection,
     cutscene: mindustry::input::LogicCutscene,
@@ -60,9 +58,9 @@ impl ControlEventHandler for NativeControlHost<'_> {
             service: scope.service,
             achievement: scope.achievement,
             regions: Some(self.regions),
-            blocks: Some(self.blocks),
+            blocks: Some(scope.render.blocks),
             fog_renderer: Some(self.fog_renderer),
-            minimap: Some(self.minimap),
+            minimap: Some(scope.render.minimap),
             player_units: self.player_units,
             local_player_id: Some(scope.local_player_id),
             command_selection: Some(self.command_selection.clone()),
@@ -175,9 +173,7 @@ impl crate::Application {
             universe: &mut self.universe,
             registry: &self.content,
             regions: &regions,
-            blocks: &mut self.blocks,
             fog_renderer: &mut self.fog_renderer,
-            minimap,
             player_units: &mut self.player_units,
             command_selection: self.desktop_input.handler.command_units.clone(),
             cutscene: self.desktop_input.handler.cutscene.clone(),
@@ -191,6 +187,10 @@ impl crate::Application {
         };
         let events = self.simulation_events.clone();
         let mut context = SimulationEventContext {
+            universe_draw: None,
+            render: Some(TileRenderContext {
+                blocks: &mut self.blocks, minimap, regions: &regions, viewport,
+            }),
             control: Some(&mut control),
             capture: None,
             world: &mut self.logic.world,

@@ -51,6 +51,7 @@ pub trait ControlEventHandler {
     fn handle(&mut self, scope: ControlEventScope<'_>, hosting: bool) -> io::Result<()>;
 }
 pub struct ControlEventScope<'a> {
+    pub render: TileRenderContext<'a>,
     pub events: &'a SimulationEventBus,
     pub world: &'a mut World,
     pub units: &'a mut UnitWorld,
@@ -74,6 +75,7 @@ pub fn register_native_control(events: &SimulationEventBus) {
 }
 fn dispatch_control(events:&SimulationEventBus,context:&mut SimulationEventContext<'_>,hosting:bool)->io::Result<()> {
     context.control.as_deref_mut().unwrap().handle(ControlEventScope {
+        render:context.render.as_mut().unwrap().reborrow(),
         events, world:context.world, units:context.units.world,
         combat:context.combat.as_mut().unwrap().combat,state:context.state,paths:context.paths,spawner:context.spawner,
         fog:context.fog,players:context.players,local_player_id:context.local_player_id.unwrap(),
@@ -85,6 +87,8 @@ fn dispatch_control(events:&SimulationEventBus,context:&mut SimulationEventConte
 /// All objects here remain in their canonical owning slots or are the actual
 /// detached objects being updated/created. The vectors contain only borrowed owners.
 pub struct SimulationEventContext<'a> {
+    pub universe_draw: Option<&'a mut dyn crate::graphics::g3d::UniverseDrawHost>,
+    pub render: Option<TileRenderContext<'a>>,
     pub control: Option<&'a mut dyn ControlEventHandler>,
     pub capture: Option<&'a mut dyn super::campaign_capture::CaptureEventHandler>,
     pub world: &'a mut World,
@@ -133,6 +137,20 @@ impl SimulationEventContext<'_> {
             retired_units: &self.units.retired_units,
         }.resolve(reference, &buildings, &units, &[])
     }
+    pub fn building_mut(&mut self, reference: &BuildingRef) -> &mut Building {
+        for building in &mut self.detached_buildings {
+            if building.reference == *reference {
+                return &mut **building;
+            }
+        }
+        for unit in &mut self.detached_units {
+            if let Some(payload) = crate::world::building_ref::find_in_unit_mut(unit, reference) {
+                return &mut payload.build;
+            }
+        }
+        self.world.resolve_building_ref_mut(self.units.world, reference, None)
+    }
+
 }
 
 fn resolve_unit<'a>(
@@ -294,6 +312,17 @@ impl UnitFrameContext<'_, '_> {
     ) -> io::Result<()> {
         let events = self.services.events.clone();
         let mut context = SimulationEventContext {
+            universe_draw: None,
+            render: if self.services.headless {
+                None
+            } else {
+                Some(TileRenderContext {
+                    blocks: self.services.blocks.as_deref_mut().unwrap(),
+                    minimap: self.services.minimap.as_deref_mut().unwrap(),
+                    regions: self.services.regions.unwrap(),
+                    viewport: self.services.effect_viewport.unwrap(),
+                })
+            },
             control: None,
             capture: None,
             world,
@@ -611,6 +640,105 @@ pub fn register_tile_lifecycle(events: &SimulationEventBus) {
         indexer.remove_floor_index(context.world, context.world.resolve_tile(&tile), &previous);
         indexer.add_floor_index(context.world, context.world.resolve_tile(&tile), &floor);
         context.world.block_indexer = indexer;
+        Ok(())
+    }));
+}
+
+/// The application's actual renderer fields borrowed for one synchronous event.
+/// Headless Events never register BlockRenderer's listeners.
+pub struct TileRenderContext<'a> {
+    pub blocks: &'a mut crate::graphics::BlockRenderer,
+    pub minimap: &'a mut dyn crate::graphics::minimap_renderer::MinimapMutation,
+    pub regions: &'a dyn crate::graphics::draw::RegionSource,
+    pub viewport: crate::graphics::Viewport,
+}
+impl TileRenderContext<'_> {
+    pub fn reborrow(&mut self) -> TileRenderContext<'_> {
+        TileRenderContext {
+            blocks: &mut *self.blocks,
+            minimap: &mut *self.minimap,
+            regions: self.regions,
+            viewport: self.viewport,
+        }
+    }
+}
+
+fn render_darkness(
+    world: &World, rules: &crate::game::Rules, planets: &[Planet], x: i32, y: i32,
+) -> f32 {
+    match rules.sector {
+        Some(key) => {
+            let planet = &planets[key.planet as usize];
+            world.get_darkness_sector(x, y, rules, &planet.sectors[key.id as usize], planet)
+        }
+        None => world.get_darkness(x, y, rules),
+    }
+}
+
+/// The original BlockRenderer constructor subscriptions. This is installed
+/// after Control and before UI, matching ClientLauncher.setup.
+pub fn register_block_renderer(events: &SimulationEventBus) {
+    use crate::game::event_type::{TileChangeEvent, TilePreChangeEvent};
+    events.on(&EventListener::<SimulationEvents, WorldLoadEvent>::new(|_, context, _| {
+        let team = context.players.player(context.local_player_id.unwrap()).team;
+        let rules = &context.state.rules;
+        let planets = &*context.planets;
+        let render = context.render.as_mut().unwrap();
+        render.blocks.reload(
+            context.world, context.units.world, render.regions, rules, team,
+            |world, x, y| render_darkness(world, rules, planets, x, y),
+        )?;
+        Ok(())
+    }));
+    events.run(Trigger::NewGame, |_, context| {
+        let world = &*context.world;
+        let rules = &context.state.rules;
+        let planets = &*context.planets;
+        let render = context.render.as_mut().unwrap();
+        if render.blocks.new_game(world, rules, |world, x, y| {
+            render_darkness(world, rules, planets, x, y)
+        })? {
+            render.minimap.update_all(&crate::graphics::minimap_renderer::MinimapWorld {
+                world, rules,
+                darkness: &|x, y| render_darkness(world, rules, planets, x, y),
+            });
+        }
+        Ok(())
+    });
+    events.on(&EventListener::<SimulationEvents, TilePreChangeEvent>::new(|_, context, event| {
+        let tile = event.tile.as_ref().unwrap();
+        let center = context.world.resolve_tile(tile).build.as_ref().is_none_or(|building| {
+            context.building(building).tile_ref() == tile
+        });
+        let darkness = render_darkness(
+            context.world, &context.state.rules, context.planets, tile.x(), tile.y(),
+        );
+        context.render.as_mut().unwrap().blocks.before_tile_change(context.world, tile, darkness, center);
+        Ok(())
+    }));
+    events.on(&EventListener::<SimulationEvents, TileChangeEvent>::new(|_, context, event| {
+        let tile = event.tile.as_ref().unwrap();
+        let visible = if let Some(reference) = context.world.resolve_tile(tile).build.clone() {
+            let building = context.building(&reference);
+            let team = context.players.player(context.local_player_id.unwrap()).team;
+            let visible = !context.world.defense.in_fog_to(building, team).unwrap_or_else(|| {
+                context.fog.building_in_fog(
+                    building, team, context.world, &context.state.rules, context.state.is_campaign(),
+                )
+            });
+            context.building_mut(&reference).was_visible = visible;
+            visible
+        } else {
+            true
+        };
+        let center = context.world.resolve_tile(tile).build.as_ref().is_none_or(|building| {
+            context.building(building).tile_ref() == tile
+        });
+        let darkness = render_darkness(
+            context.world, &context.state.rules, context.planets, tile.x(), tile.y(),
+        );
+        let render = context.render.as_mut().unwrap();
+        render.blocks.after_tile_change(context.world, tile, render.viewport, darkness, visible, center);
         Ok(())
     }));
 }
