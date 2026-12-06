@@ -1,3 +1,5 @@
+> Latest125e: original ItemTurret ammo bar restored; actual Salvo empty/full/consumed states accepted. [SNAPSHOT125E](SNAPSHOT125E.md).
+
 > Latest125d: campaign lifecycle UI and shared Console API increment; exact versioned native scope is in [SNAPSHOT125D](SNAPSHOT125D.md).
 
 > Latest124b: six native Console read/mutation expressions accepted with changes restored; named-field scope and build reuse are documented in [SNAPSHOT124B](SNAPSHOT124B.md). Historical123g NOT_SENT remains unchanged.

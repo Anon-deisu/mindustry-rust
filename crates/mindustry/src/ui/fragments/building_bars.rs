@@ -13,7 +13,7 @@ use crate::{
     ui::{Bundle, bar::Bar, element::Bounds, format::format_amount},
     world::{
         Block, Building, BuildingRef,
-        blocks::{Attributes, distribution::runtime::{LogisticsBlock, requested_power_of}},
+        blocks::{Attributes, defense::turrets::TurretDefinition, distribution::runtime::{LogisticsBlock, requested_power_of}},
         consumers::Consumer,
     },
 };
@@ -30,6 +30,7 @@ enum BarKind {
     Health,
     Power { buffered: bool, capacity: f32 },
     Items,
+    ItemAmmo,
     Liquid(ContentRef),
     CurrentLiquid,
     Special(power::PowerBarKind),
@@ -53,7 +54,7 @@ impl BarKind {
 
     fn clamp_initial(self) -> bool {
         match self {
-            Self::Health => false,
+            Self::Health | Self::ItemAmmo => false,
             Self::Special(kind) => kind.clamp_initial(),
             Self::Crafter(kind) => kind.clamp_initial(),
             Self::Mining(kind) => kind.clamp_initial(),
@@ -113,6 +114,19 @@ impl BarKind {
                 let total = building.items.as_ref().unwrap().total();
                 Bar::new(bundle.format("bar.items", &[&total.to_string()]), Pal::ITEMS,
                     total as f32 / block.item_capacity as f32)
+            }
+            Self::ItemAmmo => {
+                let config = world.defense.turrets.blocks[&building.block.object_id()].borrow();
+                let state = if let Some(payload) = world
+                    .building_ref_parts(units)
+                    .find_payload(&building.reference)
+                {
+                    payload.defense.as_deref().unwrap().turret.as_ref().unwrap()
+                } else {
+                    &world.defense.turrets.states[&building.id]
+                };
+                Bar::new(bundle.get("stat.ammo").unwrap(), Pal::AMMO,
+                    state.total_ammo as f32 / config.max_ammo as f32)
             }
             Self::Liquid(id) => {
                 let liquid = world.liquids.resolve(&id);
@@ -247,6 +261,13 @@ fn kinds(world: &World, building: &Building, block: &Block) -> Vec<(String, BarK
             if config.base.activation_time > 0.0 {
                 put(&mut kinds, "activationtimer".to_owned(), BarKind::BuildTurretActivation);
             }
+        }
+    }
+
+    // ItemTurret.setBars appends ammo after the inherited building bars.
+    if let Some(handle) = world.defense.turrets.blocks.get(&building.block.object_id()) {
+        if matches!(&*handle.borrow(), TurretDefinition::Item(_)) {
+            put(&mut kinds, "ammo".to_owned(), BarKind::ItemAmmo);
         }
     }
 

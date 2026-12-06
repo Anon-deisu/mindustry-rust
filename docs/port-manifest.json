@@ -17,8 +17,8 @@
   "rust_source_files": 1225,
   "rust_source_scope": {
     "mode": "explicit_snapshot",
-    "snapshot": "docs/snapshots/diagnostic125d-src.json",
-    "sha256": "944205a453ccb421f2d1b5bf4d94df40c20b9ca5950a2144210fab17762aff7b",
+    "snapshot": "docs/snapshots/diagnostic125e-src.json",
+    "sha256": "7a302b191ba992118affb4cc73233f7bb48104443186ac2596548d7151c8f021",
     "files": {
       "Cargo.lock": "23b921043b4b5408090105229d6d4a65256212e47f592fc8c2f2fe863ade081d",
       "Cargo.toml": "64f09d8b5a9502b38d7e5daba11b9d0709bdb7a40017b2cb5d91a9595fa3ef7f",
@@ -876,7 +876,7 @@
       "crates/mindustry/src/ui/format.rs": "7019009119146c0f55ca23391dd43a85c5daf05302bdaa21624f2d1751841564",
       "crates/mindustry/src/ui/fragments/block_config_fragment.rs": "8a1bdbc65a6cbac76c89674363b5ee5568941ba5ab9d8d53baaeac45ad22e46e",
       "crates/mindustry/src/ui/fragments/block_inventory_fragment.rs": "814303988adbc5ef512fd6a99036a64e932249e13d29875f59dcd8dd5d1438a4",
-      "crates/mindustry/src/ui/fragments/building_bars.rs": "30f61963b44bd0efb825b14b0d7f66ce106b8a14225458c9323f2562e569efda",
+      "crates/mindustry/src/ui/fragments/building_bars.rs": "a1fa8190e28b794c0930e57c74de28d16e4675af968b187a9f82de097569c47d",
       "crates/mindustry/src/ui/fragments/building_bars/campaign.rs": "2c04e3efc82457642824c4c597c49c91a8179413a3f310d70329fa326ad45d8c",
       "crates/mindustry/src/ui/fragments/building_bars/crafters.rs": "c11cd5ce5c7156814b149107159cbb644c97c55022932523a6daff5a32466fb9",
       "crates/mindustry/src/ui/fragments/building_bars/diode.rs": "07ada5fe9c8341354e7e686475859b255da80c9e9f5acce93bb76ef5a3a970e4",
@@ -1923,7 +1923,7 @@
       "crates/mindustry/src/ui/unlock_notification.rs": "99288b6975b4a001a30b4ba9750d003367ad3fc0e37c349a3c5594f899b52b14",
       "crates/mindustry/src/ui/unlock_runtime.rs": "4ec7c32e2719b5bd4ed6f8fd18bf6908f1d7238953f6fca93510b09a43bbc99e"
     },
-    "source_root": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic125d-src"
+    "source_root": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic125e-src"
   },
   "non_file_source_references": [
     {

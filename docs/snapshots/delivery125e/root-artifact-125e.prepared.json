@@ -1,0 +1,93 @@
+{
+  "snapshot": "diagnostic125e",
+  "executable": "Mindustry.exe",
+  "sha256": "4a76cdd6258254f3a7b5139d5db1eacdac3247c9bc96be2ddae9aae1a7979fa8",
+  "source_snapshot": "diagnostic125e-src",
+  "source_manifest": "target/verification/diagnostic125e-src.json",
+  "source_manifest_sha256": "7a302b191ba992118affb4cc73233f7bb48104443186ac2596548d7151c8f021",
+  "source_files": 1902,
+  "previous_snapshot": "diagnostic125d",
+  "previous_sha256": "eeb3fbd0a74eb61c980d18e4b605ef8a7224b5147afd5a437849bc3353fa4d63",
+  "previous_artifact_record": "target/verification/root-artifact-125d.json",
+  "launcher": "Play-Mindustry.cmd",
+  "assets": "target/assets",
+  "updated_utc": "2026-12-06T12:51:59.692425+00:00",
+  "verification": [
+    "target/verification/check125e-evidence.json",
+    "target/verification/build125e-evidence.json",
+    "target/verification/build125e-server-evidence.json",
+    "target/verification/root-native125e-acceptance.json"
+  ],
+  "build_scope": "Fixed125e workspace check, desktop and server builds all completed with zero errors.",
+  "verified_scope": "Empty Salvo (totalAmmo0) shows localized stat.ammo label and empty bar. Copper source supplies actual totalAmmo30/maxAmmo30 and the orange bar fills. Real same-source click clear leaves item_source=(None,...); supply stops before firing. At frame745 three live bullets/27ammo; after completed burst totalAmmo26; controlled and normal hover show reduced orange fill. The full to26/30 bar reduction is57physical pixels; expected56.8pixels, difference0.2pixel from rasterization. The label is original fixed stat.ammo, not a numeric ammo counter. Original user settings hash unchanged;960frames exited naturally0.",
+  "verified": [
+    "Empty Salvo (totalAmmo0) shows localized stat.ammo label and empty bar.",
+    "Copper source supplies actual totalAmmo30/maxAmmo30 and the orange bar fills.",
+    "Real same-source click clear leaves item_source=(None,...); supply stops before firing.",
+    "At frame745 three live bullets/27ammo; after completed burst totalAmmo26; controlled and normal hover show reduced orange fill.",
+    "The full to26/30 bar reduction is57physical pixels; expected56.8pixels, difference0.2pixel from rasterization.",
+    "The label is original fixed stat.ammo, not a numeric ammo counter.",
+    "Original user settings hash unchanged;960frames exited naturally0."
+  ],
+  "scope_limits": [
+    "Native coverage is Salvo as representative of the generic ItemTurret bar path; other turret types were not individually rerun.",
+    "No broad gameplay completion or unrelated OOM regression claim."
+  ],
+  "root_acceptance_record": "target/verification/root-native125e-acceptance.json",
+  "root_acceptance_record_sha256": "9db0993b60b93a2ea928995cfe3af78619ac57e0af39d5a12fa7b8200c209ae2",
+  "versioned_native_acceptance": {
+    "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+    "accepted_utc": "2026-12-06T12:36:50.640052+00:00",
+    "snapshot": "diagnostic125e",
+    "source_snapshot": "target\\verification\\diagnostic125e-src",
+    "source_files_verified": 1902,
+    "source_manifest_sha256": "7a302b191ba992118affb4cc73233f7bb48104443186ac2596548d7151c8f021",
+    "desktop_sha256": "4a76cdd6258254f3a7b5139d5db1eacdac3247c9bc96be2ddae9aae1a7979fa8",
+    "native_acceptance_record": "target\\verification\\user-turret-ammo127\\native\\acceptance125e.json",
+    "native_acceptance_sha256": "106ae39578f89033d361577a465b45b04049db47589b91c692d3dc14273f3c3d",
+    "verified": [
+      "Empty Salvo (totalAmmo0) shows localized stat.ammo label and empty bar.",
+      "Copper source supplies actual totalAmmo30/maxAmmo30 and the orange bar fills.",
+      "Real same-source click clear leaves item_source=(None,...); supply stops before firing.",
+      "At frame745 three live bullets/27ammo; after completed burst totalAmmo26; controlled and normal hover show reduced orange fill.",
+      "The full to26/30 bar reduction is57physical pixels; expected56.8pixels, difference0.2pixel from rasterization.",
+      "The label is original fixed stat.ammo, not a numeric ammo counter.",
+      "Original user settings hash unchanged;960frames exited naturally0."
+    ],
+    "scope_limits": [
+      "Native coverage is Salvo as representative of the generic ItemTurret bar path; other turret types were not individually rerun.",
+      "No broad gameplay completion or unrelated OOM regression claim."
+    ],
+    "native_run": {
+      "record": "target/verification/user-turret-ammo127/native/native125e/run.json",
+      "pid": 12520,
+      "exit_code": 0,
+      "frames": 960
+    },
+    "root_review": "Root reviewed originalItemTurret.setBars-matching generic registration and actual state resolver, directly viewed empty/full/consumed framebuffer comparison, checked corresponding0/30/26ammo traces and pixel reduction57versus56.8expected, and verified all1902source/exe/evidence hashes.",
+    "only_changed_file": "crates/mindustry/src/ui/fragments/building_bars.rs",
+    "current_root_not_yet_replaced": true,
+    "user_settings_unchanged": true,
+    "new_tests_added_or_run": false
+  },
+  "native_runs": {
+    "ammo": {
+      "record": "target/verification/user-turret-ammo127/native/native125e/run.json",
+      "pid": 12520,
+      "exit_code": 0,
+      "frames": 960
+    }
+  },
+  "user_settings_unchanged": true,
+  "only_changed_file": "crates/mindustry/src/ui/fragments/building_bars.rs",
+  "root_visual_approval": true,
+  "root_visual_approval_scope": "Only the observations and original runtime versions named in the linked root acceptance record.",
+  "historical_records": {
+    "root-native125d-acceptance.json": "b83c111b71a127608659bd2b6f6e77f07427149f71acb3c064c6816a6fbbfb5e",
+    "root-native124b-acceptance.json": "3ff3a01c6e7892bc36b053d9a3e007cf7267ea6dc6f103e5c2eee32283621495",
+    "root-native123g-acceptance.json": "0a45336baafd2b3cc3565d57049a148cd2df2dff8ea9dc6578fb4d9b917a866b",
+    "root-visual-supplement123.json": "a4599dc7c30205056e608a35272d34bc51faec43eed18fed436e069fe43833e4"
+  },
+  "historical_scope": "Prior125d campaign/research,124b Console and123g save/load/Join records keep their original versions. Current125e native scope is one representative Salvo ammo-bar route, not all turret or unrelated OOM verification.",
+  "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c"
+}

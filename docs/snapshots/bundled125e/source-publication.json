@@ -1,0 +1,8 @@
+{
+  "snapshot": "diagnostic125e-src",
+  "source_manifest": "target/verification/diagnostic125e-src.json",
+  "source_manifest_sha256": "7a302b191ba992118affb4cc73233f7bb48104443186ac2596548d7151c8f021",
+  "base_source_commit": "2f20006781a6fa7474342a10191a35a8db2aeb20",
+  "exact_source": "Mindustry-Bundled-Source.zip/game + game-source-manifest.json",
+  "publication_status": "Complete corresponding source archive included independently of concurrent Git publication."
+}

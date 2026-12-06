@@ -1,0 +1,39 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic125e-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\user-turret-ammo127\\native\\native125e\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "960",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\user-turret-ammo127\\native\\native125e\\input.events"
+  ],
+  "exe_sha256": "4a76cdd6258254f3a7b5139d5db1eacdac3247c9bc96be2ddae9aae1a7979fa8",
+  "source_manifest": "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic125e-src.json",
+  "source_manifest_sha256": "7a302b191ba992118affb4cc73233f7bb48104443186ac2596548d7151c8f021",
+  "user_settings_before": "ba0ded9aa35a16e0b3673218de4dd78c38dc33ced9bcc949a3d164f73ff73953",
+  "started_utc": "2026-12-06T12:31:18.242659+00:00",
+  "scope": "Real menu, Salvo placement, empty hover, real copper source configuration, full hover, same-source click clear, controlled firing, consumed hover. No direct world edits.",
+  "pid": 12520,
+  "exit_code": 0,
+  "user_settings_after": "ba0ded9aa35a16e0b3673218de4dd78c38dc33ced9bcc949a3d164f73ff73953",
+  "captures": {
+    "consumed-ammo-controlled-hover.png": "668ee084a1925b9f841d4c4807f0a12e4294400a2c19ad05cd11e40464d3bd64",
+    "consumed-ammo-hover.png": "41a33dd01c5d093775731f938e514f9d1d6c64b7b46140f494583b4a7e12eeaa",
+    "empty-ammo-hover.png": "8e988fe5abc57d9b343219eda3b5eb7cf1a19f238956c74de5561bfd2340842a",
+    "full-ammo-hover.png": "0dfc2f679c10ffa34d398fdaffacce9099820d167df7a6776c20c379a5f2d556",
+    "source-config.png": "f6d48e4650f1ece575ca8ff818c35c5d7c188c66f4d7a36cf307e4b3680065a2"
+  },
+  "ended_utc": "2026-12-06T12:31:56.248682+00:00"
+}

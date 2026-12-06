@@ -1,0 +1,97 @@
+{
+  "recorded_utc": "2026-12-06T12:55:41.903579+00:00",
+  "executable": "Mindustry-Bundled.exe",
+  "executable_bytes": 75223552,
+  "executable_sha256": "8f17355e5e6f1c7df93b2b5659dac927f6526846d15f945ab57aa5b4235e9bb3",
+  "embedded_archive_offset": 197018,
+  "embedded_archive_bytes": 74964943,
+  "embedded_archive_sha256": "0ff9cc3e7a7553e6c5f82ad4a5b4c807b813da18a741d822c43a97d293896fe0",
+  "embedded_files_verified": 2923,
+  "embedded_asset_files": 2881,
+  "embedded_asset_bytes": 65259103,
+  "official_asset_files_verified": 2874,
+  "game_snapshot": "diagnostic125e",
+  "embedded_game_sha256": "4a76cdd6258254f3a7b5139d5db1eacdac3247c9bc96be2ddae9aae1a7979fa8",
+  "game_source_commit": null,
+  "game_source_base_commit": "2f20006781a6fa7474342a10191a35a8db2aeb20",
+  "game_source_binding": "Complete corresponding source archive, exactly matched to the immutable 125e manifest; the base commit is not represented as the bundled final source.",
+  "game_source_manifest_sha256": "7a302b191ba992118affb4cc73233f7bb48104443186ac2596548d7151c8f021",
+  "source_archive": "Mindustry-Bundled-Source.zip",
+  "source_archive_bytes": 6284737,
+  "source_archive_sha256": "21e9de31601bd2010462617421fd54cb0890b919f9be67a179938e47729d28e9",
+  "game_source_files_verified": 1902,
+  "source_archive_entries_reread_verified": 1962,
+  "source_archive_complete_actual_bytes_readback": true,
+  "bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "src/bundle_info.rs": "80a0aae99318c9767e6dcdecf84932942f09b00c93e55577038634fe3f6d5029"
+  },
+  "build_evidence": "target/verification/delivery125e/bundle-staging/build-evidence.json",
+  "native_acceptance": "Accepted according to the linked 125e root record; current wrapper not executed.",
+  "game_native_acceptance": {
+    "record": "target/verification/root-native125e-acceptance.json",
+    "sha256": "9db0993b60b93a2ea928995cfe3af78619ac57e0af39d5a12fa7b8200c209ae2",
+    "verified": [
+      "Empty Salvo (totalAmmo0) shows localized stat.ammo label and empty bar.",
+      "Copper source supplies actual totalAmmo30/maxAmmo30 and the orange bar fills.",
+      "Real same-source click clear leaves item_source=(None,...); supply stops before firing.",
+      "At frame745 three live bullets/27ammo; after completed burst totalAmmo26; controlled and normal hover show reduced orange fill.",
+      "The full to26/30 bar reduction is57physical pixels; expected56.8pixels, difference0.2pixel from rasterization.",
+      "The label is original fixed stat.ammo, not a numeric ammo counter.",
+      "Original user settings hash unchanged;960frames exited naturally0."
+    ],
+    "scope_limits": [
+      "Native coverage is Salvo as representative of the generic ItemTurret bar path; other turret types were not individually rerun.",
+      "No broad gameplay completion or unrelated OOM regression claim."
+    ]
+  },
+  "game_native_execution_evidence": {
+    "user-turret-ammo127/native/acceptance125e.json": {
+      "record": "target/verification/user-turret-ammo127/native/acceptance125e.json",
+      "sha256": "106ae39578f89033d361577a465b45b04049db47589b91c692d3dc14273f3c3d"
+    }
+  },
+  "root_artifact_record": {
+    "record": "target/verification/delivery125e/root-artifact-125e.prepared.json",
+    "sha256": "daa9266c345b7f4c6e14daca275458e21b5692dbb2f8133f5ff8c8d6b03d520f"
+  },
+  "historical_supplements": {
+    "historical-visual-supplement122.json": {
+      "record": "target/verification/root-visual-supplement122.json",
+      "sha256": "7c9cf681f5ffc9f04aeebb8f1a6143c4c525145b23187ef0caefd0111480ec6b"
+    },
+    "historical-visual-supplement123.json": {
+      "record": "target/verification/root-visual-supplement123.json",
+      "sha256": "a4599dc7c30205056e608a35272d34bc51faec43eed18fed436e069fe43833e4"
+    },
+    "historical-game-native-acceptance123g.json": {
+      "record": "target/verification/root-native123g-acceptance.json",
+      "sha256": "0a45336baafd2b3cc3565d57049a148cd2df2dff8ea9dc6578fb4d9b917a866b"
+    },
+    "historical-game-native-acceptance124b.json": {
+      "record": "target/verification/root-native124b-acceptance.json",
+      "sha256": "3ff3a01c6e7892bc36b053d9a3e007cf7267ea6dc6f103e5c2eee32283621495"
+    },
+    "historical-game-native-acceptance125d.json": {
+      "record": "target/verification/root-native125d-acceptance.json",
+      "sha256": "b83c111b71a127608659bd2b6f6e77f07427149f71acb3c064c6816a6fbbfb5e"
+    }
+  },
+  "versioned_native_scope": "Actual125e Salvo ammo-bar states only; historical campaign and API evidence retains its original versions. No all-turret or OOM claim.",
+  "current_wrapper_native_executions": 0,
+  "cache_policy": "one fixed managed cache; completion marker reuses same package; only obsolete previous-manifest files are removed on package update",
+  "user_data": "%APPDATA%/MindustryRust/user-data; outside resource cache; explicit --data-dir overrides through the original game parser",
+  "runtime_processes": "Rust bootstrap plus the unchanged embedded diagnostic125e game child; bootstrap waits for and returns the actual child exit code",
+  "composition_verification": {
+    "record": "target/verification/delivery125e/bundle-staging/composition-verification.json",
+    "sha256": "6e3cda24f380a1524e1c7cec2c1b7778340ac43f791653025934b8ef0ceca920"
+  },
+  "build_evidence_sha256": "63f80d7ec23e9df408fa9399021e49a384bfd985e41ebca9ccdf6140e5ff9cae",
+  "historical_bootstrap_native_acceptance": {
+    "record": "target/verification/bundled114c-native-acceptance.json",
+    "sha256": "f75d378cd181847f5e0b2ed8c994619310b788754da8030ae8cdd19c3b893173",
+    "not_relabelled_125e": true
+  }
+}

@@ -1,3 +1,7 @@
+# Latest checkpoint: 125e
+
+The original ItemTurret ammo hover bar is restored. Actual Salvo ammo0/30/26 and proportional orange fill passed the960-frame run. One source file changed over125d. [Scope, evidence and delivery](docs/SNAPSHOT125E.md). Root and embedded-assets builds are125e.
+
 # Latest checkpoint: 125d
 
 The fixed1902-file desktop/server source integrates campaign lifecycle UI and shared Console APIs. [Actual versioned acceptance and delivery](docs/SNAPSHOT125D.md) distinguishes125d campaign observations from125a API/schematic and125c Sector runs. Root and embedded-assets builds are125d; this checkpoint does not claim full campaign or API parity.

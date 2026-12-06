@@ -1,0 +1,84 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+35 move 652.5 472.5
+36 left down
+37 left up
+50 text Maze
+65 move 351 390
+66 left down
+67 left up
+80 move 712.5 222
+81 left down
+82 left up
+95 move 840 927
+96 left down
+97 left up
+230 trace sandbox-player
+240 key 1 down
+241 key 1 up
+243 key 0 down
+244 key 0 up
+247 trace salvo-selected
+250 move 803 397
+251 left down
+252 left up
+315 trace salvo-built
+320 right down
+321 right up
+330 move 819 381
+355 trace empty-ammo-hover
+355 capture D:/MDT/mindustryrust/target/verification/user-turret-ammo127/native/native125e/empty-ammo-hover.png
+380 key 3 down
+381 key 3 up
+383 key 1 down
+384 key 1 up
+386 key 6 down
+387 key 6 up
+390 trace source-selected
+400 move 771 397
+401 left down
+402 left up
+465 trace source-built
+470 right down
+471 right up
+480 move 771 397
+481 left down
+482 left up
+495 capture D:/MDT/mindustryrust/target/verification/user-turret-ammo127/native/native125e/source-config.png
+510 move 681 447
+511 left down
+512 left up
+540 trace copper-fed
+550 move 819 381
+580 trace full-ammo-hover
+580 capture D:/MDT/mindustryrust/target/verification/user-turret-ammo127/native/native125e/full-ammo-hover.png
+600 move 771 397
+601 left down
+602 left up
+610 left down
+611 left up
+640 trace copper-source-cleared
+650 move 819 381
+651 key ctrl down
+652 left down
+653 left up
+654 key ctrl up
+660 trace turret-control-selected
+720 move 675 225
+735 trace before-shoot
+740 left down
+750 left up
+745 trace shooting
+780 move 675 525
+815 trace consumed-ammo-controlled-hover
+815 capture D:/MDT/mindustryrust/target/verification/user-turret-ammo127/native/native125e/consumed-ammo-controlled-hover.png
+830 move 531 669
+831 key ctrl down
+832 left down
+833 left up
+834 key ctrl up
+880 trace returned-to-core
+890 move 819 381
+930 trace consumed-ammo-hover
+930 capture D:/MDT/mindustryrust/target/verification/user-turret-ammo127/native/native125e/consumed-ammo-hover.png
