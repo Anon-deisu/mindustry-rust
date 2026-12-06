@@ -289,7 +289,7 @@ impl EntityWriter<'_> {
                 Field::Abilities => {
                     out.write_u8(unit.abilities.len() as u8)?;
                     for ability in &unit.abilities {
-                        out.write_f32(ability.data().data)?;
+                        out.write_f32(ability.data().data.get())?;
                     }
                 }
                 Field::Ammo => out.write_f32(unit.ammo)?,
@@ -703,8 +703,8 @@ impl EntityReader<'_> {
         unit.vel = value.vel;
         unit.x = value.x;
         unit.y = value.y;
-        for (ability, data) in unit.abilities.iter_mut().zip(value.abilities) {
-            ability.data_mut().data = data;
+        for (ability, data) in unit.abilities.iter().zip(value.abilities) {
+            ability.data().data.set(data);
         }
         if class == 49 {
             unit.target_dummy_building = self

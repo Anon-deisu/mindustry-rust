@@ -1,0 +1,16 @@
+5 move 850 85
+6 left down
+7 move 100 650
+8 left up
+20 capture D:/MDT/mindustryrust/target/verification/native122c-ability/join/menu.png
+30 move 307.5 262.5
+31 left down
+32 left up
+45 capture D:/MDT/mindustryrust/target/verification/native122c-ability/join/play.png
+60 move 652.5 367.5
+61 left down
+62 left up
+90 trace join-after-click
+90 capture D:/MDT/mindustryrust/target/verification/native122c-ability/join/join.png
+180 capture D:/MDT/mindustryrust/target/verification/native122c-ability/join/join-later.png
+200 trace join-final

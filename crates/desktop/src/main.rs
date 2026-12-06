@@ -1247,6 +1247,16 @@ impl Application {
             return;
         }
         if self.logic.state.is_game() && !self.ui.has_dialog() {
+            let native = self.native.as_ref().unwrap();
+            let (consumed, save) = self.desktop_input.schematic_controls_input(
+                &event, self.input.pointer, native.window.inner_size().width as f32,
+                native.window.scale_factor() as f32 * self.ui_scale,
+                self.ui.hud.shown(), &self.bindings, &self.ui.bundle, native.renderer.font_metrics(),
+            );
+            if consumed {
+                if save { self.dispatch_ui_actions(vec![UiAction::SaveCapturedSchematic], event_loop); }
+                return;
+            }
             let plan_consumed = if plan_focused && matches!(&event, UiInput::PointerMoved { .. }) {
                 focused_plan_consumed
             } else {
@@ -1971,6 +1981,12 @@ impl Application {
                 &context,
             );
             overlay_captured || keyboard_captured
+                || self.desktop_input.schematic_controls_has_mouse(
+                    self.input.pointer, size.width as f32,
+                    self.native.as_ref().unwrap().window.scale_factor() as f32 * self.ui_scale,
+                    self.ui.hud.shown(), &self.bindings, &self.ui.bundle,
+                    self.native.as_ref().unwrap().renderer.font_metrics(),
+                )
                 || minimap_has_mouse
                 || self.ui.hud.has_mouse(self.input.pointer, &self.logic)
                 || self.ui.hud_unit_info.has_mouse(self.input.pointer)

@@ -172,6 +172,8 @@ pub struct PlacementFragment {
     pub menu_hover_block: Option<ContentRef>,
     pub flow: super::placement_flow::PlacementFlow,
     hovered_building: Option<crate::world::BuildingRef>,
+    hovered_unit: Option<crate::entities::unit_ref::UnitRef>,
+    unit_hover: super::unit_hover_view::UnitHoverView,
     hovered_bounds: Option<Bounds>,
     building_bars: super::building_bars::BuildingBars,
     building_consumption: super::building_consumption::BuildingConsumption,
@@ -193,6 +195,8 @@ impl Default for PlacementFragment {
             menu_hover_block: None,
             flow: super::placement_flow::PlacementFlow::default(),
             hovered_building: None,
+            hovered_unit: None,
+            unit_hover: super::unit_hover_view::UnitHoverView::default(),
             hovered_bounds: None,
             building_bars: super::building_bars::BuildingBars::default(),
             building_consumption: super::building_consumption::BuildingConsumption::default(),
@@ -220,6 +224,8 @@ impl PlacementFragment {
         *selected = None;
         self.menu_hover_block = None;
         self.hovered_building = None;
+        self.hovered_unit = None;
+        self.unit_hover.clear();
         self.hovered_bounds = None;
         self.building_bars.clear();
         self.building_consumption.clear();
@@ -468,16 +474,30 @@ impl PlacementFragment {
         scene_has_mouse: bool, selected: Option<&ContentRef>,
     ) {
         self.hovered_building = None;
+        self.hovered_unit = None;
         let blocked = scene_has_mouse || self.frame().contains(self.pointer[0],self.pointer[1]) || self.hovered_bounds.is_some_and(|b| b.contains(self.pointer[0], self.pointer[1]));
         if !blocked {
             let player = logic.players.player(player_id);
-            let unit_hover = logic.units.units_in_rect(
+            // Units.closestOverlap retains the nearest original unit; equal
+            // distances keep the first quadtree result, as in the source.
+            let mut closest_distance = 0.0;
+            for reference in logic.units.units_in_rect(
                 &logic.world, Some(player.team), crate::arc::math::Rect::new(cursor[0]-5.0,cursor[1]-5.0,10.0,10.0),
-            ).iter().any(|reference| {
-                let unit = logic.units.resolve_ref(&logic.world, reference, None);
-                unit.is_valid() && player.unit.as_ref() != Some(reference) && logic.units.resolve_unit_type(unit.type_ref()).hoverable
-            });
-            if !unit_hover {
+            ) {
+                let unit = logic.units.resolve_ref(&logic.world, &reference, None);
+                let local = matches!(&unit.controller,
+                    crate::entities::units::unit_controller::UnitControllerKind::Player(controller)
+                        if controller.ptr_eq(&player.reference));
+                if !unit.is_valid() || local || !logic.units.resolve_unit_type(unit.type_ref()).hoverable {
+                    continue;
+                }
+                let distance = (unit.x - cursor[0]).powi(2) + (unit.y - cursor[1]).powi(2);
+                if self.hovered_unit.is_none() || distance < closest_distance {
+                    self.hovered_unit = Some(reference);
+                    closest_distance = distance;
+                }
+            }
+            if self.hovered_unit.is_none() {
                 if let Some(tile) = logic.world.tile_world(cursor[0], cursor[1]) {
                     let rules = &logic.state.rules;
                     let in_tile_area = !rules.limit_map_area || crate::arc::math::Rect::new(
@@ -505,17 +525,41 @@ impl PlacementFragment {
                 }
             }
         }
-        if self.menu_hover_block.as_ref().or(selected).is_some() || self.hovered_building.is_none() { self.hovered_bounds = None; }
+        if self.menu_hover_block.as_ref().or(selected).is_some()
+            || (self.hovered_building.is_none() && self.hovered_unit.is_none())
+        {
+            self.hovered_bounds = None;
+        }
     }
 
     pub fn draw_building_hover(
         &mut self, list: &mut DrawList, selected: Option<&ContentRef>, logic: &Logic,
         player_team: crate::TeamId, network_active: bool, bundle: &Bundle, styles: &Styles, metrics: &dyn crate::ui::element::TextMetrics,
         bar_top_width: f32,
+        settings: &crate::arc::settings::Settings,
+        icons: &crate::ui::fonts::ContentIcons,
         planets: &crate::content::Planets,
         presets: &crate::content::SectorPresets,
     ) {
-        if self.menu_hover_block.as_ref().or(selected).is_some() { self.hovered_bounds = None; self.building_bars.clear(); self.building_consumption.clear(); return; }
+        if self.menu_hover_block.as_ref().or(selected).is_some() {
+            self.hovered_bounds = None;
+            self.building_bars.clear();
+            self.building_consumption.clear();
+            self.unit_hover.clear();
+            return;
+        }
+        if let Some(reference) = self.hovered_unit.as_ref() {
+            self.building_bars.clear();
+            self.building_consumption.clear();
+            self.unit_hover.prepare(logic, reference, player_team, network_active, settings, icons, bundle);
+            let height = self.unit_hover.height(logic, reference, network_active, settings, icons, self.scale, bundle, metrics);
+            let bounds = Bounds::new(self.frame().x, 254.0 * self.scale, 302.0 * self.scale, height);
+            self.hovered_bounds = Some(bounds);
+            self.unit_hover.draw(list, logic, reference, network_active, settings, icons, bounds,
+                self.scale, bundle, metrics, logic.time.delta, bar_top_width);
+            return;
+        }
+        self.unit_hover.clear();
         let Some(reference) = self.hovered_building.as_ref() else { self.hovered_bounds = None; self.building_consumption.hide(); return; };
         self.building_bars.prepare(logic,reference,player_team,bundle);
         self.building_consumption.prepare(logic,reference,player_team,planets,presets);

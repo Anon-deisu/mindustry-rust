@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/abilities/MoveEffectAbility.java
+use std::cell::Cell;
 use super::{AbilityData, AbilityUnit, AbilityWorld};
 use crate::{
     TeamId,
@@ -37,14 +38,14 @@ pub struct MoveEffectAbility {
     pub parentize_effects: bool,
     pub color: Color,
     pub effect: String,
-    pub counter: f32,
+    pub counter: Cell<f32>,
 }
 impl Default for MoveEffectAbility {
     fn default() -> Self {
         Self {
             base: AbilityData {
                 display: false,
-                data: 0.0,
+                data: 0.0.into(),
                 ..AbilityData::default()
             },
             min_velocity: 0.08,
@@ -64,7 +65,7 @@ impl Default for MoveEffectAbility {
             parentize_effects: false,
             color: Color::WHITE,
             effect: "missileTrail".into(),
-            counter: 0.0,
+            counter: 0.0.into(),
         }
     }
 }
@@ -80,7 +81,7 @@ impl MoveEffectAbility {
         }
     }
     pub fn update<W: MoveEffectWorld>(
-        &mut self,
+        &self,
         unit: &W::Unit,
         world: &mut W,
         delta: f32,
@@ -91,10 +92,10 @@ impl MoveEffectAbility {
         if world.headless() {
             return;
         }
-        self.counter += delta;
+        self.counter.set(self.counter.get() + (delta));
         let (vx, vy) = unit.velocity();
         if vx * vx + vy * vy >= self.min_velocity * self.min_velocity
-            && (self.counter >= self.interval
+            && (self.counter.get() >= self.interval
                 || (self.chance > 0.0 && world.chance_delta(self.chance as f64, delta)))
             && !unit.in_fog_to_player()
         {
@@ -110,7 +111,7 @@ impl MoveEffectAbility {
                 let y = self.y + world.random_signed(self.range_y);
                 offset.trns_xy(unit.rotation() - 90.0, x, y);
             }
-            self.counter %= self.interval;
+            self.counter.set(self.counter.get() % (self.interval));
             let (x, y) = unit.position();
             let color = if self.team_color {
                 world.team_color(unit.team())

@@ -37,7 +37,7 @@ pub enum MenuCommand {
 }
 type MenuListener = Rc<dyn Fn(&mut Player, i32)>;
 type TextInputListener = Rc<dyn Fn(&mut Player, Option<&str>)>;
-type MenuBuilderListener = Rc<dyn Fn(&mut Player, &mut MenuResult)>;
+type MenuBuilderListener = Rc<dyn Fn(&mut Player, &MenuResult)>;
 
 #[derive(Clone, Copy)]
 enum TextInputTarget { Remote(i32), Minimap([f32; 2]) }
@@ -128,7 +128,7 @@ impl Menus {
     }
     pub fn register_menu_builder(
         &mut self,
-        listener: impl Fn(&mut Player, &mut MenuResult) + 'static,
+        listener: impl Fn(&mut Player, &MenuResult) + 'static,
     ) -> i32 {
         let id = self.builder_listeners.len() as i32;
         self.builder_listeners.push(Rc::new(listener));
@@ -151,7 +151,7 @@ impl Menus {
         }
     }
     /// The same result object flows through event listeners, this callback, then wire serialization.
-    pub fn menu_builder_choose(&self, player: &mut Player, id: i32, result: &mut MenuResult) {
+    pub fn menu_builder_choose(&self, player: &mut Player, id: i32, result: &MenuResult) {
         if id >= 0 {
             if let Some(listener) = self.builder_listeners.get(id as usize) {
                 listener(player, result);
@@ -284,9 +284,10 @@ impl Menus {
         if !chosen && self.client {
             vec![MenuCommand::MenuBuilderChoose {
                 menu_id: builder.id,
-                result: MenuResult {
-                    token: builder.token,
-                    ..MenuResult::default()
+                result: {
+                    let result = MenuResult::default();
+                    result.borrow_mut().token = builder.token;
+                    result
                 },
             }]
         } else {
@@ -506,9 +507,9 @@ impl Menus {
         Vec::new()
     }
     fn builder_result(
-        &mut self, identity: u64, id: i32, token: i64, hide: bool, mut result: MenuResult,
+        &mut self, identity: u64, id: i32, token: i64, hide: bool, result: MenuResult,
     ) -> Vec<MenuCommand> {
-        result.token = token;
+        result.borrow_mut().token = token;
         let mut commands = if self.client {
             vec![MenuCommand::MenuBuilderChoose { menu_id: id, result }]
         } else {

@@ -1,0 +1,45 @@
+{
+  "status": "READY_FOR_INTEGRATION_NOT_COMPILED",
+  "created_utc": "2026-12-06T05:29:50.800626+00:00",
+  "base_source": "target/verification/diagnostic122b-src",
+  "base_manifest_sha256": "fef2bf3e31a3d7dc5fee0d18602288b7e68d8da39d740e56700c353c123261d6",
+  "scope": "Restore Renderer Layer.shields drawRange capture and original ShieldShader composition. No change to ForceField ability geometry or simulation.",
+  "files": [
+    {
+      "path": "crates/desktop/src/renderer.rs",
+      "base_sha256": "0b5ba5c7b4e5c8fbaec1bfe4e26d73abe2ad0f6ea8e11a8f5584c9e8bc186ce0",
+      "base_source": "target\\verification\\diagnostic122b-src\\crates\\desktop\\src\\renderer.rs",
+      "overlay": "target\\verification\\user-shield-render122\\overlay\\crates\\desktop\\src\\renderer.rs",
+      "overlay_sha256": "702dc837672b6c8be21f9950f1c7ca39a593eba68d0cb8df032e9d9c3b88c0a4",
+      "output_sha256": "702dc837672b6c8be21f9950f1c7ca39a593eba68d0cb8df032e9d9c3b88c0a4"
+    },
+    {
+      "path": "crates/desktop/src/shield_gpu.rs",
+      "base_sha256": null,
+      "base_source": null,
+      "overlay": "target\\verification\\user-shield-render122\\overlay\\crates\\desktop\\src\\shield_gpu.rs",
+      "overlay_sha256": "997e7d1fb837a9f577ecdb66b12411f567f7c49d800302a5441421f31f724270",
+      "output_sha256": "997e7d1fb837a9f577ecdb66b12411f567f7c49d800302a5441421f31f724270"
+    }
+  ],
+  "patch": "target\\verification\\user-shield-render122\\patch\\shield-composite.patch",
+  "patch_sha256": "492ca3b77a8ee3eeb8ba802c1b96b763a9b67c29a2279ed0e00f7f2328449aa5",
+  "parse": "target\\verification\\user-shield-render122\\manifest\\parse.json",
+  "parse_sha256": "463d66643fc0a2c56662a7779210f1f9188d8b28f344fde3843817435b6143e0",
+  "source_contracts": [
+    "Renderer.java403: capture shields-1 through shields+1; original shader owns interior0.18/outline/ripples.",
+    "ShieldShader uniforms use camera world dimensions and lower-left offset, Time.time/Scl and Scl.",
+    "Renderer.java318: effect buffer uses graphics dimensions even inside Pixelator.",
+    "Arc7445105cd2 FrameBuffer default linear/linear clamp-to-edge; normal separate RGB/alpha factors.",
+    "animatedwater=false does not capture shield layer; original0.09 interior/stroke1.5 geometry remains."
+  ],
+  "repro": "target/verification/native122b-ability/run.json",
+  "verification_required": [
+    "Compile the two-file patch in the next immutable candidate.",
+    "Replay existing payload-source Quasar input route on that candidate and inspect visible terrain/units under0.18 shield interior plus outline and hover."
+  ],
+  "cargo_runs": 0,
+  "native_runs": 0,
+  "tests_added": false,
+  "production_worktree_changed": false
+}

@@ -161,6 +161,46 @@ macro_rules! event {
         impl $name { pub fn new($($field: $ty),*) -> Self { Self { $($field,)* } } }
     }
 }
+// These completed event families retain their original mutable event body.
+macro_rules! shared_event {
+    ($name:ident, $fields:ident { $($field:ident : $ty:ty),* $(,)? }) => {
+        #[derive(Debug)]
+        pub struct $fields { $(pub $field: $ty,)* }
+        #[derive(Clone, Debug)]
+        pub struct $name { data: std::rc::Rc<std::cell::RefCell<$fields>> }
+        impl $name {
+            pub fn new($($field: $ty),*) -> Self {
+                Self { data: std::rc::Rc::new(std::cell::RefCell::new($fields { $($field,)* })) }
+            }
+            pub fn allocation_id(&self) -> usize { std::rc::Rc::as_ptr(&self.data) as usize }
+            pub fn fields(&self) -> std::cell::Ref<'_, $fields> { self.data.borrow() }
+            pub fn fields_mut(&self) -> std::cell::RefMut<'_, $fields> { self.data.borrow_mut() }
+            $(pub fn $field(&self) -> $ty { self.data.borrow().$field.clone() })*
+        }
+        impl PartialEq for $name { fn eq(&self, other: &Self) -> bool { std::rc::Rc::ptr_eq(&self.data, &other.data) } }
+        impl Eq for $name {}
+    }
+}
+// These completed event families retain their original mutable event body.
+macro_rules! shared_event {
+    ($name:ident, $fields:ident { $($field:ident : $ty:ty),* $(,)? }) => {
+        #[derive(Debug)]
+        pub struct $fields { $(pub $field: $ty,)* }
+        #[derive(Clone, Debug)]
+        pub struct $name { data: std::rc::Rc<std::cell::RefCell<$fields>> }
+        impl $name {
+            pub fn new($($field: $ty),*) -> Self {
+                Self { data: std::rc::Rc::new(std::cell::RefCell::new($fields { $($field,)* })) }
+            }
+            pub fn allocation_id(&self) -> usize { std::rc::Rc::as_ptr(&self.data) as usize }
+            pub fn fields(&self) -> std::cell::Ref<'_, $fields> { self.data.borrow() }
+            pub fn fields_mut(&self) -> std::cell::RefMut<'_, $fields> { self.data.borrow_mut() }
+            $(pub fn $field(&self) -> $ty { self.data.borrow().$field.clone() })*
+        }
+        impl PartialEq for $name { fn eq(&self, other: &Self) -> bool { std::rc::Rc::ptr_eq(&self.data, &other.data) } }
+        impl Eq for $name {}
+    }
+}
 event!(TextureStreamEvent { name: String });
 event!(SaveLoadEvent { is_map: bool });
 event!(SectorLoseEvent { sector: SectorId });
@@ -176,8 +216,8 @@ event!(MenuOptionChooseEvent {
     menu_id: i32,
     option: i32
 });
-event!(MenuBuilderOptionChooseEvent {
-    player: EntityId,
+shared_event!(MenuBuilderOptionChooseEvent, MenuBuilderOptionChooseEventFields {
+    player: EntityHandle,
     menu_id: i32,
     result: crate::ui::menu_builder::MenuResult
 });
@@ -353,17 +393,17 @@ pub struct RulesLoadEvent<'a> {
     pub rules: &'a mut super::Rules,
     pub from_save: bool,
 }
-pub struct SchematicCreateEvent<'a> {
-    pub schematic: &'a mut super::Schematic,
-}
+shared_event!(SchematicCreateEvent, SchematicCreateEventFields {
+    schematic: super::SchematicHandle,
+});
 pub struct SectorLaunchLoadoutEvent {
     pub sector: SectorId,
     pub from: SectorId,
     pub loadout: super::SchematicHandle,
 }
-pub struct ClientPreConnectEvent<'a> {
-    pub host: &'a crate::net::Host,
-}
+shared_event!(ClientPreConnectEvent, ClientPreConnectEventFields {
+    host: crate::net::host::HostRef,
+});
 pub struct DataPatchLoadEvent<'a> {
     pub assets: &'a mut Vec<crate::modding::data::Asset>,
 }

@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/abilities/ForceFieldAbility.java
+use std::cell::Cell;
 use super::{AbilityData, AbilityUnit, AbilityWorld, ShieldEffectData};
 use crate::{
     arc::{
@@ -23,9 +24,9 @@ pub struct ForceFieldAbility {
     pub break_sound: String,
     pub hit_sound: String,
     pub hit_sound_volume: f32,
-    pub radius_scale: f32,
-    pub alpha: f32,
-    pub was_broken: bool,
+    pub radius_scale: Cell<f32>,
+    pub alpha: Cell<f32>,
+    pub was_broken: Cell<bool>,
 }
 impl Default for ForceFieldAbility {
     fn default() -> Self {
@@ -40,9 +41,9 @@ impl Default for ForceFieldAbility {
             break_sound: "shieldBreakSmall".into(),
             hit_sound: "shieldHit".into(),
             hit_sound_volume: 0.12,
-            radius_scale: 0.0,
-            alpha: 0.0,
-            was_broken: true,
+            radius_scale: Cell::new(0.0),
+            alpha: Cell::new(0.0),
+            was_broken: Cell::new(true),
         }
     }
 }
@@ -81,13 +82,13 @@ impl ForceFieldAbility {
         unit.set_shield(self.scaled_max(unit, world));
     }
     pub fn update<W: AbilityWorld>(
-        &mut self,
+        &self,
         unit: &mut W::Unit,
         world: &mut W,
         delta: f32,
     ) -> std::io::Result<()> {
         let (x, y) = unit.position();
-        if unit.shield() <= 0.0 && !self.was_broken {
+        if unit.shield() <= 0.0 && !self.was_broken.get() {
             unit.set_shield(unit.shield() - self.cooldown * self.regen);
             world.colored_effect(
                 unit,
@@ -107,11 +108,11 @@ impl ForceFieldAbility {
         if unit.shield() < self.scaled_max(unit, world) {
             unit.set_shield(unit.shield() + delta * self.regen);
         }
-        self.was_broken = unit.shield() <= 0.0;
-        self.alpha = (self.alpha - delta / 10.0).max(0.0);
+        self.was_broken.set(unit.shield() <= 0.0);
+        self.alpha.set((self.alpha.get() - delta / 10.0).max(0.0));
         if unit.shield() > 0.0 {
-            self.radius_scale = Mathf::lerp_delta(self.radius_scale, 1.0, 0.06, delta);
-            let radius = self.radius_scale * self.radius;
+            self.radius_scale.set(Mathf::lerp_delta(self.radius_scale.get(), 1.0, 0.06, delta));
+            let radius = self.radius_scale.get() * self.radius;
             for bullet in world.bullets_in_rect(x - radius, y - radius, radius * 2.0, radius * 2.0)
             {
                 if bullet.team != unit.team()
@@ -138,16 +139,16 @@ impl ForceFieldAbility {
                         self.hit_sound_volume,
                     );
                     unit.set_shield(unit.shield() - bullet.shield_damage);
-                    self.alpha = 1.0;
+                    self.alpha.set(1.0);
                 }
             }
         } else {
-            self.radius_scale = 0.0;
+            self.radius_scale.set(0.0);
         }
         Ok(())
     }
     pub fn death<W: AbilityWorld>(&self, unit: &W::Unit, world: &mut W) {
-        if unit.shield() > 0.0 && !self.was_broken {
+        if unit.shield() > 0.0 && !self.was_broken.get() {
             let (x, y) = unit.position();
             world.colored_effect(
                 unit,
@@ -175,7 +176,7 @@ impl ForceFieldAbility {
         if unit.shield() > 0.0 {
             let (x, y) = unit.position();
             draw.color = shield_color;
-            draw.color.lerp(Color::WHITE, Mathf::clamp(self.alpha));
+            draw.color.lerp(Color::WHITE, Mathf::clamp(self.alpha.get()));
             let points = |radius: f32| {
                 (0..self.sides)
                     .map(|i| {
@@ -188,8 +189,8 @@ impl ForceFieldAbility {
                     .collect::<Vec<_>>()
             };
             if animate {
-                draw.z = Layer::SHIELDS + 0.001 * self.alpha;
-                draw.push(Primitive::Polygon(points(self.radius_scale * self.radius)));
+                draw.z = Layer::SHIELDS + 0.001 * self.alpha.get();
+                draw.push(Primitive::Polygon(points(self.radius_scale.get() * self.radius)));
             } else {
                 draw.z = Layer::SHIELDS;
                 draw.stroke = 1.5;

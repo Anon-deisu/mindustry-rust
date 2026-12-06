@@ -413,6 +413,8 @@ impl Renderer {
             let before: HashSet<_> = self.regions.keys().cloned().collect();
             self.prepare_units(&mut units.unit_types)?;
             self.prepare_content_icons(world, &units.status_effects)?;
+            // ImagePacker loads content before generating base atlas outlines.
+            mindustry::world::blocks::defense::runtime::DefenseRuntime::load_drawers(world, self);
             // This call is the standalone equivalent of the original build-time
             // base atlas generator; no mod sprite has been overlaid yet.
             for missing in self.prepare_base_blocks(world, assets)? {
@@ -537,6 +539,10 @@ impl Renderer {
         // first Block family has name-based loaded regions; load_icon mutates
         // the actual canonical content, while BlockRenderer resolves those
         // same source layer requests against this temporary shadow atlas.
+        // Mods.loadSync loads each block before its createIcons override.
+        mindustry::world::blocks::defense::runtime::DefenseRuntime::load_drawers(
+            world, &Shadow { packers: &packers, atlas: self },
+        );
         for index in 0..world.blocks.len() {
             let Some(ModOrigin::Mod { name, .. }) = &world.blocks[index].minfo.origin else {
                 continue;

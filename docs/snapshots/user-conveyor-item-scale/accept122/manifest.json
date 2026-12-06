@@ -1,0 +1,168 @@
+{
+  "status": "ACCEPTED_ACTUAL_COPPER_CONVEYOR_SIZE",
+  "created_utc": "2026-12-06T05:13:52.000964+00:00",
+  "scope": "Ordinary conveyor carrying real copper in existing 115u and 117e native captures. Actual drawing matches restored original 5 world-unit size.",
+  "expected": {
+    "world_size": 5,
+    "camera_scale_source_and_input_inference": 4,
+    "logical_framebuffer_size": [
+      20,
+      20
+    ],
+    "submitted_quad_size": [
+      20,
+      20
+    ],
+    "asset_nontransparent_dimensions": [
+      28,
+      27
+    ],
+    "geometric_ink_extent": [
+      17.5,
+      16.875
+    ]
+  },
+  "observed": {
+    "copper_colored_rows_inclusive": [
+      517,
+      533
+    ],
+    "copper_colored_height": 17,
+    "four_captures_best_fitted_size": 20,
+    "117e_best_fit_mean_rgb_absolute_error": 1.7417180952380151,
+    "117e_old16_best_fit_mean_rgb_absolute_error": 6.338541666666874
+  },
+  "method_limit": "Bilinear size fit is approximate, not exact GPU pixel reproduction. Camera scale is inferred from source and input rather than logged directly. Overlap prevents dividing three-item union width by three.",
+  "not_covered": [
+    "ArmoredConveyor native appearance",
+    "Duct native appearance",
+    "DuctJunction native appearance",
+    "other item icons",
+    "other game features"
+  ],
+  "new_game_runs": 0,
+  "cargo_runs": 0,
+  "production_source_changes": [],
+  "user_data_changes": [],
+  "source_inputs": [
+    {
+      "path": "target/verification/diagnostic117e-src/crates/mindustry/src/world/blocks/distribution/render.rs",
+      "sha256": "90547915abe9fe9ec0e942dc8fbda40208f41decebc03139930da019733ce8fd",
+      "bytes": 25858
+    },
+    {
+      "path": "target/verification/diagnostic117e-src/crates/mindustry/src/input/desktop_input.rs",
+      "sha256": "3133dc39daff2a76058d46c4cf8e5993837a68a708893334caaad701fdbe26ca",
+      "bytes": 51388
+    },
+    {
+      "path": "target/verification/diagnostic117e-src/crates/desktop/src/camera.rs",
+      "sha256": "c7dd55f168c0090a11206a4d6632ee5122c008b43d0eab46a7d4df0c0c03df98",
+      "bytes": 8472
+    },
+    {
+      "path": "target/verification/diagnostic117e-src/crates/desktop/src/main.rs",
+      "sha256": "02c474c5fa3a22b2f943c97ca60656701379c4d8e8e9080bcfd50ad123a51717",
+      "bytes": 164735
+    },
+    {
+      "path": "target/verification/diagnostic117e-src/crates/desktop/src/renderer.rs",
+      "sha256": "0b5ba5c7b4e5c8fbaec1bfe4e26d73abe2ad0f6ea8e11a8f5584c9e8bc186ce0",
+      "bytes": 119246
+    },
+    {
+      "path": "reference/Mindustry/core/src/mindustry/Vars.java",
+      "sha256": "ee2a2dea13ba5387c560505ec2e50f7c1c20eec01f1ac8bba89ba00952a2c185",
+      "bytes": 23755
+    },
+    {
+      "path": "reference/Mindustry/core/src/mindustry/world/blocks/distribution/Conveyor.java",
+      "sha256": "54b33c5d30ede4df2b1e8e2a6fc3dbb27f0497621350852efa275c4f18106baa",
+      "bytes": 16264
+    },
+    {
+      "path": "target/assets/sprites-raw/items/item-copper.png",
+      "sha256": "8616f415c00d78b1dc0f8a818de8acc7d84dfefe993b343c158e0817f956bc08",
+      "bytes": 521
+    },
+    {
+      "path": "target/verification/user-build-preview-scale/native/measure_preview.py",
+      "sha256": "41b4f7e6479ebc02571f3342e8cc252c1e5fbcda9600e03f79f4fe1ade018608",
+      "bytes": 1592
+    }
+  ],
+  "native_evidence": [
+    {
+      "path": "target/verification/native117e-delivery/run.json",
+      "sha256": "928a15211538c568fd38039ecd47bb7a98ce8251ac66b8076299180d9cde07e0",
+      "bytes": 2425
+    },
+    {
+      "path": "target/verification/native117e-delivery/stderr.log",
+      "sha256": "9c2da9f4277f73be5bb6ea6ad3fbbc5d3ab35c227ac15ef62af4e1825e67293f",
+      "bytes": 10574
+    },
+    {
+      "path": "target/verification/native117e-delivery/input.events",
+      "sha256": "568950110a9a5fd6c1419ed97e6ef0247e8d2dc3b00466ef2b13bd0440da81ce",
+      "bytes": 2265
+    },
+    {
+      "path": "target/verification/user-conveyor-item-scale/native115u-belt-confirmed/run.json",
+      "sha256": "f2781a56d1e0e4e4a71a742576ae93cbc6e6a391ad603eecba535d5afc45dd00",
+      "bytes": 1116
+    },
+    {
+      "path": "target/verification/user-conveyor-item-scale/native115u-belt-confirmed/stderr.log",
+      "sha256": "102a5a1fd1714906415748f1802d331b0576841c1bb0c717b5f74e5a93aff6e5",
+      "bytes": 8598
+    },
+    {
+      "path": "target/verification/user-conveyor-item-scale/native115u-belt-confirmed/input.events",
+      "sha256": "ef30f2745643e1d41500b7d07d5462fae9c2ee375112a45204f64240c3f77fb4",
+      "bytes": 1436
+    },
+    {
+      "path": "target/verification/native117e-delivery/copper-conveyor.png",
+      "sha256": "8867be7a8bbc527fdebe67e5e39d39f359b95dfef61b72c618375eac0c04ce03",
+      "bytes": 867964
+    },
+    {
+      "path": "target/verification/native117e-delivery/copper-conveyor-later.png",
+      "sha256": "d644fe9955aebdda73c3a249eb9929dfa270181216b5ca8d22b59b29e39a5216",
+      "bytes": 867999
+    },
+    {
+      "path": "target/verification/user-conveyor-item-scale/native115u-belt-confirmed/copper-conveyor.png",
+      "sha256": "67045870af1b7fd41efff381c20a79d0c13a638deb0b46c075d7263c8c72b019",
+      "bytes": 860354
+    },
+    {
+      "path": "target/verification/user-conveyor-item-scale/native115u-belt-confirmed/copper-conveyor-later.png",
+      "sha256": "c512c57c8af55384ea5594add60e547dd31f49b4b15ad92862f3c9ec8d941b53",
+      "bytes": 860212
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "target/verification/user-conveyor-item-scale/accept122/acceptance.md",
+      "sha256": "b43d7689a48e3827fdcbf28eb9f6130801573c66d338c8f4c1f51b026fff23cb",
+      "bytes": 2483
+    },
+    {
+      "path": "target/verification/user-conveyor-item-scale/accept122/measure_belt.py",
+      "sha256": "7c977c9554569b749f6dc89d222a05d4091e7a3a50da477e96a40d2bb6c65f77",
+      "bytes": 4347
+    },
+    {
+      "path": "target/verification/user-conveyor-item-scale/accept122/measurement.json",
+      "sha256": "9ac8a3854be5e8bab8b33521e642ab95a0eac5e4225060cdbf6978f7659b4522",
+      "bytes": 20186
+    },
+    {
+      "path": "target/verification/user-conveyor-item-scale/accept122/freeze_evidence.py",
+      "sha256": "a670defa08f4919c99104e96a48d7873f4872f75071977bf2ca46bd9186cedd8",
+      "bytes": 3466
+    }
+  ]
+}

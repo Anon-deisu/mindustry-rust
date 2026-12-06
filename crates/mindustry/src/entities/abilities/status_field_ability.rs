@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/abilities/StatusFieldAbility.java
+use std::cell::Cell;
 use super::{AbilityData, AbilityUnit, AbilityWorld};
 use crate::{
     ContentId,
@@ -37,7 +38,7 @@ pub struct StatusFieldAbility {
     pub parentize_effects: bool,
     pub effect_size_param: bool,
     pub color: Color,
-    pub timer: f32,
+    pub timer: Cell<f32>,
 }
 impl Default for StatusFieldAbility {
     fn default() -> Self {
@@ -55,7 +56,7 @@ impl Default for StatusFieldAbility {
             parentize_effects: false,
             effect_size_param: true,
             color: Pal::ACCENT,
-            timer: 0.0,
+            timer: Cell::new(0.0),
         }
     }
 }
@@ -70,7 +71,7 @@ impl StatusFieldAbility {
         }
     }
     pub fn update<W: StatusFieldWorld>(
-        &mut self,
+        &self,
         unit: &mut W::Unit,
         world: &mut W,
         delta: f32,
@@ -78,8 +79,8 @@ impl StatusFieldAbility {
     where
         W::Unit: StatusFieldUnit,
     {
-        self.timer += delta;
-        if self.timer >= self.reload && (!self.on_shoot || unit.is_shooting()) {
+        self.timer.set(self.timer.get() + (delta));
+        if self.timer.get() >= self.reload && (!self.on_shoot || unit.is_shooting()) {
             let (x, y) = unit.position();
             for other in world.nearby_allied(unit, unit.team(), x, y, self.range) {
                 if let Some(effect) = self.effect {
@@ -120,7 +121,7 @@ impl StatusFieldAbility {
                 },
                 None,
             );
-            self.timer = 0.0;
+            self.timer.set(0.0);
         }
         Ok(())
     }

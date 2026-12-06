@@ -1,0 +1,62 @@
+{
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "accepted_utc": "2026-12-06T05:40:25.964074+00:00",
+  "source_snapshot": "target\\verification\\diagnostic122c-src",
+  "source_files_verified": 1859,
+  "source_manifest_sha256": "95f080a90a6d3860540919685c38bcc8ffa72193e0f05d506823c6203e656589",
+  "desktop_sha256": "ffb50027caf10b0e8f7d78deb31652fc4b967766873719b26a5f43d52e326b03",
+  "native_runs": {
+    "shield": {
+      "record": "target\\verification\\native122c-ability\\run.json",
+      "sha256": "6c23076858f8800282fdac5d099419e931927a493bdb544aa525169f72dc4c76",
+      "pid": 8632,
+      "exit_code": 0,
+      "captures": {
+        "first-quasar.png": "1e01ef93c9659fab94d97244acf90cabbe54248ad40418dd0ccde89ae0957714",
+        "hover-763.png": "9b7da83dcd5e1a56811879ac8eeda33dc1cc55021b1ad6c83429f2c5243b71b8",
+        "hover-795.png": "4aa7893c684e39aecd6f452cf2ff221c3cf36032a7c9ee203357235960f63176",
+        "hover-827.png": "c8b1e23fb9c0ee39c9057e678170828c5a8eb399c8190c8104a88cce90b4bc19",
+        "overlay-moved.png": "0a0f1263367ecd91e74680002d768296f3bd70365a42f632cbd1a0728d978f8c",
+        "quasar-filtered.png": "df635a011996173c6f1ec978f45925a65b631d8ec5242252232c063a5dc7b2c3",
+        "sandbox-selected.png": "7587dd8a907b03a1d7842da5e4f80724855430599093e99cd394bdf1365f98d8",
+        "search.png": "d36d6ae6a76d17e512063215a60b708e39c86f6c8895025e2a332f0228920986",
+        "source-config.png": "5242672bb1edded0e8b97b07c011e15f85d0b4c96662e5f0c7290db54590b7a7"
+      }
+    },
+    "join": {
+      "record": "target\\verification\\native122c-ability\\join\\run.json",
+      "sha256": "ab289c4f2df4c1face25084164606d42c34eff7937edda5f8b0700f06a729843",
+      "pid": 41020,
+      "exit_code": 0,
+      "captures": {
+        "join-later.png": "d4cc95e869185fdfe0f1ad3fd9882fa1356209ac32ffac9fe7c24f639eaf7da4",
+        "join.png": "416b2c46fc089db2ab6c69758d1e42a430d805c4eae0070d72689f672a090805",
+        "menu.png": "07eaa986cc568e4603e80a4ff209efd61562c89dea0dd6c7d78f8069578e47c7",
+        "play.png": "1b06eda405304fc6dd6a182f5330b87cb67646e253a6edea61166d10b8ee011b"
+      }
+    }
+  },
+  "build_evidence": {
+    "target\\verification\\check122c-evidence.json": "31d8364048f8016133c86943bc413133f4250a5947fcfc023d81e117cb0e9fd3",
+    "target\\verification\\build122c-evidence.json": "8ccdaff11aa12b37a21e19dad1a785fa70d0b923f1cda342ef20758609082c07",
+    "target\\verification\\build122c-server-evidence.json": "8ea0230ceefda87c6bbc75c82ffb2c8d6a2ef96934ec4f05c6cd1451712a6bb3"
+  },
+  "root_review": "Independently verified frozen1859file/source/executable/capture hashes, build results and run traces. Directly viewed original122b failure and122c hover-795 framebuffer as well as122c actual Join page.",
+  "verified": [
+    "Real PayloadSource configuration creates Quasar units; live hover displays health and shield capacity.",
+    "Shield interiors now expose terrain, buildings and units with gold outlines and wave bands instead of opaque polygons;620frames exited0.",
+    "Actual main-menu Join page opened with unchanged copied user settings and community servers enabled/default;220frames exited0.",
+    "Workspace check,desktop and server builds completed with zero errors; no test suite added or run."
+  ],
+  "scope_limits": [
+    "Community server HTTP requests were closed by remote endpoints(os10054); server-list retrieval and connecting to servers were not accepted by this run.",
+    "Shield damage absorption/depletion and alternate animation/pixelator settings were not runtime-verified here.",
+    "Host/Menu/Schematic source changes compiled; this run does not verify schematic saving or listener mutation semantics.",
+    "Whole-game feature and turret animation parity remains incomplete."
+  ],
+  "earlier_visual_supplement": {
+    "path": "target/verification/root-visual-supplement122.json",
+    "sha256": "7c9cf681f5ffc9f04aeebb8f1a6143c4c525145b23187ef0caefd0111480ec6b"
+  },
+  "current_root_not_yet_replaced": true
+}

@@ -1021,10 +1021,12 @@ impl UnitRenderer {
         if !unit.added {
             return;
         }
-        let mut abilities = std::mem::take(&mut unit.abilities);
-        for ability in &mut abilities {
+        // The source foreach retains its original ability array while each
+        // entry remains the same mutable Ability object visible to callbacks.
+        let abilities = unit.abilities.clone();
+        for ability in &abilities {
             draw.reset();
-            match ability {
+            match &**ability {
                 crate::entities::abilities::Ability::ArmorPlate(plate) => plate.draw(
                     unit,
                     draw,
@@ -1048,7 +1050,6 @@ impl UnitRenderer {
                 ),
             }
         }
-        unit.abilities = abilities;
         draw.reset();
     }
     pub(super) fn apply_chassis_color(

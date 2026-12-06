@@ -22,6 +22,12 @@ impl Application {
             || self.ui.inventory.has_mouse(self.input.pointer)
             || self.ui.hud.has_mouse(self.input.pointer, &self.logic)
             || self.ui.hud_unit_info.has_mouse(self.input.pointer)
+            || self.desktop_input.schematic_controls_has_mouse(
+                self.input.pointer, self.native.as_ref().unwrap().window.inner_size().width as f32,
+                self.native.as_ref().unwrap().window.scale_factor() as f32 * self.ui_scale,
+                self.ui.hud.shown(), &self.bindings, &self.ui.bundle,
+                self.native.as_ref().unwrap().renderer.font_metrics(),
+            )
         {
             return true;
         }

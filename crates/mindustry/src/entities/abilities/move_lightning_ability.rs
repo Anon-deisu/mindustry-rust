@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/abilities/MoveLightningAbility.java
+use std::cell::Cell;
 use super::{AbilityData, AbilityUnit, AbilityWorld, MoveEffectUnit, StatusFieldWorld};
 use crate::{
     ContentId, TeamId,
@@ -50,7 +51,7 @@ pub struct MoveLightningAbility {
     pub shoot_effect: String,
     pub parentize_effects: bool,
     pub shoot_sound: String,
-    pub side: f32,
+    pub side: Cell<f32>,
 }
 impl Default for MoveLightningAbility {
     fn default() -> Self {
@@ -72,7 +73,7 @@ impl Default for MoveLightningAbility {
             shoot_effect: "sparkShoot".into(),
             parentize_effects: false,
             shoot_sound: "shootArc".into(),
-            side: 1.0,
+            side: 1.0.into(),
         }
     }
 }
@@ -102,7 +103,7 @@ impl MoveLightningAbility {
         Mathf::clamp((Mathf::len(vx, vy) - self.min_speed) / (self.max_speed - self.min_speed))
     }
     pub fn update<W: MoveLightningWorld>(
-        &mut self,
+        &self,
         unit: &mut W::Unit,
         world: &mut W,
         delta: f32,
@@ -113,8 +114,8 @@ impl MoveLightningAbility {
         let scale = self.speed_scale(unit);
         if world.move_lightning_chance((delta * self.chance * scale) as f64) {
             let (ux, uy) = unit.position();
-            let x = ux + Angles::trnsx_xy(unit.rotation(), self.y, self.x * self.side);
-            let y = uy + Angles::trnsy_xy(unit.rotation(), self.y, self.x * self.side);
+            let x = ux + Angles::trnsx_xy(unit.rotation(), self.y, self.x * self.side.get());
+            let y = uy + Angles::trnsy_xy(unit.rotation(), self.y, self.x * self.side.get());
             world.colored_effect(
                 unit,
                 &self.shoot_effect,
@@ -151,7 +152,7 @@ impl MoveLightningAbility {
                 world.move_lightning_bullet(unit, bullet, x, y, angle)?;
             }
             if self.alternate {
-                self.side *= -1.0;
+                self.side.set(self.side.get() * (-1.0));
             }
         }
         Ok(())

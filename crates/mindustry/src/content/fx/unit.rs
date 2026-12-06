@@ -150,7 +150,7 @@ fn arc_shield_break(
     let Some(unit) = unit_data(e) else {
         return;
     };
-    let Some(ability) = unit.abilities.iter().find_map(|ability| match ability {
+    let Some(ability) = unit.abilities.iter().find_map(|ability| match &**ability {
         Ability::ShieldArc(ability) => Some(ability),
         _ => None,
     }) else {

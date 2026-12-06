@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/abilities/ShieldArcAbility.java
+use std::cell::Cell;
 use super::{
     AbilityData, AbilityUnit, AbilityWorld, ShieldEffectData, StatusFieldUnit, StatusFieldWorld,
     energy_field_ability::arc,
@@ -116,8 +117,8 @@ pub struct ShieldArcAbility {
     pub push_units: bool,
     pub push_diff_layer: bool,
     pub push_effect: String,
-    pub width_scale: f32,
-    pub alpha: f32,
+    pub width_scale: Cell<f32>,
+    pub alpha: Cell<f32>,
 }
 impl Default for ShieldArcAbility {
     fn default() -> Self {
@@ -149,8 +150,8 @@ impl Default for ShieldArcAbility {
             push_units: true,
             push_diff_layer: true,
             push_effect: "circleColorSpark".into(),
-            width_scale: 0.0,
-            alpha: 0.0,
+            width_scale: Cell::new(0.0),
+            alpha: Cell::new(0.0),
         }
     }
 }
@@ -158,11 +159,11 @@ impl ShieldArcAbility {
     pub fn scaled_max(&self, unit: &impl AbilityUnit, world: &impl AbilityWorld) -> f32 {
         self.max * world.unit_health_multiplier(unit.team())
     }
-    pub fn created(&mut self, unit: &impl AbilityUnit, world: &impl AbilityWorld) {
-        self.base.data = self.scaled_max(unit, world);
+    pub fn created(&self, unit: &impl AbilityUnit, world: &impl AbilityWorld) {
+        self.base.data.set(self.scaled_max(unit, world));
     }
     pub fn shield_fraction(&self, unit: &impl AbilityUnit, world: &impl AbilityWorld) -> f32 {
-        self.base.data / self.scaled_max(unit, world)
+        self.base.data.get() / self.scaled_max(unit, world)
     }
     fn intersects(
         &self,
@@ -189,7 +190,7 @@ impl ShieldArcAbility {
             ))
     }
     pub fn update<W: ShieldArcWorld>(
-        &mut self,
+        &self,
         unit: &mut W::Unit,
         world: &mut W,
         delta: f32,
@@ -197,13 +198,13 @@ impl ShieldArcAbility {
     where
         W::Unit: StatusFieldUnit,
     {
-        if self.base.data < self.scaled_max(unit, world) {
-            self.base.data += delta * self.regen;
+        if self.base.data.get() < self.scaled_max(unit, world) {
+            self.base.data.set(self.base.data.get() + (delta * self.regen));
         }
-        let active = self.base.data > 0.0 && (unit.is_shooting() || !self.when_shooting);
-        self.alpha = (self.alpha - delta / 10.0).max(0.0);
+        let active = self.base.data.get() > 0.0 && (unit.is_shooting() || !self.when_shooting);
+        self.alpha.set((self.alpha.get() - delta / 10.0).max(0.0));
         if active {
-            self.width_scale = Mathf::lerp_delta(self.width_scale, 1.0, 0.06, delta);
+            self.width_scale.set(Mathf::lerp_delta(self.width_scale.get(), 1.0, 0.06, delta));
             let (ux, uy) = unit.position();
             let px = ux + Angles::trnsx_xy(unit.rotation() - 90.0, self.x, self.y);
             let py = uy + Angles::trnsy_xy(unit.rotation() - 90.0, self.x, self.y);
@@ -211,7 +212,7 @@ impl ShieldArcAbility {
             for bullet in world.arc_bullets(px - reach, py - reach, reach * 2.0, reach * 2.0) {
                 if bullet.team != unit.team()
                     && bullet.absorbable
-                    && self.base.data > 0.0
+                    && self.base.data.get() > 0.0
                     && self.intersects(
                         bullet.x,
                         bullet.y,
@@ -270,8 +271,8 @@ impl ShieldArcAbility {
                             self.hit_sound_volume,
                         );
                     }
-                    if self.base.data <= bullet.damage {
-                        self.base.data -= self.cooldown * self.regen;
+                    if self.base.data.get() <= bullet.damage {
+                        self.base.data.set(self.base.data.get() - (self.cooldown * self.regen));
                         world.colored_effect(
                             unit,
                             "arcShieldBreak",
@@ -284,14 +285,14 @@ impl ShieldArcAbility {
                         );
                         world.sound(&self.break_sound, px, py, 1.0, 1.0);
                     }
-                    self.base.data -= bullet.shield_damage;
-                    self.alpha = 1.0;
+                    self.base.data.set(self.base.data.get() - (bullet.shield_damage));
+                    self.alpha.set(1.0);
                 }
             }
             for target in world.arc_enemies(unit, px - reach, py - reach, reach * 2.0, reach * 2.0)
             {
                 let other = world.arc_unit(unit, &target.reference);
-                if self.base.data > 0.0
+                if self.base.data.get() > 0.0
                     && other.targetable
                     && self.intersects(
                         other.x,
@@ -317,10 +318,10 @@ impl ShieldArcAbility {
                             None,
                             None,
                         );
-                        self.base.data -= other.health
+                        self.base.data.set(self.base.data.get() - (other.health
                             * self.missile_unit_multiplier
-                            * world.arc_unit_damage_multiplier(other.team);
-                        self.alpha = 1.0;
+                            * world.arc_unit_damage_multiplier(other.team)));
+                        self.alpha.set(1.0);
                     } else if self.push_units
                         && (self.push_diff_layer || unit.is_flying() == other.flying)
                     {
@@ -352,7 +353,7 @@ impl ShieldArcAbility {
                 }
             }
         } else {
-            self.width_scale = Mathf::lerp_delta(self.width_scale, 0.0, 0.11, delta);
+            self.width_scale.set(Mathf::lerp_delta(self.width_scale.get(), 0.0, 0.11, delta));
         }
         Ok(())
     }
@@ -364,10 +365,10 @@ impl ShieldArcAbility {
         regions: &impl RegionSource,
         shield_color: Color,
     ) {
-        if self.width_scale > 0.001 {
+        if self.width_scale.get() > 0.001 {
             draw.z = Layer::SHIELDS;
             draw.color = self.color.unwrap_or(shield_color);
-            draw.color.lerp(Color::WHITE, Mathf::clamp(self.alpha));
+            draw.color.lerp(Color::WHITE, Mathf::clamp(self.alpha.get()));
             let (x, y) = unit.position();
             let px = x + Angles::trnsx_xy(unit.rotation() - 90.0, self.x, self.y);
             let py = y + Angles::trnsy_xy(unit.rotation() - 90.0, self.x, self.y);
@@ -377,7 +378,7 @@ impl ShieldArcAbility {
             if let Some(name) = &self.region {
                 let region = regions.region(name);
                 let (rx, ry) = if self.offset_region { (px, py) } else { (x, y) };
-                draw.scale[1] = self.width_scale;
+                draw.scale[1] = self.width_scale.get();
                 draw.sprite(
                     name,
                     rx,
@@ -389,7 +390,7 @@ impl ShieldArcAbility {
                 draw.scale[1] = 1.0;
             }
             if self.draw_arc {
-                draw.stroke = self.width * self.width_scale;
+                draw.stroke = self.width * self.width_scale.get();
                 arc(
                     draw,
                     px,

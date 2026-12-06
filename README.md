@@ -1,3 +1,7 @@
+# Latest checkpoint: 122c
+
+Quasar shield interiors are transparent with working hover bars, and the main-menu Join page stayed open in actual122c runs. The fixed1859-file desktop/server source includes Ability references, shield composition, mod-atlas load order and Host/Menu/Schematic owners; event/save semantics and successful server connections remain unverified. [Actual runtime acceptance, delivery and remaining scope](docs/SNAPSHOT122C.md). Root and embedded-asset builds are 122c.
+
 # Latest checkpoint: 117e
 
 Fixed 1856-file source built for desktop and server. Actual Maze construction/copper transport, minimap and developer performance display passed the recorded 760-frame run. A subsequent review of existing 115t movement captures measured zero core-panel drift; 117e retains that repair. Root and embedded-asset builds are 117e. [Scope, evidence and remaining work](docs/SNAPSHOT117E.md).

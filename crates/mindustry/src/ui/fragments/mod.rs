@@ -15,6 +15,7 @@ pub mod minimap_fragment;
 pub mod placement_fragment;
 pub mod plan_config_fragment;
 pub mod player_list_fragment;
+pub mod unit_hover_view;
 
 pub mod placement_flow;
 

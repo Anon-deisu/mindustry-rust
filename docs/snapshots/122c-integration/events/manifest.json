@@ -1,0 +1,286 @@
+{
+  "status": "READY_FOR_122B_INTEGRATION_NOT_COMPILED",
+  "files": [
+    {
+      "path": "crates/desktop/src/main.rs",
+      "base_sha256": "02c474c5fa3a22b2f943c97ca60656701379c4d8e8e9080bcfd50ad123a51717",
+      "output_sha256": "ed9019ad59051c5aa50f55234c32e6b45922fda69ee08dab720c271d08f9e75a"
+    },
+    {
+      "path": "crates/desktop/src/native_building_selection.rs",
+      "base_sha256": "888c46c672be046af0b57bab09c7a46ce4574ba1dfbb9ec5f4a9fd54ee387163",
+      "output_sha256": "bc641ae5104ecead799ac4f8daf4beb35ad515259bb90a01ef89af493e4602f5"
+    },
+    {
+      "path": "crates/desktop/src/native_network.rs",
+      "base_sha256": "62ac9e16dd412d4960d4de888bb33360613b055354e52e9cf23a5b135ed9c289",
+      "output_sha256": "8aa88039bdc8287bc3c8d02800290c4cd6f5d82d0c2e15e824e5d802ee43888e"
+    },
+    {
+      "path": "crates/desktop/src/native_ui_scene.rs",
+      "base_sha256": "9628f2a3cb7f41ccfbcb8ef3c71016aa4a065e54bc8b3673cdb879fa2f8b7619",
+      "output_sha256": "a6d9c6a35ecbcdd110c73664a796adda40666bf3f055135e10c0fe9b36cbd5eb"
+    },
+    {
+      "path": "crates/desktop/src/ui_actions.rs",
+      "base_sha256": "34089f35ddfbed05555f2ebcf623f7033c335ce764f2c3843902df2f571ddbd9",
+      "output_sha256": "65f2f0d080eef1a00c2324bd82c2411b3887fc1650b553a4bace8be54a12633a"
+    },
+    {
+      "path": "crates/mindustry/src/game/event_type.rs",
+      "base_sha256": "7bee1686e9e8a99d4ddba10d40be35dbd8483c203d5c2a1a18ba2f347780a5e6",
+      "output_sha256": "22cf7def247b280d4ab26e729888476a460fd4643af03e51d8c3710fa15b567c"
+    },
+    {
+      "path": "crates/mindustry/src/input/desktop_input.rs",
+      "base_sha256": "3133dc39daff2a76058d46c4cf8e5993837a68a708893334caaad701fdbe26ca",
+      "output_sha256": "ed8d1081dc42e5733949fe51afc82ed6adc7c06d868d6cbb93c5f19f485b041b"
+    },
+    {
+      "path": "crates/mindustry/src/input/schematic_input.rs",
+      "base_sha256": "3026f1380de922cacb3e30755807d0413636ef958cf5d50757c42e597ac60f1a",
+      "output_sha256": "76364ca30b19ddcea8b8aacb22c366a6115715eb967a62bfb0a32ac8cc4c775e"
+    },
+    {
+      "path": "crates/mindustry/src/net/host.rs",
+      "base_sha256": "9e32cfb6ea20a4faca4087c9a38e9e39e763ba2302fbdfe717c5694111f763af",
+      "output_sha256": "c1f383ecdc47261e4250ac1bd3c6c86443528fbc266a2f03afbb096d738c4e11"
+    },
+    {
+      "path": "crates/mindustry/src/service/event_registration.rs",
+      "base_sha256": "9bd44e85a32a89add8fa149f5168d5f67de1a446f12a9c84fd540920cb86531a",
+      "output_sha256": "64d76a9e24e426eec9addcc8fba97ef67c90b04be4468ba2d2fc7b90b7fc15b8"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/join_dialog.rs",
+      "base_sha256": "30d0e10b1fcadc7c91de4160853e49b303d7f0f97a9f4e9d97561abf509bfdcd",
+      "output_sha256": "c38d0e23ca9cb33963b36048f1970a3ba5ce4947e29d90eaac5a4bc39f623df9"
+    },
+    {
+      "path": "crates/mindustry/src/ui/dialogs/schematics_dialog.rs",
+      "base_sha256": "0c7440403b855414cdb48b84ef3ed5f9ec91eded5c8033382c03ad3fe406babd",
+      "output_sha256": "d4d4fff9843032e5f451cf2788be10986f4c67a6a811b5a808541167eb43687b"
+    },
+    {
+      "path": "crates/mindustry/src/ui/menu_builder.rs",
+      "base_sha256": "3c458ceb800f6bd1c413d48af1ae210aaa06681ed613fc876f3119473f7ee305",
+      "output_sha256": "c1c22d4e40006f865bbedcd52193423c6acf711255ac4c48ba4da04e646d3b66"
+    },
+    {
+      "path": "crates/mindustry/src/ui/menus.rs",
+      "base_sha256": "9eb088fd5cb3623652432b4cab094a9c6f3d7fcab79515ce95388adb6f88e845",
+      "output_sha256": "6fc951bf69e2ac0a0c8e0836877609d5056da6baba0ae79881b81807f57c8c13"
+    },
+    {
+      "path": "crates/mindustry/src/ui/mod.rs",
+      "base_sha256": "a45eb0cc73dbb5dfd3c7e92c946e2166fdb92412fbce2d44ba0d36209491126a",
+      "output_sha256": "774b7aed22344ae71d0e9a5d7793425d2c6a05bfd86396033b955e191c3a1812"
+    }
+  ],
+  "accepted_layers": [
+    {
+      "name": "host_menu",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave122\\event_refs\\ready_host_menu\\manifest\\host-menu-ready.json",
+      "manifest_sha256": "a1477e393c658b2ad17937137c76dcd1de980528eba3eaa7f4076278f2c8ac93",
+      "patch_sha256": "6357abb2c28e0be9c5284b8c0e27e1f9db0f677f5489cfea6926622d874b5a74"
+    },
+    {
+      "name": "schematic",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\wave122\\event_refs\\rules_schematic_b\\manifest\\schematic-create-b.json",
+      "manifest_sha256": "a62490c1263fccb88435cbe007627e403c558610e296264cfdffc9b2b2b73b41",
+      "patch_sha256": "3fbd0d250e1a49c2a2c9d2622a0d2a762fc2a37f3ca2b497b94b67dbb283f877"
+    }
+  ],
+  "patch_sha256": "e0becb0689d7a3601d8f032aab547d449c03922831a86cd459032c4bfd291aed",
+  "merge_records": [
+    {
+      "layer": "host_menu",
+      "path": "crates/desktop/src/native_network.rs",
+      "detail": {
+        "exact_base": true
+      }
+    },
+    {
+      "layer": "host_menu",
+      "path": "crates/desktop/src/ui_actions.rs",
+      "detail": {
+        "exact_base": true
+      }
+    },
+    {
+      "layer": "host_menu",
+      "path": "crates/mindustry/src/game/event_type.rs",
+      "detail": {
+        "exact_base": true
+      }
+    },
+    {
+      "layer": "host_menu",
+      "path": "crates/mindustry/src/net/host.rs",
+      "detail": {
+        "exact_base": true
+      }
+    },
+    {
+      "layer": "host_menu",
+      "path": "crates/mindustry/src/ui/dialogs/join_dialog.rs",
+      "detail": {
+        "exact_base": true
+      }
+    },
+    {
+      "layer": "host_menu",
+      "path": "crates/mindustry/src/ui/menu_builder.rs",
+      "detail": {
+        "exact_base": true
+      }
+    },
+    {
+      "layer": "host_menu",
+      "path": "crates/mindustry/src/ui/menus.rs",
+      "detail": {
+        "exact_base": true
+      }
+    },
+    {
+      "layer": "schematic",
+      "path": "crates/desktop/src/main.rs",
+      "detail": {
+        "exact_base": true
+      }
+    },
+    {
+      "layer": "schematic",
+      "path": "crates/desktop/src/native_building_selection.rs",
+      "detail": {
+        "exact_base": true
+      }
+    },
+    {
+      "layer": "schematic",
+      "path": "crates/desktop/src/native_ui_scene.rs",
+      "detail": {
+        "applied": [
+          {
+            "base_lines": [
+              1371,
+              1370
+            ],
+            "current_lines": [
+              1371,
+              1370
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "f905c258d82a9714a6379968c960b4dac190027db179e445ff55095f85f7cfe2"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "layer": "schematic",
+      "path": "crates/desktop/src/ui_actions.rs",
+      "detail": {
+        "applied": [
+          {
+            "base_lines": [
+              262,
+              261
+            ],
+            "current_lines": [
+              262,
+              261
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "a151b588d6a2670416a79ef05390471c71571de996348d60de3b66bf054bc373"
+          },
+          {
+            "base_lines": [
+              699,
+              698
+            ],
+            "current_lines": [
+              699,
+              698
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "b8d12470407a659bf5841a04ebcdb55360a40b5dacbb36f91ef42c5f3ef68d6e"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "layer": "schematic",
+      "path": "crates/mindustry/src/game/event_type.rs",
+      "detail": {
+        "applied": [
+          {
+            "base_lines": [
+              162,
+              161
+            ],
+            "current_lines": [
+              162,
+              161
+            ],
+            "old_sha256_lf": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new_sha256_lf": "8b88c5c01e2b182fd8100947c6f29dc96a3d7bd1abb1be96cb5708cc6ed2b9d4"
+          },
+          {
+            "base_lines": [
+              356,
+              358
+            ],
+            "current_lines": [
+              376,
+              378
+            ],
+            "old_sha256_lf": "9aab059bea080829c5a20449f8a38f6d85a2dc406caf7519e390adbcf89621ee",
+            "new_sha256_lf": "2732b01ab4f4034cf07fb338c46423f8799071c9ce4b5b0149e84f30acde6140"
+          }
+        ],
+        "already_present": 0,
+        "reverse_edits_restore_current_bytes": true
+      }
+    },
+    {
+      "layer": "schematic",
+      "path": "crates/mindustry/src/input/desktop_input.rs",
+      "detail": {
+        "exact_base": true
+      }
+    },
+    {
+      "layer": "schematic",
+      "path": "crates/mindustry/src/input/schematic_input.rs",
+      "detail": {
+        "exact_base": true
+      }
+    },
+    {
+      "layer": "schematic",
+      "path": "crates/mindustry/src/service/event_registration.rs",
+      "detail": {
+        "exact_base": true
+      }
+    },
+    {
+      "layer": "schematic",
+      "path": "crates/mindustry/src/ui/dialogs/schematics_dialog.rs",
+      "detail": {
+        "exact_base": true
+      }
+    },
+    {
+      "layer": "schematic",
+      "path": "crates/mindustry/src/ui/mod.rs",
+      "detail": {
+        "exact_base": true
+      }
+    }
+  ],
+  "scope": "Host/Menu retained identities and Schematic save/create-event/UI closed small layers; excludes wider event/Rules/Resource migrations."
+}

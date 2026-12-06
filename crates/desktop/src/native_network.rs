@@ -464,21 +464,19 @@ impl DesktopClientContext<'_> {
         net: &mut Net,
         player: Option<EntityId>,
         menu_id: i32,
-        result: &mut MenuResult,
+        result: &MenuResult,
     ) -> io::Result<()> {
         let Some(player) = player else {
             return Ok(());
         };
-        let mut event = MenuBuilderOptionChooseEvent {
-            player,
+        let mut event = MenuBuilderOptionChooseEvent::new(
+            logic.players.player(player).reference.clone(),
             menu_id,
-            result: std::mem::take(result),
-        };
-        let fired = self.with_frame(client, logic, net, |world, units, combat, frame| {
+            result.clone(),
+        );
+        self.with_frame(client, logic, net, |world, units, combat, frame| {
             frame.fire_combat_event(world, units, combat, &mut event, None, None, None)
-        });
-        *result = event.result;
-        fired?;
+        })?;
         self.ui
             .menus
             .menu_builder_choose(logic.players.player_mut(player), menu_id, result);
@@ -1922,7 +1920,7 @@ impl super::Application {
     pub(super) fn submit_menu_builder_choice(
         &mut self,
         id: i32,
-        result: &mut MenuResult,
+        result: &MenuResult,
     ) -> io::Result<()> {
         if self.net.invokes_locally(RpcId::MenuBuilderChoose) {
             self.with_network_client(|client, logic, net, context| {

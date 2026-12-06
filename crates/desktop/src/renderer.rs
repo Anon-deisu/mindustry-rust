@@ -44,6 +44,8 @@ mod effect_assets;
 mod effect_preview;
 #[path = "pixelator_gpu.rs"]
 mod pixelator_gpu;
+#[path = "shield_gpu.rs"]
+mod shield_gpu;
 #[path = "env_renderers_gpu.rs"]
 mod env_renderers_gpu;
 #[path = "floor_surface_gpu.rs"]
@@ -227,6 +229,8 @@ pub struct Renderer {
     light: crate::light_gpu::LightGpu,
     light_ambient: Option<Color>,
     pixelator: pixelator_gpu::PixelatorGpu,
+    shields: shield_gpu::ShieldGpu,
+    shield_alpha_blending: bool,
     environment: env_renderers_gpu::EnvironmentGpu,
     floor_surface: floor_surface_gpu::FloorSurfaceGpu,
     // Floor meshes and their underwater replay require Arc's separate alpha factors.
@@ -416,6 +420,7 @@ impl Renderer {
         let fog = crate::fog_gpu::FogGpu::new(&gl)?;
         let light = crate::light_gpu::LightGpu::new(&gl)?;
         let pixelator = pixelator_gpu::PixelatorGpu::new(&gl)?;
+        let shields = shield_gpu::ShieldGpu::new(&gl, files)?;
         let environment = env_renderers_gpu::EnvironmentGpu::new(&gl, assets, files)?;
         let floor_surface = floor_surface_gpu::FloorSurfaceGpu::new(&gl, files)?;
         let construction = crate::construct_gpu::ConstructGpu::new(&gl)?;
@@ -531,6 +536,8 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             light,
             light_ambient: None,
             pixelator,
+            shields,
+            shield_alpha_blending: false,
             environment,
             floor_surface,
             floor_alpha_blending: false,
@@ -734,7 +741,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
     ) -> Result<(), Box<dyn Error>> {
         let steps: Vec<RenderStep<'_, std::convert::Infallible>> = list.commands.iter()
             .enumerate().map(|(index, command)| RenderStep::command(index, command)).collect();
-        self.draw_steps(steps, width, height, fog, pixel_size,
+        self.draw_steps(steps, width, height, fog, pixel_size, None,
             |renderer, stage, _, extent| match stage {
                 RenderStage::Request(value) => match value {},
                 RenderStage::Lights { target } => { renderer.composite_prepared_light(extent, target); Ok(()) },
@@ -753,6 +760,11 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         blocks: &mut block_cache_frame::BlockFrame<'_>,
         weather: &mut weather_gpu::WeatherFrame<'_>,
     ) -> Result<(), Box<dyn Error>> {
+        let shields = blocks.settings.get_bool("animatedwater").then_some(shield_gpu::ShieldFrame {
+            view: blocks.view,
+            time: blocks.world.time,
+            ui_scale: blocks.ui_scale,
+        });
         let underwater = &mut list.underwater_draw;
         let mut steps: Vec<RenderStep<'_, &WorldDrawRequest>> = list.commands.iter()
             .enumerate().map(|(index, command)| RenderStep::command(index, command)).collect();
@@ -762,7 +774,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             request_order: Some(order),
             operation: RenderOperation::World(request),
         }));
-        self.draw_steps(steps, width, height, fog, pixel_size,
+        self.draw_steps(steps, width, height, fog, pixel_size, shields,
             |renderer, stage, outer, extent| {
                 let request = match stage {
                     RenderStage::Lights { target } => {
@@ -820,6 +832,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             mindustry::graphics::Viewport,
         )>,
         pixel_size: Option<[u32; 2]>,
+        shields: Option<shield_gpu::ShieldFrame>,
         mut world_request: impl FnMut(&mut Self, RenderStage<T>, Option<&Mat>, [u32; 2]) -> Result<(), Box<dyn Error>>,
     ) -> Result<(), Box<dyn Error>> {
         let mut performance_ui = false;
@@ -876,7 +889,31 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         let mut pixel_finished = pixel_size.is_none();
         let mut sprite_run = None;
         let mut sprite_vertices = Vec::new();
+        let mut shield_active = false;
         for step in steps {
+            // Draw.drawRange(Layer.shields, 1): combine every shield into one
+            // mask before applying the original ripples, outline and alpha.
+            if let Some(frame) = shields {
+                if shield_active && step.z >= mindustry::graphics::Layer::SHIELDS + 1.0 {
+                    self.flush_sprite_run(&mut sprite_run, &mut sprite_vertices);
+                    self.composite_shields(frame, target, extent);
+                    shield_active = false;
+                }
+                if !shield_active
+                    && step.z >= mindustry::graphics::Layer::SHIELDS - 1.0
+                    && step.z < mindustry::graphics::Layer::SHIELDS + 1.0
+                {
+                    self.flush_sprite_run(&mut sprite_run, &mut sprite_vertices);
+                    self.shields.begin(&self.gl, [width, height])?;
+                    self.shield_alpha_blending = true;
+                    shield_active = true;
+                    unsafe {
+                        self.gl.use_program(Some(self.program));
+                        self.gl.bind_vertex_array(Some(self.vao));
+                        self.gl.uniform_2_f32(Some(&self.viewport), width as f32, height as f32);
+                    }
+                }
+            }
             if !light_composited && step.z >= mindustry::graphics::Layer::LIGHT {
                 self.flush_sprite_run(&mut sprite_run, &mut sprite_vertices);
                 world_request(self, RenderStage::Lights { target }, None, extent)?;
@@ -907,7 +944,10 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                     self.gl.uniform_2_f32(Some(&self.viewport), width as f32, height as f32);
                 }
             }
-            let outer = if pixel_finished { None } else { pixel_transform.as_ref() };
+            // effectBuffer has full graphics dimensions even when its parent
+            // is Pixelator. The stored screen projection already matches it.
+            let outer = if pixel_finished || shield_active { None } else { pixel_transform.as_ref() };
+            let draw_extent = if shield_active { [width, height] } else { extent };
             // UI.draw follows Renderer.draw in the original loop. This backend
             // submits both in one stream; switch timing without splitting a run.
             if !performance_ui && step.z > mindustry::graphics::Layer::MAX {
@@ -934,11 +974,14 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 }
                 RenderOperation::World(request) => {
                     self.flush_sprite_run(&mut sprite_run, &mut sprite_vertices);
-                    world_request(self, RenderStage::Request(request), outer, extent)?;
+                    world_request(self, RenderStage::Request(request), outer, draw_extent)?;
                 }
             }
         }
         self.flush_sprite_run(&mut sprite_run, &mut sprite_vertices);
+        if shield_active {
+            self.composite_shields(shields.unwrap(), target, extent);
+        }
         if !light_composited {
             world_request(self, RenderStage::Lights { target }, None, extent)?;
         }
@@ -958,6 +1001,18 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             PerfCounter::Render.end_part();
         }
         result
+    }
+    fn composite_shields(
+        &mut self, frame: shield_gpu::ShieldFrame,
+        target: Option<glow::Framebuffer>, extent: [u32; 2],
+    ) {
+        self.shields.composite(&self.gl, frame, target, extent);
+        self.shield_alpha_blending = false;
+        unsafe {
+            self.gl.use_program(Some(self.program));
+            self.gl.bind_vertex_array(Some(self.vao));
+            self.gl.uniform_2_f32(Some(&self.viewport), extent[0] as f32, extent[1] as f32);
+        }
     }
     fn composite_prepared_light(&mut self, extent: [u32; 2], target: Option<glow::Framebuffer>) {
         if let Some(ambient) = self.light_ambient {
@@ -1829,7 +1884,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             match blend {
                 BlendMode::Normal => {
                     self.gl.enable(glow::BLEND);
-                    if self.floor_alpha_blending {
+                    if self.floor_alpha_blending || self.shield_alpha_blending {
                         self.gl.blend_func_separate(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA,
                             glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
                     } else {
@@ -1838,7 +1893,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 }
                 BlendMode::Additive => {
                     self.gl.enable(glow::BLEND);
-                    if self.floor_alpha_blending {
+                    if self.floor_alpha_blending || self.shield_alpha_blending {
                         self.gl.blend_func_separate(glow::SRC_ALPHA, glow::ONE,
                             glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
                     } else {
@@ -2573,6 +2628,7 @@ impl Drop for Renderer {
         self.fog.dispose(&self.gl);
         self.light.dispose(&self.gl);
         self.pixelator.dispose(&self.gl);
+        self.shields.dispose(&self.gl);
         self.environment.dispose(&self.gl);
         self.floor_surface.dispose(&self.gl);
         self.construction.dispose(&self.gl);

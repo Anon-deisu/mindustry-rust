@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/abilities/UnitSpawnAbility.java
+use std::cell::Cell;
 use super::{AbilityData, AbilityUnit, StatusFieldWorld};
 use crate::{
     TeamId,
@@ -33,7 +34,7 @@ pub struct UnitSpawnAbility {
     pub spawn_y: f32,
     pub spawn_effect: String,
     pub parentize_effects: bool,
-    pub timer: f32,
+    pub timer: Cell<f32>,
 }
 impl Default for UnitSpawnAbility {
     fn default() -> Self {
@@ -45,7 +46,7 @@ impl Default for UnitSpawnAbility {
             spawn_y: 0.0,
             spawn_effect: "spawn".into(),
             parentize_effects: false,
-            timer: 0.0,
+            timer: Cell::new(0.0),
         }
     }
 }
@@ -60,13 +61,13 @@ impl UnitSpawnAbility {
         }
     }
     pub fn update<W: UnitSpawnWorld>(
-        &mut self,
+        &self,
         unit: &mut W::Unit,
         world: &mut W,
         delta: f32,
     ) -> std::io::Result<()> {
-        self.timer += delta * world.unit_build_speed(unit.team());
-        if self.timer >= self.spawn_time && world.can_create_unit(unit.team(), self.unit.as_ref().unwrap()) {
+        self.timer.set(self.timer.get() + (delta * world.unit_build_speed(unit.team())));
+        if self.timer.get() >= self.spawn_time && world.can_create_unit(unit.team(), self.unit.as_ref().unwrap()) {
             let (ux, uy) = unit.position();
             let x = ux + Angles::trnsx_xy(unit.rotation(), self.spawn_y, -self.spawn_x);
             let y = uy + Angles::trnsy_xy(unit.rotation(), self.spawn_y, -self.spawn_x);
@@ -83,7 +84,7 @@ impl UnitSpawnAbility {
                 },
             );
             world.ability_spawn_unit(unit, self.unit.as_ref().unwrap(), x, y)?;
-            self.timer = 0.0;
+            self.timer.set(0.0);
         }
         Ok(())
     }
@@ -105,9 +106,9 @@ impl UnitSpawnAbility {
                 full_icon,
                 Pal::ACCENT,
                 unit.rotation() - 90.0,
-                self.timer / self.spawn_time,
+                self.timer.get() / self.spawn_time,
                 1.0,
-                self.timer,
+                self.timer.get(),
             );
         }
     }

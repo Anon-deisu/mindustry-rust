@@ -25,6 +25,8 @@ use crate::{
 #[derive(Clone, Debug, PartialEq)]
 pub enum SchematicCommand {
     Use(usize),
+    CreateCaptured { name: String },
+    ReplaceCaptured,
     ImportClipboard,
     ImportFiles,
     ExportClipboard(usize),
@@ -92,6 +94,8 @@ enum Screen {
         description: String,
     },
     Delete(usize),
+    Create { name: String },
+    ReplaceCaptured,
 }
 
 #[derive(Clone, PartialEq)]
@@ -311,6 +315,8 @@ pub struct SchematicsDialog {
     pub shown: bool,
     pub should_pause: bool,
     pub tags: SchematicTags,
+    captured: Option<SchematicHandle>,
+    replacement: Option<SchematicHandle>,
     ui: SchematicUi,
     screen: Screen,
     history: Vec<Screen>,
@@ -330,6 +336,8 @@ impl Default for SchematicsDialog {
             shown: false,
             should_pause: true,
             tags: SchematicTags::default(),
+            captured: None,
+            replacement: None,
             ui: SchematicUi {
                 width: 0.0,
                 height: 0.0,
@@ -360,6 +368,8 @@ impl SchematicsDialog {
         self.label_scroll = 0.0;
     }
     pub fn show(&mut self) {
+        self.captured = None;
+        self.replacement = None;
         self.shown = true;
         self.screen = Screen::Library;
         self.history.clear();
@@ -370,6 +380,8 @@ impl SchematicsDialog {
         self.pressed = None;
     }
     pub fn hide(&mut self) {
+        self.captured = None;
+        self.replacement = None;
         self.shown = false;
         self.tags.hide();
         self.pressed = None;
@@ -390,6 +402,26 @@ impl SchematicsDialog {
             self.search.clear();
             self.scroll = 0.0;
         }
+    }
+    /// Retains InputHandler.last's exact object while the name/replace dialogs are open.
+    pub fn show_capture_save(&mut self, schematic: SchematicHandle) {
+        self.show();
+        self.captured = Some(schematic);
+        self.screen = Screen::Create { name: String::new() };
+        self.focus = Some(Field::Name);
+    }
+    pub fn captured_schematic(&self) -> &SchematicHandle {
+        self.captured.as_ref().unwrap()
+    }
+    pub fn confirm_capture_replace(&mut self, schematic: SchematicHandle) {
+        self.replacement = Some(schematic);
+        self.screen = Screen::ReplaceCaptured;
+        self.history.clear();
+        self.focus = None;
+        self.pressed = None;
+    }
+    pub fn capture_replacement(&self) -> &SchematicHandle {
+        self.replacement.as_ref().unwrap()
     }
     pub fn show_info(&mut self, index: usize) {
         if !self.shown {
@@ -421,6 +453,8 @@ impl SchematicsDialog {
         self.focus = Some(Field::Name);
     }
     pub fn imported(&mut self, index: usize) {
+        self.captured = None;
+        self.replacement = None;
         self.shown = true;
         self.screen = Screen::Info(index);
         self.history = vec![Screen::Library];
@@ -491,7 +525,7 @@ impl SchematicsDialog {
             self.screen = screen;
             self.scroll = 0.0;
             self.label_scroll = 0.0;
-            self.focus = None;
+            self.focus = matches!(self.screen, Screen::Create { .. }).then_some(Field::Name);
             None
         } else {
             self.hide();
@@ -545,6 +579,24 @@ impl SchematicsDialog {
             200.0 * s,
             250.0 * s,
         )
+    }
+    fn capture_dialog_bounds(&self) -> Bounds {
+        let s = self.ui.scale;
+        let width = if matches!(self.screen, Screen::Create { .. }) { 440.0 } else { 540.0 } * s;
+        let height = 230.0 * s;
+        Bounds::new((self.ui.width - width) / 2.0, (self.ui.height - height) / 2.0, width, height)
+    }
+    fn capture_field(&self) -> Bounds {
+        let s = self.ui.scale;
+        let dialog = self.capture_dialog_bounds();
+        Bounds::new(self.ui.width / 2.0 - 200.0 * s, dialog.y + 80.0 * s, 400.0 * s, 50.0 * s)
+    }
+    fn capture_button(&self, index: usize) -> Bounds {
+        let s = self.ui.scale;
+        let width = if matches!(self.screen, Screen::Create { .. }) { 120.0 } else { 200.0 } * s;
+        let padding = if matches!(self.screen, Screen::Create { .. }) { 4.0 } else { 2.0 } * s;
+        Bounds::new(self.ui.width / 2.0 - width - padding + index as f32 * (width + 2.0 * padding),
+            self.capture_dialog_bounds().y + 8.0 * s, width, 54.0 * s)
     }
     fn edit_field(&self, description: bool) -> Bounds {
         let s = self.ui.scale;
@@ -737,6 +789,14 @@ impl SchematicsDialog {
                     );
                 }
             }
+            Screen::Create { name } => {
+                add(self.capture_button(0), Hit::Back, bundle.resolve("@cancel").into(),
+                    None, String::new(), true, false, false);
+                add(self.capture_button(1), Hit::Accept, bundle.resolve("@ok").into(),
+                    None, String::new(), !name.is_empty(), false, false);
+                add(self.capture_field(), Hit::Field(Field::Name), String::new(),
+                    None, String::new(), true, false, false);
+            }
             Screen::Edit { name, .. } => {
                 add(
                     self.ui.footer(0, 2),
@@ -842,6 +902,12 @@ impl SchematicsDialog {
                         false,
                     );
                 }
+            }
+            Screen::ReplaceCaptured => {
+                add(self.capture_button(0), Hit::Back, bundle.resolve("@cancel").into(),
+                    Some("cancel"), String::new(), true, false, false);
+                add(self.capture_button(1), Hit::Accept, bundle.resolve("@ok").into(),
+                    Some("ok"), String::new(), true, false, false);
             }
             Screen::Delete(_) => {
                 add(
@@ -965,6 +1031,8 @@ impl SchematicsDialog {
                 name: name.clone(),
                 description: description.clone(),
             }),
+            Screen::Create { name } if !name.is_empty() => Some(SchematicCommand::CreateCaptured { name: name.clone() }),
+            Screen::ReplaceCaptured => Some(SchematicCommand::ReplaceCaptured),
             Screen::Delete(index) => Some(SchematicCommand::Delete(*index)),
             _ => None,
         }
@@ -1029,6 +1097,14 @@ impl SchematicsDialog {
                     self.search.extend(text.chars().filter(|c| !c.is_control()));
                     self.scroll = 0.0;
                 }
+                (Screen::Create { name }, Some(Field::Name)) => {
+                    let mut length = name.encode_utf16().count();
+                    for character in text.chars().filter(|c| !c.is_control()) {
+                        length += character.len_utf16();
+                        if length > 1000 { break; }
+                        name.push(character);
+                    }
+                }
                 (Screen::Edit { name, .. }, Some(Field::Name)) => {
                     name.extend(text.chars().filter(|c| !c.is_control()))
                 }
@@ -1042,7 +1118,7 @@ impl SchematicsDialog {
                     self.search.pop();
                     self.scroll = 0.0;
                 }
-                (Screen::Edit { name, .. }, Some(Field::Name)) => {
+                (Screen::Edit { name, .. } | Screen::Create { name }, Some(Field::Name)) => {
                     name.pop();
                 }
                 (Screen::Edit { description, .. }, Some(Field::Description)) => {
@@ -1188,9 +1264,22 @@ impl SchematicsDialog {
             Screen::Import => bundle.resolve("@editor.import").into(),
             Screen::Export(_) => bundle.resolve("@editor.export").into(),
             Screen::Edit { .. } => bundle.resolve("@schematic.edit").into(),
-            Screen::Delete(_) => bundle.resolve("@confirm").into(),
+            Screen::Delete(_) | Screen::ReplaceCaptured => bundle.resolve("@confirm").into(),
+            Screen::Create { .. } => bundle.resolve("@schematic.add").into(),
         };
-        self.ui.frame(list, &title, styles);
+        if matches!(self.screen, Screen::Create { .. } | Screen::ReplaceCaptured) {
+            let dialog = self.capture_dialog_bounds();
+            styles.get("defaultDialog").drawable("stageBackground").unwrap().draw(list,
+                Bounds::new(0.0, 0.0, self.ui.width, self.ui.height), self.ui.scale, 1.0);
+            styles.get("defaultDialog").drawable("background").unwrap().draw(list, dialog, self.ui.scale, 1.0);
+            list.color = Pal::ACCENT;
+            list.text(&title, [self.ui.width / 2.0, dialog.y + dialog.height - 24.0 * self.ui.scale],
+                self.ui.scale, 0.0, align::CENTER, FontKind::Default);
+            list.rect(self.ui.width / 2.0 - 200.0 * self.ui.scale, dialog.y + dialog.height - 48.0 * self.ui.scale,
+                400.0 * self.ui.scale, 4.0 * self.ui.scale);
+        } else {
+            self.ui.frame(list, &title, styles);
+        }
         let s = self.ui.scale;
         match &self.screen {
             Screen::Library => {
@@ -1341,6 +1430,23 @@ impl SchematicsDialog {
                     align::RIGHT,
                     FontKind::Default,
                 );
+            }
+            Screen::Create { name } => {
+                let bounds = self.capture_field();
+                list.color = WHITE;
+                list.text(bundle.resolve("@name"), [self.ui.width / 2.0, bounds.y + bounds.height + 18.0 * s],
+                    s, 0.0, align::CENTER, FontKind::Default);
+                self.ui.field(list, bounds, name, self.focus == Some(Field::Name), false, styles);
+            }
+            Screen::ReplaceCaptured => {
+                list.color = Color::LIGHT_GRAY;
+                list.text_wrapped(bundle.resolve("@schematic.replace"),
+                    [self.ui.width / 2.0, self.ui.height / 2.0 + 15.0 * s], 500.0 * s,
+                    s, align::CENTER, FontKind::Default);
+                list.color = Pal::ACCENT;
+                list.text(self.capture_replacement().borrow().name(),
+                    [self.ui.width / 2.0, self.ui.height / 2.0 - 12.0 * s],
+                    s, 0.0, align::CENTER, FontKind::Default);
             }
             Screen::Delete(index) => {
                 list.color = Color::LIGHT_GRAY;

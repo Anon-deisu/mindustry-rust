@@ -1,0 +1,8 @@
+{
+  "snapshot": "diagnostic122c-src",
+  "source_manifest": "target/verification/diagnostic122c-src.json",
+  "source_manifest_sha256": "95f080a90a6d3860540919685c38bcc8ffa72193e0f05d506823c6203e656589",
+  "base_source_commit": "da8394ceea825f52784a25c5c5e69b9536a6df5d",
+  "exact_source": "Mindustry-Bundled-Source.zip/game + game-source-manifest.json",
+  "publication_status": "Complete corresponding source is bound to the fixed manifest independently of Git publication."
+}

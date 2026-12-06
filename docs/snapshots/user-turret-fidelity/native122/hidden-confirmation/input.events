@@ -1,0 +1,53 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+35 move 652.5 472.5
+36 left down
+37 left up
+50 text Maze
+55 capture D:/MDT/mindustryrust/target/verification/user-turret-fidelity/native122/hidden-confirmation/search.png
+65 move 351 390
+66 left down
+67 left up
+80 move 712.5 222
+81 left down
+82 left up
+85 capture D:/MDT/mindustryrust/target/verification/user-turret-fidelity/native122/hidden-confirmation/sandbox-selected.png
+95 move 840 927
+96 left down
+97 left up
+230 trace turret-sandbox
+240 key 1 down
+241 key 1 up
+243 key 1 down
+244 key 1 up
+247 trace duo-selected
+253 trace duo-after-click
+250 move 803 525
+251 left down
+252 left up
+315 trace duo-placed
+320 right down
+321 right up
+325 move 100 500
+330 capture D:/MDT/mindustryrust/target/verification/user-turret-fidelity/native122/hidden-confirmation/duo-idle.png
+340 trace duo-idle
+350 key 1 down
+351 key 1 up
+353 key 0 down
+354 key 0 up
+360 trace salvo-selected
+370 move 803 397
+371 left down
+372 left up
+435 trace salvo-built
+440 right down
+441 right up
+445 move 100 500
+450 capture D:/MDT/mindustryrust/target/verification/user-turret-fidelity/native122/hidden-confirmation/duo-salvo-idle.png
+460 trace duo-salvo-idle
+462 atlas duo-barrel-l D:/MDT/mindustryrust/target/verification/user-turret-fidelity/native122/hidden-confirmation/atlas-duo-barrel-l.png
+463 atlas duo-barrel-r D:/MDT/mindustryrust/target/verification/user-turret-fidelity/native122/hidden-confirmation/atlas-duo-barrel-r.png
+464 atlas salvo-side-l D:/MDT/mindustryrust/target/verification/user-turret-fidelity/native122/hidden-confirmation/atlas-salvo-side-l.png
+465 atlas salvo-side-r D:/MDT/mindustryrust/target/verification/user-turret-fidelity/native122/hidden-confirmation/atlas-salvo-side-r.png
+466 atlas salvo-barrel D:/MDT/mindustryrust/target/verification/user-turret-fidelity/native122/hidden-confirmation/atlas-salvo-barrel.png

@@ -8,7 +8,7 @@ use crate::{
     arc::events::EventListener,
     core::simulation_events::{self, SimulationEventBus, SimulationEvents},
     game::event_type::{
-        ClientLoadEvent, LaunchItemEvent, MapMakeEvent, MapPublishEvent, SectorLaunchEvent,
+        ClientLoadEvent, LaunchItemEvent, MapMakeEvent, MapPublishEvent, SchematicCreateEvent, SectorLaunchEvent,
         WaveEvent, WinEvent,
     },
 };
@@ -34,6 +34,12 @@ fn register_events(events: &SimulationEventBus) {
     simulation_events::register_service_unit_created_types(events);
     simulation_events::register_service_block_destroyed(events);
 
+    events.on(&EventListener::<SimulationEvents, SchematicCreateEvent>::new(
+        |_, context, _| {
+            context.service.as_deref_mut().unwrap().schematic_created();
+            Ok(())
+        },
+    ));
     events.on(&EventListener::<SimulationEvents, MapMakeEvent>::new(
         |_, context, _| {
             context.service.as_deref_mut().unwrap().map_made();

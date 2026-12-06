@@ -259,6 +259,9 @@ impl super::Application {
                 self.ui.mods.show();
             }
             UiAction::Schematics => self.ui.schematics.show(),
+            UiAction::SaveCapturedSchematic => self.ui.schematics.show_capture_save(
+                self.desktop_input.last_schematic.as_ref().unwrap().clone(),
+            ),
             UiAction::Editor => {
                 self.show_editor_maps()?;
             }
@@ -696,6 +699,65 @@ impl super::Application {
 
     fn schematic_command(&mut self, command: SchematicCommand) -> Result<(), Box<dyn Error>> {
         match &command {
+            SchematicCommand::CreateCaptured { name } => {
+                if let Some(index) = self.schematics.all().iter().position(|entry| entry.borrow().name() == name.as_str()) {
+                    self.ui.schematics.confirm_capture_replace(self.schematics.all()[index].clone());
+                    return Ok(());
+                }
+                let schematic = self.ui.schematics.captured_schematic().clone();
+                {
+                    let mut value = schematic.borrow_mut();
+                    value.tags.insert("name".into(), name.clone());
+                    value.tags.insert("description".into(), String::new());
+                }
+                let context = SchematicLibraryContext {
+                    registry: &self.content,
+                    blocks: &self.logic.world.blocks,
+                    world: &self.logic.world,
+                    units: &self.logic.units,
+                    network_client: self.logic.network_client,
+                    researched: &self.logic.state.rules.researched,
+                    tech_node: &|key| mindustry::content::runtime_context::read_tech_node(
+                        &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
+                        &self.planets.all, &self.sector_presets.all, key,
+                    ),
+                };
+                if let Err(error) = self.schematics.add(schematic.clone(), &context) {
+                    self.ui.show_error_message(error.to_string());
+                }
+                self.ui.show_info_fade("@schematic.saved");
+                let index = self.schematics.all().iter().position(|entry| Rc::ptr_eq(entry, &schematic)).unwrap();
+                self.ui.schematics.imported(index);
+                // InputHandler.showSchematicSave fires after add and showInfo. Every
+                // listener receives the same object retained by input and the library.
+                self.fire_native_ui_event(&mut mindustry::game::event_type::SchematicCreateEvent::new(schematic))?;
+                return Ok(());
+            }
+            SchematicCommand::ReplaceCaptured => {
+                let target = self.ui.schematics.capture_replacement().clone();
+                let schematic = self.ui.schematics.captured_schematic().clone();
+                let context = SchematicLibraryContext {
+                    registry: &self.content,
+                    blocks: &self.logic.world.blocks,
+                    world: &self.logic.world,
+                    units: &self.logic.units,
+                    network_client: self.logic.network_client,
+                    researched: &self.logic.state.rules.researched,
+                    tech_node: &|key| mindustry::content::runtime_context::read_tech_node(
+                        &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
+                        &self.planets.all, &self.sector_presets.all, key,
+                    ),
+                };
+                let renderer = &mut self.native.as_mut().unwrap().renderer;
+                if let Err(error) = self.schematics.overwrite(&target, &schematic, &context,
+                    |schematic| renderer.dispose_schematic_preview(schematic)) {
+                    self.ui.show_error_message(error.to_string());
+                }
+                self.ui.show_info_fade("@schematic.saved");
+                let index = self.schematics.all().iter().position(|entry| Rc::ptr_eq(entry, &target)).unwrap();
+                self.ui.schematics.imported(index);
+                return Ok(());
+            }
             SchematicCommand::Use(index) => {
                 let visibility = super::visibility(&self.logic);
                 let environment = mindustry::world::build::BuildEnvironment {
@@ -1101,6 +1163,15 @@ impl super::Application {
             }
             JoinCommand::RefreshCommunity { generation } => {
                 self.refresh_community_servers(generation)?
+            }
+            JoinCommand::PreConnect { host } => {
+                self.fire_native_ui_event(
+                    &mut mindustry::game::event_type::ClientPreConnectEvent::new(host.clone()),
+                )?;
+                let commands = self.ui.join.connect_host(&host, &self.ui.bundle);
+                for command in commands {
+                    self.join_command(command)?;
+                }
             }
             JoinCommand::Connect { ip, port } => {
                 let player = self.logic.players.player_mut(self.local_player_id);

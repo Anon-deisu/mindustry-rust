@@ -1,0 +1,73 @@
+{
+  "status": "ACCEPTED_QUASAR_SHIELD_REPAIR_AND_JOIN_CLICK",
+  "created_utc": "2026-12-06T05:40:05.750995+00:00",
+  "exe_sha256": "ffb50027caf10b0e8f7d78deb31652fc4b967766873719b26a5f43d52e326b03",
+  "source_manifest_sha256": "95f080a90a6d3860540919685c38bcc8ffa72193e0f05d506823c6203e656589",
+  "shield": {
+    "pid": 8632,
+    "frames": 620,
+    "exit_code": 0,
+    "real_quasar_counts": {
+      "450": 1,
+      "510": 4,
+      "600": 7
+    },
+    "verified": [
+      "terrain/buildings/units visible inside translucent shield",
+      "gold perimeter and animated stripes visible",
+      "Quasar health and shield-capacity hover bars present"
+    ],
+    "viewed_images": [
+      "first-quasar.png",
+      "hover-795.png"
+    ]
+  },
+  "join": {
+    "pid": 41020,
+    "frames": 220,
+    "exit_code": 0,
+    "actual_page": "Join with local, remote and community sections",
+    "communityservers_preseeded": false,
+    "remote_list_status": "Remote HTTP connections closed with os10054; error displayed, process stayed alive.",
+    "verified_scope": "Immediate main-menu Join click regression; no server connection/list-success claim"
+  },
+  "original_user_settings_unchanged": true,
+  "user_settings_sha256": "586b871f37fa1d1d2b996c6588764c0d4b2530aba5225e264d3f0e1c60613851",
+  "profile_settings_copied_exactly": true,
+  "native_window_released": true,
+  "new_game_runs": 2,
+  "new_cargo_runs": 0,
+  "production_changes": [],
+  "files": {
+    "acceptance.md": "86b120228f540f6b6d2c39892cca17b10b5b434e6ee1646698927c0ac4c0e2a5",
+    "bin-ready.json": "0cb54a58fdd88daae52ebe7f935b3b93fade341575997802853281d3ea6ef111",
+    "first-quasar.png": "1e01ef93c9659fab94d97244acf90cabbe54248ad40418dd0ccde89ae0957714",
+    "hover-763.png": "9b7da83dcd5e1a56811879ac8eeda33dc1cc55021b1ad6c83429f2c5243b71b8",
+    "hover-795.ocr.json": "26268de69341e6613aed59b98efde5fefb699dfcb6f379bcd562abdf7e6e0439",
+    "hover-795.png": "4aa7893c684e39aecd6f452cf2ff221c3cf36032a7c9ee203357235960f63176",
+    "hover-827.png": "c8b1e23fb9c0ee39c9057e678170828c5a8eb399c8190c8104a88cce90b4bc19",
+    "input.events": "9c30a121271b591251caad2b683708ed8cdabcb93945b504a199876423d2e1d9",
+    "overlay-moved.png": "0a0f1263367ecd91e74680002d768296f3bd70365a42f632cbd1a0728d978f8c",
+    "prepared.json": "78ac5e84971f711f7380800a9cf64c98dcf5936b0740f3f768d435a038a202e2",
+    "quasar-filtered.png": "df635a011996173c6f1ec978f45925a65b631d8ec5242252232c063a5dc7b2c3",
+    "run.json": "6c23076858f8800282fdac5d099419e931927a493bdb544aa525169f72dc4c76",
+    "run.py": "b1943d4b50945bc8b399b71539eb4b9e31bf67ffb1e502665da27c57696d73aa",
+    "sandbox-selected.png": "7587dd8a907b03a1d7842da5e4f80724855430599093e99cd394bdf1365f98d8",
+    "search.png": "d36d6ae6a76d17e512063215a60b708e39c86f6c8895025e2a332f0228920986",
+    "source-config.png": "5242672bb1edded0e8b97b07c011e15f85d0b4c96662e5f0c7290db54590b7a7",
+    "stderr.log": "c163499d35a87466889b23b1e6bb8f041f35de1035b789b25ec5fd2f4305e746",
+    "stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "join/bin-ready.json": "0cb54a58fdd88daae52ebe7f935b3b93fade341575997802853281d3ea6ef111",
+    "join/input.events": "98ceb0bb213c1b4e2fe6a5f5c9b268b4cb5ec4f31a249d7505f46d1c4cf171b0",
+    "join/join-later.ocr.json": "9fc4568347356e7e947a8b3585cdd29d850e7b596d11f12447f3c432561884b2",
+    "join/join-later.png": "d4cc95e869185fdfe0f1ad3fd9882fa1356209ac32ffac9fe7c24f639eaf7da4",
+    "join/join.png": "416b2c46fc089db2ab6c69758d1e42a430d805c4eae0070d72689f672a090805",
+    "join/menu.png": "07eaa986cc568e4603e80a4ff209efd61562c89dea0dd6c7d78f8069578e47c7",
+    "join/play.png": "1b06eda405304fc6dd6a182f5330b87cb67646e253a6edea61166d10b8ee011b",
+    "join/prepared.json": "402c49601a3a86b5a8058488ee051e3f163892fbc9456c7df83bb4cd26a32735",
+    "join/run.json": "ab289c4f2df4c1face25084164606d42c34eff7937edda5f8b0700f06a729843",
+    "join/run.py": "c904e599ea2bf45424d618b1159b918a712f9f72e4b29bf1a98b558b397a94ba",
+    "join/stderr.log": "558ac8ff14ff93dd0a6343728bea5542690c7a734affd6a853ace23ad7c42822",
+    "join/stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+}

@@ -1,4 +1,6 @@
 pub mod ability;
+pub mod ability_ref;
+pub use ability_ref::AbilityRef;
 pub mod force_field_ability;
 pub mod spawn_death_ability;
 pub mod move_effect_ability;

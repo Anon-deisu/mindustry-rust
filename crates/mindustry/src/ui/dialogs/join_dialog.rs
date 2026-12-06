@@ -8,7 +8,7 @@ use crate::{
     },
     core::Version,
     graphics::draw::{DrawList, FontKind, align},
-    net::{Host, server_group::ServerGroup},
+    net::{Host, host::HostRef, server_group::ServerGroup},
     ui::{
         Bundle, Styles, UiInput,
         element::{Bounds, WHITE, rgba},
@@ -87,6 +87,9 @@ pub enum JoinCommand {
         ip: String,
         port: i32,
     },
+    PreConnect {
+        host: HostRef,
+    },
     Connect {
         ip: String,
         port: i32,
@@ -96,7 +99,7 @@ pub enum JoinCommand {
 
 struct RemoteServer {
     address: SavedServer,
-    host: Option<Host>,
+    host: Option<HostRef>,
     refreshing: bool,
     error: Option<String>,
 }
@@ -104,7 +107,7 @@ struct CommunityGroup {
     group: ServerGroup,
     hidden: bool,
     favorite: bool,
-    hosts: Vec<Host>,
+    hosts: Vec<HostRef>,
 }
 enum Popup {
     Address { index: Option<usize>, value: String },
@@ -143,7 +146,7 @@ pub struct JoinDialog {
     frame: DialogFrame,
     version: Version,
     remote: Vec<RemoteServer>,
-    local: Vec<Host>,
+    local: Vec<HostRef>,
     groups: Vec<CommunityGroup>,
     collapsed: [bool; 3],
     sort_ping: bool,
@@ -263,7 +266,7 @@ impl JoinDialog {
         if generation != self.generation {
             return;
         }
-        self.local.push(host);
+        self.local.push(HostRef::new(host));
     }
     pub fn refresh_local(&mut self) -> Vec<JoinCommand> {
         self.local.clear();
@@ -290,7 +293,7 @@ impl JoinDialog {
         server.refreshing = false;
         match result {
             Ok(host) => {
-                server.host = Some(host);
+                server.host = Some(HostRef::new(host));
                 server.error = None;
             }
             Err(message) => {
@@ -313,7 +316,7 @@ impl JoinDialog {
         if generation != self.generation {
             return;
         }
-        self.groups[group].hosts.push(host);
+        self.groups[group].hosts.push(HostRef::new(host));
     }
     /// Source Timer.schedule(1, 1): probe once per second until a real reply.
     pub fn reconnect(&mut self) -> Vec<JoinCommand> {
@@ -522,26 +525,26 @@ impl JoinDialog {
                             if self.sort_ping {
                                 a.hosts
                                     .iter()
-                                    .map(|host| host.ping)
+                                    .map(|host| host.borrow().ping)
                                     .min()
-                                    .cmp(&b.hosts.iter().map(|host| host.ping).min())
+                                    .cmp(&b.hosts.iter().map(|host| host.borrow().ping).min())
                             } else {
                                 b.hosts
                                     .iter()
                                     .filter(|host| {
-                                        !strip_colors(&host.name).to_lowercase().contains("hub")
+                                        !strip_colors(&host.borrow().name).to_lowercase().contains("hub")
                                     })
-                                    .map(|host| host.players)
+                                    .map(|host| host.borrow().players)
                                     .max()
                                     .cmp(
                                         &a.hosts
                                             .iter()
                                             .filter(|host| {
-                                                !strip_colors(&host.name)
+                                                !strip_colors(&host.borrow().name)
                                                     .to_lowercase()
                                                     .contains("hub")
                                             })
-                                            .map(|host| host.players)
+                                            .map(|host| host.borrow().players)
                                             .max(),
                                     )
                             }
@@ -559,7 +562,7 @@ impl JoinDialog {
                         .hosts
                         .iter()
                         .enumerate()
-                        .filter(|(_, host)| self.matches(group, host))
+                        .filter(|(_, host)| self.matches(group, &host.borrow()))
                         .collect();
                     if hosts.is_empty() && !group.favorite && !group.group.prioritized {
                         continue;
@@ -762,6 +765,16 @@ impl JoinDialog {
             port: address.port,
         }]
     }
+    /// Called after ClientPreConnectEvent has returned; listener edits to the
+    /// actual card's Host determine both the version check and connection target.
+    pub fn connect_host(&mut self, host: &HostRef, bundle: &Bundle) -> Vec<JoinCommand> {
+        let host = host.borrow();
+        self.connect(
+            SavedServer { ip: host.address.clone(), port: host.port },
+            Some(host.version),
+            bundle,
+        )
+    }
     pub fn connect_to(&mut self, ip: String, port: i32, bundle: &Bundle) -> Vec<JoinCommand> {
         self.connect(SavedServer { ip, port }, None, bundle)
     }
@@ -833,19 +846,10 @@ impl JoinDialog {
                 match (id - 1000) % 8 {
                     0 => {
                         let server = &self.remote[index];
-                        let address = server
-                            .host
-                            .as_ref()
-                            .map(|host| SavedServer {
-                                ip: host.address.clone(),
-                                port: host.port,
-                            })
-                            .unwrap_or_else(|| server.address.clone());
-                        return self.connect(
-                            address,
-                            server.host.as_ref().map(|host| host.version),
-                            bundle,
-                        );
+                        return match &server.host {
+                            Some(host) => vec![JoinCommand::PreConnect { host: host.clone() }],
+                            None => self.connect(server.address.clone(), None, bundle),
+                        };
                     }
                     1 | 2 => {
                         let other = if (id - 1000) % 8 == 1 {
@@ -879,15 +883,9 @@ impl JoinDialog {
                 }
             }
             100_000..=199_999 => {
-                let host = &self.local[id - 100_000];
-                return self.connect(
-                    SavedServer {
-                        ip: host.address.clone(),
-                        port: host.port,
-                    },
-                    Some(host.version),
-                    bundle,
-                );
+                return vec![JoinCommand::PreConnect {
+                    host: self.local[id - 100_000].clone(),
+                }];
             }
             200_000..=999_999 => {
                 let group = &mut self.groups[(id - 200_000) / 2];
@@ -910,15 +908,9 @@ impl JoinDialog {
             1_000_000.. => {
                 let group = (id - 1_000_000) / 10_000;
                 let index = (id - 1_000_000) % 10_000;
-                let host = &self.groups[group].hosts[index];
-                return self.connect(
-                    SavedServer {
-                        ip: host.address.clone(),
-                        port: host.port,
-                    },
-                    Some(host.version),
-                    bundle,
-                );
+                return vec![JoinCommand::PreConnect {
+                    host: self.groups[group].hosts[index].clone(),
+                }];
             }
             _ => unreachable!(),
         }
@@ -1290,9 +1282,9 @@ impl JoinDialog {
                     self.focused == 15,
                     true,
                 ),
-                RowKind::Local(index) => self.draw_host(list, bundle, &self.local[index], b),
+                RowKind::Local(index) => self.draw_host(list, bundle, &self.local[index].borrow(), b),
                 RowKind::Community(group, host) => {
-                    self.draw_host(list, bundle, &self.groups[group].hosts[host], b)
+                    self.draw_host(list, bundle, &self.groups[group].hosts[host].borrow(), b)
                 }
                 RowKind::Group(index) => {
                     let group = &self.groups[index];
@@ -1326,7 +1318,7 @@ impl JoinDialog {
                     } else if let Some(error) = &remote.error {
                         self.frame.label(list, bundle, error, body);
                     } else if let Some(host) = &remote.host {
-                        self.draw_host(list, bundle, host, body);
+                        self.draw_host(list, bundle, &host.borrow(), body);
                     } else {
                         self.frame.label(list, bundle, "@host.invalid", body);
                     }

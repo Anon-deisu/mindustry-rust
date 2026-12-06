@@ -1,0 +1,32 @@
+{
+  "status": "SOURCE_READY_NOT_COMPILED_OR_NATIVE_VERIFIED",
+  "base": "target/verification/diagnostic117e-src",
+  "scope": "Load turret part names before outline generation during sprite-mod atlas packing. Does not explain ordinary no-mod majority-turret report.",
+  "files": [
+    {
+      "path": "crates/desktop/src/mod_atlas.rs",
+      "base_sha256": "0d370c9a6f9f6f97a55a249daa429658d766bb2ad4991db104278cacc6dfacf9",
+      "overlay_sha256": "37c1d5da5ffdc06cbe7658ecec2faf2297503f15f4e30d57e01d1d036eb4581b",
+      "overlay": "target/verification/user-turret-fidelity/wave122/overlay/crates/desktop/src/mod_atlas.rs"
+    }
+  ],
+  "patch": "target/verification/user-turret-fidelity/wave122/patch/turret-outline-load-order.patch",
+  "patch_sha256": "d4c001293858a058775c8fae7d573e4e5a09cf899cbb9475b86be2cb2321986d",
+  "source_evidence": [
+    "main.rs:601 repack_mod_atlas runs before main.rs:714 DefenseRuntime::load_drawers.",
+    "mod_atlas.rs:412 raw-base atlas generation runs before prepare_blocks_phase loads drawers at renderer.rs:1732.",
+    "RegionPart::default leaves regions/outlines empty; load fills them and get_outlines reads regions.",
+    "base_generated prevents later vanilla icon generation from repairing the missing part outlines.",
+    "Packed-base path also needs mod DrawTurret region names loaded before mod create_block_icons.",
+    "reference/Mindustry/tools/src/mindustry/tools/ImagePacker.java:99 loads content before Generators.run.",
+    "reference/Mindustry/core/src/mindustry/mod/Mods.java:320 calls u.load before createIcons."
+  ],
+  "validation": {
+    "cargo": false,
+    "native": false,
+    "tests": false,
+    "source_diff_inspected": true
+  },
+  "root_or_fixed_snapshot_modified": false,
+  "general_turret_fidelity_fixed": false
+}

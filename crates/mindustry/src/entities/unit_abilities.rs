@@ -79,10 +79,10 @@ impl AbilityUnit for Unit {
 }
 impl Unit {
     pub fn initialize_abilities(&mut self, rule_health: f32) {
-        for ability in &mut self.abilities {
-            match ability {
+        for ability in &self.abilities {
+            match &**ability {
                 Ability::ForceField(force) => self.shield_comp.shield = force.max * rule_health,
-                Ability::ShieldArc(arc) => arc.base.data = arc.max * rule_health,
+                Ability::ShieldArc(arc) => arc.base.data.set(arc.max * rule_health),
                 _ => {}
             }
         }
@@ -335,9 +335,11 @@ pub(crate) fn update_abilities(
     frame: &mut UnitFrameContext<'_, '_>,
     delta: f32,
 ) -> std::io::Result<()> {
-    let mut abilities = std::mem::take(&mut unit.abilities);
+    // Java's enhanced-for retains the original array and every Ability object
+    // even if a synchronous callback replaces unit.abilities.
+    let abilities = unit.abilities.clone();
     let mut result = Ok(());
-    for ability in &mut abilities {
+    for ability in &abilities {
         let (headless, network_client, environment_heat) =
             (units.headless, units.network_client, units.environment_heat);
         result = ability.update(
@@ -358,7 +360,6 @@ pub(crate) fn update_abilities(
             break;
         }
     }
-    unit.abilities = abilities;
     result
 }
 pub(crate) fn death_abilities(
@@ -368,9 +369,11 @@ pub(crate) fn death_abilities(
     combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
 ) -> std::io::Result<()> {
-    let mut abilities = std::mem::take(&mut unit.abilities);
+    // Java's enhanced-for retains the original array and every Ability object
+    // even if a synchronous callback replaces unit.abilities.
+    let abilities = unit.abilities.clone();
     let mut result = Ok(());
-    for ability in &mut abilities {
+    for ability in &abilities {
         let (headless, network_client, environment_heat, delta) = (
             units.headless,
             units.network_client,
@@ -394,7 +397,6 @@ pub(crate) fn death_abilities(
             break;
         }
     }
-    unit.abilities = abilities;
     result
 }
 impl crate::entities::abilities::move_effect_ability::MoveEffectUnit for Unit {

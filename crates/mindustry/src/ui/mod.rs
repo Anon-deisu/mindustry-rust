@@ -38,6 +38,7 @@ pub enum UiAction {
     CustomGame,
     LoadGame,
     Schematics,
+    SaveCapturedSchematic,
     Database,
     About,
     Editor,

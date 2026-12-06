@@ -172,6 +172,7 @@ const BLOCK_PLAN: u8 = 15;
 const CONSUMER_CALLBACK: u8 = 130;
 const WEAPON_MOUNT: u8 = 118;
 const WEAPON_MOUNT_ARRAY: u8 = 120;
+const ABILITY: u8 = 127;
 
 fn scan_consumer_content(g: &mut Graph, owner: Node, reference: &ContentRef) {
     match reference.key().content_type {
@@ -285,13 +286,26 @@ fn scan_drawer_content(g: &mut Graph, owner: Node, drawer: &crate::world::draw::
         _ => {},
     }
 }
-fn scan_abilities(g: &mut Graph, owner: Node, abilities: &[crate::entities::abilities::Ability]) {
+fn scan_ability(g: &mut Graph, owner: Node, ability: &crate::entities::abilities::Ability) {
     use crate::entities::abilities::Ability;
+    match ability {
+        Ability::SpawnDeath(ability) => { for unit in &ability.unit { g.unit_type(owner, unit); } },
+        Ability::UnitSpawn(ability) => { for unit in &ability.unit { g.unit_type(owner, unit); } },
+        _ => {},
+    }
+}
+fn scan_abilities(g: &mut Graph, owner: Node, abilities: &[crate::entities::abilities::Ability]) {
     for ability in abilities {
-        match ability {
-            Ability::SpawnDeath(ability) => { for unit in &ability.unit { g.unit_type(owner, unit); } },
-            Ability::UnitSpawn(ability) => { for unit in &ability.unit { g.unit_type(owner, unit); } },
-            _ => {},
+        scan_ability(g, owner, ability);
+    }
+}
+fn scan_ability_refs(g: &mut Graph, owner: Node, abilities: &[crate::entities::abilities::AbilityRef]) {
+    for ability in abilities {
+        let node = Node::Shared(ABILITY, ability.allocation_id());
+        // Array slots and retained UI closures own handles to one allocation.
+        // Its content references must be scanned once, not once per handle.
+        if g.shared(owner, node, ability.reference_count()) {
+            scan_ability(g, node, ability);
         }
     }
 }
@@ -651,7 +665,7 @@ fn scan_unit(g: &mut Graph, unit: &Unit) {
         g.unit(node, shooter);
     }
     scan_weapon_mounts(g, node, &unit.mounts);
-    scan_abilities(g, node, &unit.abilities);
+    scan_ability_refs(g, node, &unit.abilities);
     for payload in &unit.payloads {
         scan_payload(g, node, payload);
     }

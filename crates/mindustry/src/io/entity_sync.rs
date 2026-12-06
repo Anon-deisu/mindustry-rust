@@ -62,7 +62,7 @@ use crate::{
     ctype::ContentType,
     entities::{
         Unit, UnitCombatAccess, UnitWorld,
-        abilities::{Ability, EmptyDataAbility},
+        abilities::{Ability, AbilityRef, EmptyDataAbility},
         unit_ref::UnitRef,
         units::{BuildPlanRef, ai_controller::AIController, unit_controller::UnitControllerKind},
     },
@@ -227,7 +227,7 @@ fn write_unit_sync_view(
             Field::Abilities => {
                 output.write_u8(unit.abilities.len() as u8)?;
                 for ability in &unit.abilities {
-                    output.write_f32(ability.data().data)?;
+                    output.write_f32(ability.data().data.get())?;
                 }
             }
             Field::AimX => output.write_f32(unit.aim_x)?,
@@ -575,11 +575,11 @@ pub fn read_unit_sync_fields(
                     .resolve_ref_mut(&mut logic.world, reference, None);
                 if count != unit.abilities.len() {
                     unit.abilities = (0..count)
-                        .map(|_| Ability::EmptyData(EmptyDataAbility::default()))
+                        .map(|_| AbilityRef::new(Ability::EmptyData(EmptyDataAbility::default())))
                         .collect();
                 }
-                for ability in &mut unit.abilities {
-                    ability.data_mut().data = input.read_f32()?;
+                for ability in &unit.abilities {
+                    ability.data().data.set(input.read_f32()?);
                 }
             }
             Field::AimX => {

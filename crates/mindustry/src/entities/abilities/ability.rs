@@ -21,14 +21,14 @@ static NEXT_ABILITY_IDENTITY: std::sync::atomic::AtomicI32 = std::sync::atomic::
 pub struct AbilityData {
     pub identity_hash: i32,
     pub display: bool,
-    pub data: f32,
+    pub data: std::cell::Cell<f32>,
 }
 impl Default for AbilityData {
     fn default() -> Self {
         Self {
             identity_hash: NEXT_ABILITY_IDENTITY.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             display: true,
-            data: 0.0,
+            data: std::cell::Cell::new(0.0),
         }
     }
 }
@@ -38,7 +38,7 @@ impl Clone for AbilityData {
         Self {
             identity_hash: NEXT_ABILITY_IDENTITY.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             display: self.display,
-            data: self.data,
+            data: std::cell::Cell::new(self.data.get()),
         }
     }
 }
@@ -223,7 +223,7 @@ impl Ability {
             Self::UnitSpawn(_) => "ability.unitspawn",
         }
     }
-    pub fn update<U, W>(&mut self, unit: &mut U, world: &mut W, delta: f32) -> std::io::Result<()>
+    pub fn update<U, W>(&self, unit: &mut U, world: &mut W, delta: f32) -> std::io::Result<()>
     where
         U: MoveEffectUnit + StatusFieldUnit + EnergyFieldUnit + ArmorPlateUnit,
         W: AbilityWorld<Unit = U>
@@ -255,7 +255,7 @@ impl Ability {
         Ok(())
     }
     pub fn death<W: AbilityWorld + SpawnDeathWorld>(
-        &mut self,
+        &self,
         unit: &mut W::Unit,
         world: &mut W,
     ) -> std::io::Result<()> {
@@ -275,7 +275,7 @@ impl Ability {
             ability.init();
         }
     }
-    pub fn created(&mut self, unit: &mut impl AbilityUnit, world: &impl AbilityWorld) {
+    pub fn created(&self, unit: &mut impl AbilityUnit, world: &impl AbilityWorld) {
         if let Self::ForceField(ability) = self {
             ability.created(unit, world);
         }

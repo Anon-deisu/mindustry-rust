@@ -9,13 +9,13 @@ use crate::{
     core::{World, runtime_context::UnitFrameContext},
     ctype::{ContentValue, RuntimeUnlockContext, UnlockContext},
     entities::{CombatWorld, UnitWorld, comp::Player, entity_pool::EntityHandle, units::{BuildPlan, BuildPlanRef}},
-    game::{Schematic, Teams},
+    game::{SchematicHandle, Teams},
     io::type_io::Object,
     net::input_calls::{InputCall, call_input},
     ui::fragments::block_config_fragment::{BlockConfigFragment, BuildingConfigContext},
     world::{TILE_SIZE, build::{Build, BuildEnvironment}, meta::VisibilityContext},
 };
-use std::{io, rc::Rc};
+use std::{cell::RefCell, io, rc::Rc};
 
 #[derive(Clone, Debug)]
 pub enum DesktopInputEvent {
@@ -40,7 +40,8 @@ pub struct DesktopInput {
     pub schem_y: i32,
     pub schematic_x: i32,
     pub schematic_y: i32,
-    pub last_schematic: Option<Schematic>,
+    pub last_schematic: Option<SchematicHandle>,
+    pub(crate) schematic_save_pressed: bool,
     pub selected_plan: Option<BuildPlanRef>,
     pub conveyor_pathfinding: bool,
     pub double_tap_mine: bool,
@@ -77,6 +78,7 @@ impl Default for DesktopInput {
             schematic_x: 0,
             schematic_y: 0,
             last_schematic: None,
+            schematic_save_pressed: false,
             selected_plan: None,
             conveyor_pathfinding: true,
             double_tap_mine: false,
@@ -505,7 +507,7 @@ impl DesktopInput {
                         true,
                     );
                     self.last_schematic =
-                        (!self.handler.select_plans.is_empty()).then_some(schematic);
+                        (!self.handler.select_plans.is_empty()).then(|| Rc::new(RefCell::new(schematic)));
                     if !input.down(bindings, Binding::RebuildSelect) {
                         self.schem_x = -1;
                         self.schem_y = -1;
@@ -729,7 +731,7 @@ impl DesktopInput {
                 && self.mode == PlaceMode::Breaking
             {
                 self.last_schematic =
-                    Some(self.capture_schematic(cursor_world, player, world, environment)?);
+                    Some(Rc::new(RefCell::new(self.capture_schematic(cursor_world, player, world, environment)?)));
                 self.schem_x = -1;
                 self.schem_y = -1;
             }
@@ -764,7 +766,7 @@ impl DesktopInput {
                     );
                     if let Some(schematic) = self.last_schematic.take() {
                         self.use_schematic(
-                            &schematic,
+                            &schematic.borrow(),
                             cursor_world,
                             world,
                             environment,

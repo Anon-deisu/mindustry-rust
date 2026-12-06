@@ -139,7 +139,7 @@ pub struct Unit {
     pub is_shooting: bool,
     pub is_rotate: bool,
     pub mounts: WeaponMounts,
-    pub abilities: Vec<crate::entities::abilities::Ability>,
+    pub abilities: Vec<crate::entities::abilities::AbilityRef>,
     pub stack: ItemStack,
     pub item_time: f32,
     pub payloads: Vec<Payload>,
@@ -273,7 +273,7 @@ impl Unit {
                 .enumerate()
                 .map(|(i, w)| WeaponMountRef::new(i, w.clone()))
                 .collect(),
-            abilities: def.abilities.clone(),
+            abilities: def.abilities.iter().cloned().map(crate::entities::abilities::AbilityRef::new).collect(),
             stack: ItemStack::default(),
             item_time: 0.0,
             payloads: Vec::new(),
@@ -484,14 +484,15 @@ impl Unit {
         self.hit_size = def.hit_size;
         self.hitbox.hit_size = def.hit_size;
         if self.abilities.len() != def.abilities.len()
-            || matches!(
-                self.abilities.first(),
-                Some(crate::entities::abilities::Ability::EmptyData(_))
-            )
+            || self.abilities.first().is_some_and(|ability| matches!(
+                &**ability, crate::entities::abilities::Ability::EmptyData(_)
+            ))
         {
-            let previous = std::mem::replace(&mut self.abilities, def.abilities.clone());
-            for (new, old) in self.abilities.iter_mut().zip(previous) {
-                new.data_mut().data = old.data().data;
+            let next = def.abilities.iter().cloned()
+                .map(crate::entities::abilities::AbilityRef::new).collect();
+            let previous = std::mem::replace(&mut self.abilities, next);
+            for (new, old) in self.abilities.iter().zip(previous) {
+                new.data().data.set(old.data().data.get());
             }
         }
         if self.mounts.len() != def.weapons.len() {

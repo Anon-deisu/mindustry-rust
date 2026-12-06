@@ -1368,6 +1368,13 @@ impl Application {
                 ),
             },
         );
+        self.desktop_input.draw_schematic_controls(
+            &mut self.draw_list, native_size.width as f32,
+            self.native.as_ref().unwrap().window.scale_factor() as f32 * self.ui_scale,
+            self.input.pointer, self.ui.hud.shown(), self.ui.settings.settings.get_bool("hints"),
+            &self.bindings, &self.ui.bundle, &self.ui.styles,
+            self.native.as_ref().unwrap().renderer.font_metrics(),
+        );
         self.ui.hints.draw(&mut self.draw_list, &self.ui.bundle);
         let player = hud_player_display(&self.logic, self.local_player_id);
         self.ui
@@ -1415,6 +1422,7 @@ impl Application {
                 self.logic.players.player(self.local_player_id).team,self.net.active(),
                 &self.ui.bundle,&self.ui.styles,self.native.as_ref().unwrap().renderer.font_metrics(),
                 mindustry::graphics::draw::RegionSource::region(&self.native.as_ref().unwrap().renderer, "bar-top").width,
+                &*unlock.settings, self.native.as_ref().unwrap().renderer.content_icons(),
                 &self.planets, &self.sector_presets,
             );
         }
@@ -1519,9 +1527,9 @@ fn hud_player_display(logic: &Logic, player_id: mindustry::EntityId) -> HudPlaye
     let shield_fraction = live_unit.and_then(|unit| {
         unit.abilities
             .iter()
-            .find_map(|ability| match ability {
+            .find_map(|ability| match &**ability {
                 Ability::ForceField(ability) => Some((unit.shield_comp.shield, ability.max)),
-                Ability::ShieldArc(ability) => Some((ability.base.data, ability.max)),
+                Ability::ShieldArc(ability) => Some((ability.base.data.get(), ability.max)),
                 _ => None,
             })
             .and_then(|(amount, maximum)| (maximum > 0.0).then_some(amount / maximum))

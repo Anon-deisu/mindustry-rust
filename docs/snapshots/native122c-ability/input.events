@@ -1,0 +1,61 @@
+5 move 850 85
+6 left down
+7 move 100 650
+8 left up
+10 capture D:/MDT/mindustryrust/target/verification/native122c-ability/overlay-moved.png
+20 move 307.5 262.5
+21 left down
+22 left up
+35 move 652.5 472.5
+36 left down
+37 left up
+50 text Maze
+55 capture D:/MDT/mindustryrust/target/verification/native122c-ability/search.png
+65 move 351 390
+66 left down
+67 left up
+80 move 712.5 222
+81 left down
+82 left up
+85 capture D:/MDT/mindustryrust/target/verification/native122c-ability/sandbox-selected.png
+95 move 840 927
+96 left down
+97 left up
+230 trace sandbox-player
+240 key 8 down
+241 key 8 up
+243 key 1 down
+244 key 1 up
+246 key 2 down
+247 key 2 up
+250 trace source-selected
+252 move 675 365
+253 scroll -1
+260 left down
+261 left up
+330 trace source-built
+335 right down
+336 right up
+350 move 675 365
+351 left down
+352 left up
+370 capture D:/MDT/mindustryrust/target/verification/native122c-ability/source-config.png
+380 move 675 482
+381 left down
+382 left up
+385 text 耀星
+405 capture D:/MDT/mindustryrust/target/verification/native122c-ability/quasar-filtered.png
+415 move 465 545
+416 left down
+417 left up
+425 move 100 600
+450 trace first-quasar
+455 capture D:/MDT/mindustryrust/target/verification/native122c-ability/first-quasar.png
+510 trace units-live
+515 move 795 365
+535 capture D:/MDT/mindustryrust/target/verification/native122c-ability/hover-795.png
+540 move 827 365
+560 capture D:/MDT/mindustryrust/target/verification/native122c-ability/hover-827.png
+565 move 763 365
+585 capture D:/MDT/mindustryrust/target/verification/native122c-ability/hover-763.png
+600 trace final-state

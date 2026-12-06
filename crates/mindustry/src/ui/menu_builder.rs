@@ -413,12 +413,27 @@ pub enum MenuValue {
     Bool(bool),
     String(String),
 }
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct MenuResult {
+/// The MenuResult object's independently retainable public values map.
+pub type MenuResultValues = Rc<RefCell<BTreeMap<String, MenuValue>>>;
+
+#[derive(Debug, Default)]
+pub struct MenuResultBody {
     pub token: i64,
     pub result: Option<String>,
-    pub values: BTreeMap<String, MenuValue>,
+    pub values: MenuResultValues,
 }
+
+/// Clones retain the result created by UiTree or the network decoder.
+#[derive(Clone, Debug, Default)]
+pub struct MenuResult {
+    body: Rc<RefCell<MenuResultBody>>,
+}
+impl PartialEq for MenuResult {
+    fn eq(&self, other: &Self) -> bool {
+        self.ptr_eq(other)
+    }
+}
+impl Eq for MenuResult {}
 impl MenuResult {
     pub const MAX_RESULT_LEN: usize = 500;
     pub const MAX_VALUE_LEN: usize = 1000;
@@ -426,39 +441,58 @@ impl MenuResult {
     pub const MAX_TOTAL_VALUES: usize = 500;
     pub fn new(result: Option<String>) -> Self {
         Self {
-            result,
-            ..Self::default()
+            body: Rc::new(RefCell::new(MenuResultBody {
+                result,
+                ..MenuResultBody::default()
+            })),
         }
     }
+    pub fn borrow(&self) -> std::cell::Ref<'_, MenuResultBody> {
+        self.body.borrow()
+    }
+    pub fn borrow_mut(&self) -> std::cell::RefMut<'_, MenuResultBody> {
+        self.body.borrow_mut()
+    }
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.body, &other.body)
+    }
+    pub fn allocation_id(&self) -> usize {
+        Rc::as_ptr(&self.body) as usize
+    }
+    pub fn reference_count(&self) -> usize {
+        Rc::strong_count(&self.body)
+    }
     pub fn was_cancelled(&self) -> bool {
-        self.result.is_none()
+        self.body.borrow().result.is_none()
     }
     pub fn is(&self, value: Option<&str>) -> bool {
-        self.result.as_deref() == value
+        self.body.borrow().result.as_deref() == value
     }
-    pub fn get_string(&self, id: &str) -> Option<&str> {
-        match self.values.get(id) {
-            Some(MenuValue::String(v)) => Some(v),
+    pub fn get_string(&self, id: &str) -> Option<String> {
+        match self.body.borrow().values.borrow().get(id) {
+            Some(MenuValue::String(v)) => Some(v.clone()),
             _ => None,
         }
     }
     pub fn get_float(&self, id: &str, default: f32) -> f32 {
-        match self.values.get(id) {
+        match self.body.borrow().values.borrow().get(id) {
             Some(MenuValue::Float(v)) => *v,
             _ => default,
         }
     }
     pub fn get_bool(&self, id: &str, default: bool) -> bool {
-        match self.values.get(id) {
+        match self.body.borrow().values.borrow().get(id) {
             Some(MenuValue::Bool(v)) => *v,
             _ => default,
         }
     }
     pub fn write<W: Write>(&self, output: &mut Writes<W>) -> io::Result<()> {
-        output.write_i64(self.token)?;
-        type_io::write_string(output, self.result.as_deref())?;
-        output.write_u16(self.values.len().min(Self::MAX_TOTAL_VALUES) as u16)?;
-        for (key, value) in self.values.iter().take(Self::MAX_TOTAL_VALUES) {
+        let body = self.body.borrow();
+        let values = body.values.borrow();
+        output.write_i64(body.token)?;
+        type_io::write_string(output, body.result.as_deref())?;
+        output.write_u16(values.len().min(Self::MAX_TOTAL_VALUES) as u16)?;
+        for (key, value) in values.iter().take(Self::MAX_TOTAL_VALUES) {
             output.write_utf(key)?;
             match value {
                 MenuValue::Float(v) => {
@@ -525,9 +559,11 @@ impl MenuResult {
             values.insert(key, value);
         }
         Ok(Self {
-            token,
-            result,
-            values,
+            body: Rc::new(RefCell::new(MenuResultBody {
+                token,
+                result,
+                values: Rc::new(RefCell::new(values)),
+            })),
         })
     }
 }
@@ -2194,7 +2230,7 @@ impl UiTree {
         self.nodes[index].checked = checked;
     }
     fn result(&self, index: usize, result: String) -> MenuResult {
-        let mut response = MenuResult::new(Some(result));
+        let response = MenuResult::new(Some(result));
         let context = &self.contexts[self.nodes[index].context];
         for (id, &element) in &context.ids {
             let node = &self.nodes[element];
@@ -2208,7 +2244,7 @@ impl UiTree {
                 _ => None,
             };
             if let Some(value) = value {
-                response.values.insert(id.clone(), value);
+                response.borrow().values.borrow_mut().insert(id.clone(), value);
             }
         }
         response

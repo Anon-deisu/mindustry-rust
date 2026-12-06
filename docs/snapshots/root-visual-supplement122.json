@@ -1,0 +1,18 @@
+{
+  "accepted_utc": "2026-12-06T05:17:35.770482+00:00",
+  "status": "ACCEPTED_REVIEW_OF_EXISTING_NATIVE_EVIDENCE",
+  "new_game_runs": 0,
+  "core": {
+    "manifest": "user-core-anchor/accept122/manifest.json",
+    "sha256": "dcafb8fb58dd1e472413d3b4da68faef3c4235e9656bbeddf54fcd4200ade3e1",
+    "conclusion": "Root directly viewed original115t before/after framebuffer images; copper200 panel stays attached while core shifts with camera. Six dynamic captures independently measure zero relative integer-pixel translation. Source correction remains in117e.",
+    "limits": "Original115t two WASD runs; no new117e movement run or zoom/shake claim."
+  },
+  "conveyor": {
+    "manifest": "user-conveyor-item-scale/accept122/manifest.json",
+    "sha256": "f0887bc6e0a4ba33c1b91832b09c959a343cf235cd3ebb5520f5ff5b8597512f",
+    "conclusion": "Root viewed actual117e copper-on-conveyor capture, read actual3-copper traces and reviewed offline measurements. Four native115u/117e captures fit original5world-unit/20pixel quad, with17coloredpixel rows from transparent sprite padding.",
+    "limits": "Ordinary Conveyor copper only; ArmoredConveyor/Duct branches not visually accepted by this measurement."
+  },
+  "original_records_retained": true
+}

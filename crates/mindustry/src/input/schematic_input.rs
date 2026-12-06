@@ -48,6 +48,7 @@ impl DesktopInput {
     pub fn clear_schematic(&mut self) {
         self.handler.select_plans.clear();
         self.last_schematic = None;
+        self.schematic_save_pressed = false;
     }
 
     /// ConstructBuild.tapped resumes the actual unfinished building at the
@@ -313,5 +314,117 @@ fn transform_config(
         LogicBlock::point_config(config, transform).map_err(io::Error::other)
     } else {
         Ok(config.clone())
+    }
+}
+
+// Source: core/src/mindustry/input/DesktopInput.java (buildUI schematic controls).
+struct SchematicControlsLayout {
+    panel: crate::ui::element::Bounds,
+    button: crate::ui::element::Bounds,
+    hint: crate::ui::element::Bounds,
+    text: String,
+}
+
+impl DesktopInput {
+    pub fn schematic_controls_visible(&self, hud_shown: bool) -> bool {
+        hud_shown && self.last_schematic.is_some() && !self.handler.select_plans.is_empty()
+    }
+
+    fn schematic_controls_layout(
+        width: f32, scale: f32, bindings: &super::KeyBindings, bundle: &crate::ui::Bundle,
+        metrics: &impl crate::ui::element::TextMetrics,
+    ) -> SchematicControlsLayout {
+        use crate::{graphics::draw::FontKind, ui::element::Bounds};
+        let key_name = |binding| match bindings.get(binding) {
+            super::BindingValue::Key(key) => key.display_name().to_owned(),
+            super::BindingValue::Axis(min, max) => format!("{} / {}", min.display_name(), max.display_name()),
+        };
+        let x = key_name(super::Binding::SchematicFlipX);
+        let y = key_name(super::Binding::SchematicFlipY);
+        let text = bundle.format("schematic.flip", &[&x, &y]);
+        let hint_width = metrics.width(&text, FontKind::Outline, scale);
+        // TextMetrics.wrapped_height returns GlyphLayout.height - 2 * descent,
+        // exactly Label.getPrefHeight. Infinite width preserves explicit line
+        // breaks without wrapping this source label.
+        let hint_height = metrics.wrapped_height(&text, FontKind::Outline, scale, f32::INFINITY);
+        let margin = 6.0 * scale;
+        let panel_width = hint_width.max(250.0 * scale) + margin * 2.0;
+        let panel = Bounds::new((width - panel_width) / 2.0, 0.0,
+            panel_width, hint_height + 50.0 * scale + margin * 2.0);
+        SchematicControlsLayout {
+            panel,
+            button: Bounds::new(panel.x + margin, margin, 250.0 * scale, 50.0 * scale),
+            hint: Bounds::new(panel.x + margin, margin + 50.0 * scale, hint_width, hint_height),
+            text,
+        }
+    }
+
+    pub fn schematic_controls_has_mouse(
+        &self, pointer: [f32; 2], width: f32, scale: f32, hud_shown: bool,
+        bindings: &super::KeyBindings, bundle: &crate::ui::Bundle,
+        metrics: &impl crate::ui::element::TextMetrics,
+    ) -> bool {
+        if !self.schematic_controls_visible(hud_shown) { return false; }
+        Self::schematic_controls_layout(width, scale, bindings, bundle, metrics)
+            .panel.contains(pointer[0], pointer[1])
+    }
+
+    /// Returns scene ownership and whether this completed the save button click.
+    pub fn schematic_controls_input(
+        &mut self, event: &crate::ui::UiInput, pointer: [f32; 2], width: f32, scale: f32,
+        hud_shown: bool, bindings: &super::KeyBindings, bundle: &crate::ui::Bundle,
+        metrics: &impl crate::ui::element::TextMetrics,
+    ) -> (bool, bool) {
+        use crate::ui::UiInput;
+        if !self.schematic_controls_visible(hud_shown) {
+            self.schematic_save_pressed = false;
+            return (false, false);
+        }
+        let layout = Self::schematic_controls_layout(width, scale, bindings, bundle, metrics);
+        let over = layout.button.contains(pointer[0], pointer[1]);
+        let enabled = self.last_schematic.as_ref().unwrap().borrow().file.is_none();
+        let had_focus = self.schematic_save_pressed;
+        let activate = match event {
+            UiInput::PointerDown => { self.schematic_save_pressed = over && enabled; false }
+            UiInput::PointerUp => {
+                self.schematic_save_pressed = false;
+                had_focus && over && enabled
+            }
+            _ => false,
+        };
+        (had_focus || layout.panel.contains(pointer[0], pointer[1]), activate)
+    }
+
+    pub fn draw_schematic_controls(
+        &self, list: &mut crate::graphics::draw::DrawList, width: f32, scale: f32,
+        pointer: [f32; 2], hud_shown: bool, hints: bool, bindings: &super::KeyBindings,
+        bundle: &crate::ui::Bundle, styles: &crate::ui::Styles,
+        metrics: &impl crate::ui::element::TextMetrics,
+    ) {
+        use crate::{arc::graphics::Color, graphics::{Layer, draw::{FontKind, align}}, ui::element::WHITE};
+        if !self.schematic_controls_visible(hud_shown) { return; }
+        let layout = Self::schematic_controls_layout(width, scale, bindings, bundle, metrics);
+        list.reset();
+        list.z = Layer::MAX;
+        list.color = Color::new(0.0, 0.0, 0.0, 0.6);
+        list.rect(layout.panel.x, layout.panel.y, layout.panel.width, layout.panel.height);
+        let bounds = layout.button;
+        let enabled = self.last_schematic.as_ref().unwrap().borrow().file.is_none();
+        let over = bounds.contains(pointer[0], pointer[1]);
+        let state = if !enabled { "disabled" } else if self.schematic_save_pressed { "down" }
+            else if over { "over" } else { "up" };
+        styles.get("defaultt").drawable(state).unwrap().draw(list, bounds, scale, 1.0);
+        list.color = if enabled { WHITE } else { Color::GRAY };
+        crate::ui::icon_draw::centered_font(list, crate::ui::fonts::icon_code("save").unwrap(),
+            crate::ui::fonts::icon_font("save"), [bounds.x + 26.0 * scale, bounds.y + bounds.height / 2.0]);
+        list.text(bundle.resolve("@schematic.add"), [bounds.x + bounds.width / 2.0 + 14.0 * scale, bounds.y + bounds.height / 2.0],
+            scale, 0.0, align::CENTER, FontKind::Default);
+        // Label.visible controls drawing only: its measured row remains in the
+        // original Table layout even when the hints setting hides this label.
+        if hints {
+            list.color = WHITE;
+            list.text(&layout.text, [layout.hint.x, layout.hint.y + layout.hint.height / 2.0],
+                scale, 0.0, align::LEFT, FontKind::Outline);
+        }
     }
 }

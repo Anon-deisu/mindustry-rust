@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/abilities/ArmorPlateAbility.java
+use std::cell::{Cell, RefCell};
 use super::{AbilityData, StatusFieldUnit};
 use crate::{
     arc::{graphics::Color, math::Mathf},
@@ -24,8 +25,8 @@ pub trait ArmorPlateDraw {
 #[derive(Clone, Debug)]
 pub struct ArmorPlateAbility {
     pub base: AbilityData,
-    pub plate_region: Option<TextureRegion>,
-    pub shine_region: Option<TextureRegion>,
+    pub plate_region: RefCell<Option<TextureRegion>>,
+    pub shine_region: RefCell<Option<TextureRegion>>,
     pub plate_suffix: String,
     pub shine_suffix: String,
     pub color: Option<Color>,
@@ -34,14 +35,14 @@ pub struct ArmorPlateAbility {
     pub draw_plate: bool,
     pub draw_shine: bool,
     pub health_multiplier: f32,
-    pub warmup: f32,
+    pub warmup: Cell<f32>,
 }
 impl Default for ArmorPlateAbility {
     fn default() -> Self {
         Self {
             base: AbilityData::default(),
-            plate_region: None,
-            shine_region: None,
+            plate_region: RefCell::new(None),
+            shine_region: RefCell::new(None),
             plate_suffix: "-armor".into(),
             shine_suffix: "-shine".into(),
             color: None,
@@ -50,22 +51,22 @@ impl Default for ArmorPlateAbility {
             draw_plate: true,
             draw_shine: true,
             health_multiplier: 0.2,
-            warmup: 0.0,
+            warmup: 0.0.into(),
         }
     }
 }
 impl ArmorPlateAbility {
-    pub fn update(&mut self, unit: &mut impl ArmorPlateUnit, delta: f32) {
-        self.warmup = Mathf::lerp_delta(
-            self.warmup,
+    pub fn update(&self, unit: &mut impl ArmorPlateUnit, delta: f32) {
+        self.warmup.set(Mathf::lerp_delta(
+            self.warmup.get(),
             if unit.is_shooting() { 1.0 } else { 0.0 },
             0.1,
             delta,
-        );
-        unit.add_health_multiplier(self.warmup * self.health_multiplier);
+        ));
+        unit.add_health_multiplier(self.warmup.get() * self.health_multiplier);
     }
     pub fn draw(
-        &mut self,
+        &self,
         unit: &impl ArmorPlateUnit,
         draw: &mut DrawList,
         renderer: &mut impl ArmorPlateDraw,
@@ -78,21 +79,21 @@ impl ArmorPlateAbility {
         if !self.draw_plate && !self.draw_shine {
             return;
         }
-        if self.warmup > 0.001 {
-            if self.plate_region.is_none() {
+        if self.warmup.get() > 0.001 {
+            if self.plate_region.borrow().is_none() {
                 let name = format!("{}{}", unit_name, self.plate_suffix);
                 let plate = if regions.has_region(&name) {
                     regions.region(&name)
                 } else {
                     unit_region.clone()
                 };
+                *self.plate_region.borrow_mut() = Some(plate.clone());
                 let name = format!("{}{}", unit_name, self.shine_suffix);
-                self.shine_region = Some(if regions.has_region(&name) {
+                *self.shine_region.borrow_mut() = Some(if regions.has_region(&name) {
                     regions.region(&name)
                 } else {
                     plate.clone()
                 });
-                self.plate_region = Some(plate);
             }
             let z = draw.z;
             if self.z > 0.0 {
@@ -100,8 +101,9 @@ impl ArmorPlateAbility {
             }
             let (x, y) = unit.position();
             if self.draw_plate {
-                let region = self.plate_region.as_ref().unwrap();
-                draw.color.a = self.warmup;
+                let region = self.plate_region.borrow();
+                let region = region.as_ref().unwrap();
+                draw.color.a = self.warmup.get();
                 draw.sprite(
                     &region.name,
                     x,
@@ -115,11 +117,11 @@ impl ArmorPlateAbility {
             if self.draw_shine {
                 renderer.armor_shine(
                     draw,
-                    self.shine_region.as_ref().unwrap(),
+                    self.shine_region.borrow().as_ref().unwrap(),
                     x,
                     y,
                     unit.rotation() - 90.0,
-                    self.warmup,
+                    self.warmup.get(),
                     -time / 20.0 * self.shine_speed,
                     self.color.unwrap_or(team_color),
                 );

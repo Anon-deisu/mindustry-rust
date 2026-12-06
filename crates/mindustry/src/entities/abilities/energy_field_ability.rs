@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/entities/abilities/EnergyFieldAbility.java
 // Source: Arc/arc-core/src/arc/graphics/g2d/Fill.java
 // Source: Arc/arc-core/src/arc/graphics/g2d/Lines.java
+use std::cell::Cell;
 use super::{AbilityData, AbilityUnit, AbilityWorld, ShieldEffectData, StatusFieldWorld};
 use crate::{
     ContentId, TeamId,
@@ -108,9 +109,9 @@ pub struct EnergyFieldAbility {
     pub sectors: i32,
     pub color: Color,
     pub use_ammo: bool,
-    pub timer: f32,
-    pub cur_stroke: f32,
-    pub any_nearby: bool,
+    pub timer: Cell<f32>,
+    pub cur_stroke: Cell<f32>,
+    pub any_nearby: Cell<bool>,
 }
 impl Default for EnergyFieldAbility {
     fn default() -> Self {
@@ -144,9 +145,9 @@ impl Default for EnergyFieldAbility {
             sectors: 5,
             color: Pal::HEAL,
             use_ammo: true,
-            timer: 0.0,
-            cur_stroke: 0.0,
-            any_nearby: false,
+            timer: Cell::new(0.0),
+            cur_stroke: Cell::new(0.0),
+            any_nearby: Cell::new(false),
         }
     }
 }
@@ -160,7 +161,7 @@ impl EnergyFieldAbility {
         }
     }
     pub fn update<W: EnergyFieldWorld>(
-        &mut self,
+        &self,
         unit: &mut W::Unit,
         world: &mut W,
         delta: f32,
@@ -168,18 +169,18 @@ impl EnergyFieldAbility {
     where
         W::Unit: EnergyFieldUnit,
     {
-        self.cur_stroke = Mathf::lerp_delta(
-            self.cur_stroke,
-            if self.any_nearby { 1.0 } else { 0.0 },
+        self.cur_stroke.set(Mathf::lerp_delta(
+            self.cur_stroke.get(),
+            if self.any_nearby.get() { 1.0 } else { 0.0 },
             0.09,
             delta,
-        );
-        self.timer += delta;
-        if self.timer >= self.reload {
+        ));
+        self.timer.set(self.timer.get() + (delta));
+        if self.timer.get() >= self.reload {
             let (ux, uy) = unit.position();
             let rx = ux + Angles::trnsx_xy(unit.rotation() - 90.0, self.x, self.y);
             let ry = uy + Angles::trnsy_xy(unit.rotation() - 90.0, self.x, self.y);
-            self.any_nearby = false;
+            self.any_nearby.set(false);
             let mut targets = world.energy_targets(
                 unit,
                 rx,
@@ -205,7 +206,7 @@ impl EnergyFieldAbility {
                 let other = world.energy_target(unit, &reference);
                 if other.team == unit.team() {
                     if other.health < other.max_health - 0.001 {
-                        self.any_nearby = true;
+                        self.any_nearby.set(true);
                         let mult = if other.unit_type == Some(unit.unit_type()) {
                             self.same_type_heal_mult
                         } else {
@@ -254,7 +255,7 @@ impl EnergyFieldAbility {
                         }
                     }
                 } else {
-                    self.any_nearby = true;
+                    self.any_nearby.set(true);
                     world.energy_damage(unit, &reference, damage)?;
                     if let AbilityHealthRef::Unit(ref target) = reference {
                         world.apply_status(unit, target, self.status, self.status_duration)?;
@@ -285,12 +286,12 @@ impl EnergyFieldAbility {
                     world.colored_effect(unit, &self.hit_effect, rx, ry, angle, self.color, None, None);
                 }
             }
-            if self.any_nearby {
+            if self.any_nearby.get() {
                 let pitch = 1.0 + world.random_signed(0.1);
                 let (x, y) = unit.position();
                 world.sound(&self.shoot_sound, x, y, pitch, 1.0);
             }
-            self.timer = 0.0;
+            self.timer.set(0.0);
         }
         Ok(())
     }
@@ -317,8 +318,8 @@ impl EnergyFieldAbility {
                 unit.rotation() + i as f32 * 360.0 / self.sectors as f32 - time * self.rotate_speed,
             );
         }
-        draw.stroke *= self.cur_stroke;
-        if self.cur_stroke > 0.0 {
+        draw.stroke *= self.cur_stroke.get();
+        if self.cur_stroke.get() > 0.0 {
             for i in 0..self.sectors {
                 arc(
                     draw,
@@ -338,7 +339,7 @@ impl EnergyFieldAbility {
             ry,
             self.range * 1.5,
             self.color,
-            self.cur_stroke * 0.8,
+            self.cur_stroke.get() * 0.8,
         );
         draw.reset();
     }

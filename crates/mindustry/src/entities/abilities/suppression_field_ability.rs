@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/abilities/SuppressionFieldAbility.java
+use std::cell::Cell;
 use super::{
     AbilityData, AbilityUnit, StatusFieldWorld,
     energy_field_ability::{circle, circle_outline},
@@ -48,7 +49,7 @@ pub struct SuppressionFieldAbility {
     pub particle_color: Color,
     pub effect_color: Color,
     pub apply_particle_chance: f32,
-    pub timer: f32,
+    pub timer: Cell<f32>,
 }
 impl Default for SuppressionFieldAbility {
     fn default() -> Self {
@@ -78,7 +79,7 @@ impl Default for SuppressionFieldAbility {
             particle_color: Pal::SAP,
             effect_color: Pal::SAP_BULLET,
             apply_particle_chance: 13.0,
-            timer: 0.0,
+            timer: 0.0.into(),
         }
     }
 }
@@ -89,7 +90,7 @@ impl SuppressionFieldAbility {
         }
     }
     pub fn update<W: SuppressionFieldWorld>(
-        &mut self,
+        &self,
         unit: &mut W::Unit,
         world: &mut W,
         delta: f32,
@@ -97,8 +98,8 @@ impl SuppressionFieldAbility {
         if !self.active {
             return;
         }
-        self.timer += delta;
-        if self.timer >= self.max_delay {
+        self.timer.set(self.timer.get() + (delta));
+        if self.timer.get() >= self.max_delay {
             let (x, y) = unit.position();
             let rx = x + Angles::trnsx_xy(unit.rotation() - 90.0, self.x, self.y);
             let ry = y + Angles::trnsy_xy(unit.rotation() - 90.0, self.x, self.y);
@@ -112,7 +113,7 @@ impl SuppressionFieldAbility {
                 self.apply_particle_chance,
                 self.effect_color,
             );
-            self.timer = 0.0;
+            self.timer.set(0.0);
         }
     }
     /// Java identityHashCode is a rendering seed supplied by the ability instance owner.

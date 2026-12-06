@@ -1,0 +1,77 @@
+{
+  "recorded_utc": "2026-12-06T05:41:53.232688+00:00",
+  "executable": "Mindustry-Bundled.exe",
+  "executable_bytes": 74248704,
+  "executable_sha256": "7eb3da05f47d29a68fc70cc7aa9bcf4249efd813e592a9358018e7a197a12c3f",
+  "embedded_archive_offset": 197018,
+  "embedded_archive_bytes": 73989981,
+  "embedded_archive_sha256": "dc8399b9384ddef938f1f187f9e917f80b25f9b3ca45ae3990fd5279e417cc4a",
+  "embedded_files_verified": 2923,
+  "embedded_asset_files": 2881,
+  "embedded_asset_bytes": 65259103,
+  "official_asset_files_verified": 2874,
+  "game_snapshot": "diagnostic122c",
+  "embedded_game_sha256": "ffb50027caf10b0e8f7d78deb31652fc4b967766873719b26a5f43d52e326b03",
+  "game_source_commit": null,
+  "game_source_base_commit": "da8394ceea825f52784a25c5c5e69b9536a6df5d",
+  "game_source_binding": "Complete corresponding source archive, exactly matched to the immutable 122c manifest; the base commit is not represented as the bundled final source.",
+  "game_source_manifest_sha256": "95f080a90a6d3860540919685c38bcc8ffa72193e0f05d506823c6203e656589",
+  "source_archive": "Mindustry-Bundled-Source.zip",
+  "source_archive_bytes": 6092472,
+  "source_archive_sha256": "77ff4dd971847242d1ee56c841b950a3b315463d32b30d982d4361530133487c",
+  "game_source_files_verified": 1859,
+  "source_archive_entries_reread_verified": 1915,
+  "source_archive_complete_actual_bytes_readback": true,
+  "bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "src/bundle_info.rs": "fa71a52fa6d4f0b8a1f7087c1caacf1e81649fdaf128797faf4d9d9de90765c9"
+  },
+  "build_evidence": "target/verification/delivery122c/bundle-staging/build-evidence.json",
+  "native_acceptance": "Accepted according to the linked 122c root record; current wrapper not executed.",
+  "game_native_acceptance": {
+    "record": "target/verification/root-native122c-acceptance.json",
+    "sha256": "b2e35f2886f6458cb6c80307e543179445b7fd08806ecbfab1cceaad9f77ce4c",
+    "verified": [
+      "Real PayloadSource configuration creates Quasar units; live hover displays health and shield capacity.",
+      "Shield interiors now expose terrain, buildings and units with gold outlines and wave bands instead of opaque polygons;620frames exited0.",
+      "Actual main-menu Join page opened with unchanged copied user settings and community servers enabled/default;220frames exited0.",
+      "Workspace check,desktop and server builds completed with zero errors; no test suite added or run."
+    ],
+    "scope_limits": [
+      "Community server HTTP requests were closed by remote endpoints(os10054); server-list retrieval and connecting to servers were not accepted by this run.",
+      "Shield damage absorption/depletion and alternate animation/pixelator settings were not runtime-verified here.",
+      "Host/Menu/Schematic source changes compiled; this run does not verify schematic saving or listener mutation semantics.",
+      "Whole-game feature and turret animation parity remains incomplete."
+    ]
+  },
+  "root_artifact_record": {
+    "record": "target/verification/delivery122c/root-artifact-122c.prepared.json",
+    "sha256": "fe16870c2b70a3bb03daa72b78943c3a7d2bc516856c27557749099f8ad0e3b5"
+  },
+  "historical_supplements": {
+    "historical-visual-supplement122.json": {
+      "record": "target/verification/root-visual-supplement122.json",
+      "sha256": "7c9cf681f5ffc9f04aeebb8f1a6143c4c525145b23187ef0caefd0111480ec6b"
+    },
+    "historical-turret-idle-acceptance117e.json": {
+      "record": "target/verification/user-turret-fidelity/native122/acceptance.json",
+      "sha256": "4bde4d7efd3e9af16258af1b79411f82b100b573d54cb40c5a642b6ee1a88d51"
+    }
+  },
+  "current_wrapper_native_executions": 0,
+  "cache_policy": "one fixed managed cache; completion marker reuses same package; only obsolete previous-manifest files are removed on package update",
+  "user_data": "%APPDATA%/MindustryRust/user-data; outside resource cache; explicit --data-dir overrides through the original game parser",
+  "runtime_processes": "Rust bootstrap plus the unchanged embedded diagnostic122c game child; bootstrap waits for and returns the actual child exit code",
+  "composition_verification": {
+    "record": "target/verification/delivery122c/bundle-staging/composition-verification.json",
+    "sha256": "4d08d97ed2c4f576fb2998449c9e2717d9fd4a8e961afc69ee71e1391178a5c7"
+  },
+  "build_evidence_sha256": "aa25f11079b1a405691be1931a75f02c59beb31b3f8b1f683dc710d5c9145271",
+  "historical_bootstrap_native_acceptance": {
+    "record": "target/verification/bundled114c-native-acceptance.json",
+    "sha256": "f75d378cd181847f5e0b2ed8c994619310b788754da8030ae8cdd19c3b893173",
+    "not_relabelled_122c": true
+  }
+}
