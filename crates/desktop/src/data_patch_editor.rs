@@ -10,7 +10,7 @@ use mindustry::{
     ctype::{ContentRef, ContentType},
     entities::{CombatWorld, UnitCombatAccess, UnitWorld},
     modding::{
-        data::PatchAsset,
+        data::AssetRef,
         data_manager::DataManager,
         data_patcher::{PatchContext, PatchReport, PatchWorldLifecycle},
     },
@@ -75,7 +75,7 @@ impl super::Application {
     /// Returns the actual patch report for the editor asset UI to present.
     pub(super) fn reload_editor_data_patches(
         &mut self,
-        patches: Vec<PatchAsset>,
+        patches: Vec<AssetRef>,
     ) -> io::Result<PatchReport> {
         let report =
             self.with_editor_patch_context(|data, context| data.reload_patches(patches, context))?;
@@ -95,6 +95,10 @@ impl super::Application {
         &mut self,
         action: impl FnOnce(&mut DataManager, &mut PatchContext<'_>) -> Result<T, String>,
     ) -> io::Result<T> {
+        let script_mouse_world = self.script_mouse_world();
+        let script_events = self.script_events.clone();
+        let script_tech_tree = std::cell::RefCell::new(&mut self.tech_tree);
+        let console_shown = self.ui.console.shown();
         let native = self.native.as_mut().unwrap();
         let size = native.window.inner_size();
         let viewport = self.camera.view(size.width, size.height);
@@ -103,7 +107,7 @@ impl super::Application {
         let content_array_fix = data.borrow().content_array_fix.clone();
         let planet = self
             .content
-            .name(ContentType::Planet, self.logic.state.rules.planet)
+            .name(ContentType::Planet, self.logic.state.rules.borrow().planet)
             .map(str::to_owned);
         let editor = self.ui.editor.shown;
         let map_editor = &mut self.ui.editor.editor;
@@ -126,6 +130,7 @@ impl super::Application {
         };
         let spawner = &mut self.logic.spawner;
         let unit_physics = &mut self.logic.physics;
+        let weather = &mut self.logic.weather;
         let events = &self.simulation_events;
         let net = &mut self.net;
         let net_server = &mut self.net_server;
@@ -161,6 +166,9 @@ impl super::Application {
              mutation: NativeTileMutation| {
                 let mut planets = planets.borrow_mut();
                 let mut services = RuntimeServices {
+                    script_events: script_events.clone(),
+                    script_tech_tree: &script_tech_tree,
+                    script_mouse_world,
                     sound: Some(&mut sound),
                     marker_textures: resources.marker_textures,
                     logic_text,
@@ -181,7 +189,7 @@ impl super::Application {
                     settings: &mut *settings,
                     service: service.as_mut(),
                     achievement: mindustry::service::AchievementContext {
-                        console_shown: false,
+                        console_shown,
                         username,
                     },
                     regions: Some(resources.regions),
@@ -198,6 +206,8 @@ impl super::Application {
                 };
                 let mut effect_owner = effects.borrow_mut();
                 let mut frame = UnitFrameContext {
+                    event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                    weather: &mut *weather,
                     detached_turrets: Vec::new(),
                     state: &mut *state,
                     paths: &mut *paths,
@@ -227,20 +237,20 @@ impl super::Application {
                         if world.resolve_tile(tile).is_editor_tile() {
                             let in_game = frame.state.is_game();
                             mindustry::editor::EditorTile::set_floor_ref(
-                                map_editor, world, tile, floor, in_game, &mut access, &mut frame,
+                                map_editor, world, tile, floor, in_game, &mut access, combat, &mut frame,
                             )?;
                         } else {
-                            world.set_floor_on_tile(tile, floor, &mut access, &mut frame, None)?;
+                            world.set_floor_on_tile(tile, floor, &mut access, combat, &mut frame, None)?;
                         }
                     }
                     NativeTileMutation::Overlay(overlay) => {
                         if world.resolve_tile(tile).is_editor_tile() {
                             let in_game = frame.state.is_game();
                             mindustry::editor::EditorTile::set_overlay_ref(
-                                map_editor, world, tile, overlay, in_game, &mut access, &mut frame,
+                                map_editor, world, tile, overlay, in_game, &mut access, combat, &mut frame,
                             )?;
                         } else {
-                            world.set_overlay_on_tile(tile, overlay, &mut access, &mut frame, None)?;
+                            world.set_overlay_on_tile(tile, overlay, &mut access, combat, &mut frame, None)?;
                         }
                     }
                 }

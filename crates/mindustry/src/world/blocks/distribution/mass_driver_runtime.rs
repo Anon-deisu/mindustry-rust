@@ -20,7 +20,7 @@ use crate::{
         BulletSpawn, CombatWorld, Unit, UnitCombatAccess, combat_world::CombatEvent,
         simulation_timers::SimulationTask,
     },
-    world::{Building, BuildingRef, ItemContext, building_ref},
+    world::{Building, BuildingRef, building_ref},
 };
 use std::{cell::{Ref, RefCell}, io, rc::Rc};
 
@@ -42,11 +42,6 @@ pub struct LiveMassDriverContext<'a, 'frame, 'services, 'units> {
 }
 
 impl MassDriverFireContext for LiveMassDriverContext<'_, '_, '_, '_> {
-    fn item_context(&self) -> ItemContext<'_> {
-        ItemContext {
-            rules: &self.frame.state.rules,
-        }
-    }
     fn building_position(&self, world: &World, reference: &BuildingRef) -> [f32; 2] {
         let building = world.resolve_building_ref(self.access.world, reference, None);
         [building.x, building.y]
@@ -246,10 +241,8 @@ pub fn update(
                     let other = world.resolve_building_ref(access.world, &target, None);
                     let target_xy = [other.x, other.y];
                     let item_count = world.item_count;
-                    let building =
-                        crate::world::blocks::defense::block_unit_world::resolve_building_mut(
-                            world, access, &source, None, None,
-                        );
+                    let building = world.resolve_building_ref(access.world, &source, None);
+                    let mut inventory = building.items.as_ref().unwrap().share();
                     let mut data = DriverBulletData {
                         from: source.clone(),
                         to: target.clone(),
@@ -257,10 +250,10 @@ pub fn update(
                     };
                     let mut total_used = 0;
                     for (id, amount) in data.items.iter_mut().enumerate() {
-                        let inventory = building.items.as_mut().unwrap();
-                        *amount = inventory.get(id as ContentId).min(capacity - total_used);
+                        let item = world.items.current_ref(id as ContentId);
+                        *amount = inventory.get(&item).min(capacity - total_used);
                         total_used += *amount;
-                        inventory.remove(id as ContentId, *amount);
+                        inventory.remove(&item, *amount);
                     }
                     let angle =
                         Angles::angle_between(building.x, building.y, target_xy[0], target_xy[1]);
@@ -369,7 +362,7 @@ pub fn receive(
     let LogisticsState::MassDriver(state) = state else {
         unreachable!()
     };
-    state.handle_payload(building, capacity, data, |building| {
+    state.handle_payload(building, capacity, &world.items, data, |building| {
         combat.events.push(CombatEvent::Shake {
             x: building.x,
             y: building.y,

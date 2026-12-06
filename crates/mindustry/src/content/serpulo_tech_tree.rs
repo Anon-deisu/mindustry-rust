@@ -387,7 +387,7 @@ impl SerpuloTechTree {
                         });
                     });
                     let content = context.bind_content(ContentKey { content_type: ContentType::Unit, id: UnitTypes::CRAWLER });
-                    tree.node(context, content, vec![ItemStack::new(Items::SILICON, 400), ItemStack::new(Items::GRAPHITE, 400)], Vec::new(), |tree, context| {
+                    tree.node_values(context, content, vec![ItemStack::new(Items::SILICON, 400), ItemStack::new(Items::GRAPHITE, 400)], Vec::new(), |tree, context| {
                         let content = context.bind_content(ContentKey { content_type: ContentType::Unit, id: UnitTypes::ATRAX });
                         tree.node_default(context, content, |tree, context| {
                             let content = context.bind_content(ContentKey { content_type: ContentType::Unit, id: UnitTypes::SPIROCT });

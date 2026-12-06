@@ -99,10 +99,12 @@ impl super::Application {
     pub(super) fn make_editor_map(&mut self, name: String) -> Result<(), Box<dyn Error>> {
         self.ui.editor_maps.hide();
         self.reset_logic()?;
-        self.logic.state.rules = mindustry::game::Rules::default();
+        self.logic.state.rules = mindustry::game::RulesRef::default();
+        self.logic.units.rules = self.logic.state.rules.clone();
+        self.logic.world.processors.rules = self.logic.state.rules.clone();
         self.ui.editor.begin_edit(&mut self.logic.world);
         self.ui.editor.editor.tags.insert("name".into(), name);
-        self.fire_native_ui_event(&mut mindustry::game::event_type::MapMakeEvent)?;
+        self.fire_native_ui_event(&mut mindustry::game::event_type::MapMakeEvent::new())?;
         self.map_render_dirty = true;
         Ok(())
     }
@@ -112,6 +114,8 @@ impl super::Application {
         self.with_editor_simulation(|editor, logic, services| {
             let registry = services.registry;
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
                 detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
@@ -126,7 +130,6 @@ impl super::Application {
             editor.begin_edit_map(
                 &mut logic.world,
                 registry,
-                &logic.weather.definitions,
                 &map,
                 &mut logic.combat,
                 &mut access,

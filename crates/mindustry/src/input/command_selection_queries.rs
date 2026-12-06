@@ -74,7 +74,7 @@ pub fn selected_enemy_unit(
         .filter(|&other| other != team)
         .flat_map(|other| units.units_in_rect(world, Some(other), rectangle));
     minimum_unit(references, world, units, x, y, |unit| {
-        !unit_in_fog(unit, team, fog, &state.rules, state.is_campaign())
+        !unit_in_fog(unit, team, fog, &state.rules.borrow(), state.is_campaign())
     })
 }
 

@@ -151,24 +151,9 @@ struct PatchRegionState {
     owned_texture: Option<PathBuf>,
 }
 
-/// CPU output of one original PixmapPacker page, before GPU publication.
-pub struct PatchAtlasPage {
-    pub image: mindustry::graphics::unit_icons::RgbaImage,
-    pub regions: Vec<PatchAtlasRegion>,
-}
-
-#[derive(Clone)]
-pub struct PatchAtlasRegion {
-    pub name: String,
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-    pub original: [u32; 2],
-    pub offset: [i32; 2],
-    pub splits: Option<[i32; 4]>,
-    pub pads: Option<[i32; 4]>,
-}
+pub use mindustry::arc::graphics::pixmap_packer::{
+    PackedPage as PatchAtlasPage, PackedRegion as PatchAtlasRegion,
+};
 
 pub struct PatchAtlasSnapshot {
     generation: u64,
@@ -1699,7 +1684,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         });
         Ok(())
     }
-    pub fn prepare_content_icons(&mut self, world:&mindustry::core::World, statuses:&[mindustry::type_::StatusEffect]) -> Result<(),Box<dyn Error>> {
+    pub fn prepare_content_icons(&mut self, world:&mindustry::core::World, statuses:&mindustry::type_::StatusEffectStore) -> Result<(),Box<dyn Error>> {
         if self.packed_atlas || self.base_generated { return Ok(()); }
         let images=mindustry::graphics::content_icons::generate(&world.items,&world.liquids,statuses,mindustry::game::Team::all(),|name|self.source_images.get(name).cloned())?;
         for (name,image) in images { self.register_rgba(&name,image.width,image.height,&image.pixels)?; }

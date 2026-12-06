@@ -11,14 +11,14 @@ pub struct LaserBoltBulletType {
     pub width: f32,
     pub height: f32,
 }
-impl Default for LaserBoltBulletType {
-    fn default() -> Self {
-        Self::new(1.0, 1.0)
+impl LaserBoltBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(1.0, 1.0, registry)
     }
 }
 impl LaserBoltBulletType {
-    pub fn new(speed: f32, damage: f32) -> Self {
-        let mut basic = BasicBulletType::new(speed, damage);
+    pub fn new(speed: f32, damage: f32, registry: &crate::content::ContentRegistry) -> Self {
+        let mut basic = BasicBulletType::new(speed, damage, registry);
         basic.smoke_effect = "hitLaser".into();
         basic.hit_effect = "hitLaser".into();
         basic.despawn_effect = "hitLaser".into();

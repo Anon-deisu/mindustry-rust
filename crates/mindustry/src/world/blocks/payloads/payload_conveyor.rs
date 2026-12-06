@@ -1,10 +1,12 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadConveyor.java
-use super::Payload;
+use super::PayloadRef;
 use crate::{
     arc::math::{Mathf, Vec2},
+    core::World,
+    entities::{Unit, UnitWorld},
     world::{
         meta::{env, BlockGroup},
-        Block, BlockStore, Building, TILE_SIZE,
+        Block, Building, TILE_SIZE,
     },
 };
 
@@ -47,7 +49,7 @@ impl PayloadConveyor {
     }
 }
 pub struct PayloadConveyorState {
-    pub item: Option<Payload>,
+    pub item: Option<PayloadRef>,
     pub progress: f32,
     pub item_rotation: f32,
     pub animation: f32,
@@ -103,21 +105,24 @@ impl PayloadConveyorState {
         block: &PayloadConveyor,
         building: &Building,
         source_is_self: bool,
-        payload: &Payload,
-        blocks: &BlockStore,
+        payload: &PayloadRef,
+        world: &World,
+        units: &UnitWorld,
+        detached_unit: Option<&Unit>,
     ) -> bool {
         self.item.is_none()
-            && payload.fits(block.payload_limit, blocks)
+            && payload.fits_with_detached(block.payload_limit, world, units, detached_unit, Some(building))
             && (source_is_self || (building.enabled && self.progress <= 5.0))
     }
-    pub fn handle_payload(
+    /// The caller applies payload_transform through PayloadRef.set after this field phase.
+    pub fn handle_payload_fields(
         &mut self,
         block: &PayloadConveyor,
         building: &Building,
         base: &Block,
         source_is_self: bool,
         source_position: (f32, f32),
-        payload: Payload,
+        payload: PayloadRef,
         time: f32,
     ) {
         self.item = Some(payload);
@@ -131,9 +136,14 @@ impl PayloadConveyorState {
             )
         };
         self.animation = 0.0;
-        self.update_payload(block, building, base);
     }
-    pub fn update_payload(&mut self, block: &PayloadConveyor, building: &Building, base: &Block) {
+    /// Update conveyor animation and expose the immediately following Payload.set arguments.
+    pub fn payload_transform(
+        &mut self,
+        block: &PayloadConveyor,
+        building: &Building,
+        base: &Block,
+    ) -> Option<(PayloadRef, f32, f32, f32)> {
         let fraction = self.fract(block);
         if self.item.is_some() {
             if self.animation > fraction {
@@ -157,11 +167,14 @@ impl PayloadConveyorState {
                     (fraction - 0.5) * TILE_SIZE * base.size as f32,
                 )
             };
-            self.item.as_mut().unwrap().set(
+            Some((
+                self.item.as_ref().unwrap().clone(),
                 building.x + Mathf::cos_deg(angle) * distance,
                 building.y + Mathf::sin_deg(angle) * distance,
                 rotation,
-            );
+            ))
+        } else {
+            None
         }
     }
 }

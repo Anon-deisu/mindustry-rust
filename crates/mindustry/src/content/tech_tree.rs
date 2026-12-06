@@ -1,9 +1,9 @@
 // Source: core/src/mindustry/content/TechTree.java
 use crate::{
     ContentId,
-    ctype::{ContentKey, ContentType, ContentValue, UnlockableContent},
+    ctype::{ContentKey, ContentRef, ContentType, ContentValue, UnlockableContent},
     game::Objective,
-    type_::ItemStack,
+    type_::{ItemStack, ItemStackRef, ItemStackArrayRef},
     ui::styles::Drawable,
 };
 use std::{
@@ -14,7 +14,7 @@ use std::{
 };
 
 pub type TechNodeId = usize;
-pub type ResearchCostMultipliers = Rc<RefCell<HashMap<ContentId, f32>>>;
+pub type ResearchCostMultipliers = Rc<RefCell<HashMap<ContentRef, f32>>>;
 
 /// One original TechNode body; arena movement never changes its object identity.
 #[derive(Clone, Debug)]
@@ -36,19 +36,17 @@ impl TechNodeRef {
     pub fn save<C: TechNodeSaveContext + ?Sized>(&self, context: &mut C) {
         let content = self.borrow().content.clone();
         let name = context.save_content_name(&content).to_owned();
-        let mut index = 0;
-        loop {
-            let stack = self.borrow().finished_requirements.get(index).copied();
-            let Some(stack) = stack else { break; };
-            let key = format!("req-{name}-{}", context.save_item_name(stack.item));
-            if context.save_setting_int(&key).unwrap_or(0) != stack.amount {
-                context.save_set_setting_int(&key, stack.amount);
+        // Java enhanced-for captures this array before callbacks can replace the field.
+        let finished = self.borrow().finished_requirements.clone();
+        for stack in &finished {
+            let key = format!("req-{name}-{}", stack.item_name());
+            if context.save_setting_int(&key).unwrap_or(0) != stack.amount() {
+                context.save_set_setting_int(&key, stack.amount());
             }
-            index += 1;
         }
     }
     pub fn reset(&self, context: &mut dyn TechTreeContext) {
-        for stack in &mut self.borrow_mut().finished_requirements { stack.amount = 0; }
+        for stack in &self.borrow().finished_requirements { stack.borrow_mut().amount = 0; }
         self.save(context);
     }
 }
@@ -70,7 +68,9 @@ pub trait TechTreeContext {
     fn bind_content(&self, key: ContentKey) -> ContentValue;
     fn content(&self, content: &ContentValue) -> &UnlockableContent;
     fn content_mut(&mut self, content: &ContentValue) -> &mut UnlockableContent;
-    fn research_requirements(&mut self, content: &ContentValue) -> Vec<ItemStack>;
+    fn research_requirements(&mut self, content: &ContentValue) -> ItemStackArrayRef;
+    fn item_reference(&self, item: ContentId) -> ContentRef;
+    fn copper_reference(&self) -> ContentRef;
     fn dependencies(&mut self, content: &ContentValue) -> Vec<ContentValue>;
     fn item_name(&self, item: ContentId) -> &str;
     fn setting_int(&self, key: &str) -> Option<i32>;
@@ -111,8 +111,8 @@ pub struct TechNode {
     pub root_node: Option<TechNodeId>,
     pub research_cost_multipliers: ResearchCostMultipliers,
     pub content: ContentValue,
-    pub requirements: Vec<ItemStack>,
-    pub finished_requirements: Vec<ItemStack>,
+    pub requirements: ItemStackArrayRef,
+    pub finished_requirements: ItemStackArrayRef,
     pub objectives: Vec<Objective>,
     pub children: Vec<TechNodeId>,
     pub planet: Option<ContentId>,
@@ -120,35 +120,42 @@ pub struct TechNode {
 impl TechNode {
     pub fn setup_requirements(
         &mut self,
-        requirements: Vec<ItemStack>,
+        requirements: ItemStackArrayRef,
         context: &dyn TechTreeContext,
     ) {
-        self.finished_requirements = Self::finished_requirements_for(&self.content, &requirements, context);
         self.requirements = requirements;
+        self.finished_requirements = ItemStackArrayRef::new(vec![None; self.requirements.len()]);
+        let name = &context.content(&self.content).name;
+        for index in 0..self.requirements.len() {
+            let item = self.requirements.get(index).unwrap().borrow().item.as_ref().unwrap().clone();
+            let key = format!("req-{name}-{}", item.declared_name());
+            self.finished_requirements.set(index, Some(ItemStackRef::from_item(item, context.setting_int(&key).unwrap_or(0))));
+        }
     }
     pub fn finished_requirements_for(
         content: &ContentValue,
-        requirements: &[ItemStack],
+        requirements: &ItemStackArrayRef,
         context: &dyn TechTreeContext,
-    ) -> Vec<ItemStack> {
+    ) -> ItemStackArrayRef {
         let name = &context.content(content).name;
-        requirements.iter().map(|requirement| {
-            let key = format!("req-{name}-{}", context.item_name(requirement.item));
-            ItemStack::new(requirement.item, context.setting_int(&key).unwrap_or(0))
-        }).collect()
+        ItemStackArrayRef::from_stacks(requirements.iter().map(|requirement| {
+            let item = requirement.borrow().item.as_ref().unwrap().clone();
+            let key = format!("req-{name}-{}", item.declared_name());
+            ItemStackRef::from_item(item, context.setting_int(&key).unwrap_or(0))
+        }).collect())
     }
     pub fn save<C: TechNodeSaveContext + ?Sized>(&self, context: &mut C) {
         let name = context.save_content_name(&self.content).to_owned();
         for stack in &self.finished_requirements {
-            let key = format!("req-{name}-{}", context.save_item_name(stack.item));
-            if context.save_setting_int(&key).unwrap_or(0) != stack.amount {
-                context.save_set_setting_int(&key, stack.amount);
+            let key = format!("req-{name}-{}", stack.item_name());
+            if context.save_setting_int(&key).unwrap_or(0) != stack.amount() {
+                context.save_set_setting_int(&key, stack.amount());
             }
         }
     }
     pub fn reset(&mut self, context: &mut dyn TechTreeContext) {
-        for stack in &mut self.finished_requirements {
-            stack.amount = 0;
+        for stack in &self.finished_requirements {
+            stack.borrow_mut().amount = 0;
         }
         self.save(context);
     }
@@ -214,7 +221,7 @@ impl TechTree {
         &mut self,
         parent: Option<TechNodeId>,
         content: ContentValue,
-        mut requirements: Vec<ItemStack>,
+        mut requirements: ItemStackArrayRef,
         context: &mut dyn TechTreeContext,
     ) -> TechNodeId {
         let id = self.nodes.len();
@@ -233,10 +240,12 @@ impl TechTree {
         {
             let multipliers = multipliers.borrow();
             if !multipliers.is_empty() {
-                for requirement in &mut requirements {
-                    requirement.amount = (requirement.amount as f32
-                        * multipliers.get(&requirement.item).copied().unwrap_or(1.0))
-                        as i32;
+                // TechNode constructor copies stacks only when multipliers are nonempty.
+                requirements = ItemStackRef::copy_all(&requirements, &context.copper_reference());
+                for requirement in &requirements {
+                    let mut stack = requirement.borrow_mut();
+                    stack.amount = (stack.amount as f32
+                        * multipliers.get(stack.item.as_ref().unwrap()).copied().unwrap_or(1.0)) as i32;
                 }
             }
         }
@@ -249,8 +258,8 @@ impl TechTree {
             root_node,
             research_cost_multipliers: multipliers,
             content: content.clone(),
-            requirements: Vec::new(),
-            finished_requirements: Vec::new(),
+            requirements: ItemStackArrayRef::null(),
+            finished_requirements: ItemStackArrayRef::null(),
             objectives: Vec::new(),
             children: Vec::new(),
             planet,
@@ -272,11 +281,22 @@ impl TechTree {
         self.all.push(id);
         id
     }
-    pub fn node(
+    pub fn node_values(
         &mut self,
         context: &mut dyn TechTreeContext,
         content: ContentValue,
         requirements: Vec<ItemStack>,
+        objectives: Vec<Objective>,
+        children: impl FnOnce(&mut Self, &mut dyn TechTreeContext),
+    ) -> TechNodeId {
+        let requirements = ItemStackArrayRef::from_values(requirements, |item| context.item_reference(item));
+        self.node(context, content, requirements, objectives, children)
+    }
+    pub fn node(
+        &mut self,
+        context: &mut dyn TechTreeContext,
+        content: ContentValue,
+        requirements: ItemStackArrayRef,
         objectives: Vec<Objective>,
         children: impl FnOnce(&mut Self, &mut dyn TechTreeContext),
     ) -> TechNodeId {

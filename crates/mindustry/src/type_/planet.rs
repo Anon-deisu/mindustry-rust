@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/type/Planet.java
-use super::{Sector, SectorId, SectorPreset};
+use super::{Sector, SectorId, SectorPreset, SectorRef};
 use crate::{
     ContentId, TeamId,
     arc::{
@@ -91,7 +91,7 @@ pub struct Planet {
     pub generator: Option<PlanetGeneratorKind>,
     pub mesh_loader: PlanetMeshSpec,
     pub cloud_mesh_loader: Vec<CloudMeshSpec>,
-    pub sectors: Vec<Sector>,
+    pub sectors: Vec<SectorRef>,
     pub orbit_spacing: f32,
     pub radius: f32,
     pub cam_radius: f32,
@@ -289,28 +289,29 @@ impl Planet {
                 .tiles
                 .iter()
                 .cloned()
-                .map(|tile| Sector::new(self.id, self.radius, tile, &grid, item_count, core_shard.clone()))
+                .map(|tile| SectorRef::new(Sector::new(self.id, self.radius, tile, &grid, item_count, core_shard.clone())))
                 .collect();
-            let first = &self.sectors[0].tile;
+            let first = self.sectors[0].borrow();
+            let first = &first.tile;
             self.sector_approx_radius = first.v.dst(grid.corners[first.corners[0]].v);
             self.grid = Some(grid);
         }
     }
-    pub fn get_start_sector(&self) -> Option<&Sector> {
+    pub fn get_start_sector(&self) -> Option<std::cell::Ref<'_, Sector>> {
         if self.sectors.is_empty() {
             None
         } else {
-            Some(&self.sectors[self.start_sector as usize])
+            Some(self.sectors[self.start_sector as usize].borrow())
         }
     }
-    pub fn get_last_sector(&self, settings: &Settings) -> Option<&Sector> {
+    pub fn get_last_sector(&self, settings: &Settings) -> Option<std::cell::Ref<'_, Sector>> {
         if self.sectors.is_empty() {
             return None;
         }
         let index = settings
             .get_int_or(&format!("{}-last-sector", self.name), self.start_sector)
             .min(self.sectors.len() as i32 - 1);
-        Some(&self.sectors[index as usize])
+        Some(self.sectors[index as usize].borrow())
     }
     pub fn set_last_sector(&self, sector: SectorId, settings: &mut Settings) {
         settings.put(
@@ -338,14 +339,17 @@ impl Planet {
         let size = (sector.rect.radius * scale) as i32;
         if size % 2 == 0 { size } else { size + 1 }
     }
-    pub fn get_sector(&self, id: i32) -> &Sector {
-        &self.sectors[id as usize]
+    pub fn get_sector(&self, id: i32) -> std::cell::Ref<'_, Sector> {
+        self.sectors[id as usize].borrow()
     }
-    pub fn get_sector_mut(&mut self, id: i32) -> &mut Sector {
-        &mut self.sectors[id as usize]
+    pub fn get_sector_mut(&self, id: i32) -> std::cell::RefMut<'_, Sector> {
+        self.sectors[id as usize].borrow_mut()
+    }
+    pub fn sector_ref(&self, id: i32) -> SectorRef {
+        self.sectors[id as usize].clone()
     }
     pub fn preset(&mut self, index: i32, preset: ContentId) {
-        self.sectors[index as usize].preset = Some(preset);
+        self.sectors[index as usize].borrow_mut().preset = Some(preset);
     }
     pub fn get_orbit_angle(&self, seconds: f32) -> f32 {
         (self.orbit_offset + seconds / (self.orbit_time / 360.0)) % 360.0
@@ -468,10 +472,11 @@ impl Planet {
         registry: &ContentRegistry,
         state: &GameState,
         presets: &[SectorPreset],
+        item_defs: &super::ItemStore,
     ) -> io::Result<()> {
         let name = self.name.clone();
         for sector in &mut self.sectors {
-            sector.load_info(&name, settings, registry)?;
+            sector.borrow_mut().load_info(&name, settings, registry, item_defs)?;
         }
         // All four built-in generator classes inherit PlanetGenerator.generateSector's empty hook.
         if self.generator.is_some() {
@@ -490,9 +495,10 @@ impl Planet {
         registry: &ContentRegistry,
         state: &GameState,
         presets: &[SectorPreset],
+        item_defs: &super::ItemStore,
     ) -> io::Result<()> {
         self.initialize_rules_and_stats(settings, registry)?;
-        self.initialize_sector_progression(settings, registry, state, presets)
+        self.initialize_sector_progression(settings, registry, state, presets, item_defs)
     }
     pub fn save_stats(
         &self,
@@ -530,10 +536,10 @@ impl Planet {
     }
     pub fn update_base_coverage(&mut self, state: &GameState, presets: &[SectorPreset]) {
         for id in 0..self.sectors.len() {
-            let sector = &self.sectors[id];
+            let sector = self.sectors[id].borrow();
             let mut sum = 1.0f32;
             for other in sector.near() {
-                if self.sectors[other.id as usize].generate_enemy_base {
+                if self.sectors[other.id as usize].borrow().generate_enemy_base {
                     sum += 0.9;
                 }
             }
@@ -548,7 +554,8 @@ impl Planet {
                 }
                 Some(preset) => Mathf::clamp(preset.difficulty / 10.0),
             };
-            self.sectors[id].threat = threat;
+            drop(sector);
+            self.sectors[id].borrow_mut().threat = threat;
         }
     }
     pub fn load_data(&mut self, assets: &Path) -> io::Result<Option<&PlanetData>> {
@@ -560,7 +567,7 @@ impl Planet {
                 let data: PlanetData = serde_json::from_value(value).map_err(io::Error::other)?;
                 for &id in &data.attack_sectors {
                     if id >= 0 && (id as usize) < self.sectors.len() {
-                        self.sectors[id as usize].generate_enemy_base = true;
+                        self.sectors[id as usize].borrow_mut().generate_enemy_base = true;
                     }
                 }
                 self.data = Some(data);

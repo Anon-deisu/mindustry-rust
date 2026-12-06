@@ -204,7 +204,7 @@ fn draw_direction_bridge(
         }
         let fluids = build.liquids.as_ref().unwrap();
         if fluids.current_amount() > 0.001 {
-            let liquid = &world.liquids[fluids.current() as usize];
+            let liquid = world.liquids.resolve(fluids.current());
             let region = regions.region(&format!(
                 "fluid-{}-{}",
                 if liquid.gas { "gas" } else { "liquid" },
@@ -269,7 +269,7 @@ fn draw_direction_bridge(
         draw.sprite(&region.name, x, y, len, region.height * region.scale, angle);
         if liquid_config.is_some() {
             let fluids = build.liquids.as_ref().unwrap();
-            let liquid = &world.liquids[fluids.current() as usize];
+            let liquid = world.liquids.resolve(fluids.current());
             draw.color = liquid.color;
             draw.color.a =
                 fluids.current_amount() / block.liquid_capacity * liquid.color.a * opacity;

@@ -4,7 +4,7 @@
 
 use super::{WaveSpawnHost, WaveSpawner, WorldPathfinder};
 use crate::{
-    ContentId, EntityId, TeamId,
+    EntityId, TeamId,
     arc::graphics::Color,
     asyncs::PhysicsProcess,
     content::StatusEffects,
@@ -19,7 +19,7 @@ use crate::{
         simulation_timers::SimulationTask,
         unit_creation::UnitCreateContext,
     },
-    game::{FogControl, GameState, Rules, SpawnGroupRef, event_type::UnitSpawnEvent},
+    game::{FogControl, GameState, RulesRef, SpawnGroupRef, event_type::UnitSpawnEvent},
     net::{rpc::RpcPacket, rpc_schema::RpcId},
     world::{Building, command_building::CommandPositionRef},
 };
@@ -58,16 +58,19 @@ impl WaveSpawner {
         reference: &crate::entities::UnitRef,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
-        let wave_team = frame.state.rules.wave_team;
-        units.apply_status_ref(world, combat, reference, StatusEffects::UNMOVING, 30.0, wave_team, None, frame)?;
-        units.apply_status_ref(world, combat, reference, StatusEffects::INVINCIBLE, 60.0, wave_team, None, frame)?;
-        Self::unloaded_spawn_event_ref(world, units, reference, frame)
+        let wave_team = frame.state.rules.borrow().wave_team;
+        let unmoving = frame.services.registry.status_builtin_reference(StatusEffects::UNMOVING);
+        units.apply_status_ref(world, combat, reference, &unmoving, 30.0, wave_team, None, frame)?;
+        let invincible = frame.services.registry.status_builtin_reference(StatusEffects::INVINCIBLE);
+        units.apply_status_ref(world, combat, reference, &invincible, 60.0, wave_team, None, frame)?;
+        Self::unloaded_spawn_event_ref(world, units, combat, reference, frame)
     }
 
     /// SpawnUnitI's no-effect path shares the original unloaded/event sequence.
     pub fn unloaded_spawn_event_ref(
         world: &mut World,
         units: &mut UnitWorld,
+        combat: &mut CombatWorld,
         reference: &crate::entities::UnitRef,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
@@ -77,7 +80,8 @@ impl WaveSpawner {
         frame.fire_event(
             world,
             units,
-            &mut UnitSpawnEvent { unit: reference.clone() },
+            combat,
+            &mut UnitSpawnEvent::new(reference.clone()),
             None,
             None,
         )
@@ -137,6 +141,8 @@ impl WaveSpawner {
 
 /// The wave-spawn runtime uses the same UnitWorld as combat and simulation.
 pub struct WaveFrame<'a, 'services> {
+    pub event_owners: crate::core::simulation_events::EventOwners<'a>,
+    pub weather: &'a mut crate::entities::WeatherWorld,
     pub combat: &'a mut CombatWorld,
     pub paths: &'a mut WorldPathfinder,
     pub fog: &'a mut FogControl,
@@ -155,7 +161,7 @@ pub struct UnitWaveSpawnHost<'a, 'services> {
 impl<'a, 'services> UnitWaveSpawnHost<'a, 'services> {
     pub fn new(
         units: &'a mut UnitWorld,
-        rules: &Rules,
+        rules: &RulesRef,
         frame: WaveFrame<'a, 'services>,
     ) -> Self {
         units.rules = rules.clone();
@@ -177,8 +183,8 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
         self.frame.services.planets[state.get_planet() as usize]
             .campaign_rules.difficulty.enemy_spawn_multiplier()
     }
-    fn boss_status(&self) -> ContentId {
-        StatusEffects::BOSS
+    fn boss_status(&self) -> crate::type_::StatusEffectRef {
+        self.units.boss_status.clone()
     }
     fn core_command_position(&self, world: &World, core: &Building) -> Option<CommandPositionRef> {
         super::wave_spawner::core_command_position(world, self.units, core)
@@ -196,7 +202,9 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
         amount: f32,
     ) -> std::io::Result<()> {
         let mut frame = UnitFrameContext {
+            event_owners: self.frame.event_owners.reborrow(),
             detached_turrets: self.frame.detached_turrets.clone(),
+            weather: self.frame.weather,
             state,
             paths: self.frame.paths,
             fog: self.frame.fog,
@@ -235,7 +243,9 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
         wave: i32,
     ) -> std::io::Result<EntityId> {
         let mut frame = UnitFrameContext {
+            event_owners: self.frame.event_owners.reborrow(),
             detached_turrets: self.frame.detached_turrets.clone(),
+            weather: self.frame.weather,
             state,
             paths: self.frame.paths,
             fog: self.frame.fog,

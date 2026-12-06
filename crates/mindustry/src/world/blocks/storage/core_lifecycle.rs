@@ -32,11 +32,13 @@ pub fn run_core_landing(
         unreachable!("CoreLandingTask retains its original CoreBuild state");
     };
     core.thruster_time = 1.0;
-    if let Some(key) = frame.state.rules.sector {
+    let current_sector = frame.state.rules.borrow().sector;
+    if let Some(key) = current_sector {
         let announcements = frame.services.announcements.as_ref().unwrap();
         if announcements.show_sector_land_info() {
             let planet = &frame.services.planets[key.planet as usize];
-            let sector = &planet.sectors[key.id as usize];
+            let sector_borrow = planet.sectors[key.id as usize].borrow();
+            let sector = &*sector_borrow;
             let preset = sector.preset.map(|id| &frame.services.presets[id as usize]);
             if preset.is_none_or(|preset| preset.show_sector_land_info) {
                 let names = sector.info.resources.iter().map(|value| match value {
@@ -45,7 +47,10 @@ pub fn run_core_landing(
                     }
                     crate::ctype::ContentValue::Unit(reference) => reference.declared_name().to_owned(),
                     crate::ctype::ContentValue::Weather(reference) => reference.declared_name().to_owned(),
-                    crate::ctype::ContentValue::TeamEntry(reference) => world.team_entries.resolve(reference).name.clone(),
+                    crate::ctype::ContentValue::Item(reference) => reference.declared_name().to_owned(),
+        crate::ctype::ContentValue::Liquid(reference) => reference.declared_name().to_owned(),
+        crate::ctype::ContentValue::Status(reference) => reference.declared_name().to_owned(),
+        crate::ctype::ContentValue::TeamEntry(reference) => world.team_entries.resolve(reference).name.clone(),
                     crate::ctype::ContentValue::Other(key) => {
                         frame.services.registry.name(key.content_type, key.id).unwrap().to_owned()
                     }
@@ -61,7 +66,7 @@ pub fn run_core_landing(
 
 use super::CoreBuild;
 use crate::{
-    ContentId, TeamId,
+    TeamId,
     arc::graphics::Color,
     core::{World, runtime_context::UnitFrameContext},
     entities::{
@@ -75,7 +80,7 @@ use crate::{
             defense::block_unit_world,
             distribution::{runtime::{LogisticsBlock, LogisticsState}, state_refs},
         },
-        building_ref::{BuildingRefParts, find_in_unit},
+        building_ref::BuildingRefParts,
         modules::ItemModule,
     },
 };
@@ -118,17 +123,14 @@ pub fn core_state_in_world<'a>(
 
 fn core_state_with_parts<'a>(
     world: &'a World,
-    parts: BuildingRefParts<'a>,
+    _parts: BuildingRefParts<'a>,
     reference: &BuildingRef,
-    detached_unit: Option<&'a Unit>,
+    _detached_unit: Option<&'a Unit>,
 ) -> &'a CoreBuild {
     let state = if let Some(state) = world.logistics.states.get_ref(reference) {
         state
     } else {
-        let payload = detached_unit
-            .and_then(|unit| find_in_unit(unit, reference))
-            .or_else(|| parts.find_payload(reference))
-            .unwrap();
+        let payload = world.building_owned_state(reference).unwrap();
         payload.logistics.as_deref().unwrap()
     };
     let LogisticsState::Core(core) = state else {
@@ -156,6 +158,7 @@ fn core_state_mut<'a>(
 pub fn created(
     world: &mut World,
     access: &mut UnitCombatAccess<'_>,
+    combat: &mut crate::entities::CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     reference: &BuildingRef,
     detached_unit: Option<&mut Unit>,
@@ -169,13 +172,12 @@ pub fn created(
         detached_building.as_deref(),
     )
     .block.clone();
-    world.resolve_block_mut(&block).configurable = frame.state.rules.core_build_and_config;
+    world.resolve_block_mut(&block).configurable = frame.state.rules.borrow().core_build_and_config;
     frame.fire_event(
         world,
         access,
-        &mut CoreChangeEvent {
-            core: reference.clone(),
-        },
+        combat,
+        &mut CoreChangeEvent::new(reference.clone()),
         detached_unit,
         detached_building,
     )
@@ -190,7 +192,7 @@ pub fn on_destroyed(
     mut detached_unit: Option<&mut Unit>,
     mut detached_building: Option<&mut Building>,
 ) -> io::Result<()> {
-    if frame.state.rules.core_capture {
+    if frame.state.rules.borrow().core_capture {
         let build = building(
             world,
             access,
@@ -199,6 +201,7 @@ pub fn on_destroyed(
             detached_building.as_deref(),
         );
         let (x, y, size) = (build.x, build.y, world.resolve_block(&build.block).size);
+        let damage_explosions = frame.state.rules.borrow().damage_explosions;
         combat.dynamic_explosion(
             world,
             x,
@@ -207,7 +210,7 @@ pub fn on_destroyed(
             0.0,
             0.0,
             TILE_SIZE * size as f32 / 2.0,
-            frame.state.rules.damage_explosions,
+            damage_explosions,
             true,
             None,
             "dynamicExplosion",
@@ -269,10 +272,10 @@ pub fn on_destroyed(
     );
 
     if frame.state.is_campaign()
-        && team == frame.state.rules.wave_team
+        && team == frame.state.rules.borrow().wave_team
         && frame.state.teams.cores(team).len() <= 1
         && frame.spawner.get_spawns().is_empty()
-        && frame.services.planets[frame.state.rules.sector.unwrap().planet as usize]
+        && frame.services.planets[frame.state.rules.borrow().sector.unwrap().planet as usize]
             .enemy_core_spawn_replace
     {
         // Tile.setOverlayQuiet deliberately does not recache or emit an overlay event.
@@ -287,9 +290,8 @@ pub fn on_destroyed(
     frame.fire_event(
         world,
         access,
-        &mut CoreChangeEvent {
-            core: reference.clone(),
-        },
+        combat,
+        &mut CoreChangeEvent::new(reference.clone()),
         detached_unit,
         detached_building,
     )
@@ -317,7 +319,7 @@ pub fn play_destroy_sound(
             .services
             .local_player_id
             .is_some_and(|player| frame.players.player(player).team == team)
-        && frame.state.rules.can_game_over
+        && frame.state.rules.borrow().can_game_over
     {
         let block = world.resolve_block(&block);
         let (mut name, choices, volume, min, max) = (
@@ -420,21 +422,19 @@ pub fn detach_storage(
         }
         let capacity = world.resolve_block(&building(world, access, storage,
             detached_unit.as_deref(), detached_building.as_deref()).block).item_capacity;
-        let item_count = world.item_count;
+        let mut items = ItemModule::new(world.item_count);
         state_refs::with_build_state(world, access, storage,
             detached_unit.as_deref_mut(), detached_building.as_deref_mut(), |storage, state| {
                 let LogisticsState::Storage { linked_core } = state.unwrap() else { unreachable!() };
                 *linked_core = None;
-                storage.items = Some(ItemModule::new(item_count));
-                let items = storage.items.as_mut().unwrap();
-                for item in 0..item_count {
-                    let item = item as ContentId;
-                    let amount = (capacity as f32)
-                        .min(snapshot.get(item) as f32 * capacity as f32 / total_capacity as f32) as i32;
-                    items.set(item, amount);
-                    if subtract { network.remove(item, amount); }
-                }
+                storage.items = Some(items.share());
             });
+        for item in world.items.active_refs() {
+            let amount = (capacity as f32)
+                .min(snapshot.get(item) as f32 * capacity as f32 / total_capacity as f32) as i32;
+            items.set(item, amount);
+            if subtract { network.remove(item, amount); }
+        }
     }
 }
 
@@ -457,7 +457,7 @@ fn unregister_with_detached(
     mut detached_unit: Option<&mut Unit>,
     mut detached_building: Option<&mut Building>,
 ) {
-    state.teams.unregister_core(team, reference, &state.rules);
+    state.teams.unregister_core(team, reference, &state.rules.borrow());
     let remaining = state.teams.cores(team).to_vec();
     for other in remaining {
         on_proximity_update_with_detached(world, access, state, &other,
@@ -495,7 +495,7 @@ pub fn on_proximity_update_with_detached(
                 detached_unit.as_deref_mut(), detached_building.as_deref_mut()).items = Some(items);
         }
     }
-    state.teams.register_core(team, reference.clone(), &state.rules);
+    state.teams.register_core(team, reference.clone(), &state.rules.borrow());
 
     let core = building(world, access, reference, detached_unit.as_deref(), detached_building.as_deref());
     let mut capacity = world.resolve_block(&core.block).item_capacity;
@@ -535,8 +535,7 @@ pub fn on_proximity_update_with_detached(
     }
     core_state_mut(world, access, reference, detached_unit.as_deref_mut(), detached_building.as_deref_mut()).storage_capacity = capacity;
     if !world.is_generating() {
-        for item in 0..world.item_count {
-            let item = item as ContentId;
+        for item in world.items.active_refs() {
             network.set(item, network.get(item).min(capacity));
         }
     }
@@ -641,8 +640,7 @@ pub fn change_team(
     };
     if shared {
         let mut items = ItemModule::new(world.item_count);
-        for item in 0..world.item_count {
-            let item = item as ContentId;
+        for item in world.items.active_refs() {
             let amount = capacity
                 .min((snapshot.get(item) as f32 * capacity as f32 / total_capacity as f32) as i32);
             items.set(item, amount);
@@ -723,9 +721,8 @@ pub fn change_team(
     frame.fire_event(
         world,
         units,
-        &mut CoreChangeEvent {
-            core: reference.clone(),
-        },
+        combat,
+        &mut CoreChangeEvent::new(reference.clone()),
         detached_unit,
         detached_building,
     )
@@ -764,7 +761,7 @@ pub fn after_destroyed(
         detached_unit.as_deref_mut(),
         detached_building.as_deref_mut(),
     )?;
-    if frame.state.rules.core_capture && !frame.services.net.client() {
+    if frame.state.rules.borrow().core_capture && !frame.services.net.client() {
         let core = building(
             world,
             access,

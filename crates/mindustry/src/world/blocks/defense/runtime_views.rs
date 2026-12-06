@@ -781,8 +781,9 @@ impl DefenseRuntime {
         stats: &mut crate::world::meta::Stats,
         block: &Block,
         bullets: &mut [crate::entities::bullet::BulletDefinition],
-        liquids: &[crate::type_::Liquid],
+        liquids: &crate::type_::LiquidStore,
         strength_label: &str,
+        status_none: &crate::type_::StatusEffectRef,
     ) -> bool {
         use crate::world::meta::{SpeedBoosterLiquids, Stat, StatUnit, StatValue};
         let wall_stats = |stats: &mut crate::world::meta::Stats, wall: &Wall| {
@@ -930,11 +931,11 @@ impl DefenseRuntime {
             if config.damage > 0.0 {
                 stats.add_number(Stat::DAMAGE, config.damage * 60.0, StatUnit::PER_SECOND);
             }
-            if config.status != crate::content::StatusEffects::NONE && config.status_chance > 0.0 {
+            if config.status.as_ref() != Some(status_none) && config.status_chance > 0.0 {
                 stats.add(
                     Stat::STATUS,
                     StatValue::StatusEffect {
-                        status: config.status,
+                        status: config.status.as_ref().unwrap().clone(),
                         duration: config.status_duration,
                         chance: config.status_chance,
                     },
@@ -1011,7 +1012,7 @@ impl DefenseRuntime {
             );
         }
         use super::turrets::TurretDefinition;
-        use crate::ctype::{ContentKey, ContentType};
+        use crate::ctype::ContentValue;
         use crate::world::blocks::payloads::PayloadContent;
         let mut show_unit = false;
         let mut block_name = None;
@@ -1021,14 +1022,8 @@ impl DefenseRuntime {
                 config
                     .ammo_types
                     .iter()
-                    .map(|&(id, bullet)| {
-                        (
-                            PayloadContent::Other(ContentKey {
-                                content_type: ContentType::Item,
-                                id,
-                            }),
-                            bullet,
-                        )
+                    .map(|(reference, bullet)| {
+                        (ContentValue::Item(reference.clone()), *bullet)
                     })
                     .collect()
             }
@@ -1037,19 +1032,16 @@ impl DefenseRuntime {
                 config
                     .ammo_types
                     .iter()
-                    .map(|&(id, bullet)| {
+                    .map(|(reference, bullet)| {
                         (
-                            PayloadContent::Other(ContentKey {
-                                content_type: ContentType::Liquid,
-                                id,
-                            }),
-                            bullet,
+                            ContentValue::Liquid(reference.clone()),
+                            *bullet,
                         )
                     })
                     .collect()
             }
             TurretDefinition::Power(config) => {
-                vec![(PayloadContent::Block(block.reference()), config.shoot_type)]
+                vec![(ContentValue::Block(block.reference()), config.shoot_type)]
             }
             TurretDefinition::Laser(config) => {
                 stats.remove(&Stat::BOOSTER);
@@ -1065,29 +1057,26 @@ impl DefenseRuntime {
                         },
                     );
                 }
-                vec![(PayloadContent::Block(block.reference()), config.shoot_type)]
+                vec![(ContentValue::Block(block.reference()), config.shoot_type)]
             }
             TurretDefinition::Continuous(config) => {
                 stats.remove(&Stat::RELOAD);
                 stats.remove(&Stat::INACCURACY);
-                vec![(PayloadContent::Block(block.reference()), config.shoot_type)]
+                vec![(ContentValue::Block(block.reference()), config.shoot_type)]
             }
             TurretDefinition::ContinuousLiquid(config) => {
                 stats.remove(&Stat::RELOAD);
                 stats.remove(&Stat::INACCURACY);
-                for &(_, bullet) in &config.ammo_types {
-                    bullets[bullet as usize].stat_liquid_consumed = config.liquid_consumed;
+                for (_, bullet) in &config.ammo_types {
+                    bullets[*bullet as usize].stat_liquid_consumed = config.liquid_consumed;
                 }
                 config
                     .ammo_types
                     .iter()
-                    .map(|&(id, bullet)| {
+                    .map(|(reference, bullet)| {
                         (
-                            PayloadContent::Other(ContentKey {
-                                content_type: ContentType::Liquid,
-                                id,
-                            }),
-                            bullet,
+                            ContentValue::Liquid(reference.clone()),
+                            *bullet,
                         )
                     })
                     .collect()
@@ -1095,7 +1084,14 @@ impl DefenseRuntime {
             TurretDefinition::PayloadAmmo(config) => {
                 stats.remove(&Stat::ITEM_CAPACITY);
                 show_unit = true;
-                config.ammo_types.clone()
+                config.ammo_types.iter().map(|(content, bullet)| {
+                    let content = match content {
+                        PayloadContent::Block(reference) => ContentValue::Block(reference.clone()),
+                        PayloadContent::Unit(reference) => ContentValue::Unit(reference.clone()),
+                        PayloadContent::Other(key) => ContentValue::Other(*key),
+                    };
+                    (content, *bullet)
+                }).collect()
             }
             TurretDefinition::Base(_) => return true,
         };

@@ -12,71 +12,58 @@ use mindustry::{
 use std::io;
 
 pub(super) struct NativeControlHost<'a> {
-    logic_text: mindustry::logic::message_runtime::LogicText<'a>,
-    marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures<'a>,
-    marker_graphics: &'a mut dyn mindustry::graphics::objective_marker_renderer::MarkerGraphics,
     camera: &'a mut crate::camera::Camera,
     launch: &'a mut crate::launch_render::NativeLaunchState,
     ui_scale: f32,
     landing: &'a mindustry::core::control_landing::LandingBuildings,
-    effects: &'a mut mindustry::entities::effect::EffectSystem,
-    physics: &'a mut mindustry::asyncs::PhysicsProcess,
-    net_server: &'a mut mindustry::core::net_server::NetServer,
-    net_client: &'a mut mindustry::core::net_client::NetClient,
-    presets: &'a [mindustry::type_::SectorPreset],
-    universe: &'a mut mindustry::game::Universe,
-    registry: &'a mindustry::content::ContentRegistry,
-    regions: &'a dyn mindustry::graphics::draw::RegionSource,
-    fog_renderer: &'a mut mindustry::graphics::fog_renderer::FogRenderer,
-    player_units: &'a mut dyn mindustry::io::player_serialization::PlayerUnitResolver,
-    command_selection: mindustry::input::CommandSelection,
-    cutscene: mindustry::input::LogicCutscene,
-    announcements: mindustry::ui::announcements::Announcements,
-    placement: mindustry::ui::fragments::placement_fragment::PlacementCategories,
-    announcement_text: mindustry::ui::announcements::AnnouncementText<'a>,
     viewport: mindustry::graphics::Viewport,
 }
 impl ControlEventHandler for NativeControlHost<'_> {
-    fn handle(&mut self, scope: ControlEventScope<'_>, hosting: bool) -> io::Result<()> {
+    fn handle(&mut self, mut scope: ControlEventScope<'_>, hosting: bool) -> io::Result<()> {
         let mut services = RuntimeServices {
+            script_events: scope.scripts.events.clone(),
+            script_tech_tree: scope.scripts.tech_tree,
+            script_mouse_world: scope.scripts.mouse_world,
             sound: scope.sound.map(|host| &mut *host as &mut (dyn mindustry::audio::playback::SoundPlayback + '_)),
-            logic_text: self.logic_text,
-            marker_textures: self.marker_textures,
-            marker_graphics: Some(&mut *self.marker_graphics),
-            announcements: Some(self.announcements.clone()),
-            placement: Some(self.placement.clone()),
-            announcement_text: Some(self.announcement_text),
+            logic_text: scope.actions.logic_text,
+            marker_textures: scope.actions.marker_textures,
+            marker_graphics: scope.actions.marker_graphics,
+            announcements: scope.actions.announcements.clone(),
+            placement: scope.actions.placement.clone(),
+            announcement_text: scope.actions.announcement_text,
             events: scope.events.clone(),
             net: scope.net,
-            net_server: self.net_server,
-            net_client: Some(self.net_client),
+            net_server: scope.actions.net_server,
+            net_client: scope.actions.net_client,
             planets: scope.planets,
-            presets: self.presets,
-            universe: self.universe,
-            registry: self.registry,
+            presets: scope.presets,
+            universe: scope.actions.universe,
+            registry: scope.scripts.registry,
             settings: scope.settings,
             service: scope.service,
             achievement: scope.achievement,
-            regions: Some(self.regions),
+            regions: scope.actions.regions,
             blocks: Some(scope.render.blocks),
-            fog_renderer: Some(self.fog_renderer),
+            fog_renderer: scope.actions.fog_renderer,
             minimap: Some(scope.render.minimap),
-            player_units: self.player_units,
+            player_units: scope.actions.player_units,
             local_player_id: Some(scope.local_player_id),
-            command_selection: Some(self.command_selection.clone()),
-            cutscene: Some(self.cutscene.clone()),
+            command_selection: scope.actions.command_selection.clone(),
+            cutscene: scope.actions.cutscene.clone(),
             headless: false,
             effect_viewport: Some(self.viewport),
         };
         let mut frame = UnitFrameContext {
+            event_owners: scope.event_owners.reborrow(),
+            weather: scope.weather,
             detached_turrets: scope.detached_turrets.clone(),
             state: scope.state,
             paths: scope.paths,
             fog: scope.fog,
             players: scope.players,
-            effects: self.effects,
+            effects: scope.actions.effects,
             spawner: scope.spawner,
-            unit_physics: self.physics,
+            unit_physics: scope.actions.unit_physics,
             services: &mut services,
         };
         if hosting {
@@ -106,7 +93,7 @@ impl ControlEventHandler for NativeControlHost<'_> {
         player.x = building.x;
         player.y = building.y;
         let mut core_delay = 0.0;
-        if !frame.services.settings.get_bool("skipcoreanimation") && !frame.state.rules.pvp {
+        if !frame.services.settings.get_bool("skipcoreanimation") && !frame.state.rules.borrow().pvp {
             let config = mindustry::graphics::launch_renderer::core_definition(
                 scope.world,
                 scope.units,
@@ -150,6 +137,8 @@ impl ControlEventHandler for NativeControlHost<'_> {
 }
 impl crate::Application {
     pub(super) fn fire_native_control(&mut self, hosting: bool) -> io::Result<()> {
+        let script_mouse_world = self.script_mouse_world();
+        let script_tech_tree = std::cell::RefCell::new(&mut self.tech_tree);
         let size = self.native.as_ref().unwrap().window.inner_size();
         let viewport = self.camera.view(size.width, size.height);
         self.native.as_mut().unwrap().renderer.with_marker_resources(|resources| {
@@ -158,39 +147,49 @@ impl crate::Application {
             &mut self.audio, &mut self.sound, &declared_sounds, &self.disabled_music,
         );
         let mut control = NativeControlHost {
-            marker_textures: resources.marker_textures,
-            marker_graphics: resources.marker_graphics,
-            logic_text: mindustry::logic::message_runtime::LogicText {
-                bundle: &self.ui.bundle, icons: resources.icons,
-                system_language: self.ui.system_locale.split('_').next().unwrap(),
-                mobile: self.ui.menu.platform.mobile,
-            },
             camera: &mut self.camera,
             launch: &mut self.native_launch,
             ui_scale: self.ui_scale,
             landing: &self.landing_buildings,
-            effects: &mut self.logic.effects,
-            physics: &mut self.logic.physics,
-            net_server: &mut self.net_server,
-            net_client: &mut self.net_client,
-            presets: &self.sector_presets.all,
-            universe: &mut self.universe,
-            registry: &self.content,
-            regions: resources.regions,
-            fog_renderer: &mut self.fog_renderer,
-            player_units: &mut self.player_units,
-            command_selection: self.desktop_input.handler.command_units.clone(),
-            cutscene: self.desktop_input.handler.cutscene.clone(),
-            announcements: self.ui.announcements.clone(),
-            placement: self.ui.placement.categories_handle(),
-            announcement_text: mindustry::ui::announcements::AnnouncementText {
-                bundle: &self.ui.bundle,
-                layout: resources.layout, icons: resources.icons,
-            },
             viewport,
         };
         let events = self.simulation_events.clone();
         let mut context = SimulationEventContext {
+            detached_bullets: Vec::new(),
+            actions: mindustry::core::simulation_events::ScriptEventActions {
+                effects: &mut self.logic.effects,
+                unit_physics: &mut self.logic.physics,
+                net_server: &mut self.net_server,
+                net_client: Some(&mut self.net_client),
+                universe: &mut self.universe,
+                logic_text: mindustry::logic::message_runtime::LogicText {
+                    bundle: &self.ui.bundle, icons: resources.icons,
+                    system_language: self.ui.system_locale.split('_').next().unwrap(),
+                    mobile: self.ui.menu.platform.mobile,
+                },
+                marker_textures: resources.marker_textures,
+                marker_graphics: Some(resources.marker_graphics),
+                announcements: Some(self.ui.announcements.clone()),
+                placement: Some(self.ui.placement.categories_handle()),
+                announcement_text: Some(mindustry::ui::announcements::AnnouncementText {
+                    bundle: &self.ui.bundle, layout: resources.layout, icons: resources.icons,
+                }),
+                fog_renderer: Some(&mut self.fog_renderer),
+                player_units: &mut self.player_units,
+                command_selection: Some(self.desktop_input.handler.command_units.clone()),
+                cutscene: Some(self.desktop_input.handler.cutscene.clone()),
+                regions: Some(resources.regions),
+                effect_viewport: Some(viewport),
+            },
+            weather: &mut self.logic.weather,
+            scripts: mindustry::modding::console_event_host::ScriptEventScope {
+                registry: &self.content,
+                tech_tree: &script_tech_tree,
+                bundle: &self.ui.bundle,
+                mouse_world: script_mouse_world,
+                headless: false,
+                events: self.script_events.clone(),
+            },
             detached_turrets: Vec::new(),
             universe_draw: None,
             render: Some(TileRenderContext {
@@ -217,14 +216,14 @@ impl crate::Application {
             settings: &mut self.ui.settings.settings,
             service: self.service.as_mut(),
             achievement: mindustry::service::AchievementContext {
-                console_shown: false,
+                console_shown: self.ui.console.shown(),
                 username: &self.os_username,
             },
             detached_units: Vec::new(),
             detached_buildings: Vec::new(),
         };
         if hosting {
-            events.fire(&mut context, &mut HostEvent)
+            events.fire(&mut context, &mut HostEvent::new())
         } else {
             events.fire_trigger(&mut context, Trigger::NewGame)
         }

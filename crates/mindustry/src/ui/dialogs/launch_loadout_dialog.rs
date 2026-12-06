@@ -11,7 +11,7 @@ use crate::{
     ctype::ContentRef,
     game::{Schematic, SchematicHandle, SchematicsLibrary, Universe},
     graphics::draw::{DrawList, FontKind, align},
-    type_::{ItemSeq, ItemStack, SectorId},
+    type_::{ItemSeq, ItemStackSeqRef, SectorId},
     ui::{
         Styles, UiInput,
         element::{Bounds, TextMetrics, WHITE, rgba},
@@ -63,7 +63,7 @@ pub struct LaunchLoadoutDialog {
     resources: ItemSeq,
     schematic_items: ItemSeq,
     forced_resources: Option<ItemSeq>,
-    editing: Vec<ItemStack>,
+    editing: ItemStackSeqRef,
     editing_available: ItemSeq,
     viewport: [f32; 2],
     scale: f32,
@@ -92,7 +92,7 @@ impl Default for LaunchLoadoutDialog {
             resources: ItemSeq::new(0),
             schematic_items: ItemSeq::new(0),
             forced_resources: None,
-            editing: Vec::new(),
+            editing: ItemStackSeqRef::new(),
             editing_available: ItemSeq::new(0),
             viewport: [0.0; 2],
             scale: 1.0,
@@ -113,14 +113,14 @@ impl LaunchLoadoutDialog {
         self.clamp_scroll();
     }
     fn allow_resources(&self, view: &CampaignView<'_>) -> bool {
-        let sector = view.sector(self.destination.unwrap());
+        let sector = &*view.sector(self.destination.unwrap());
         sector.allow_launch_loadout(
             &view.planets.all[sector.planet as usize],
             sector.preset.map(|id| &view.presets.all[id as usize]),
         )
     }
     fn allow_schematics(&self, view: &CampaignView<'_>) -> bool {
-        let sector = view.sector(self.destination.unwrap());
+        let sector = &*view.sector(self.destination.unwrap());
         sector.allow_launch_schematics(
             &view.planets.all[sector.planet as usize],
             sector.preset.map(|id| &view.presets.all[id as usize]),
@@ -144,12 +144,12 @@ impl LaunchLoadoutDialog {
         self.description_height = 0.0;
         self.pressed = None;
         self.loadout.shown = false;
-        let source = view.sector(from);
+        let source = &*view.sector(from);
         let planet = &view.planets.all[from.planet as usize];
         self.available = view.sector_items(source);
         let mut resources = services
             .universe
-            .get_launch_resources(services.settings, services.registry)
+            .get_launch_resources(services.settings, &view.logic.world.items)
             .map_err(io::Error::other)?
             .copy();
         if planet.allow_launch_loadout {
@@ -161,7 +161,7 @@ impl LaunchLoadoutDialog {
             services.universe.update_launch_resources(
                 resources,
                 services.settings,
-                services.registry,
+                &view.logic.world.items,
             )?;
         }
         let block = view.logic.world.resolve_block(&core);
@@ -221,14 +221,14 @@ impl LaunchLoadoutDialog {
             (view.planets.all[self.from.unwrap().planet as usize].launch_capacity_multiplier
                 * view.logic.world.resolve_block(&core).item_capacity as f32) as i32;
         self.schematic_items =
-            selected.requirements(&view.logic.world.blocks, view.logic.world.item_count);
+            selected.requirements(&view.logic.world.blocks, &view.logic.world.items);
         drop(selected);
         let mut resources = services
             .universe
-            .get_launch_resources(services.settings, services.registry)
+            .get_launch_resources(services.settings, &view.logic.world.items)
             .map_err(io::Error::other)?
             .copy();
-        resources.min(self.last_capacity);
+        resources.min(self.last_capacity, &view.logic.world.items);
         if !self.allow_resources(view) {
             resources.clear();
             if view.sector(self.destination.unwrap()).preset.is_some() {
@@ -236,6 +236,7 @@ impl LaunchLoadoutDialog {
                     self.forced_resources
                         .as_ref()
                         .expect("Preset launch resources are prepared from its real map rules"),
+                    &view.logic.world.items,
                 );
             }
         } else if services.settings.get_bool_or("maxresources", true) {
@@ -251,10 +252,10 @@ impl LaunchLoadoutDialog {
         services.universe.update_launch_resources(
             resources,
             services.settings,
-            services.registry,
+            &view.logic.world.items,
         )?;
         self.total = self.schematic_items.copy();
-        self.total.add_seq(&self.resources);
+        self.total.add_seq(&self.resources, &view.logic.world.items);
         self.valid = self.available.has_seq(&self.total);
         self.clamp_scroll();
         Ok(())
@@ -291,7 +292,7 @@ impl LaunchLoadoutDialog {
         self.scroll = self
             .scroll
             .clamp(0.0, (schematics_height - self.pane().height).max(0.0));
-        let resources_height = self.total.to_seq().len().div_ceil(4) as f32 * 30.0 * self.scale;
+        let resources_height = self.total.stack_count().div_ceil(4) as f32 * 30.0 * self.scale;
         self.resources_scroll = self
             .resources_scroll
             .clamp(0.0, (resources_height - self.resources_pane().height).max(0.0));
@@ -376,13 +377,13 @@ impl LaunchLoadoutDialog {
         if self.loadout.shown {
             let action =
                 self.loadout
-                    .input(event, &mut self.editing, Some(&self.editing_available));
+                    .input(event, &mut self.editing, Some(&self.editing_available), &view.logic.world.items);
             match action {
                 Some(LoadoutAction::Hidden) => {
                     services.universe.update_launch_resources(
-                        ItemSeq::from_stacks(view.logic.world.item_count, &self.editing),
+                        ItemSeq::from_stack_seq(view.logic.world.item_count, &self.editing, |item| view.logic.world.items.resolve(item).id),
                         services.settings,
-                        services.registry,
+                        &view.logic.world.items,
                     )?;
                     self.update(view, services)?;
                 }
@@ -421,11 +422,9 @@ impl LaunchLoadoutDialog {
                             self.update(view, services)?;
                         }
                         Some(Hit::Resources) => {
-                            self.editing = self.resources.to_seq();
+                            self.editing = self.resources.to_seq(|id| view.logic.world.items.current_ref(id));
                             self.editing_available = self.available.copy();
-                            for stack in &self.schematic_items {
-                                self.editing_available.remove(stack.item, stack.amount);
-                            }
+                            self.schematic_items.each(&view.logic.world.items, |item, amount| self.editing_available.remove(view.logic.world.items.resolve(&item).id, amount));
                             let planet = self.from.unwrap().planet;
                             self.loadout.mobile = self.mobile;
                             self.loadout.show(
@@ -521,7 +520,7 @@ impl LaunchLoadoutDialog {
             align::CENTER,
             FontKind::Default,
         );
-        let source = view.sector(self.from.unwrap());
+        let source = &*view.sector(self.from.unwrap());
         let name = source.name(
             &view.planets.all[source.planet as usize],
             source.preset.map(|id| &view.presets.all[id as usize]),
@@ -582,14 +581,15 @@ impl LaunchLoadoutDialog {
             list.pop_clip();
         }
         let allow = self.allow_resources(view);
-        let values = self.total.to_seq();
+        let values = self.total.to_seq(|id| view.logic.world.items.current_ref(id));
         list.push_clip(self.resources_pane().rect());
         for (index, stack) in values.iter().enumerate() {
             let x = self.viewport[0] / 2.0 - 310.0 * self.scale
                 + (index % 4) as f32 * 155.0 * self.scale;
             let y = 198.0 * self.scale - (index / 4) as f32 * 30.0 * self.scale
                 + self.resources_scroll;
-            let item = &view.logic.world.items[stack.item as usize];
+            let item_ref = stack.borrow().item.as_ref().unwrap().clone();
+            let item = view.logic.world.items.resolve(&item_ref);
             if let Some(icon) = &item.ui_icon {
                 list.color = WHITE;
                 list.sprite(&icon.name, x, y, 24.0 * self.scale, 24.0 * self.scale, 0.0);
@@ -597,19 +597,19 @@ impl LaunchLoadoutDialog {
             let total = if allow {
                 format!(
                     "{}[gray] ({} + {})",
-                    stack.amount,
-                    self.resources.get(stack.item),
-                    self.schematic_items.get(stack.item)
+                    stack.amount(),
+                    self.resources.get(item.id),
+                    self.schematic_items.get(item.id)
                 )
             } else {
-                stack.amount.to_string()
+                stack.amount().to_string()
             };
-            let text = if self.available.has_amount(stack.item, stack.amount) {
+            let text = if self.available.has_amount(item.id, stack.amount()) {
                 total
             } else {
                 format!(
                     "[scarlet]{}[lightgray]/{total}",
-                    self.available.get(stack.item).min(stack.amount)
+                    self.available.get(item.id).min(stack.amount())
                 )
             };
             list.color = WHITE;

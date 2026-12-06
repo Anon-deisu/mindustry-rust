@@ -18,7 +18,7 @@ use crate::{
         DrawList, Drawf, Layer, Pal,
         draw::{BlendMode, Primitive, RegionSource, TextureRegion},
     },
-    type_::{ItemSeq, ItemStack, Planet, SectorId},
+    type_::{ItemRef, ItemSeq, ItemStackArrayRef, ItemStore, Planet, SectorId},
     world::{
         Block, Building, BuildingRef, Definition, TILE_SIZE,
         blocks::{
@@ -128,15 +128,15 @@ impl Accelerator {
     }
     /// Runs before Block.init: the launched core's real build requirements are
     /// both the consumer and the per-item construction capacity.
-    pub fn init(&mut self, block: &mut Block, launch_requirements: &[ItemStack], item_count: usize) {
+    pub fn init(&mut self, block: &mut Block, launch_requirements: &ItemStackArrayRef, items: &crate::type_::ItemStore) {
         block.item_capacity = 0;
-        self.capacities = vec![0; item_count];
+        self.capacities = vec![0; items.len()];
         for stack in launch_requirements {
-            self.capacities[stack.item as usize] = stack.amount;
-            block.item_capacity += stack.amount;
+            self.capacities[items.resolve(stack.borrow().item.as_ref().unwrap()).id as usize] = stack.amount();
+            block.item_capacity += stack.amount();
         }
         block.add_consumer(Consumer::Items(ConsumeItems::new(
-            launch_requirements.to_vec(),
+            launch_requirements.clone(),
         )));
     }
     pub fn check_content_array_capacity(&mut self, items: usize) {
@@ -236,7 +236,7 @@ impl AcceleratorTransition {
             });
         context.unlock_on_land(self.destination.planet, settings);
         universe.clear_loadout_info(settings, world.item_count);
-        universe.update_launch_resources(self.resources, settings, registry)?;
+        universe.update_launch_resources(self.resources, settings, &world.items)?;
         let config = super::accelerator_runtime::borrow_definition(
             &world.logistics.definitions[&block_id.object_id()],
         );
@@ -466,9 +466,10 @@ impl AcceleratorBuild {
         &self,
         config: &Accelerator,
         launch_block: &Block,
-        item: ContentId,
+        item: &ItemRef,
+        item_defs: &ItemStore,
     ) -> i32 {
-        config.capacities[item as usize]
+        config.capacities[item_defs.resolve(item).id as usize]
             + if self.is_core_built() {
                 launch_block.item_capacity
             } else {
@@ -480,10 +481,11 @@ impl AcceleratorBuild {
         config: &Accelerator,
         launch_block: &Block,
         building: &Building,
-        item: ContentId,
+        item: &ItemRef,
+        item_defs: &ItemStore,
     ) -> bool {
         building.items.as_ref().unwrap().get(item)
-            < self.maximum_accepted(config, launch_block, item)
+            < self.maximum_accepted(config, launch_block, item, item_defs)
     }
     /// Selection callback: rechecks the source guard, consumes the core build
     /// costs, retains remaining cargo and drains the real connected batteries.
@@ -522,7 +524,7 @@ impl AcceleratorBuild {
             },
         );
         let mut resources = ItemSeq::new(world.item_count);
-        resources.add_module(building.items.as_ref().unwrap());
+        resources.add_module(building.items.as_ref().unwrap(), &world.items);
         building.items.as_mut().unwrap().clear();
         let graph_id = building.power.as_ref().unwrap().graph;
         let mut graph = world.logistics.graphs.remove(&graph_id).unwrap();

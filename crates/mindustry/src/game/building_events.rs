@@ -85,7 +85,7 @@ pub fn record_ghost_plan(
     detached_buildings: &[&crate::world::Building],
     detached_units: &[&crate::entities::Unit],
 ) -> Result<(), String> {
-    if !environment.state.rules.ghost_blocks {
+    if !environment.state.rules.borrow().ghost_blocks {
         return Ok(());
     }
     let Some(reference) = tile.building_ref(world) else {
@@ -96,10 +96,7 @@ pub fn record_ghost_plan(
     }
     let parts = world.building_ref_parts(units);
     let building = parts.resolve(reference, detached_buildings, detached_units, &[]);
-    let payload = detached_units
-        .iter()
-        .find_map(|unit| crate::world::building_ref::find_in_unit(unit, reference))
-        .or_else(|| parts.find_payload(reference));
+    let payload = world.building_owned_state(reference);
     let construction = match payload {
         Some(payload) => payload.construction.as_deref(),
         None => world.construction.states.get(&building.id),
@@ -189,10 +186,10 @@ fn add_plan_from_building(
     let state = environment.state;
     if !ignore_conditions
         && (!block.rebuildable
-            || (building.team == state.rules.default_team
+            || (building.team == state.rules.borrow().default_team
                 && state.is_campaign()
                 && !block.is_visible(
-                    &state.rules,
+                    &state.rules.borrow(),
                     Some(environment.visibility),
                     environment.advanced_launch_pad_unlocked,
                 )))
@@ -251,7 +248,7 @@ pub fn record_destroyed_stats(
     team: TeamId,
     block: &crate::ctype::ContentRef,
 ) {
-    let own_team = team == state.rules.default_team;
+    let own_team = team == state.rules.borrow().default_team;
     if own_team {
         state.stats.buildings_destroyed = state.stats.buildings_destroyed.wrapping_add(1);
     } else {

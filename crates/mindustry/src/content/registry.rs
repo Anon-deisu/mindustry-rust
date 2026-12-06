@@ -26,7 +26,14 @@ pub struct ContentRegistry {
     all_names: HashMap<String, ContentValue>,
     current_mod: Option<String>,
     last_added: Option<ContentKey>,
+    item_membership: Vec<ContentRef>,
+    item_builtins: BTreeMap<ContentId, ContentRef>,
+    liquid_membership: Vec<ContentRef>,
+    liquid_builtins: BTreeMap<ContentId, ContentRef>,
+    status_membership: Vec<ContentRef>,
+    status_builtins: BTreeMap<ContentId, ContentRef>,
     block_membership: Vec<ContentRef>,
+    block_builtins: BTreeMap<ContentId, ContentRef>,
     unit_membership: BTreeMap<ContentId, ContentRef>,
     unit_builtins: BTreeMap<ContentId, ContentRef>,
     weather_membership: Vec<ContentRef>,
@@ -45,7 +52,14 @@ impl ContentRegistry {
             all_names: HashMap::new(),
             current_mod: None,
             last_added: None,
+            item_membership: Vec::new(),
+            item_builtins: BTreeMap::new(),
+            liquid_membership: Vec::new(),
+            liquid_builtins: BTreeMap::new(),
+            status_membership: Vec::new(),
+            status_builtins: BTreeMap::new(),
             block_membership: Vec::new(),
+            block_builtins: BTreeMap::new(),
             unit_membership: BTreeMap::new(),
             unit_builtins: BTreeMap::new(),
             weather_membership: Vec::new(),
@@ -80,11 +94,57 @@ impl ContentRegistry {
         self.ids[index].insert(name.to_owned(), id);
         // Block and UnitType bodies are not constructed at ordinal reservation.
         // Their bind methods publish the actual original object's name entry.
-        if !matches!(kind, ContentType::Block | ContentType::Unit | ContentType::Weather | ContentType::Team) {
+        if !matches!(kind, ContentType::Item | ContentType::Liquid | ContentType::Status | ContentType::Block | ContentType::Unit | ContentType::Weather | ContentType::Team) {
             self.all_names.insert(name.to_owned(), ContentValue::Other(key));
         }
         self.last_added = Some(key);
         Ok(id)
+    }
+    pub fn bind_item(&mut self, reference: ContentRef) {
+        let name = self.names[ContentType::Item as usize][reference.id() as usize].clone();
+        self.all_names.insert(name, ContentValue::Item(reference.clone()));
+        self.item_membership.push(reference);
+    }
+    pub fn bind_builtin_item(&mut self, reference: ContentRef) {
+        self.item_builtins.insert(reference.id(), reference);
+    }
+    pub fn item_reference(&self, id: ContentId) -> ContentRef { self.item_membership[id as usize].clone() }
+    pub fn item_builtin_reference(&self, id: ContentId) -> ContentRef { self.item_builtins[&id].clone() }
+    pub fn try_item_builtin_reference(&self, id: ContentId) -> Option<ContentRef> { self.item_builtins.get(&id).cloned() }
+    pub fn bind_liquid(&mut self, reference: ContentRef) {
+        let name = self.names[ContentType::Liquid as usize][reference.id() as usize].clone();
+        self.all_names.insert(name, ContentValue::Liquid(reference.clone()));
+        self.liquid_membership.push(reference);
+    }
+    pub fn bind_builtin_liquid(&mut self, reference: ContentRef) {
+        self.liquid_builtins.insert(reference.id(), reference);
+    }
+    pub fn liquid_reference(&self, id: ContentId) -> ContentRef { self.liquid_membership[id as usize].clone() }
+    pub fn liquid_builtin_reference(&self, id: ContentId) -> ContentRef { self.liquid_builtins[&id].clone() }
+    pub fn try_liquid_builtin_reference(&self, id: ContentId) -> Option<ContentRef> { self.liquid_builtins.get(&id).cloned() }
+    pub fn bind_status(&mut self, reference: ContentRef) {
+        let name = self.names[ContentType::Status as usize][reference.id() as usize].clone();
+        self.all_names.insert(name, ContentValue::Status(reference.clone()));
+        self.status_membership.push(reference);
+    }
+    pub fn bind_builtin_status(&mut self, reference: ContentRef) {
+        self.status_builtins.insert(reference.id(), reference);
+    }
+    pub fn status_reference(&self, id: ContentId) -> ContentRef { self.status_membership[id as usize].clone() }
+    pub fn status_builtin_reference(&self, id: ContentId) -> ContentRef { self.status_builtins[&id].clone() }
+    pub fn try_status_builtin_reference(&self, id: ContentId) -> Option<ContentRef> { self.status_builtins.get(&id).cloned() }
+    /// Binds an ordinal at a loader / wire boundary. Retained receivers store this value.
+    pub fn value(&self, key: ContentKey) -> ContentValue {
+        match key.content_type {
+            ContentType::Item => ContentValue::Item(self.item_reference(key.id)),
+            ContentType::Liquid => ContentValue::Liquid(self.liquid_reference(key.id)),
+            ContentType::Status => ContentValue::Status(self.status_reference(key.id)),
+            ContentType::Block => ContentValue::Block(self.block_reference(key.id)),
+            ContentType::Unit => ContentValue::Unit(self.unit_reference(key.id)),
+            ContentType::Weather => ContentValue::Weather(self.weather_reference(key.id)),
+            ContentType::Team => ContentValue::TeamEntry(self.team_entry_reference(key.id)),
+            _ => ContentValue::Other(key),
+        }
     }
     pub fn id(&self, kind: ContentType, name: &str) -> Option<ContentId> {
         self.ids[kind as usize].get(name).copied()
@@ -104,6 +164,9 @@ impl ContentRegistry {
     pub fn team_entry_reference(&self, id: ContentId) -> ContentRef {
         self.team_entry_membership[id as usize].clone()
     }
+    pub fn bind_builtin_block(&mut self, reference: ContentRef) { self.block_builtins.insert(reference.id(), reference); }
+    pub fn block_builtin_reference(&self, id: ContentId) -> ContentRef { self.block_builtins[&id].clone() }
+    pub fn try_block_builtin_reference(&self, id: ContentId) -> Option<ContentRef> { self.block_builtins.get(&id).cloned() }
     pub fn block_reference(&self, id: ContentId) -> ContentRef {
         self.block_membership[id as usize].clone()
     }
@@ -189,6 +252,12 @@ impl ContentRegistry {
                 {
                     self.team_entry_membership.pop();
                 }
+                if key.content_type == ContentType::Item
+                    && self.item_membership.len() == key.id as usize + 1 { self.item_membership.pop(); }
+                if key.content_type == ContentType::Liquid
+                    && self.liquid_membership.len() == key.id as usize + 1 { self.liquid_membership.pop(); }
+                if key.content_type == ContentType::Status
+                    && self.status_membership.len() == key.id as usize + 1 { self.status_membership.pop(); }
                 // The Java nameMap intentionally retains the last global-name entry.
             }
         }

@@ -118,8 +118,9 @@ impl AbilityWorld for UnitAbilityContext<'_, '_, '_> {
     fn tile(&self, x: i32, y: i32) -> Option<TilePosition> {
         self.world.tile(x, y).map(|t| t.pos())
     }
-    fn puddle(&self, tile: TilePosition) -> Option<(ContentId, f32)> {
-        Puddles::get(self.world, tile).map(|p| (p.liquid, p.amount))
+    fn puddle(&self, tile: TilePosition) -> Option<(crate::ctype::ContentRef, f32)> {
+        Puddles::get(self.world, tile)
+            .and_then(|puddle| puddle.liquid.clone().map(|liquid| (liquid, puddle.amount)))
     }
     fn remove_puddle_liquid(&mut self, tile: TilePosition, amount: f32) {
         Puddles::remove_amount(self.world, tile, amount);
@@ -128,19 +129,19 @@ impl AbilityWorld for UnitAbilityContext<'_, '_, '_> {
         &mut self,
         owner: &mut Unit,
         tile: TilePosition,
-        liquid: ContentId,
+        liquid: &crate::ctype::ContentRef,
         amount: f32,
     ) -> std::io::Result<()> {
         let context = PuddleContext {
             delta: self.delta,
             environment_heat: self.environment_heat,
-            env: self.frame.state.rules.env,
+            env: self.frame.state.rules.borrow().env,
             network_client: self.network_client,
             headless: self.headless,
-            fire_enabled: self.frame.state.rules.fire,
-            wave_team: self.frame.state.rules.wave_team,
+            fire_enabled: self.frame.state.rules.borrow().fire,
+            wave_team: self.frame.state.rules.borrow().wave_team,
         };
-        Puddles::deposit(
+        Puddles::deposit_ref(
             self.world,
             self.combat,
             &mut crate::entities::UnitCombatAccess::new(self.units),
@@ -230,7 +231,7 @@ impl AbilityWorld for UnitAbilityContext<'_, '_, '_> {
         unit.shield_comp.shield_alpha = alpha;
     }
     fn unit_health_multiplier(&self, team: TeamId) -> f32 {
-        self.frame.state.rules.unit_health(team)
+        self.frame.state.rules.borrow().unit_health(team)
     }
     fn unit_shield_color(&self, owner: &impl AbilityUnit) -> Color {
         self.units
@@ -478,16 +479,17 @@ impl crate::entities::abilities::status_field_ability::StatusFieldWorld
         &mut self,
         owner: &mut Unit,
         target: &super::unit_ref::UnitRef,
-        effect: ContentId,
+        effect: &crate::type_::StatusEffectRef,
         duration: f32,
     ) -> std::io::Result<()> {
+        let wave_team = self.frame.state.rules.borrow().wave_team;
         self.units.apply_status_ref(
             self.world,
             self.combat,
             target,
             effect,
             duration,
-            self.frame.state.rules.wave_team,
+            wave_team,
             Some(owner),
             self.frame,
         )

@@ -2,7 +2,7 @@
 //! The data-asset parser declares real content before deferred field reads, so
 //! forward references resolve against the same canonical registry as gameplay.
 use super::{
-    data::ContentAsset,
+    data::{AssetRef, ContentAsset},
     data_patcher::PatchTarget,
     patch_fields::{Field, PatchObject, string},
 };
@@ -38,15 +38,17 @@ impl ContentParser {
     }
 
     pub fn declare(
-        asset: &mut ContentAsset,
+        reference: &AssetRef,
         asset_index: usize,
         world: &mut World,
         units: Option<&mut UnitWorld>,
         registry: &mut ContentRegistry,
     ) -> Result<PendingContent, String> {
+        let mut asset = reference.content_mut();
         let name = format!("dp-{}", asset.base.name);
         Self::declare_named(
-            asset,
+            &mut asset,
+            Some(reference),
             asset_index,
             &name,
             ModOrigin::DataPatch,
@@ -58,6 +60,7 @@ impl ContentParser {
 
     fn declare_named(
         asset: &mut ContentAsset,
+        asset_reference: Option<&AssetRef>,
         asset_index: usize,
         name: &str,
         origin: ModOrigin,
@@ -89,7 +92,7 @@ impl ContentParser {
                 let reference = super::block_content::install(world, class, id, name);
                 registry.bind_block(reference.clone());
                 asset.content = Some(PatchTarget::Block(reference.clone()));
-                metadata(&mut world.resolve_block_mut(&reference).content, asset, origin, &mut fields)?;
+                metadata(&mut world.resolve_block_mut(&reference).content, asset, asset_reference, origin, &mut fields)?;
                 fields.retain(|(name, _)| name != "type");
             }
             ContentType::Item => {
@@ -97,9 +100,10 @@ impl ContentParser {
                     .register(ContentType::Item, name)
                     .map_err(|error| error.to_string())?;
                 let mut value = Item::new(id, name, Color::BLACK);
-                metadata(&mut value.unlockable, asset, origin, &mut fields)?;
-                world.items.push(value);
-                asset.content = Some(PatchTarget::Other(ContentKey { content_type: ContentType::Item, id }));
+                let reference = world.items.declare(value);
+                registry.bind_item(reference.clone());
+                asset.content = Some(PatchTarget::Item(reference.clone()));
+                metadata(&mut world.items.resolve_mut(&reference).unlockable, asset, asset_reference, origin, &mut fields)?;
             }
             ContentType::Liquid => {
                 let cell = match class.as_deref() {
@@ -114,22 +118,20 @@ impl ContentParser {
                 let id = registry
                     .register(ContentType::Liquid, name)
                     .map_err(|error| error.to_string())?;
-                let mut value = Liquid::new(id, name, Color::BLACK);
-                if cell {
-                    value.cell = Some(CellLiquid::default());
-                }
-                metadata(&mut value.unlockable, asset, origin, &mut fields)?;
-                if let Some(index) = fields.iter().position(|(key, _)| key == "type") {
-                    fields.remove(index);
-                }
-                world.liquids.push(value);
-                asset.content = Some(PatchTarget::Other(ContentKey { content_type: ContentType::Liquid, id }));
+                let value = Liquid::new(id, name, Color::BLACK, registry.status_builtin_reference(crate::content::StatusEffects::NONE));
+                let reference = world.liquids.declare(value);
+                registry.bind_liquid(reference.clone());
+                asset.content = Some(PatchTarget::Liquid(reference.clone()));
+                let value = world.liquids.resolve_mut(&reference);
+                if cell { value.cell = Some(CellLiquid::default()); }
+                metadata(&mut value.unlockable, asset, asset_reference, origin, &mut fields)?;
+                fields.retain(|(key, _)| key != "type");
             }
             ContentType::Team => {
                 let team = read_team_field(&mut fields)?;
                 let id = registry.register(ContentType::Team, name).map_err(|error| error.to_string())?;
                 let mut entry = crate::type_::TeamEntry::new(id, name, team);
-                metadata(&mut entry.unlockable, asset, origin, &mut fields)?;
+                metadata(&mut entry.unlockable, asset, asset_reference, origin, &mut fields)?;
                 let reference = world.team_entries.declare(entry);
                 registry.bind_team_entry(reference.clone());
                 asset.content = Some(PatchTarget::TeamEntry(reference));
@@ -140,9 +142,10 @@ impl ContentParser {
                     .register(ContentType::Status, name)
                     .map_err(|error| error.to_string())?;
                 let mut value = StatusEffect::new(id, name);
-                metadata(&mut value.unlockable, asset, origin, &mut fields)?;
-                units.status_effects.push(value);
-                asset.content = Some(PatchTarget::Other(ContentKey { content_type: ContentType::Status, id }));
+                let reference = units.status_effects.declare(value);
+                registry.bind_status(reference.clone());
+                asset.content = Some(PatchTarget::Status(reference.clone()));
+                metadata(&mut units.status_effects.resolve_mut(&reference).unlockable, asset, asset_reference, origin, &mut fields)?;
             }
             kind => {
                 return Err(format!(
@@ -195,6 +198,9 @@ impl ContentParser {
             }
             let key = ContentKey { content_type, id };
             let target = match content_type {
+                ContentType::Item => PatchTarget::Item(registry.item_reference(id)),
+                ContentType::Liquid => PatchTarget::Liquid(registry.liquid_reference(id)),
+                ContentType::Status => PatchTarget::Status(registry.status_reference(id)),
                 ContentType::Block => PatchTarget::Block(registry.block_reference(id)),
                 ContentType::Weather => PatchTarget::Weather(registry.weather_reference(id)),
                 ContentType::Team => PatchTarget::TeamEntry(registry.team_entry_reference(id)),
@@ -215,6 +221,7 @@ impl ContentParser {
         }
         let mut pending = Self::declare_named(
             &mut asset,
+            None,
             0,
             &full_name,
             ModOrigin::Mod {
@@ -356,7 +363,7 @@ impl ContentParser {
             }
             target => {
                 let mut warnings = Vec::new();
-                Self::read_fields(definition_mut(world, units, target.key())?, fields, registry, assets, &mut warnings)?;
+                Self::read_fields(definition_mut(world, units, target)?, fields, registry, assets, &mut warnings)?;
                 Ok(warnings)
             }
         }
@@ -391,13 +398,13 @@ fn put_base_bundle(bundle: &mut crate::ui::Bundle, key: String, value: String) {
 fn metadata(
     value: &mut UnlockableContent,
     asset: &ContentAsset,
+    asset_reference: Option<&AssetRef>,
     origin: ModOrigin,
     fields: &mut Vec<(String, Jval)>,
 ) -> Result<(), String> {
-    let data_patch = matches!(origin, ModOrigin::DataPatch);
     value.minfo.origin = Some(origin);
     value.minfo.source_file = Some(asset.base.path.clone().into());
-    value.minfo.asset = data_patch.then(|| asset.base.path.clone());
+    value.minfo.asset = asset_reference.cloned();
     read_metadata(value, fields)
 }
 
@@ -420,24 +427,15 @@ pub(crate) fn unlockable_mut<'a>(
     target: &PatchTarget,
 ) -> Result<&'a mut UnlockableContent, String> {
     let key = match target {
+        PatchTarget::Item(reference) => return Ok(&mut world.items.resolve_mut(reference).unlockable),
+        PatchTarget::Liquid(reference) => return Ok(&mut world.liquids.resolve_mut(reference).unlockable),
+        PatchTarget::Status(reference) => return Ok(&mut units.ok_or("Missing status owner")?.status_effects.resolve_mut(reference).unlockable),
         PatchTarget::Block(reference) => return Ok(&mut world.resolve_block_mut(reference).content),
         PatchTarget::Unit(reference) => return Ok(&mut units.ok_or("Missing unit owner")?.resolve_unit_type_mut(reference).unlockable),
         PatchTarget::TeamEntry(reference) => return Ok(&mut world.team_entries.resolve_mut(reference).unlockable),
         target => target.key(),
     };
-    Ok(match key.content_type {
-        ContentType::Item => &mut world.items[key.id as usize].unlockable,
-        ContentType::Liquid => &mut world.liquids[key.id as usize].unlockable,
-        ContentType::Status => {
-            &mut units.ok_or("Missing status owner")?.status_effects[key.id as usize].unlockable
-        }
-        _ => {
-            return Err(format!(
-                "{} content metadata owner has not been ported",
-                key.content_type
-            ));
-        }
-    })
+    Err(format!("{} content metadata owner has not been ported", key.content_type))
 }
 
 pub(crate) fn read_field(
@@ -459,14 +457,12 @@ pub(crate) fn read_field(
 pub(crate) fn definition_mut<'a>(
     world: &'a mut World,
     units: Option<&'a mut UnitWorld>,
-    key: ContentKey,
+    target: &PatchTarget,
 ) -> Result<&'a mut dyn PatchObject, String> {
-    Ok(match key.content_type {
-        ContentType::Item => &mut world.items[key.id as usize],
-        ContentType::Liquid => &mut world.liquids[key.id as usize],
-        ContentType::Status => {
-            &mut units.ok_or("Missing status owner")?.status_effects[key.id as usize]
-        }
+    Ok(match target {
+        PatchTarget::Item(reference) => world.items.resolve_mut(reference),
+        PatchTarget::Liquid(reference) => world.liquids.resolve_mut(reference),
+        PatchTarget::Status(reference) => units.ok_or("Missing status owner")?.status_effects.resolve_mut(reference),
         _ => return Err("Content constructor did not produce a supported typed definition".into()),
     })
 }
@@ -517,37 +513,25 @@ pub(crate) fn initialize_init(
     match key.content_type {
         ContentType::Item => {},
         ContentType::Liquid => {
-            let liquid = &mut world.liquids[key.id as usize];
-            liquid.init();
+            let PatchTarget::Liquid(reference) = target else { unreachable!() };
+            world.liquids.resolve_mut(reference).init();
         }
         ContentType::Status => {
-            let units = units.ok_or("Missing status owner")?;
-            let effect = &units.status_effects[key.id as usize];
-            let opposites: Vec<_> = effect.opposites.iter().copied().collect();
-            let affinities: Vec<_> = effect.affinities.iter().copied().collect();
+            let PatchTarget::Status(reference) = target else { unreachable!() };
+            let effects = &mut units.ok_or("Missing status owner")?.status_effects;
+            let opposites: Vec<_> = effects.resolve(reference).opposites.iter().cloned().collect();
+            let affinities: Vec<_> = effects.resolve(reference).affinities.iter().cloned().collect();
             for other in opposites {
-                units.status_effects[key.id as usize]
-                    .trans(other, crate::type_::StatusTransition::Opposite);
-                units.status_effects[other as usize]
-                    .opposites
-                    .insert(key.id);
-                units.status_effects[other as usize]
-                    .trans(key.id, crate::type_::StatusTransition::Opposite);
+                effects.resolve_mut(reference).trans(other.clone(), crate::type_::StatusTransition::Opposite);
+                effects.resolve_mut(&other).opposites.insert(reference.clone());
+                effects.resolve_mut(&other).trans(reference.clone(), crate::type_::StatusTransition::Opposite);
             }
             for other in affinities {
-                units.status_effects[other as usize]
-                    .affinities
-                    .insert(key.id);
-                units.status_effects[key.id as usize].trans(
-                    other,
-                    crate::type_::StatusTransition::Damage {
-                        amount: crate::type_::StatusDamage::Transition,
-                        piercing: true,
-                        wave_trigger: None,
-                    },
-                );
+                effects.resolve_mut(&other).affinities.insert(reference.clone());
+                effects.resolve_mut(reference).trans(other, crate::type_::StatusTransition::Damage {
+                    amount: crate::type_::StatusDamage::Transition, piercing: true, wave_trigger: None,
+                });
             }
-
         }
         _ => return Err("Unimplemented initialization for this content type".into()),
     }

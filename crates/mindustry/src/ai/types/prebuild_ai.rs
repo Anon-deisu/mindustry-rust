@@ -2,7 +2,7 @@
 use crate::ai::block_indexer::BuildingIndexContext;
 use super::{AiContext, miner_ai::MinerTransfer};
 use crate::{
-    ContentId, TilePosition,
+    TilePosition,
     arc::math::{Angles, Mathf, Rect, Vec2},
     core::World,
     ctype::ContentRef,
@@ -26,7 +26,7 @@ pub struct PrebuildAI {
     collect_block: Option<ContentRef>,
     collecting_items: bool,
     mining: bool,
-    last_target_item: Option<ContentId>,
+    last_target_item: Option<crate::ctype::ContentRef>,
     ore: Option<TilePosition>,
 }
 impl PrebuildAI {
@@ -99,11 +99,11 @@ impl PrebuildAI {
         let candidates = plans.iter().filter(|plan| {
             let plan = plan.borrow();
             let block = world.resolve_block(&plan.block);
-            (Self::can_build(unit, core, &plan.block, world, &context.state.rules)
+            (Self::can_build(unit, core, &plan.block, world, &context.state.rules.borrow())
                 || !block
                     .requirements
                     .iter()
-                    .any(|stack| !world.block_indexer.has_ore(stack.item)))
+                    .any(|stack| !world.block_indexer.has_ore(stack.borrow().item.as_ref().unwrap())))
                 && (block.category == Category::Production || {
                     let size = block.size as f32 * 8.0 + 1.0;
                     world.block_indexer.any_building(
@@ -238,7 +238,7 @@ impl PrebuildAI {
                         context.state.teams.get(unit.team).unwrap().core().unwrap(),
                         None,
                     );
-                    if !Self::can_build(unit, core, &plan.block, world, &context.state.rules) {
+                    if !Self::can_build(unit, core, &plan.block, world, &context.state.rules.borrow()) {
                         self.collecting_items = true;
                         self.collect_block = Some(plan.block.clone());
                         self.last_target_item = None;
@@ -313,7 +313,7 @@ impl PrebuildAI {
             core,
             self.collect_block.as_ref().unwrap(),
             context.world,
-            &context.state.rules,
+            &context.state.rules.borrow(),
         ) {
             self.collecting_items = false;
         }
@@ -341,7 +341,7 @@ impl PrebuildAI {
                 .state
                 .teams
                 .closest_core(unit.x, unit.y, unit.team, world, context.units);
-        if !unit.can_mine_any(definition, &context.state.rules)
+        if !unit.can_mine_any(definition, &context.state.rules.borrow())
             || core.is_none()
             || self.collect_block.is_none()
         {
@@ -364,30 +364,30 @@ impl PrebuildAI {
                 .iter()
                 .find(|stack| {
                     !core.items.as_ref().unwrap().has_amount(
-                        stack.item,
-                        (context.state.rules.build_cost_multiplier * stack.amount as f32).ceil()
+                        stack.borrow().item.as_ref().unwrap(),
+                        (context.state.rules.borrow().build_cost_multiplier * stack.amount() as f32).ceil()
                             as i32,
                     )
                 })
-                .map(|stack| stack.item);
+                .map(|stack| stack.borrow().item.as_ref().unwrap().clone());
             if item.is_some() {
-                self.last_target_item = item;
+                self.last_target_item = item.clone();
             } else {
-                item = self.last_target_item;
+                item = self.last_target_item.clone();
                 if !unit.has_item()
-                    && Self::can_build(unit, core, block, world, &context.state.rules)
+                    && Self::can_build(unit, core, block, world, &context.state.rules.borrow())
                 {
                     self.collecting_items = false;
                     return None;
                 }
             }
-            if item.is_some_and(|item| {
+            if item.as_ref().is_some_and(|item| {
                 crate::entities::comp::miner_comp::core_accept_stack(
                     world,
                     context.units,
-                    &context.state.rules,
+                    &context.state.rules.borrow(),
                     core,
-                    item,
+                    item.clone(),
                     1,
                     unit.team,
                     Some(unit),
@@ -398,8 +398,8 @@ impl PrebuildAI {
                 return None;
             }
             if item.is_none()
-                || unit.stack.amount >= definition.item_capacity
-                || item.is_some_and(|item| !unit.accepts_item(item, definition))
+                || unit.stack.borrow().amount >= definition.item_capacity
+                || item.as_ref().is_some_and(|item| !unit.accepts_item(item, definition))
             {
                 self.mining = false;
             } else {
@@ -410,7 +410,7 @@ impl PrebuildAI {
                             world,
                             unit.x,
                             unit.y,
-                            item.unwrap(),
+                            item.as_ref().unwrap(),
                         );
                     }
                     if self.ore.is_none() && definition.mine_walls {
@@ -418,7 +418,7 @@ impl PrebuildAI {
                             world,
                             unit.x,
                             unit.y,
-                            item.unwrap(),
+                            item.as_ref().unwrap(),
                         );
                     }
                 }
@@ -444,9 +444,9 @@ impl PrebuildAI {
             }
         } else {
             unit.mine_tile = None;
-            if unit.stack.amount == 0 {
+            if unit.stack.borrow().amount == 0 {
                 self.mining = true;
-                if Self::can_build(unit, core, block, world, &context.state.rules) {
+                if Self::can_build(unit, core, block, world, &context.state.rules.borrow()) {
                     self.collecting_items = false;
                 }
                 return None;
@@ -455,25 +455,25 @@ impl PrebuildAI {
                 if crate::entities::comp::miner_comp::core_accept_stack(
                     world,
                     context.units,
-                    &context.state.rules,
+                    &context.state.rules.borrow(),
                     core,
-                    unit.stack.item,
-                    unit.stack.amount,
+                    unit.stack.borrow().item.as_ref().unwrap().clone(),
+                    unit.stack.borrow().amount,
                     unit.team,
                     Some(unit),
                 ) > 0
                 {
                     return Some(MinerTransfer {
                         building: core.object_ref(),
-                        item: unit.stack.item,
-                        amount: unit.stack.amount,
+                        item: unit.stack.borrow().item.as_ref().unwrap().clone(),
+                        amount: unit.stack.borrow().amount,
                         x: unit.x,
                         y: unit.y,
                     });
                 }
                 unit.clear_item();
                 self.mining = true;
-                if Self::can_build(unit, core, block, world, &context.state.rules) {
+                if Self::can_build(unit, core, block, world, &context.state.rules.borrow()) {
                     self.collecting_items = false;
                 }
             }

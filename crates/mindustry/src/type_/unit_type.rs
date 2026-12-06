@@ -298,7 +298,7 @@ pub struct UnitType {
     pub weapons: WeaponArray,
     pub abilities: Vec<crate::entities::abilities::Ability>,
     pub parts: Vec<crate::entities::part::DrawPart>,
-    pub immunities: HashSet<ContentId>,
+    pub immunities: HashSet<crate::type_::StatusEffectRef>,
     pub heal_color: Color,
     pub light_color: Color,
     pub shield_color: Option<Color>,
@@ -322,15 +322,15 @@ pub struct UnitType {
     pub default_command: Option<ContentId>,
     pub stances: Vec<ContentId>,
     pub outline_color: Color,
-    pub mine_items: Vec<ContentId>,
+    pub mine_items: Vec<crate::type_::ItemRef>,
     pub mech_leg_color: Color,
     pub tread_rects: Vec<crate::arc::math::geom::Rect>,
     pub segment_unit: Option<crate::ctype::ContentRef>,
     pub segment_end_unit: Option<crate::ctype::ContentRef>,
     pub build_time: std::cell::Cell<f32>,
-    pub total_requirements: std::cell::RefCell<Option<Vec<ItemStack>>>,
-    pub cached_requirements: std::cell::RefCell<Option<Vec<ItemStack>>>,
-    pub first_requirements: std::cell::RefCell<Option<Vec<ItemStack>>>,
+    pub total_requirements: std::cell::RefCell<crate::type_::ItemStackArrayRef>,
+    pub cached_requirements: std::cell::RefCell<crate::type_::ItemStackArrayRef>,
+    pub first_requirements: std::cell::RefCell<crate::type_::ItemStackArrayRef>,
     pub base_region: Option<crate::graphics::draw::TextureRegion>,
     pub leg_region: Option<crate::graphics::draw::TextureRegion>,
     pub region: Option<crate::graphics::draw::TextureRegion>,
@@ -614,19 +614,19 @@ impl UnitType {
             stances: Vec::new(),
             outline_color: Pal::DARKER_METAL,
             mine_items: vec![
-                crate::content::Items::COPPER,
-                crate::content::Items::LEAD,
-                crate::content::Items::TITANIUM,
-                crate::content::Items::THORIUM,
+                crate::content::Items::copper_reference(),
+                crate::content::Items::lead_reference(),
+                crate::content::Items::titanium_reference(),
+                crate::content::Items::thorium_reference(),
             ],
             mech_leg_color: Pal::DARK_METAL,
             tread_rects: Vec::new(),
             segment_unit: None,
             segment_end_unit: None,
             build_time: std::cell::Cell::new(-1.0),
-            total_requirements: std::cell::RefCell::new(None),
-            cached_requirements: std::cell::RefCell::new(None),
-            first_requirements: std::cell::RefCell::new(None),
+            total_requirements: std::cell::RefCell::new(crate::type_::ItemStackArrayRef::null()),
+            cached_requirements: std::cell::RefCell::new(crate::type_::ItemStackArrayRef::null()),
+            first_requirements: std::cell::RefCell::new(crate::type_::ItemStackArrayRef::null()),
             base_region: None,
             leg_region: None,
             region: None,
@@ -707,8 +707,8 @@ impl UnitType {
         };
         if current.id == UnitCommand::MINE {
             out.push(UnitStance::MINE_AUTO);
-            for &item in world.block_indexer.all_present_ores() {
-                if unit.can_mine(Some(&world.items[item as usize]), self)
+            for item in world.block_indexer.all_present_ores() {
+                if unit.can_mine(Some(world.items.resolve(item)), self)
                     && ((self.mine_floor && world.block_indexer.has_ore(item))
                         || (self.mine_walls && world.block_indexer.has_wall_ore(item)))
                 {
@@ -757,9 +757,9 @@ impl UnitType {
         self.unlockable.post_init();
     }
     pub fn before_parse(&mut self) {
-        *self.total_requirements.get_mut() = None;
-        *self.cached_requirements.get_mut() = None;
-        *self.first_requirements.get_mut() = None;
+        *self.total_requirements.get_mut() = crate::type_::ItemStackArrayRef::null();
+        *self.cached_requirements.get_mut() = crate::type_::ItemStackArrayRef::null();
+        *self.first_requirements.get_mut() = crate::type_::ItemStackArrayRef::null();
     }
     pub fn after_patch(&mut self) {
         self.unlockable.after_patch();
@@ -907,6 +907,7 @@ impl UnitType {
         &mut self,
         combat: &mut crate::entities::CombatWorld,
         effects: &mut crate::entities::effect::EffectSystem,
+        registry: &crate::content::ContentRegistry,
     ) {
         use crate::arc::math::Mathf;
         self.allow_leg_step = matches!(
@@ -921,7 +922,7 @@ impl UnitType {
             self.can_drown = false;
             self.emit_walk_sound = false;
             self.omni_movement = false;
-            self.immunities.insert(crate::content::StatusEffects::WET);
+            self.immunities.insert(registry.status_builtin_reference(crate::content::StatusEffects::WET));
             if self.shadow_elevation < 0.0 {
                 self.shadow_elevation = 0.11;
             }

@@ -79,6 +79,7 @@ impl DesktopInput {
         point: Vec2,
         world: &mut World,
         units: &mut UnitWorld,
+        combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         player: &EntityHandle,
     ) -> io::Result<()> {
@@ -101,10 +102,10 @@ impl DesktopInput {
                         world, units, team,
                         self.handler.command_rect_x, self.handler.command_rect_y,
                         point.x - self.handler.command_rect_x,
-                        point.y - self.handler.command_rect_y, &frame.state.rules,
+                        point.y - self.handler.command_rect_y, &frame.state.rules.borrow(),
                     ));
                 }
-                frame.fire_trigger(world, units, Trigger::UnitCommandChange)?;
+                frame.fire_trigger(world, units, combat, Trigger::UnitCommandChange)?;
             }
             self.handler.command_rect = false;
         }
@@ -121,6 +122,7 @@ impl DesktopInput {
         view: Viewport,
         world: &mut World,
         units: &mut UnitWorld,
+        combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         player: &EntityHandle,
     ) -> io::Result<()> {
@@ -138,7 +140,7 @@ impl DesktopInput {
                     |unit| unit.type_ref() == &type_ref,
                 );
                 self.handler.command_units.borrow_mut().extend(selected);
-                frame.fire_trigger(world, units, Trigger::UnitCommandChange)?;
+                frame.fire_trigger(world, units, combat, Trigger::UnitCommandChange)?;
             }
         } else {
             if let Some(reference) = selected_command_unit(world, units, team, point.x, point.y) {
@@ -154,7 +156,7 @@ impl DesktopInput {
                 let reference = world.tile_world(point.x, point.y).and_then(|tile| tile.build.clone());
                 if let Some(reference) = reference.filter(|reference| {
                     let building = world.resolve_building_ref(units, reference, None);
-                    building.team == team && is_commandable_building(world, building, &frame.state.rules)
+                    building.team == team && is_commandable_building(world, building, &frame.state.rules.borrow())
                 }) {
                     if let Some(index) = self.handler.command_buildings.iter().position(|other| other == &reference) {
                         self.handler.command_buildings.swap_remove(index);
@@ -165,7 +167,7 @@ impl DesktopInput {
                     self.handler.command_buildings.clear();
                 }
             }
-            frame.fire_trigger(world, units, Trigger::UnitCommandChange)?;
+            frame.fire_trigger(world, units, combat, Trigger::UnitCommandChange)?;
         }
         Ok(())
     }

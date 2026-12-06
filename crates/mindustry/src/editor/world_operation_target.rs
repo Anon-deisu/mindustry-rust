@@ -88,13 +88,13 @@ impl EditorOperationTarget for WorldOperationTarget<'_, '_, '_, '_> {
             OperationType::Floor => {
                 let floor = self.world.block_ref(value as i16);
                 if self.world.resolve_block(&floor).is_floor() {
-                    self.world.set_floor_on_tile(&tile_ref, floor, self.access, self.frame, None)?;
+                    self.world.set_floor_on_tile(&tile_ref, floor, self.access, self.combat, self.frame, None)?;
                 }
             }
             OperationType::Overlay => {
                 let overlay = self.world.block_ref(value as i16);
                 if self.world.resolve_block(&overlay).is_floor() {
-                    self.world.set_overlay_on_tile(&tile_ref, overlay, self.access, self.frame, None)?;
+                    self.world.set_overlay_on_tile(&tile_ref, overlay, self.access, self.combat, self.frame, None)?;
                 }
             }
             OperationType::Block => {

@@ -7,7 +7,7 @@ use crate::{
         util::Interval,
     },
     core::{World, runtime_context::UnitFrameContext},
-    ctype::{ContentKey, ContentRef, ContentType},
+    ctype::{ContentRef, ContentValue},
     entities::{UnitWorld, unit_creation::UnitCreateContext},
     game::{BlockPlan, BlockPlanRef, Schematics},
     io::type_io::Object,
@@ -85,17 +85,17 @@ impl BaseBuilderAI {
                 else {
                     unreachable!()
                 };
-                for item in 0..world.items.len() {
-                    let amount = core.maximum_accepted(state.rules.core_incinerates);
+                for item in world.items.active_refs() {
+                    let amount = core.maximum_accepted(state.rules.borrow().core_incinerates);
                     building
                         .items
                         .as_mut()
                         .unwrap()
-                        .set(item as ContentId, amount);
+                        .set(item, amount);
                 }
             });
         }
-        if state.rules.teams.get(self.team).ai_core_spawn
+        if state.rules.borrow().teams.get(self.team).ai_core_spawn
             && self.timer.get(1, 360.0, world.time)
             && data.has_core()
         {
@@ -151,7 +151,7 @@ impl BaseBuilderAI {
                 let adapter = WorldPathAdapter {
                     world,
                     rules: &state.rules,
-                    status_damage: &|id| units.status_effects[id as usize].damage,
+                    status_damage: &|reference| units.status_effects.resolve(reference).damage,
                     building_solid: &Building::check_solid,
                 };
                 let field = paths.ensure_core_field(
@@ -221,7 +221,7 @@ impl BaseBuilderAI {
                 }
             }
         }
-        let interval = Mathf::lerp(12.0, 2.0, state.rules.teams.get(self.team).build_ai_tier);
+        let interval = Mathf::lerp(12.0, 2.0, state.rules.borrow().teams.get(self.team).build_ai_tier);
         if (self.found_path || !self.calculating)
             && data.plans.borrow().is_empty()
             && self.timer.get(0, interval, world.time)
@@ -231,7 +231,7 @@ impl BaseBuilderAI {
                     let index = world.rng.random_int_max(data.cores.len() as i32 - 1) as usize;
                     let core = world.resolve_building_ref(units, &data.cores[index], None);
                     Some(Vec2::new(core.x, core.y))
-                } else if self.team == state.rules.wave_team && !spawner.get_spawns().is_empty() {
+                } else if self.team == state.rules.borrow().wave_team && !spawner.get_spawns().is_empty() {
                     let index = world
                         .rng
                         .random_int_max(spawner.get_spawns().len() as i32 - 1)
@@ -258,12 +258,9 @@ impl BaseBuilderAI {
                 }) {
                     continue;
                 }
-                let resources = BlockIndexer::drop(world, tile).map(|item| ContentKey {
-                    content_type: ContentType::Item,
-                    id: item,
-                });
+                let resources = BlockIndexer::drop(world, tile).map(|item| ContentValue::Item(item));
                 let parts = if let Some(resource) =
-                    resources.filter(|&resource| !bases.for_resource(resource).is_empty())
+                    resources.filter(|resource| !bases.for_resource(resource.clone()).is_empty())
                 {
                     Some(bases.for_resource(resource))
                 } else if world.rng.chance(0.01) {
@@ -348,10 +345,7 @@ impl BaseBuilderAI {
             }
         }
         let (mut correct, mut incorrect, mut any_drills) = (0, 0, false);
-        if let Some(ContentKey {
-            content_type: ContentType::Item,
-            id: required,
-        }) = part.required
+        if let Some(ContentValue::Item(required)) = &part.required
         {
             for tile in &result.tiles {
                 let block = world.resolve_block(&tile.block);
@@ -364,7 +358,7 @@ impl BaseBuilderAI {
                                 tile.y as i32 + cy + dy + block.size_offset,
                             );
                             match BlockIndexer::drop(world, resource) {
-                                Some(item) if item == required => correct += 1,
+                                Some(item) if &item == required => correct += 1,
                                 Some(_) => incorrect += 1,
                                 None => {}
                             }
@@ -409,7 +403,7 @@ pub(crate) fn spawn_core_unit(
     team: TeamId,
     unit_type: &ContentRef,
 ) -> std::io::Result<()> {
-    let mut detached = units.create_detached_ref(unit_type, team, &frame.state.rules, world)?;
+    let mut detached = units.create_detached_ref(unit_type, team, &frame.state.rules.borrow(), world)?;
     let cores = &frame.state.teams.get(team).unwrap().cores;
     let index = world.rng.random_int_max(cores.len() as i32 - 1) as usize;
     let core = world.resolve_building_ref(units, &cores[index], None);

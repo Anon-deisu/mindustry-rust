@@ -42,6 +42,7 @@ pub enum DisplayedContent {
     Block(ContentRef),
     TeamEntry(ContentRef),
     Unit(ContentRef),
+    Status(crate::type_::StatusEffectRef),
     Other(UnlockableContent),
 }
 impl DisplayedContent {
@@ -50,6 +51,7 @@ impl DisplayedContent {
             Self::Block(reference) => &world.resolve_block(reference).content,
             Self::TeamEntry(reference) => &world.team_entries.resolve(reference).unlockable,
             Self::Unit(reference) => &units.resolve_unit_type(reference).unlockable,
+            Self::Status(reference) => &units.status_effects.resolve(reference).unlockable,
             Self::Other(content) => content,
         }
     }
@@ -265,14 +267,14 @@ struct ItemBoostersCell {
     time_period: f32,
     speed_boost: f32,
     range_boost: f32,
-    stacks: crate::world::consumers::RequirementArray<crate::type_::ItemStack>,
+    stacks: crate::type_::ItemStackArrayRef,
 }
 
 #[derive(Clone)]
 struct UnitPlanCell {
     unit: ContentRef,
     time: f32,
-    items: crate::world::consumers::RequirementArray<crate::type_::ItemStack>,
+    items: crate::type_::ItemStackArrayRef,
     payloads: Option<crate::world::consumers::RequirementArray<crate::type_::PayloadStack>>,
     liquids: Option<crate::world::consumers::RequirementArray<crate::type_::LiquidStack>>,
     tier: Option<usize>,
@@ -645,12 +647,24 @@ impl ContentInfoDialog {
         value: &ContentValue,
     ) -> (&'a UnlockableContent, bool) {
         let key = match value {
+            ContentValue::Item(reference) => {
+                let value = logic.world.items.resolve(reference);
+                return (&value.unlockable, value.is_hidden());
+            }
+            ContentValue::Liquid(reference) => {
+                let value = logic.world.liquids.resolve(reference);
+                return (&value.unlockable, value.is_hidden());
+            }
+            ContentValue::Status(reference) => {
+                let value = logic.units.status_effects.resolve(reference);
+                return (&value.unlockable, value.is_hidden());
+            }
             ContentValue::Block(reference) => {
                 let block = logic.world.resolve_block(reference);
                 return (
                     &block.content,
                     block.is_hidden(
-                        &logic.state.rules,
+                        &logic.state.rules.borrow(),
                         Some(&logic.build_visibility()),
                         logic.advanced_launch_pad_unlocked(),
                     ),
@@ -671,20 +685,8 @@ impl ContentInfoDialog {
             ContentValue::Other(key) => key,
         };
         match key.content_type {
-            ContentType::Item => {
-                let value = &logic.world.items[key.id as usize];
-                (&value.unlockable, value.is_hidden())
-            }
-            ContentType::Liquid => {
-                let value = &logic.world.liquids[key.id as usize];
-                (&value.unlockable, value.is_hidden())
-            }
             ContentType::Unit => {
                 let value = logic.units.unit_type(key.id);
-                (&value.unlockable, value.is_hidden())
-            }
-            ContentType::Status => {
-                let value = &logic.units.status_effects[key.id as usize];
                 (&value.unlockable, value.is_hidden())
             }
             _ => unreachable!(
@@ -711,14 +713,14 @@ impl ContentInfoDialog {
         }]
     }
     fn status_line(
-        status: crate::ContentId,
+        status: &crate::type_::StatusEffectRef,
         duration: f32,
         chance: f32,
         logic: &crate::core::Logic,
         bundle: &Bundle,
         icons: &crate::ui::fonts::ContentIcons,
     ) -> Vec<InfoCell> {
-        let status = &logic.units.status_effects[status as usize];
+        let status = logic.units.status_effects.resolve(status);
         let chance = if chance < 1.0 {
             bundle.format("stat.chance", &[&auto_fixed(chance * 100.0, 4)])
         } else {
@@ -821,8 +823,8 @@ impl ContentInfoDialog {
                 ),
             )
         };
-        let status_line = |id: crate::ContentId, clickable: bool| {
-            let status = &logic.units.status_effects[id as usize];
+        let status_line = |reference: &crate::type_::StatusEffectRef, clickable: bool| {
+            let status = logic.units.status_effects.resolve(reference);
             Self::content_line(&status.unlockable, status.is_hidden(), clickable, icons)
         };
         match ability {
@@ -854,7 +856,7 @@ impl ContentInfoDialog {
                 }
             }
             Ability::LiquidExplode(value) => {
-                let liquid = &logic.world.liquids[value.liquid as usize];
+                let liquid = logic.world.liquids.resolve(value.liquid.as_ref().unwrap());
                 table.rows.push(Self::content_line(
                     &liquid.unlockable,
                     liquid.is_hidden(),
@@ -863,10 +865,7 @@ impl ContentInfoDialog {
                 ));
             }
             Ability::LiquidRegen(value) => {
-                let liquid = &logic.world.liquids[value
-                    .liquid
-                    .expect("Displayed liquid-regeneration ability has a liquid")
-                    as usize];
+                let liquid = logic.world.liquids.resolve(value.liquid.as_ref().unwrap());
                 table.rows.push(Self::content_line(
                     &liquid.unlockable,
                     liquid.is_hidden(),
@@ -950,6 +949,7 @@ impl ContentInfoDialog {
                 table.rows.push(status_line(
                     value
                         .effect
+                        .as_ref()
                         .expect("Displayed status-field ability has an effect"),
                     false,
                 ));
@@ -959,8 +959,8 @@ impl ContentInfoDialog {
                 table.text(stat("firingrate", auto_fixed(60.0 / value.reload, 2)));
                 table.text(stat("maxtargets", value.max_targets.to_string()));
                 table.text(bundle.format("bullet.damage", &[&float_to_java_string(value.damage)]));
-                if value.status != crate::content::StatusEffects::NONE {
-                    table.rows.push(status_line(value.status, true));
+                if value.status.as_ref() != Some(logic.units.status_none()) {
+                    table.rows.push(status_line(value.status.as_ref().unwrap(), true));
                 }
                 if value.display_heal {
                     table.text(bullet("healpercent", value.heal_percent));
@@ -1418,9 +1418,9 @@ impl ContentInfoDialog {
                 ],
             ));
         }
-        if bullet.status != crate::content::StatusEffects::NONE && bullet.status_chance > 0.0 {
+        if bullet.status.as_ref() != Some(logic.units.status_none()) && bullet.status_chance > 0.0 {
             table.rows.push(Self::status_line(
-                bullet.status,
+                bullet.status.as_ref().unwrap(),
                 bullet.status_duration,
                 bullet.status_chance,
                 logic,
@@ -1569,11 +1569,11 @@ impl ContentInfoDialog {
         width: f32,
     ) -> (f32, f32) {
         let unit = logic.units.resolve_unit_type(&plan.unit);
-        let banned = logic.state.rules.is_unit_banned(&plan.unit);
+        let banned = logic.state.rules.borrow().is_unit_banned(&plan.unit);
         let unlocked = unit.unlocked_now_rules(
             logic.state.is_campaign(),
             client,
-            &logic.state.rules.researched,
+            &logic.state.rules.borrow().researched,
         );
         if banned || !unlocked {
             let size = if plan.tier.is_some() { 60.0 } else { 40.0 } * self.scale;
@@ -1597,9 +1597,9 @@ impl ContentInfoDialog {
         }
         let line = metrics.line_height(FontKind::Default, self.scale);
         let mut solid: Vec<(&UnlockableContent, bool, i32, Option<String>)> = Vec::new();
-        for stack in plan.items.borrow().iter() {
+        for stack in &plan.items {
             let stack = stack.borrow();
-            let item = &logic.world.items[stack.item as usize];
+            let item = logic.world.items.resolve(stack.item.as_ref().unwrap());
             let description = plan.tier.is_none().then(|| {
                 format!(
                     "{}\n[lightgray]{}{}",
@@ -1648,7 +1648,7 @@ impl ContentInfoDialog {
             .flat_map(|array| array.iter())
             .map(|stack| {
                 let stack = stack.borrow();
-                let liquid = &logic.world.liquids[stack.liquid as usize];
+                let liquid = logic.world.liquids.resolve(&stack.liquid);
                 let amount = stack.amount * 60.0;
                 let text = format!(
                     "{}{}",
@@ -1786,7 +1786,7 @@ impl ContentInfoDialog {
         }
         for stack in liquid_requirements.iter().flat_map(|array| array.iter()) {
             let stack = stack.borrow();
-            let liquid = &logic.world.liquids[stack.liquid as usize];
+            let liquid = logic.world.liquids.resolve(&stack.liquid);
             let amount = stack.amount * 60.0;
             let text = format!(
                 "{}{}",
@@ -1910,6 +1910,8 @@ impl ContentInfoDialog {
             DisplayedContent::TeamEntry(content.reference())
         } else if content.content_type == ContentType::Unit {
             DisplayedContent::Unit(content.reference())
+        } else if content.content_type == ContentType::Status {
+            DisplayedContent::Status(content.reference())
         } else {
             DisplayedContent::Other(content.clone())
         });
@@ -2339,7 +2341,7 @@ impl ContentInfoDialog {
                     ..InfoTable::default()
                 };
                 table.rows.push(Self::status_line(
-                    *status, *duration, *chance, logic, bundle, icons,
+                    status, *duration, *chance, logic, bundle, icons,
                 ));
                 cells.push(Cell::Table(table));
             }
@@ -2427,8 +2429,8 @@ impl ContentInfoDialog {
                 }
                 for group in effects.chunks(5) {
                     let mut row = Vec::new();
-                    for id in group {
-                        let status = &logic.units.status_effects[*id as usize];
+                    for reference in group {
+                        let status = logic.units.status_effects.resolve(reference);
                         if let Some(region) = &status.ui_icon {
                             if atlas.has_region(&region.name) {
                                 row.push(InfoCell::content(
@@ -2451,22 +2453,13 @@ impl ContentInfoDialog {
             } => {
                 cells.push(Cell::RowBreak);
                 let mut entries = entries.clone();
-                entries.sort_by_key(|(key, _)| match key {
-                    crate::world::blocks::payloads::PayloadContent::Block(reference) => logic.world.resolve_block(reference).id,
-                    crate::world::blocks::payloads::PayloadContent::Unit(reference) => logic.units.resolve_unit_type(reference).id,
-                    crate::world::blocks::payloads::PayloadContent::Other(key) => key.id,
-                });
+                entries.sort_by_key(|(key, _)| Self::stat_content(logic, key).0.id);
                 let mut table = InfoTable {
                     gap: 10.0,
                     margin: 5.0,
                     ..InfoTable::default()
                 };
                 for (index, (key, bullet)) in entries.into_iter().enumerate() {
-                    let key = match key {
-                        crate::world::blocks::payloads::PayloadContent::Block(reference) => ContentValue::Block(reference),
-                        crate::world::blocks::payloads::PayloadContent::Unit(reference) => ContentValue::Unit(reference),
-                        crate::world::blocks::payloads::PayloadContent::Other(key) => ContentValue::Other(key),
-                    };
                     table.table(self.ammo_table(
                         &key,
                         bullet,
@@ -2500,7 +2493,7 @@ impl ContentInfoDialog {
                         logic.units.resolve_unit_type(reference).unlocked_now_rules(
                             logic.state.is_campaign(),
                             network_client,
-                            &logic.state.rules.researched,
+                            &logic.state.rules.borrow().researched,
                         )
                     }) {
                         continue;
@@ -2523,14 +2516,16 @@ impl ContentInfoDialog {
                 }
             }
             StatValue::ItemFilter { items, time_period } => {
-                let visible = items.iter().filter(|id| {
-                    let item = &world.items[**id as usize];
+                let visible = items.iter().filter(|reference| {
+                    let item = world.items.resolve(reference);
                     item.unlocked_now_rules(logic.state.is_campaign(), network_client,
-                        &logic.state.rules.researched) && !item.is_hidden()
-                }).copied().collect::<Vec<_>>();
+                        &logic.state.rules.borrow().researched) && !item.is_hidden()
+                }).cloned().collect::<Vec<_>>();
                 for (index, id) in visible.iter().enumerate() {
                     self.stat_cells(&StatValue::Items {
-                        stacks: vec![crate::type_::ItemStack { item: *id, amount: if *time_period > 0.0 { 1 } else { 0 } }],
+                        stacks: crate::type_::ItemStackArrayRef::from_stacks(vec![
+                            crate::type_::ItemStackRef::from_item(id.clone(), if *time_period > 0.0 { 1 } else { 0 }),
+                        ]),
                         display_name: true,
                         time_period: (*time_period > 0.0).then_some(*time_period),
                     }, logic, network_client, bundle, icons, atlas, path, cells, planets, presets);
@@ -2546,9 +2541,9 @@ impl ContentInfoDialog {
                     ..InfoTable::default()
                 };
                 for (id, efficiency, duration_multiplier) in entries {
-                    let item = &world.items[*id as usize];
+                    let item = world.items.resolve(id);
                     if !item.unlocked_now_rules(
-                        logic.state.is_campaign(), network_client, &logic.state.rules.researched,
+                        logic.state.is_campaign(), network_client, &logic.state.rules.borrow().researched,
                     ) || item.is_hidden() {
                         continue;
                     }
@@ -2585,7 +2580,7 @@ impl ContentInfoDialog {
                 percent,
                 display_name,
             } => {
-                let item = &world.items[*item as usize];
+                let item = world.items.resolve(item);
                 let mut table = InfoTable {
                     gap: 2.0,
                     ..InfoTable::default()
@@ -2625,8 +2620,7 @@ impl ContentInfoDialog {
                     let mut row = Vec::new();
                     for reference in group {
                         let block = world.resolve_block(reference);
-                        let item = &world.items
-                            [block.item_drop.expect("Drillable block drops an item") as usize];
+                        let item = world.items.resolve(block.item_drop.as_ref().unwrap());
                         let mut card = InfoTable::panel(false);
                         let mut info = InfoTable {
                             gap: 3.0,
@@ -2654,7 +2648,7 @@ impl ContentInfoDialog {
                         if let Some(multipliers) = multipliers {
                             let multiplier = multipliers
                                 .iter()
-                                .find(|(id, _)| *id == item.id)
+                                .find(|(reference, _)| reference == block.item_drop.as_ref().unwrap())
                                 .map_or(1.0, |(_, value)| *value);
                             let rate = 60.0
                                 / ((drill_time + hardness_multiplier * item.hardness as f32)
@@ -2775,7 +2769,7 @@ impl ContentInfoDialog {
                 time_period,
             } => {
                 for stack in stacks {
-                    Self::item_stack_cells(stack, world, *display_name, *time_period, bundle, cells);
+                    Self::item_stack_cells(&stack.borrow(), world, *display_name, *time_period, bundle, cells);
                 }
             }
             StatValue::RequiredItems {
@@ -2783,7 +2777,7 @@ impl ContentInfoDialog {
                 display_name,
                 time_period,
             } => {
-                for stack in stacks.borrow().iter() {
+                for stack in stacks {
                     Self::item_stack_cells(&stack.borrow(), world, *display_name, *time_period, bundle, cells);
                 }
             }
@@ -2796,7 +2790,7 @@ impl ContentInfoDialog {
                     let stack = stack.borrow();
                     self.stat_cells(
                         &StatValue::Liquid {
-                            liquid: stack.liquid,
+                            liquid: stack.liquid.clone(),
                             amount: stack.amount * (60.0 / time_period),
                             per_second: *per_second,
                         },
@@ -2866,7 +2860,7 @@ impl ContentInfoDialog {
                 amount,
                 per_second,
             } => {
-                let liquid = &world.liquids[*liquid as usize];
+                let liquid = world.liquids.resolve(liquid);
                 let mut table = InfoTable {
                     gap: 3.0,
                     ..InfoTable::default()
@@ -2977,7 +2971,7 @@ impl ContentInfoDialog {
                 );
                 let hidden = match key.content_type {
                     ContentType::Block => logic.world.blocks[key.id as usize].is_hidden(
-                        &logic.state.rules, Some(&logic.build_visibility()), logic.advanced_launch_pad_unlocked(),
+                        &logic.state.rules.borrow(), Some(&logic.build_visibility()), logic.advanced_launch_pad_unlocked(),
                     ),
                     ContentType::Item => logic.world.items[key.id as usize].is_hidden(),
                     ContentType::Liquid => logic.world.liquids[key.id as usize].is_hidden(),
@@ -2994,7 +2988,7 @@ impl ContentInfoDialog {
         }
     }
     fn item_stack_cells(
-        stack: &crate::type_::ItemStack,
+        stack: &crate::type_::ItemStackBody,
         world: &crate::core::World,
         display_name: bool,
         time_period: Option<f32>,
@@ -3007,13 +3001,13 @@ impl ContentInfoDialog {
     }
 
     fn item_stack_table(
-        stack: &crate::type_::ItemStack,
+        stack: &crate::type_::ItemStackBody,
         world: &crate::core::World,
         display_name: bool,
         time_period: Option<f32>,
         bundle: &Bundle,
     ) -> InfoTable {
-        let item = &world.items[stack.item as usize];
+        let item = world.items.resolve(stack.item.as_ref().unwrap());
         let mut table = InfoTable {
             gap: 4.0,
             ..InfoTable::default()
@@ -3065,7 +3059,7 @@ impl ContentInfoDialog {
         let mut items = Vec::new();
         let mut items_width = 0.0_f32;
         let mut items_height = 0.0;
-        for stack in booster.stacks.borrow().iter() {
+        for stack in &booster.stacks {
             let stack = stack.borrow();
             let mut table = Self::item_stack_table(
                 &stack, world, true, timed.then_some(booster.time_period), bundle,
@@ -3075,7 +3069,7 @@ impl ContentInfoDialog {
             if timed {
                 table.rows[0][1] = InfoCell::outline(format!(
                     "{}\n[lightgray]{}{}",
-                    world.items[stack.item as usize].localized_name,
+                    world.items.resolve(stack.item.as_ref().unwrap()).localized_name,
                     auto_fixed(stack.amount as f32 / (booster.time_period / 60.0), 3),
                     bundle.get("unit.persecond").unwrap(),
                 ));

@@ -32,7 +32,6 @@ pub fn read_client_snapshot(
     _combat: &mut CombatWorld,
     connection: ConnectionId,
     packet: &RpcPacket,
-    weathers: &[crate::type_::Weather],
 ) -> io::Result<()> {
     // Generated server packets inject con.player; there is no Player field on
     // this client-to-server wire message.
@@ -85,7 +84,7 @@ pub fn read_client_snapshot(
         let plans = type_io::read_plans_queue_net(
             input, world, units, frame.services.registry,
             &|key| crate::content::runtime_context::read_tech_node(
-                world, units, weathers, frame.services.planets, frame.services.presets, key,
+                world, units, &frame.weather.definitions, frame.services.planets, frame.services.presets, key,
             ),
         )?;
         let view_x = input.read_f32()?;
@@ -119,11 +118,12 @@ pub fn read_client_snapshot(
         ))
     })?;
 
-    let session = &frame.services.net.connections[&connection];
+    let session = frame.services.net.connections.get(&connection).unwrap();
     if snapshot_id < session.last_received_client_snapshot {
         return Ok(());
     }
     let player_id = session.player.unwrap();
+    drop(session);
 
     for coordinate in [
         &mut x,
@@ -142,7 +142,7 @@ pub fn read_client_snapshot(
 
     let verify_position =
         Administration::is_strict(frame.services.settings) && frame.services.headless;
-    let session = frame.services.net.connections.get_mut(&connection).unwrap();
+    let mut session = frame.services.net.connections.get_mut(&connection).unwrap();
     if session.last_received_client_time == 0 {
         session.last_received_client_time = now_millis().wrapping_sub(16);
     }
@@ -150,6 +150,7 @@ pub fn read_client_snapshot(
     session.view_y = view_y;
     session.view_width = view_width;
     session.view_height = view_height;
+    drop(session);
 
     let player = frame.players.player_mut(player_id);
     if !player.dead(world, units) {
@@ -202,7 +203,7 @@ pub fn read_client_snapshot(
                 {
                     continue;
                 }
-                let session = &frame.services.net.connections[&connection];
+                let session = frame.services.net.connections.get(&connection).unwrap();
                 if session.rejected_requests.iter().any(|rejected| {
                     rejected.breaking == request.breaking
                         && rejected.x == request.x
@@ -233,7 +234,7 @@ pub fn read_client_snapshot(
                     ping_x: 0.0,
                     ping_y: 0.0,
                 };
-                if !matches!(
+                let allowed = matches!(
                     frame.services.net_server.admins.allow_action(
                         &session.uuid,
                         player.local,
@@ -243,7 +244,9 @@ pub fn read_client_snapshot(
                         frame.services.settings,
                     ),
                     ActionDecision::Allowed
-                ) {
+                );
+                drop(session);
+                if !allowed {
                     frame.services.net.send_rpc_to(
                         connection,
                         &RpcPacket::new(RpcId::RemoveQueueBlock, |output| {
@@ -294,7 +297,7 @@ pub fn read_client_snapshot(
             unit.mine_tile = mining;
 
             let elapsed = now_millis()
-                .wrapping_sub(frame.services.net.connections[&connection].last_received_client_time)
+                .wrapping_sub(frame.services.net.connections.get(&connection).unwrap().last_received_client_time)
                 .min(1500);
             let max_speed =
                 unit.speed(&definition, unit.floor_speed_multiplier(&definition, world));
@@ -345,7 +348,7 @@ pub fn read_client_snapshot(
         player.y = y;
     }
 
-    let session = frame.services.net.connections.get_mut(&connection).unwrap();
+    let mut session = frame.services.net.connections.get_mut(&connection).unwrap();
     session.last_received_client_snapshot = snapshot_id;
     session.last_received_client_time = now_millis();
     Ok(())

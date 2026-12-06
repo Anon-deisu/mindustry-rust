@@ -1,3 +1,7 @@
+# Latest checkpoint: 123g
+
+The fixed1884-file desktop/server source integrates shared runtime objects and PayloadSource continuation. Actual save/quit/load restored Quasar IDs297..301, with new production distinguished; the Join page opened without a click crash. [Exact runtime acceptance and delivery](docs/SNAPSHOT123G.md). Console read/write commands were NOT_SENT; no native Console pass is claimed. Root and embedded-assets builds are123g.
+
 # Latest checkpoint: 122c
 
 Quasar shield interiors are transparent with working hover bars, and the main-menu Join page stayed open in actual122c runs. The fixed1859-file desktop/server source includes Ability references, shield composition, mod-atlas load order and Host/Menu/Schematic owners; event/save semantics and successful server connections remain unverified. [Actual runtime acceptance, delivery and remaining scope](docs/SNAPSHOT122C.md). Root and embedded-asset builds are 122c.

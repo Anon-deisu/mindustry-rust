@@ -43,30 +43,50 @@ impl PayloadGraphics for NativePayloadGraphics<'_> {
             world, building, state, draw, self.draw_displays, self.screen_size,
         ).map_err(|error| error.to_string())
     }
+    fn finish_payload_submission(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        draw: &mut DrawList,
+    ) -> Result<(), String> {
+        self.renderer.flush_nested_logic_payloads(world, units, draw, self.screen_size)
+            .map_err(|error| error.to_string())
+    }
 }
 
-pub fn draw_unit_body(
-    unit: &mut mindustry::entities::Unit,
-    definition: &mindustry::type_::UnitType,
-    context: mindustry::graphics::unit_renderer::UnitDrawContext<'_>,
-    game: &GameState,
+pub fn draw_unit_reference(
+    logic: &mut Logic,
+    reference: &mindustry::entities::UnitRef,
     renderer: &mut Renderer,
+    lod: &Lod,
     random: &mut Rand,
     settings: &Settings,
     bundle: &Bundle,
+    ui_scale: f32,
     screen_size: [u32; 2],
     draw: &mut DrawList,
 ) -> Result<(), String> {
     let mut backend = NativePayloadGraphics {
         renderer, bundle, draw_displays: !settings.get_bool("hidedisplays"), screen_size,
     };
-    let mut payloads = payload_renderer::PayloadRenderer::new(
-        context, context.units, game, &mut backend, random,
-        settings.get_int("lasersopacity") as f32 / 100.0,
-        settings.get_int("bridgeopacity") as f32 / 100.0,
-    );
-    payloads.draw_unit(unit, definition, draw);
-    payloads.finish()
+    let context = frame_settings(&logic.state, logic.world.time, logic.time.delta, lod, settings, ui_scale);
+    payload_renderer::draw_unit_reference(
+        &mut logic.world, &mut logic.units, reference, context, &mut backend, random, draw,
+    )?;
+    logic.units.with_unit_ref_mut_access(&mut logic.world, reference, |unit, world, units| {
+        let definition = units.resolve_unit_type(unit.type_ref());
+        let rules = logic.state.rules.borrow();
+        let unit_context = mindustry::graphics::unit_renderer::UnitDrawContext {
+            world, units, rules: &rules, lod,
+            editor: logic.state.is_editor(), time: context.time, delta: context.delta,
+            linear: context.linear, pixelate: context.pixelate, ui_scale,
+            unit_laser_opacity: context.unit_laser_opacity,
+            animate_shields: context.animate_shields,
+        };
+        mindustry::graphics::UnitRenderer::draw_components(unit, definition, &unit_context, draw);
+    });
+    backend.renderer.flush_logic_payloads(&mut logic.world, &mut logic.units, draw, screen_size)
+        .map_err(|error| error.to_string())
 }
 
 pub fn draw_holders(

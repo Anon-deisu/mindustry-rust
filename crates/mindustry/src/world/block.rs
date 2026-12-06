@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     ContentId, TeamId,
-    type_::{Category, ItemStack},
+    type_::{Category, ItemRef},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,7 +24,7 @@ pub struct Block {
     pub kind: BlockKind,
     pub map_color: crate::arc::graphics::Color,
     pub light_color: crate::arc::graphics::Color,
-    pub light_liquid: Option<ContentId>,
+    pub light_liquid: Option<crate::ctype::ContentRef>,
     pub outline_color: crate::arc::graphics::Color,
     pub place_sound: String,
     pub break_sound: String,
@@ -43,9 +43,9 @@ pub struct Block {
     pub flags: Vec<BlockFlag>,
     pub category: Category,
     pub build_visibility: super::meta::BuildVisibility,
-    pub requirements: Vec<ItemStack>,
-    pub research_cost: Option<Vec<ItemStack>>,
-    pub research_cost_multipliers: std::collections::BTreeMap<ContentId, f32>,
+    pub requirements: crate::type_::ItemStackArrayRef,
+    pub research_cost: crate::type_::ItemStackArrayRef,
+    pub research_cost_multipliers: std::collections::HashMap<crate::ctype::ContentRef, f32>,
     pub cons_power: Option<ConsumerRef>,
     pub consume_builder: Vec<ConsumerRef>,
     pub consumers: Vec<ConsumerRef>,
@@ -54,7 +54,7 @@ pub struct Block {
     pub update_consumers: Vec<ConsumerRef>,
     pub item_filter: Vec<bool>,
     pub liquid_filter: Vec<bool>,
-    pub item_drop: Option<ContentId>,
+    pub item_drop: Option<ItemRef>,
     pub force_team: Option<TeamId>,
     pub attributes: Attributes,
     pub has_items: bool,
@@ -240,9 +240,9 @@ impl Block {
             flags: Vec::new(),
             category: Category::Distribution,
             build_visibility: super::meta::BuildVisibility::Hidden,
-            requirements: Vec::new(),
-            research_cost: None,
-            research_cost_multipliers: std::collections::BTreeMap::new(),
+            requirements: crate::type_::ItemStackArrayRef::empty(),
+            research_cost: crate::type_::ItemStackArrayRef::null(),
+            research_cost_multipliers: std::collections::HashMap::new(),
             cons_power: None,
             consume_builder: Vec::new(),
             consumers: Vec::new(),
@@ -435,11 +435,11 @@ impl Block {
             None
         }
     }
-    pub fn consumes_item(&self, item: ContentId) -> bool {
-        self.item_filter[item as usize]
+    pub fn consumes_item(&self, item: &crate::ctype::ContentRef) -> bool {
+        self.item_filter[item.id() as usize]
     }
-    pub fn consumes_liquid(&self, liquid: ContentId) -> bool {
-        self.liquid_filter[liquid as usize]
+    pub fn consumes_liquid(&self, liquid: &crate::ctype::ContentRef) -> bool {
+        self.liquid_filter[liquid.id() as usize]
     }
     pub fn add_consumer(&mut self, consumer: Consumer) -> ConsumerRef {
         self.add_consumer_ref(ConsumerRef::new(consumer))
@@ -477,8 +477,8 @@ impl Block {
     }
     pub fn init_consumers(
         &mut self,
-        items: &[crate::type_::Item],
-        liquids: &[crate::type_::Liquid],
+        items: &crate::type_::ItemStore,
+        liquids: &crate::type_::LiquidStore,
     ) {
         self.initialize_liquid_capacity();
         self.reinitialize_consumers(items, liquids);
@@ -511,12 +511,12 @@ impl Block {
     /// configuration only for Sorter.
     pub fn initialize_content(
         &mut self,
-        items: &[crate::type_::Item],
-        liquids: &[crate::type_::Liquid],
+        items: &crate::type_::ItemStore,
+        liquids: &crate::type_::LiquidStore,
         unlockable_configuration: bool,
     ) {
-        self.init_geometry(|item| items[item as usize].health_scaling);
-        self.init_build_time(|item| items[item as usize].cost);
+        self.init_geometry(|item| items.resolve(item).health_scaling);
+        self.init_build_time(|item| items.resolve(item).cost);
         self.initialize_consumer_arrays();
         self.apply_consumers(items, liquids);
         // Bars in the current runtime are computed from the canonical block
@@ -535,7 +535,7 @@ impl Block {
     /// Source: Block.postInit; called only after the complete content init pass.
     pub fn post_init(
         &mut self,
-        items: &[crate::type_::Item],
+        items: &crate::type_::ItemStore,
         planets: &[crate::type_::Planet],
         sun: ContentId,
     ) {
@@ -543,7 +543,7 @@ impl Block {
             for planet in planets {
                 if planet.is_landable()
                     && self.requirements.iter().all(|stack| {
-                        items[stack.item as usize].is_on_planet(Some(planet.id), sun)
+                        items.resolve(stack.borrow().item.as_ref().unwrap()).is_on_planet(Some(planet.id), sun)
                     })
                 {
                     self.shown_planets.insert(planet.id);
@@ -564,8 +564,8 @@ impl Block {
     /// entry and consPower retain the same objects as consumeBuilder.
     pub fn reinitialize_consumers(
         &mut self,
-        items: &[crate::type_::Item],
-        liquids: &[crate::type_::Liquid],
+        items: &crate::type_::ItemStore,
+        liquids: &crate::type_::LiquidStore,
     ) {
         self.initialize_consumer_arrays();
         self.cons_power = self.consumers.iter().find(|consumer| consumer.is_power()).cloned();
@@ -574,7 +574,7 @@ impl Block {
         }
         self.apply_consumers(items, liquids);
     }
-    pub(crate) fn apply_consumers(&mut self, items: &[crate::type_::Item], liquids: &[crate::type_::Liquid]) {
+    pub(crate) fn apply_consumers(&mut self, items: &crate::type_::ItemStore, liquids: &crate::type_::LiquidStore) {
         let content = super::consumers::ConsumerContext { items, liquids };
         self.has_consumers = !self.consumers.is_empty();
         self.item_filter = vec![false; items.len()];
@@ -595,12 +595,12 @@ impl Block {
     pub fn logic_visible(&self) -> bool {
         !matches!(self.build_visibility, super::meta::BuildVisibility::Hidden)
     }
-    pub fn init_build_time(&mut self, mut item_cost: impl FnMut(ContentId) -> f32) {
+    pub fn init_build_time(&mut self, mut item_cost: impl FnMut(&crate::ctype::ContentRef) -> f32) {
         if !self.requirements.is_empty() && self.build_time < 0.0 {
             self.build_time = self
                 .requirements
                 .iter()
-                .map(|stack| stack.amount as f32 * item_cost(stack.item))
+                .map(|stack| stack.amount() as f32 * item_cost(stack.borrow().item.as_ref().unwrap()))
                 .sum();
         }
         if self.build_time < 0.0 {
@@ -762,7 +762,7 @@ impl Block {
                         || self.group.any_replace())))
     }
     /// Size/health initialization; requirement material health multipliers come from the content registry.
-    pub fn init_geometry(&mut self, mut item_health_scaling: impl FnMut(ContentId) -> f32) {
+    pub fn init_geometry(&mut self, mut item_health_scaling: impl FnMut(&crate::ctype::ContentRef) -> f32) {
         if self.destroy_sound == "unset" {
             if self.size >= 3 {
                 self.destroy_sound = "blockExplode3".into();
@@ -797,7 +797,7 @@ impl Block {
             if round {
                 let mut scaling = 1.0;
                 for stack in &self.requirements {
-                    scaling += item_health_scaling(stack.item);
+                    scaling += item_health_scaling(stack.borrow().item.as_ref().unwrap());
                 }
                 self.scaled_health = 40.0 * scaling;
             }

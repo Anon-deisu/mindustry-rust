@@ -1,12 +1,12 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/LiquidTurret.java
 use super::Turret;
 use crate::{ContentId, entities::bullet::BulletDefinition, world::Building};
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 #[derive(Debug)]
 pub struct LiquidTurret {
     pub turret: Turret,
-    pub ammo_types: Vec<(ContentId, ContentId)>,
-    pub ammo_multipliers: BTreeMap<ContentId, f32>,
+    pub ammo_types: Vec<(crate::ctype::ContentRef, ContentId)>,
+    pub ammo_multipliers: HashMap<crate::ctype::ContentRef, f32>,
     pub extinguish: bool,
 }
 impl std::ops::Deref for LiquidTurret {
@@ -31,38 +31,38 @@ impl LiquidTurret {
         Self {
             turret,
             ammo_types: Vec::new(),
-            ammo_multipliers: BTreeMap::new(),
+            ammo_multipliers: HashMap::new(),
             extinguish: true,
         }
     }
-    pub fn bullet(&self, liquid: ContentId) -> Option<ContentId> {
+    pub fn bullet(&self, liquid: &crate::ctype::ContentRef) -> Option<ContentId> {
         self.ammo_types
             .iter()
-            .find(|entry| entry.0 == liquid)
+            .find(|entry| &entry.0 == liquid)
             .map(|entry| entry.1)
     }
     pub fn init(&mut self, block: &mut crate::world::Block, bullets: &[BulletDefinition]) {
-        for &(liquid, bullet) in &self.ammo_types {
+        for (liquid, bullet) in &self.ammo_types {
             self.ammo_multipliers
-                .insert(liquid, bullets[bullet as usize].ammo_multiplier);
+                .insert(liquid.clone(), bullets[*bullet as usize].ammo_multiplier);
             if self.turret.target_ground {
                 block.place_overlap_range = block.place_overlap_range.max(
                     self.turret.range
-                        + bullets[bullet as usize].range_change
+                        + bullets[*bullet as usize].range_change
                         + self.turret.place_overlap_margin,
                 );
             }
         }
         self.turret.init(block);
     }
-    pub fn accept_liquid(&self, building: &Building, liquid: ContentId) -> bool {
+    pub fn accept_liquid(&self, building: &Building, liquid: &crate::ctype::ContentRef) -> bool {
         let liquids = building.liquids.as_ref().unwrap();
         let current = liquids.current();
         self.bullet(liquid).is_some()
             && (current == liquid
                 || self
                     .ammo_multipliers
-                    .get(&current)
+                    .get(current)
                     .is_none_or(|mult| liquids.get(current) <= 1.0 / mult + 0.001))
     }
     pub fn ammo_fraction(&self, block: &crate::world::Block, building: &Building) -> f32 {

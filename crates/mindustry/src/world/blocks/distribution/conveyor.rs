@@ -42,7 +42,7 @@ pub enum ConveyorActivity {
 
 #[derive(Debug, Clone)]
 pub struct ConveyorBuild {
-    pub ids: [ContentId; CAPACITY],
+    pub ids: [Option<crate::ctype::ContentRef>; CAPACITY],
     pub xs: [f32; CAPACITY],
     pub ys: [f32; CAPACITY],
     pub len: usize,
@@ -62,7 +62,7 @@ pub struct ConveyorBuild {
 impl Default for ConveyorBuild {
     fn default() -> Self {
         Self {
-            ids: [0; CAPACITY],
+            ids: std::array::from_fn(|_| None),
             xs: [0.0; CAPACITY],
             ys: [0.0; CAPACITY],
             len: 0,
@@ -82,6 +82,11 @@ impl Default for ConveyorBuild {
 }
 
 impl ConveyorBuild {
+    /// Java object-array references include slots beyond the active sequence length.
+    pub fn visit_resource_refs(&self, visit: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        for reference in self.ids.iter().flatten() { visit(reference); }
+    }
+
     pub const VERSION: u8 = 1;
 
     pub fn apply_proximity(
@@ -145,7 +150,7 @@ impl ConveyorBuild {
         world: &mut impl ItemWorld<K>,
         position: K,
         source: K,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
     ) {
         let facing = world.facing_direction(source, position);
         self.handle_item_building(world.building_mut(position), facing, item);
@@ -154,7 +159,7 @@ impl ConveyorBuild {
         &mut self,
         building: &mut crate::world::Building,
         facing: i32,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
     ) {
         if self.len >= CAPACITY {
             return;
@@ -172,7 +177,7 @@ impl ConveyorBuild {
         self.add(index);
         self.xs[index] = x;
         self.ys[index] = if angle.abs() == 0 { 0.0 } else { 0.5 };
-        self.ids[index] = item;
+        self.ids[index] = Some(item.clone());
     }
 
     pub fn accept_stack(&self, amount: i32) -> i32 {
@@ -183,7 +188,7 @@ impl ConveyorBuild {
         &mut self,
         world: &mut impl ItemWorld,
         position: TilePosition,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         amount: i32,
     ) {
         let amount = amount.min((CAPACITY - self.len) as i32);
@@ -191,7 +196,7 @@ impl ConveyorBuild {
             self.add(0);
             self.xs[0] = 0.0;
             self.ys[0] = i as f32 * ITEM_SPACE;
-            self.ids[0] = item;
+            self.ids[0] = Some(item.clone());
             world
                 .building_mut(position)
                 .items
@@ -205,7 +210,7 @@ impl ConveyorBuild {
         &mut self,
         world: &mut impl ItemWorld,
         position: TilePosition,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         amount: i32,
     ) -> i32 {
         self.remove_stack_from_building(world.building_mut(position), item, amount)
@@ -213,13 +218,13 @@ impl ConveyorBuild {
     pub fn remove_stack_from_building(
         &mut self,
         building: &mut crate::world::Building,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         amount: i32,
     ) -> i32 {
         let mut removed = 0;
         for _ in 0..amount {
             for i in 0..self.len {
-                if self.ids[i] == item {
+                if self.ids[i].as_ref() == Some(item) {
                     self.remove(i);
                     removed += 1;
                     break;
@@ -234,7 +239,7 @@ impl ConveyorBuild {
         &mut self,
         world: &mut impl ItemWorld,
         position: TilePosition,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         value: f64,
     ) {
         let amount = (value as i32).min(CAPACITY as i32);
@@ -253,17 +258,17 @@ impl ConveyorBuild {
             self.ys[self.len - 1] as f64
         }
     }
-    pub fn first_item(&self) -> Option<ContentId> {
-        if self.len == 0 || self.ids[self.len - 1] == -1 {
+    pub fn first_item(&self) -> Option<crate::ctype::ContentRef> {
+        if self.len == 0 {
             None
         } else {
-            Some(self.ids[self.len - 1])
+            self.ids[self.len - 1].clone()
         }
     }
 
     pub fn add(&mut self, offset: usize) {
         for i in ((offset + 1)..=self.len.max(offset + 1)).rev() {
-            self.ids[i] = self.ids[i - 1];
+            self.ids[i] = self.ids[i - 1].clone();
             self.xs[i] = self.xs[i - 1];
             self.ys[i] = self.ys[i - 1];
         }
@@ -272,7 +277,7 @@ impl ConveyorBuild {
 
     pub fn remove(&mut self, offset: usize) {
         for i in offset..self.len - 1 {
-            self.ids[i] = self.ids[i + 1];
+            self.ids[i] = self.ids[i + 1].clone();
             self.xs[i] = self.xs[i + 1];
             self.ys[i] = self.ys[i + 1];
         }
@@ -282,7 +287,7 @@ impl ConveyorBuild {
     pub fn write(&self, output: &mut impl Write) -> io::Result<()> {
         output.write_all(&(self.len as i32).to_be_bytes())?;
         for i in 0..self.len {
-            output.write_all(&self.ids[i].to_be_bytes())?;
+            output.write_all(&self.ids[i].as_ref().unwrap().id().to_be_bytes())?;
             output.write_all(&[
                 (self.xs[i] * 127.0) as i8 as u8,
                 (self.ys[i] * 255.0 - 128.0) as i8 as u8,
@@ -293,7 +298,7 @@ impl ConveyorBuild {
 
     /// Reads both saved conveyor layouts. The world calls update afterwards,
     /// after neighboring buildings have been restored.
-    pub fn read(&mut self, input: &mut impl Read, revision: u8) -> io::Result<()> {
+    pub fn read(&mut self, input: &mut impl Read, revision: u8, map_item: &mut dyn FnMut(ContentId) -> Option<crate::ctype::ContentRef>) -> io::Result<()> {
         let mut bytes = [0; 4];
         input.read_exact(&mut bytes)?;
         let amount = i32::from_be_bytes(bytes);
@@ -314,7 +319,7 @@ impl ConveyorBuild {
                 )
             };
             if i < CAPACITY {
-                self.ids[i] = id;
+                self.ids[i] = map_item(id);
                 self.xs[i] = x;
                 self.ys[i] = y;
             }

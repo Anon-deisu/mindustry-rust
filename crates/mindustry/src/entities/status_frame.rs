@@ -5,28 +5,28 @@
 //! and observes its real status entries, including from a detached update owner.
 use std::io;
 use crate::{
-    ContentId, TeamId,
+    TeamId,
     arc::{graphics::Color, math::{Mathf, Vec2}},
     core::{World, runtime_context::UnitFrameContext},
     entities::{Unit, UnitRef, UnitWorld, CombatWorld, UnitCombatAccess,
         comp::{ParentTransform, unit_comp::UnitEvent}, effect::EffectData, units::StatusEntryRef},
-    type_::{StatusDamage, StatusTransition},
+    type_::{StatusDamage, StatusEffectRef, StatusTransition},
 };
 
 impl UnitWorld {
     pub fn set_status_duration_ref(
         &mut self, world: &mut World, combat: &mut CombatWorld,
-        reference: &UnitRef, effect: ContentId, duration: f32,
+        reference: &UnitRef, effect: &StatusEffectRef, duration: f32,
         detached: Option<&mut Unit>, frame: &mut UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
-        let wave_team = frame.state.rules.wave_team;
+        let wave_team = frame.state.rules.borrow().wave_team;
         StatusFrame { world, units: self, combat, reference, detached, frame }
             .apply(effect, duration, true, wave_team)
     }
 
     pub(crate) fn apply_status_frame(
         &mut self, world: &mut World, combat: &mut CombatWorld,
-        reference: &UnitRef, effect: ContentId, duration: f32, wave_team: TeamId,
+        reference: &UnitRef, effect: &StatusEffectRef, duration: f32, wave_team: TeamId,
         detached: Option<&mut Unit>, frame: &mut UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
         StatusFrame { world, units: self, combat, reference, detached, frame }
@@ -65,10 +65,10 @@ impl StatusFrame<'_, '_, '_> {
             self.detached.as_deref_mut(),
         )
     }
-    fn applied(&mut self, effect: ContentId, extend: bool) {
+    fn applied(&mut self, effect: &StatusEffectRef, extend: bool) {
         let unit = self.units.resolve_ref(self.world, self.reference, self.detached.as_deref());
         super::comp::status_comp::emit_status_applied(
-            &self.units.status_effects[effect as usize], unit, extend,
+            self.units.status_effects.resolve(effect), unit, extend,
             &self.world.timers, self.frame,
         );
     }
@@ -83,10 +83,10 @@ impl StatusFrame<'_, '_, '_> {
             }),
         );
     }
-    fn apply(&mut self, effect: ContentId, duration: f32, shorten: bool, _wave_team: TeamId) -> io::Result<()> {
+    fn apply(&mut self, effect: &StatusEffectRef, duration: f32, shorten: bool, _wave_team: TeamId) -> io::Result<()> {
         let unit = self.unit();
-        if effect == crate::content::StatusEffects::NONE
-            || self.units.resolve_unit_type(unit.type_ref()).immunities.contains(&effect) {
+        if effect == self.units.status_none()
+            || self.units.resolve_unit_type(unit.type_ref()).immunities.contains(effect) {
             return Ok(());
         }
         if shorten && duration == 0.0 {
@@ -95,7 +95,7 @@ impl StatusFrame<'_, '_, '_> {
         }
         if self.frame.state.is_campaign() {
             let mut event = None;
-            self.units.status_effects[effect as usize].unlock(&mut crate::ctype::RuntimeUnlockContext {
+            self.units.status_effects.resolve(effect).unlock(&mut crate::ctype::RuntimeUnlockContext {
                 state: self.frame.state,
                 network_client: self.frame.services.net.client(),
                 settings: self.frame.services.settings,
@@ -111,48 +111,48 @@ impl StatusFrame<'_, '_, '_> {
         let mut index = 0;
         while index < self.unit().statuses.len() {
             let entry = self.unit().statuses[index].clone();
-            let existing = entry.borrow().effect;
-            if existing == effect {
+            let existing = entry.borrow().effect.clone();
+            if existing.as_ref() == Some(effect) {
                 let mut entry = entry.borrow_mut();
                 entry.time = if shorten { duration } else { Mathf::max(entry.time, duration) };
                 drop(entry);
                 self.applied(effect, true);
                 return Ok(());
             }
-            if self.transition(existing, effect, &entry, duration)? { return Ok(()); }
+            if self.transition(existing.as_ref().unwrap(), effect, &entry, duration)? { return Ok(()); }
             index += 1;
         }
-        if !self.units.status_effects[effect as usize].reactive {
+        if !self.units.status_effects.resolve(effect).reactive {
             let entry = StatusEntryRef::obtain();
             {
                 let mut state = entry.borrow_mut();
                 state.damage_time = 0.0;
-                state.set(effect, duration);
+                state.set(effect.clone(), duration);
             }
             let unit = self.unit_mut();
-            unit.applied.insert(effect);
+            unit.applied.insert(effect.id());
             unit.statuses.push(entry);
             self.applied(effect, false);
         }
         Ok(())
     }
-    fn transition(&mut self, from: ContentId, to: ContentId, reference: &StatusEntryRef, time: f32) -> io::Result<bool> {
-        let Some(transition) = self.units.status_effects[from as usize].transitions.get(&to).copied() else {
+    fn transition(&mut self, from: &StatusEffectRef, to: &StatusEffectRef, reference: &StatusEntryRef, time: f32) -> io::Result<bool> {
+        let Some(transition) = self.units.status_effects.resolve(from).transitions.get(to).copied() else {
             return Ok(false);
         };
         match transition {
             StatusTransition::Opposite => {
                 let mut entry = reference.borrow_mut();
                 entry.time -= time * 0.5;
-                if entry.time <= 0.0 { entry.set(to, time); }
+                if entry.time <= 0.0 { entry.set(to.clone(), time); }
             }
             StatusTransition::Damage { amount, piercing, wave_trigger } => {
                 let amount = match amount {
-                    StatusDamage::Transition => self.units.status_effects[from as usize].transition_damage,
+                    StatusDamage::Transition => self.units.status_effects.resolve(from).transition_damage,
                     StatusDamage::Fixed(value) => value,
                 };
                 self.damage(amount, piercing, true)?;
-                if self.unit().team == self.frame.state.rules.wave_team {
+                if self.unit().team == self.frame.state.rules.borrow().wave_team {
                     if let Some(trigger) = wave_trigger {
                         let trigger = crate::game::event_type::Trigger::ALL.into_iter()
                             .find(|value| value.name() == trigger).unwrap();
@@ -165,7 +165,7 @@ impl StatusFrame<'_, '_, '_> {
             }
             StatusTransition::Burning { amount, duration_cap } => {
                 let amount = match amount {
-                    StatusDamage::Transition => self.units.status_effects[from as usize].transition_damage,
+                    StatusDamage::Transition => self.units.status_effects.resolve(from).transition_damage,
                     StatusDamage::Fixed(value) => value,
                 };
                 self.damage(amount, true, true)?;
@@ -176,12 +176,12 @@ impl StatusFrame<'_, '_, '_> {
                 self.emit_effect("burning", x, y, Color::WHITE, false);
                 let mut entry = reference.borrow_mut();
                 let duration = Mathf::min(time + entry.time, duration_cap);
-                entry.set(from, duration);
+                entry.set(from.clone(), duration);
             }
             StatusTransition::ChangeExtend => {
                 let mut entry = reference.borrow_mut();
                 let duration = entry.time + time;
-                entry.set(to, duration);
+                entry.set(to.clone(), duration);
             }
         }
         Ok(true)
@@ -204,25 +204,29 @@ impl StatusFrame<'_, '_, '_> {
             let effect = {
                 let mut entry = reference.borrow_mut();
                 entry.time = Mathf::max(entry.time - delta, 0.0);
-                entry.effect
+                entry.effect.clone()
             };
-            if reference.borrow().time <= 0.0 && !self.units.status_effects[effect as usize].permanent {
+            if effect.is_none() || (reference.borrow().time <= 0.0
+                && !self.units.status_effects.resolve(effect.as_ref().unwrap()).permanent) {
                 let unit = self.unit_mut();
-                unit.events.push(UnitEvent::StatusRemoved { unit: unit.id, effect });
+                if let Some(effect) = effect.as_ref() {
+                    unit.events.push(UnitEvent::StatusRemoved { unit: unit.id, effect: effect.id() });
+                }
                 reference.free();
                 index -= 1;
                 unit.statuses.remove(index);
                 continue;
             }
+            let effect = effect.as_ref().unwrap();
             // The loop retains only this original entry, not a copy of the Seq.
             // Callbacks may remove/free/re-obtain it before update_effect returns.
-            let definition = &self.units.status_effects[effect as usize];
+            let definition = self.units.status_effects.resolve(effect);
             let unit = super::unit_ref::resolve_parts_mut(
                 &mut self.units.units, &mut self.units.block_units, &mut self.units.retired_units,
                 &mut self.world.payloads.states, &mut self.world.retired_buildings,
                 self.reference, self.detached.as_deref_mut(),
             );
-            unit.applied.insert(effect);
+            unit.applied.insert(effect.id());
             {
                 let entry = reference.borrow();
                 if definition.dynamic {
@@ -247,26 +251,26 @@ impl StatusFrame<'_, '_, '_> {
         }
         Ok(())
     }
-    fn update_effect(&mut self, effect: ContentId, reference: &StatusEntryRef, delta: f32, headless: bool) -> io::Result<()> {
-        let damage = self.units.status_effects[effect as usize].damage;
+    fn update_effect(&mut self, effect: &StatusEffectRef, reference: &StatusEntryRef, delta: f32, headless: bool) -> io::Result<()> {
+        let damage = self.units.status_effects.resolve(effect).damage;
         if damage > 0.0 {
             let with_effect = self.unit().hit_time <= -20.0 + super::comp::HealthComp::HIT_DURATION;
             self.damage(damage * delta, true, with_effect)?;
         } else if damage < 0.0 {
             self.unit_mut().heal(-damage * delta);
         }
-        let interval = self.units.status_effects[effect as usize].interval_damage_time;
+        let interval = self.units.status_effects.resolve(effect).interval_damage_time;
         if interval > 0.0 {
             let mut entry = reference.borrow_mut();
             entry.damage_time += delta;
             if entry.damage_time >= interval {
                 entry.damage_time %= interval;
                 drop(entry);
-                let definition = &self.units.status_effects[effect as usize];
+                let definition = self.units.status_effects.resolve(effect);
                 self.damage(definition.interval_damage, definition.interval_damage_pierce, true)?;
             }
         }
-        let definition = &self.units.status_effects[effect as usize];
+        let definition = self.units.status_effects.resolve(effect);
         if !headless && definition.effect != "none"
             && Mathf::chance_delta(&mut self.world.rng, definition.effect_chance as f64, delta)
             && !self.unit().hidden_in_fog {
@@ -275,7 +279,7 @@ impl StatusFrame<'_, '_, '_> {
             let angle = self.world.rng.random(0.0, Mathf::PI2);
             let unit = self.unit();
             let (x, y) = (unit.x + Mathf::cos(angle) * length, unit.y + Mathf::sin(angle) * length);
-            let definition = &self.units.status_effects[effect as usize];
+            let definition = self.units.status_effects.resolve(effect);
             let (effect, color, parentize) = (definition.effect.clone(), definition.color, definition.parentize_effect);
             self.emit_effect(&effect, x, y, color, parentize);
         }

@@ -130,7 +130,7 @@ pub fn flush_message(
             services.announcements.as_ref().unwrap()
                 .show_info_toast(text, duration, state.is_menu(), services.announcement_text.unwrap());
         }
-        MessageType::Mission => state.rules.mission = Some(text),
+        MessageType::Mission => state.rules.borrow_mut().mission = Some(text),
     }
     text_buffer.clear();
     Ok(true)

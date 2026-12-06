@@ -21,7 +21,7 @@ use crate::{
     arc::math::Mathf,
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, Unit, UnitCombatAccess},
-    world::{BuildingRef, building_ref::find_in_unit},
+    world::BuildingRef,
 };
 use std::io;
 
@@ -70,7 +70,7 @@ pub fn overwrote(
             {
                 // The Java override explicitly clones these three arrays.
                 let (ids, xs, ys, len, clog_heat, last_inserted, mid, min_item) = (
-                    old.ids,
+                    old.ids.clone(),
                     old.xs,
                     old.ys,
                     old.len,
@@ -129,15 +129,15 @@ pub fn overwrote(
                 .items
                 .as_ref()
                 .unwrap();
-                if let Some(item) = items.first() {
-                    let amount = items.get(item);
+                if let Some(item) = items.first(&world.items) {
+                    let amount = items.get(&item);
                     stack_refs::handle_stack_ref(
                         world,
                         combat,
                         access,
                         frame,
                         receiver,
-                        item,
+                        &item,
                         amount,
                         None,
                         detached.as_deref_mut(),
@@ -186,9 +186,9 @@ pub fn overwrote(
                     }
                 }
                 let capacity = world.resolve_block(&block).item_capacity;
-                items.each(|item, amount| {
+                items.each(&world.items, |item, amount| {
                     let mut shared = items.share();
-                    shared.set(item, amount.min(capacity));
+                    shared.set(&item, amount.min(capacity));
                 });
             }
         }
@@ -301,9 +301,7 @@ fn defense_state<'a>(
     reference: &BuildingRef,
     detached: Option<&'a Unit>,
 ) -> Option<&'a DefenseState> {
-    let payload = detached
-        .and_then(|unit| find_in_unit(unit, reference))
-        .or_else(|| block_unit_world::building_ref_parts(world, access).find_payload(reference));
+    let payload = world.building_owned_state(reference);
     if let Some(payload) = payload {
         payload
             .defense

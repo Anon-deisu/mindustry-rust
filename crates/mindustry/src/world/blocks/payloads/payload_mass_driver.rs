@@ -1,11 +1,10 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadMassDriver.java
-use super::{Payload, PayloadBlock, PayloadBlockState};
+use super::{PayloadRef, PayloadBlock, PayloadBlockState};
 use crate::{
     EntityId, TilePosition,
     arc::math::{Angles, Interp, Mathf, Vec2},
     core::World,
     ctype::ModOrigin,
-    entities::unit_ref::UnitRef,
     graphics::{
         draw::{DrawList, RegionSource, TextureRegion},
         drawf::Drawf,
@@ -199,7 +198,7 @@ pub struct PayloadDriverStateData {
     pub pay_length: f32,
     pub effect_delay_timer: f32,
     pub last_other: Option<BuildingRef>,
-    pub rec_payload: Option<PayloadDriverReference>,
+    pub rec_payload: Option<PayloadRef>,
     pub loaded: bool,
     pub charging: bool,
     pub state: PayloadDriverState,
@@ -241,11 +240,13 @@ impl PayloadDriverStateData {
     pub fn accept_payload(
         &self,
         block: &PayloadMassDriver,
-        payload: &Payload,
+        payload: &PayloadRef,
         world: &World,
+        units: &crate::entities::UnitWorld,
+        detached: Option<&crate::entities::Unit>,
     ) -> bool {
         self.base.accept_payload()
-            && payload.size(&world.blocks) <= block.max_payload_size * TILE_SIZE
+            && payload.size_with_detached(world, units, detached, None) <= block.max_payload_size * TILE_SIZE
     }
     pub fn progress(&self, block: &PayloadMassDriver) -> f32 {
         (1.0 - self.reload_counter / block.reload).clamp(0.0, 1.0)
@@ -253,18 +254,16 @@ impl PayloadDriverStateData {
     pub fn build_rotation(&self, building: &Building) -> f32 {
         building.rotation as f32
     }
-    pub fn update_payload(&mut self, building: &Building) {
-        if let Some(payload) = &mut self.base.payload {
+    pub fn payload_transform(&self, building: &Building) -> Option<(PayloadRef, f32, f32, f32)> {
+        self.base.payload.as_ref().map(|payload| {
             let (x, y) = if self.loaded {
-                (
-                    Angles::trnsx(self.turret_rotation, self.pay_length),
-                    Angles::trnsy(self.turret_rotation, self.pay_length),
-                )
+                (Angles::trnsx(self.turret_rotation, self.pay_length),
+                 Angles::trnsy(self.turret_rotation, self.pay_length))
             } else {
                 (self.base.pay_vector.x, self.base.pay_vector.y)
             };
-            payload.set(building.x + x, building.y + y, self.base.pay_rotation);
-        }
+            (payload.clone(), building.x + x, building.y + y, self.base.pay_rotation)
+        })
     }
     pub fn link_valid(
         &self,
@@ -336,32 +335,39 @@ impl PayloadDriverStateData {
             ),
         );
         let rotation = self.turret_rotation - 90.0;
-        sprite(draw, &block.part(base, "-base", regions), x, y, 0.0);
-        for direction in 0..4 {
-            if super::render::blends(world, building, base, direction)
-                && direction != building.rotation
-            {
-                sprite(
-                    draw,
-                    &block.factory_region(base, "-in", regions),
-                    x,
-                    y,
-                    (direction * 90 - 180) as f32,
-                );
+        if renderer.phase() == 0 {
+            sprite(draw, &block.part(base, "-base", regions), x, y, 0.0);
+            for direction in 0..4 {
+                if super::render::blends(world, building, base, direction)
+                    && direction != building.rotation
+                {
+                    sprite(
+                        draw,
+                        &block.factory_region(base, "-in", regions),
+                        x,
+                        y,
+                        (direction * 90 - 180) as f32,
+                    );
+                }
+            }
+            sprite(
+                draw,
+                &block.factory_region(base, "-out", regions),
+                x,
+                y,
+                building.rotation as f32 * 90.0,
+            );
+            if let Some((payload, x, y, rotation)) = self.payload_transform(building) {
+                renderer.resume_at(1);
+                renderer.set_payload(&payload, super::render::PayloadTransform { x, y, rotation }, draw);
+                return;
             }
         }
-        sprite(
-            draw,
-            &block.factory_region(base, "-out", regions),
-            x,
-            y,
-            building.rotation as f32 * 90.0,
-        );
-        self.update_payload(building);
+        if renderer.phase() <= 1 {
         if let Some(payload) = self
             .base
             .payload
-            .as_mut()
+            .as_ref()
             .filter(|_| self.effect_delay_timer <= 0.0)
         {
             draw.z = if self.loaded {
@@ -377,6 +383,7 @@ impl PayloadDriverStateData {
             } else {
                 self.base.pay_vector
             };
+            renderer.resume_at(2);
             renderer.draw_payload(
                 payload,
                 super::render::PayloadTransform {
@@ -386,6 +393,8 @@ impl PayloadDriverStateData {
                 },
                 draw,
             );
+            return;
+        }
         }
         draw.z = Layer::BLOCK_OVER + 0.1;
         sprite(draw, &block.factory_region(base, "-top", regions), x, y, 0.0);
@@ -548,39 +557,40 @@ impl PayloadDriverStateData {
     }
 }
 
-#[derive(Clone, Debug)]
-pub enum PayloadDriverReference {
-    Unit(UnitRef),
-    Build(BuildingRef),
-}
-
-/// Holds the original entity reference while its owning payload moves to the receiver.
+/// Retains the exact Java Payload wrapper throughout transfer effect lifetime.
 #[derive(Clone, Debug)]
 pub struct PayloadMassDriverData {
     pub x: f32,
     pub y: f32,
     pub ox: f32,
     pub oy: f32,
-    pub payload: PayloadDriverReference,
-    pub unit_overlay: Option<super::unit_payload::PayloadOverlayRef>,
+    pub payload: PayloadRef,
 }
 impl PayloadMassDriverData {
     pub fn draw(
         &self,
-        payload: &mut Payload,
         progress: f32,
         rotation: f32,
         draw: &mut DrawList,
         renderer: &mut impl super::render::PayloadDraw,
     ) {
         let fraction = Interp::SINE_IN.apply(progress);
-        payload.set(
-            self.x + (self.ox - self.x) * fraction,
-            self.y + (self.oy - self.y) * fraction,
+        let transform = super::render::PayloadTransform {
+            x: self.x + (self.ox - self.x) * fraction,
+            y: self.y + (self.oy - self.y) * fraction,
             rotation,
-        );
+        };
+        if renderer.phase() == 0 {
+            renderer.resume_at(1);
+            renderer.set_payload(&self.payload, transform, draw);
+            return;
+        }
+        if renderer.phase() > 1 {
+            return;
+        }
+        renderer.resume_at(2);
         renderer.draw_payload(
-            payload,
+            &self.payload,
             super::render::PayloadTransform {
                 x: self.x + (self.ox - self.x) * fraction,
                 y: self.y + (self.oy - self.y) * fraction,

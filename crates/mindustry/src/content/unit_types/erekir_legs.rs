@@ -180,7 +180,7 @@ fn collaris_frag_hit(
     }
     .render(e, draw, lights, lighting);
 }
-pub(super) fn cleroi(combat: &mut CombatWorld) -> UnitType {
+pub(super) fn cleroi(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
     let mut unit = ErekirUnitType::new(UnitTypes::CLEROI, "cleroi");
     unit.constructor = UnitEntityKind::Legs;
     unit.speed = 0.6;
@@ -222,7 +222,7 @@ pub(super) fn cleroi(combat: &mut CombatWorld) -> UnitType {
         part.mirror = true;
         unit.parts.push(part.into());
     }
-    let mut weapon = Weapon::new("cleroi-weapon");
+    let mut weapon = Weapon::new("cleroi-weapon", registry);
     weapon.shoot_sound = "shootCleroi".into();
     weapon.x = 14.0 / 4.0;
     weapon.y = 33.0 / 4.0;
@@ -233,7 +233,7 @@ pub(super) fn cleroi(combat: &mut CombatWorld) -> UnitType {
     weapon.cooldown_time = 25.0;
     weapon.smooth_reload_speed = 0.15;
     weapon.recoil = 2.0;
-    let mut bullet = BasicBulletType::new(3.5, 30.0);
+    let mut bullet = BasicBulletType::new(3.5, 30.0, registry);
     bullet.hit_color = Pal::TECH_BLUE;
     bullet.trail_color = Pal::TECH_BLUE;
     bullet.back_color = Pal::TECH_BLUE;
@@ -257,14 +257,14 @@ pub(super) fn cleroi(combat: &mut CombatWorld) -> UnitType {
     bullet.ammo_multiplier = 2.0;
     weapon.bullet = combat.allocate_definition(bullet.into());
     unit.weapons.push(weapon);
-    let mut weapon = Weapon::point_defense("cleroi-point-defense", PointDefenseWeapon::default());
+    let mut weapon = Weapon::point_defense("cleroi-point-defense", PointDefenseWeapon::default(), registry);
     weapon.x = 16.0 / 4.0;
     weapon.y = -20.0 / 4.0;
     weapon.reload = 9.0;
     weapon.target_interval = 9.0;
     weapon.target_switch_interval = 12.0;
     weapon.recoil = 0.5;
-    let mut bullet = BulletType::default();
+    let mut bullet = BulletType::with_defaults(registry);
     bullet.shoot_effect = "sparkShoot".into();
     bullet.hit_effect = "pointHit".into();
     bullet.max_range = 100.0;
@@ -274,7 +274,7 @@ pub(super) fn cleroi(combat: &mut CombatWorld) -> UnitType {
     unit.weapons.push(weapon);
     unit
 }
-pub(super) fn tecta(combat: &mut CombatWorld) -> UnitType {
+pub(super) fn tecta(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
     let mut unit = ErekirUnitType::new(UnitTypes::TECTA, "tecta");
     unit.constructor = UnitEntityKind::Legs;
     unit.drag = 0.1;
@@ -319,7 +319,7 @@ pub(super) fn tecta(combat: &mut CombatWorld) -> UnitType {
     unit.hovering = true;
     unit.shadow_elevation = 0.4;
     unit.ground_layer = Layer::LEG_UNIT;
-    let mut weapon = Weapon::new("tecta-weapon");
+    let mut weapon = Weapon::new("tecta-weapon", registry);
     weapon.shoot_sound = "shootMalign".into();
     weapon.mirror = true;
     weapon.top = false;
@@ -337,7 +337,7 @@ pub(super) fn tecta(combat: &mut CombatWorld) -> UnitType {
         shots: 3,
         ..ShootPattern::default()
     }).into();
-    let mut bullet = MissileBulletType::new(4.2, 51.0);
+    let mut bullet = MissileBulletType::new(4.2, 51.0, registry);
     bullet.homing_power = 0.2;
     bullet.weave_mag = 4.0;
     bullet.weave_scale = 4.0;
@@ -400,7 +400,7 @@ pub(super) fn collaris(registry: &ContentRegistry, combat: &mut CombatWorld) -> 
     unit.ground_layer = Layer::LEG_UNIT;
     unit.target_air = false;
     unit.always_shoot_when_moving = true;
-    let mut weapon = Weapon::new("collaris-weapon");
+    let mut weapon = Weapon::new("collaris-weapon", registry);
     weapon.shoot_sound = "shootCollaris".into();
     weapon.mirror = true;
     weapon.rotation_limit = 30.0;
@@ -414,7 +414,7 @@ pub(super) fn collaris(registry: &ContentRegistry, combat: &mut CombatWorld) -> 
     weapon.shake = 7.0;
     weapon.layer_offset = 0.02;
     weapon.shadow = 10.0;
-    weapon.shoot_status = registry.id(ContentType::Status, "slow").unwrap();
+    weapon.shoot_status = Some(registry.status_builtin_reference(crate::content::StatusEffects::SLOW));
     weapon.heat_color = Color::RED.into();
     weapon.cooldown_time = weapon.reload * 1.2;
     weapon.shoot_status_duration = weapon.reload + 170.0;
@@ -448,7 +448,7 @@ pub(super) fn collaris(registry: &ContentRegistry, combat: &mut CombatWorld) -> 
         part.under = true;
         weapon.parts.push(part);
     }
-    let mut bullet = ArtilleryBulletType::new(5.5, 260.0);
+    let mut bullet = ArtilleryBulletType::new(5.5, 260.0, registry);
     bullet.collides = true;
     bullet.collides_tiles = true;
     bullet.lifetime = 60.0;
@@ -480,7 +480,7 @@ pub(super) fn collaris(registry: &ContentRegistry, combat: &mut CombatWorld) -> 
     bullet.frag_random_spread = 130.0;
     bullet.frag_life_min = 0.3;
     bullet.despawn_shake = 5.0;
-    let mut fragment = BasicBulletType::new(5.5, 37.0);
+    let mut fragment = BasicBulletType::new(5.5, 37.0, registry);
     fragment.pierce_cap = 2;
     fragment.pierce_building = true;
     fragment.homing_power = 0.09;
@@ -566,7 +566,7 @@ pub(super) fn anthicus(
         part.heat_color = Pal::TECH_BLUE;
         unit.parts.push(part.into());
     }
-    let mut weapon = Weapon::new("anthicus-weapon");
+    let mut weapon = Weapon::new("anthicus-weapon", registry);
     weapon.shoot_sound = "shootMissileLarge".into();
     weapon.shoot_sound_volume = 0.5;
     weapon.x = 29.0 / 4.0;
@@ -583,7 +583,7 @@ pub(super) fn anthicus(
     weapon.rotation_limit = 70.0;
     weapon.rotate_speed = 2.0;
     weapon.inaccuracy = 20.0;
-    weapon.shoot_status = registry.id(ContentType::Status, "slow").unwrap();
+    weapon.shoot_status = Some(registry.status_builtin_reference(crate::content::StatusEffects::SLOW));
     weapon.rotate = true;
     unit.always_shoot_when_moving = true;
     weapon.shoot = Pattern::Single(ShootPattern {
@@ -616,7 +616,7 @@ pub(super) fn anthicus(
     let mut part: DrawPart = part.into();
     part.under = true;
     weapon.parts.push(part);
-    let mut bullet = BulletType::default();
+    let mut bullet = BulletType::with_defaults(registry);
     bullet.shoot_effect = "unit-anthicus-shoot".into();
     bullet.smoke_effect = "shootBigSmoke2".into();
     weapon.shake = 2.0;
@@ -644,14 +644,14 @@ pub(super) fn anthicus(
     part.y = -5.0;
     part.follow_rotation = true;
     missile.parts.push(part.into());
-    let mut death = Weapon::new("");
+    let mut death = Weapon::new("", registry);
     death.shoot_sound = "none".into();
     death.shoot_cone = 360.0;
     death.mirror = false;
     death.reload = 1.0;
     death.shoot_on_death = true;
     death.shoot_on_death_effect = Some("massiveExplosion".into());
-    let mut explosion = ExplosionBulletType::new(140.0, 25.0);
+    let mut explosion = ExplosionBulletType::new(140.0, 25.0, registry);
     explosion.shoot_effect = "unit-anthicus-missile-shoot".into();
     let id = combat.bullet_types.len() as ContentId;
     weapon.bullet = id;

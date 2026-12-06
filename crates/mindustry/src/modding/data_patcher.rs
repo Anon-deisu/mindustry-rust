@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/mod/DataPatcher.java
 use super::{
-    data::{ContentAsset, PatchAsset},
+    data::AssetRef,
     patch_fields::{Field, Stored, RequirementFieldIdentity, string},
     patch_weapons::SharedFieldIdentity,
 };
@@ -53,7 +53,7 @@ pub trait PatchWorldLifecycle {
 
 /// The host lends its original planet collection for the block's synchronous
 /// virtual postInit call, without retaining it across other patch callbacks.
-pub type BlockPostInit<'a> = dyn FnMut(&mut crate::world::Block, &[crate::type_::Item]) + 'a;
+pub type BlockPostInit<'a> = dyn FnMut(&mut crate::world::Block, &crate::type_::ItemStore) + 'a;
 
 /// The canonical owners are borrowed, never copied into a parallel patch model.
 /// Maps can omit a unit owner only when their patches do not address unit/status content.
@@ -76,26 +76,6 @@ impl PatchContext<'_> {
     fn root_other(&mut self, key: ContentKey) -> Result<Field<'_>, String> {
         let index = usize::try_from(key.id).map_err(|_| "Negative content ID")?;
         Ok(match key.content_type {
-            ContentType::Item => Field::Object(
-                self.world
-                    .items
-                    .get_mut(index)
-                    .ok_or("Item exists in registry but has no live definition")?,
-            ),
-            ContentType::Liquid => Field::Object(
-                self.world
-                    .liquids
-                    .get_mut(index)
-                    .ok_or("Liquid exists in registry but has no live definition")?,
-            ),
-            ContentType::Status => Field::Object(
-                self.units
-                    .as_deref_mut()
-                    .ok_or("Status patches require the live UnitWorld owner")?
-                    .status_effects
-                    .get_mut(index)
-                    .ok_or("Status exists in registry but has no live definition")?,
-            ),
             ContentType::Bullet => Field::Object(
                 self.combat
                     .as_deref_mut()
@@ -139,6 +119,21 @@ impl PatchContext<'_> {
                 for part in path {
                     field = field.child(part, &registry)?;
                 }
+                operation(field)
+            }
+            PatchTarget::Item(reference) => {
+                let mut field = Field::Object(self.world.items.resolve_mut(reference));
+                for part in path { field = field.child(part, &registry)?; }
+                operation(field)
+            }
+            PatchTarget::Liquid(reference) => {
+                let mut field = Field::Object(self.world.liquids.resolve_mut(reference));
+                for part in path { field = field.child(part, &registry)?; }
+                operation(field)
+            }
+            PatchTarget::Status(reference) => {
+                let mut field = Field::Object(self.units.as_deref_mut().ok_or("Missing status owner")?.status_effects.resolve_mut(reference));
+                for part in path { field = field.child(part, &registry)?; }
                 operation(field)
             }
             PatchTarget::TeamEntry(reference) => {
@@ -191,7 +186,7 @@ impl PatchContext<'_> {
             block.content.after_patch();
             block.offset = ((block.size + 1) % 2) as f32 * 4.0;
             block.size_offset = -((block.size - 1) / 2);
-            after_patch_block_consumers(block, &self.world.items[..item_count], &self.world.liquids[..liquid_count]);
+            after_patch_block_consumers(block, &self.world.items, &self.world.liquids);
             if let Some(definition) = self.world.logistics.definitions.get(&reference.object_id()).cloned() {
                 match &mut *definition.borrow_mut() {
                     LogisticsBlock::ConsumeGenerator(generator) => generator.after_patch(block),
@@ -221,16 +216,14 @@ impl PatchContext<'_> {
             self.world.team_entries.resolve_mut(reference).after_patch();
             return Ok(());
         }
+        match target {
+            PatchTarget::Item(reference) => { self.world.items.resolve_mut(reference).after_patch(); return Ok(()); }
+            PatchTarget::Liquid(reference) => { self.world.liquids.resolve_mut(reference).after_patch(); return Ok(()); }
+            PatchTarget::Status(reference) => { self.units.as_deref_mut().ok_or("Missing status owner")?.status_effects.resolve_mut(reference).after_patch(); return Ok(()); }
+            _ => {}
+        }
         let key = target.key();
         match key.content_type {
-            ContentType::Item => self.world.items[key.id as usize].after_patch(),
-            ContentType::Liquid => self.world.liquids[key.id as usize].after_patch(),
-            ContentType::Status => self
-                .units
-                .as_deref_mut()
-                .ok_or("Missing status owner while applying afterPatch")?
-                .status_effects[key.id as usize]
-                .after_patch(),
             ContentType::Bullet => {}
             kind => return Err(format!("afterPatch for {} is not implemented", kind.name())),
         }
@@ -250,8 +243,8 @@ impl PatchContext<'_> {
 
 fn after_patch_block_consumers(
     block: &mut crate::world::Block,
-    items: &[crate::type_::Item],
-    liquids: &[crate::type_::Liquid],
+    items: &crate::type_::ItemStore,
+    liquids: &crate::type_::LiquidStore,
 ) {
     // Block.afterPatch reapplies consumer filters, but does not call init or
     // recompute negative liquidCapacity/build times like init_consumers does.
@@ -291,12 +284,12 @@ pub struct DataPatcher {
     used_patches: HashSet<PatchTarget>,
     after_callbacks: Vec<PatchTarget>,
     original_registry: Option<ContentRegistry>,
-    original_item_count: usize,
-    original_liquid_count: usize,
+    original_items: Vec<ContentRef>,
+    original_liquids: Vec<ContentRef>,
     original_blocks: Vec<ContentRef>,
     original_team_entries: Vec<ContentRef>,
     original_units: Option<BTreeMap<ContentId, ContentRef>>,
-    original_status_count: Option<usize>,
+    original_statuses: Option<Vec<ContentRef>>,
     added_content: Vec<PatchTarget>,
     added_vars: Vec<String>,
 }
@@ -316,8 +309,8 @@ impl DataPatcher {
     /// of the same field and are restored in reverse modification order.
     pub fn apply(
         &mut self,
-        patches: &mut Vec<PatchAsset>,
-        content: &mut [ContentAsset],
+        patches: &mut Vec<AssetRef>,
+        content: &mut [AssetRef],
         context: &mut PatchContext<'_>,
     ) -> Result<PatchReport, String> {
         self.apply_with_reload(patches, content, context, true)
@@ -325,8 +318,8 @@ impl DataPatcher {
 
     pub fn apply_with_reload(
         &mut self,
-        patches: &mut Vec<PatchAsset>,
-        content: &mut [ContentAsset],
+        patches: &mut Vec<AssetRef>,
+        content: &mut [AssetRef],
         context: &mut PatchContext<'_>,
         reload_content_world: bool,
     ) -> Result<PatchReport, String> {
@@ -339,26 +332,29 @@ impl DataPatcher {
         }
         self.applied = true;
         self.original_registry = Some(context.registry.clone());
-        self.original_item_count = context.world.items.len();
-        self.original_liquid_count = context.world.liquids.len();
+        self.original_items = context.world.items.snapshot_membership();
+        self.original_liquids = context.world.liquids.snapshot_membership();
         self.original_blocks = context.world.blocks.snapshot_membership();
         self.original_team_entries = context.world.team_entries.snapshot_membership();
         self.original_units = context.units.as_deref().map(|units| units.unit_types.snapshot_membership());
-        self.original_status_count = context
+        self.original_statuses = context
             .units
             .as_deref()
-            .map(|units| units.status_effects.len());
+            .map(|units| units.status_effects.snapshot_membership());
         content.sort_by(|left, right| left.compare_to(right));
         let mut pending = Vec::new();
-        for (index, asset) in content.iter_mut().enumerate() {
-            asset.errored = false;
-            asset.content = None;
-            asset.warnings.clear();
-            if matches!(asset.content_type, ContentType::Item | ContentType::Liquid | ContentType::Block) {
-                context.content_array_fix.set(true);
+        for (index, reference) in content.iter().enumerate() {
+            {
+                let mut asset = reference.content_mut();
+                asset.errored = false;
+                asset.content = None;
+                asset.warnings.clear();
+                if matches!(asset.content_type, ContentType::Item | ContentType::Liquid | ContentType::Block) {
+                    context.content_array_fix.set(true);
+                }
             }
             match super::content_parser::ContentParser::declare(
-                asset,
+                reference,
                 index,
                 context.world,
                 context.units.as_deref_mut(),
@@ -369,6 +365,7 @@ impl DataPatcher {
                     pending.push(value);
                 }
                 Err(error) => {
+                    let mut asset = reference.content_mut();
                     asset.errored = true;
                     asset.warnings.push(error.clone());
                     report.unimplemented.push(error);
@@ -394,18 +391,18 @@ impl DataPatcher {
                 &mut assets,
             ) {
                 Ok(warnings) => {
-                    content[value.asset_index].warnings.extend(warnings.iter().cloned());
+                    content[value.asset_index].content_mut().warnings.extend(warnings.iter().cloned());
                     report.warnings.extend(warnings);
                 }
                 Err(error) => {
-                    content[value.asset_index].errored = true;
-                    content[value.asset_index].warnings.push(error.clone());
+                    content[value.asset_index].content_mut().errored = true;
+                    content[value.asset_index].content_mut().warnings.push(error.clone());
                     report.unimplemented.push(error);
                 }
             }
         }
         for value in &pending {
-            if content[value.asset_index].errored {
+            if content[value.asset_index].content().errored {
                 continue;
             }
             super::content_parser::initialize_init(
@@ -416,7 +413,7 @@ impl DataPatcher {
         }
         // DataPatcher performs all init calls before the virtual postInit pass.
         for value in &pending {
-            if content[value.asset_index].errored {
+            if content[value.asset_index].content().errored {
                 continue;
             }
             super::content_parser::initialize_post(
@@ -427,7 +424,7 @@ impl DataPatcher {
             )?;
         }
         for value in &pending {
-            if content[value.asset_index].errored {
+            if content[value.asset_index].content().errored {
                 continue;
             }
             let name = registry.name(value.key.content_type, value.key.id).unwrap();
@@ -449,6 +446,9 @@ impl DataPatcher {
                         PatchTarget::Block(reference) => crate::logic::LogicObject::Block(reference.clone()),
                         PatchTarget::Weather(reference) => crate::logic::LogicObject::Weather(reference.clone()),
                         PatchTarget::TeamEntry(reference) => crate::logic::LogicObject::TeamEntry(reference.clone()),
+                        PatchTarget::Item(reference) => crate::logic::LogicObject::Item(reference.clone()),
+                        PatchTarget::Liquid(reference) => crate::logic::LogicObject::Liquid(reference.clone()),
+                        PatchTarget::Status(reference) => crate::logic::LogicObject::Status(reference.clone()),
                         PatchTarget::Unit(reference) => crate::logic::LogicObject::UnitType(reference.clone()),
                         PatchTarget::Other(key) => crate::logic::LogicObject::Content {
                             kind: key.content_type as u8,
@@ -467,7 +467,8 @@ impl DataPatcher {
         }
         let mut index = 0;
         while index < patches.len() {
-            let asset = &mut patches[index];
+            let reference = patches[index].clone();
+            let mut asset = reference.patch_mut();
             asset.warnings.clear();
             asset.error = false;
             let parsed = parse_hjson_document(&asset.patch);
@@ -515,6 +516,7 @@ impl DataPatcher {
                 value.remove(name_index);
             }
             asset.json = Jval::Object(value.clone());
+            drop(asset);
             for (field, value) in value {
                 if let Err(error) = self.assign_root(
                     context,
@@ -523,7 +525,7 @@ impl DataPatcher {
                     &value,
                     &mut report,
                 ) {
-                    asset.warnings.push(error.clone());
+                    reference.patch_mut().warnings.push(error.clone());
                     report.warnings.push(error);
                 }
             }
@@ -570,6 +572,9 @@ impl DataPatcher {
             id,
         };
         let target = match kind {
+            ContentType::Item => PatchTarget::Item(registry.item_reference(id)),
+            ContentType::Liquid => PatchTarget::Liquid(registry.liquid_reference(id)),
+            ContentType::Status => PatchTarget::Status(registry.status_reference(id)),
             ContentType::Block => PatchTarget::Block(registry.block_reference(id)),
             ContentType::Unit => PatchTarget::Unit(registry.unit_reference(id)),
             ContentType::Weather => PatchTarget::Weather(registry.weather_reference(id)),
@@ -774,24 +779,23 @@ impl DataPatcher {
         }
         for target in &self.added_content {
             match target {
+                PatchTarget::Item(reference) => context.world.items.resolve_mut(reference).removed = true,
+                PatchTarget::Liquid(reference) => context.world.liquids.resolve_mut(reference).removed = true,
+                PatchTarget::Status(reference) => context.units.as_deref_mut().unwrap().status_effects.resolve_mut(reference).removed = true,
                 PatchTarget::Block(_) => {}
                 PatchTarget::Unit(reference) => {
                     context.units.as_deref_mut().ok_or("Missing added unit owner during unapply")?
                         .resolve_unit_type_mut(reference).removed = true;
                 }
                 PatchTarget::TeamEntry(reference) => context.world.team_entries.resolve_mut(reference).removed = true,
-                target => match target.key().content_type {
-                    ContentType::Item => context.world.items[target.key().id as usize].removed = true,
-                    ContentType::Liquid => context.world.liquids[target.key().id as usize].removed = true,
-                    ContentType::Status => context.units.as_deref_mut()
-                        .ok_or("Missing added status owner during unapply")?
-                        .status_effects[target.key().id as usize].removed = true,
-                    _ => {}
-                },
+                PatchTarget::Weather(_) | PatchTarget::Other(_) => {},
             }
         }
         // Restoring loader membership never destroys original Block or UnitType bodies.
         *context.registry = self.original_registry.take().unwrap();
+        context.world.items.restore_membership(std::mem::take(&mut self.original_items));
+        context.world.liquids.restore_membership(std::mem::take(&mut self.original_liquids));
+        if let Some(original) = self.original_statuses.take() { context.units.as_deref_mut().unwrap().status_effects.restore_membership(original); }
         context.world.blocks.restore_membership(std::mem::take(&mut self.original_blocks));
         context.world.team_entries.restore_membership(std::mem::take(&mut self.original_team_entries));
         if let Some(original) = self.original_units.take() {
@@ -825,17 +829,6 @@ impl DataPatcher {
         self.recorded_shared_fields.clear();
         self.added_content.clear();
         if reload_content_world { fix_content_arrays(context)?; }
-        // Item, liquid and status content retains its existing representation.
-        context.world.items.truncate(self.original_item_count);
-        context.world.liquids.truncate(self.original_liquid_count);
-        if let (Some(units), Some(original_status_count)) = (context.units.as_deref_mut(), self.original_status_count) {
-            units.status_effects.truncate(original_status_count);
-            for effect in &mut units.status_effects {
-                effect.opposites.retain(|id| (*id as usize) < original_status_count);
-                effect.affinities.retain(|id| (*id as usize) < original_status_count);
-                effect.transitions.retain(|id, _| (*id as usize) < original_status_count);
-            }
-        }
         context.refresh_ammo_views();
         Ok(())
     }
@@ -865,15 +858,9 @@ pub fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> 
         if !block.synthetic() { continue; }
         let clear_config = block.last_config.as_deref().is_some_and(|config| match config {
             crate::io::type_io::Object::Block(original) => context.world.resolve_block(original).content.removed,
-            crate::io::type_io::Object::Content(kind, id) => {
-                let index = *id as usize;
-                match kind {
-                    ContentType::Item => context.world.items[index].removed,
-                    ContentType::Liquid => context.world.liquids[index].removed,
-                    ContentType::Status => context.units.as_deref().unwrap().status_effects[index].removed,
-                    _ => false,
-                }
-            }
+            crate::io::type_io::Object::Item(reference) => context.world.items.resolve(reference).removed,
+            crate::io::type_io::Object::Liquid(reference) => context.world.liquids.resolve(reference).removed,
+            crate::io::type_io::Object::Status(reference) => context.units.as_deref().unwrap().status_effects.resolve(reference).removed,
             _ => false,
         });
         let block = context.world.resolve_block_mut(&reference);

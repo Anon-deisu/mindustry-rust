@@ -118,7 +118,7 @@ impl PointDefenseWeapon {
         let bullet_id = base.read(|base| base.bullet);
         let damage = combat.bullet_types[bullet_id as usize].damage
             * unit.damage_multiplier
-            * frame.state.rules.unit_damage(unit.team);
+            * frame.state.rules.borrow().unit_damage(unit.team);
         let target = combat.captured_bullet_mut(&reference);
         if target.damage > damage {
             target.damage -= damage;

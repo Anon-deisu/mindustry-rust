@@ -2,6 +2,7 @@
 use super::{Weather, WeatherKind};
 use crate::{
     ContentId,
+    ctype::ContentRef,
     arc::graphics::Color,
     content::Liquids,
     graphics::draw::{RegionSource, TextureRegion},
@@ -17,12 +18,12 @@ pub struct RainWeather {
     pub size_min: f32,
     pub size_max: f32,
     pub splash_time_scale: f32,
-    pub liquid: ContentId,
+    pub liquid: ContentRef,
     pub splashes: Vec<TextureRegion>,
     pub color: Color,
 }
-impl Default for RainWeather {
-    fn default() -> Self {
+impl RainWeather {
+    pub fn with_liquid(liquid: ContentRef) -> Self {
         Self {
             yspeed: 5.0,
             xspeed: 1.5,
@@ -32,16 +33,16 @@ impl Default for RainWeather {
             size_min: 8.0,
             size_max: 40.0,
             splash_time_scale: 22.0,
-            liquid: Liquids::WATER,
+            liquid,
             splashes: Vec::new(),
             color: Color::rgba8888(0x7a95eaff),
         }
     }
 }
 impl RainWeather {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Weather {
-        let mut weather = Weather::new(id, name);
-        weather.kind = WeatherKind::Rain(Self::default());
+    pub fn new(id: ContentId, name: impl Into<String>, registry: &crate::content::ContentRegistry) -> Weather {
+        let mut weather = Weather::new(id, name, registry);
+        weather.kind = WeatherKind::Rain(Self::with_liquid(registry.liquid_builtin_reference(Liquids::WATER)));
         weather
     }
     pub fn load(&mut self, atlas: &impl RegionSource) {

@@ -28,8 +28,8 @@ pub(crate) struct NativeMarkerResources<'a> {
     pub marker_graphics: &'a mut dyn MarkerGraphics,
 }
 
-struct RendererView<'scope, 'renderer> {
-    owner: &'scope RefCell<&'renderer mut Renderer>,
+pub(crate) struct RendererView<'scope, 'renderer> {
+    pub(crate) owner: &'scope RefCell<&'renderer mut Renderer>,
 }
 impl RegionSource for RendererView<'_, '_> {
     fn region(&self, name: &str) -> TextureRegion {

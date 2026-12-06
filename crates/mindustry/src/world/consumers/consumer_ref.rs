@@ -208,29 +208,29 @@ impl ConsumerRef {
                 Consumer::LiquidFilter(c) => c.filter,
                 Consumer::LiquidFlammable(c) => return c.consumes(liquid),
                 Consumer::Coolant(c) => return c.consumes(liquid),
-                Consumer::Liquid(c) => return c.liquid == liquid.id,
-                Consumer::LandingPadLiquid(c) => return c.liquid.liquid == liquid.id,
-                Consumer::Liquids(c) => return c.liquids.borrow().iter().any(|s| s.borrow().liquid == liquid.id),
+                Consumer::Liquid(c) => return c.liquid.as_ref() == Some(&liquid.reference()),
+                Consumer::LandingPadLiquid(c) => return c.liquid.liquid.as_ref() == Some(&liquid.reference()),
+                Consumer::Liquids(c) => return c.liquids.borrow().iter().any(|s| s.borrow().liquid == liquid.reference()),
                 _ => return false,
             }
         };
         predicate(liquid)
     }
-    pub fn consumed_item(&self, build: &Building, items: &[Item]) -> Option<ContentId> {
+    pub fn consumed_item(&self, build: &Building, items: &crate::type_::ItemStore) -> Option<crate::ctype::ContentRef> {
         if !self.is_item_filter() { return None; }
         super::consume_item_filter::get_consumed(build, items, |item| self.accepts_item(item))
     }
-    pub fn consumed_liquid(&self, build: &Building, liquids: &[crate::type_::Liquid]) -> Option<ContentId> {
+    pub fn consumed_liquid(&self, build: &Building, liquids: &crate::type_::LiquidStore) -> Option<crate::type_::LiquidRef> {
         super::consume_liquid_filter::get_consumed(build, liquids, |liquid| self.accepts_liquid(liquid))
     }
     pub fn efficiency_multiplier(&self, build: &Building, content: ConsumerContext<'_>) -> f32 {
         if self.is_item_filter() {
             let consumed = self.consumed_item(build, content.items);
             if let Consumer::ItemList(consumer) = &*self.borrow() {
-                return consumed.and_then(|id| consumer.item_multipliers.get(&id).copied()).unwrap_or(1.0);
+                return consumed.and_then(|id| consumer.item_multipliers.borrow().get(&id).copied()).unwrap_or(1.0);
             }
             let Some(id) = consumed else { return 0.0; };
-            let item = &content.items[id as usize];
+            let item = content.items.resolve(&id);
             return match &*self.borrow() {
                 Consumer::ItemFlammable(_) => item.flammability,
                 Consumer::ItemExplosive(_) => item.explosiveness,
@@ -242,7 +242,7 @@ impl ConsumerRef {
         if self.is_liquid_filter() {
             let Some(id) = self.consumed_liquid(build, content.liquids) else { return 0.0; };
             return match &*self.borrow() {
-                Consumer::LiquidFlammable(_) => content.liquids[id as usize].flammability,
+                Consumer::LiquidFlammable(_) => content.liquids.resolve(&id).flammability,
                 _ => 1.0,
             };
         }
@@ -265,7 +265,7 @@ impl ConsumerRef {
             let ed = build.edelta(delta);
             if ed <= 0.00000001 { return 0.0; }
             let Some(liquid) = liquid else { return 0.0; };
-            let available = build.liquids.as_ref().unwrap().get(liquid);
+            let available = build.liquids.as_ref().unwrap().get(&liquid);
             let amount = match &*self.borrow() {
                 Consumer::LiquidFilter(c) => c.amount,
                 Consumer::LiquidFlammable(c) => c.amount,
@@ -282,17 +282,17 @@ impl ConsumerRef {
                 let items = c.items.clone();
                 drop(consumer);
                 let multiplier = multiplier.unwrap_or_else(|| self.multiplier(build));
-                if items.borrow().iter().all(|stack| {
-                    let stack = stack.borrow();
+                if items.iter().all(|stack| {
+                            let stack = stack.borrow();
                     let inventory = build.items.as_ref().unwrap();
-                    (stack.item as usize) < inventory.length()
-                        && inventory.has_amount(stack.item, ConsumeItems::required_amount(stack.amount, multiplier))
+                    (stack.item.as_ref().unwrap().id() as usize) < inventory.length()
+                        && inventory.has_amount(stack.item.as_ref().unwrap(), ConsumeItems::required_amount(stack.amount, multiplier))
                 }) { 1.0 } else { 0.0 }
             }
             Consumer::Liquid(c) => {
                 let ed = build.edelta(delta) * state.efficiency_scale;
                 if ed <= 0.00000001 { return 0.0; }
-                let available = build.liquids.as_ref().unwrap().get(c.liquid);
+                let available = build.liquids.as_ref().unwrap().get(c.liquid.as_ref().unwrap());
                 let amount = c.amount * ed;
                 drop(consumer);
                 let multiplier = multiplier.unwrap_or_else(|| self.multiplier(build));
@@ -309,7 +309,7 @@ impl ConsumerRef {
                 c.liquids.borrow().iter().fold(1.0, |min, stack| {
                     let stack = stack.borrow();
                     crate::arc::math::Mathf::min(
-                        build.liquids.as_ref().unwrap().get(stack.liquid)
+                        build.liquids.as_ref().unwrap().get(&stack.liquid)
                             / (stack.amount * ed * multiplier), min,
                     )
                 })
@@ -330,7 +330,7 @@ impl ConsumerRef {
                 _ => unreachable!(),
             } * build.edelta(delta);
             let multiplier = multiplier.unwrap_or_else(|| self.multiplier(build));
-            build.liquids.as_mut().unwrap().remove(liquid, amount * multiplier);
+            build.liquids.as_mut().unwrap().remove(&liquid, amount * multiplier);
             return;
         }
         let consumer = self.borrow();
@@ -339,18 +339,18 @@ impl ConsumerRef {
             // this local-only update holds the consumer's RefCell borrow.
             Consumer::ItemExplode(_) => unreachable!("ConsumeItemExplode updates through the canonical consumption pass"),
             Consumer::LandingPadLiquid(c) => {
-                let liquid = c.liquid.liquid;
+                let liquid = c.liquid.liquid.as_ref().unwrap().clone();
                 let amount = c.liquid.amount * build.edelta(delta);
                 drop(consumer);
                 let multiplier = multiplier.unwrap_or_else(|| self.multiplier(build));
-                build.liquids.as_mut().unwrap().remove(liquid, amount * multiplier);
+                build.liquids.as_mut().unwrap().remove(&liquid, amount * multiplier);
             }
             Consumer::Liquid(c) => {
-                let liquid = c.liquid;
+                let liquid = c.liquid.as_ref().unwrap().clone();
                 let amount = c.amount * build.edelta(delta);
                 drop(consumer);
                 let multiplier = multiplier.unwrap_or_else(|| self.multiplier(build));
-                build.liquids.as_mut().unwrap().remove(liquid, amount * multiplier);
+                build.liquids.as_mut().unwrap().remove(&liquid, amount * multiplier);
             }
             Consumer::Liquids(_) => {
                 drop(consumer);
@@ -360,7 +360,7 @@ impl ConsumerRef {
                 for stack in c.liquids.borrow().iter() {
                     let stack = stack.borrow();
                     let amount = stack.amount * build.edelta(delta) * multiplier;
-                    build.liquids.as_mut().unwrap().remove(stack.liquid, amount);
+                    build.liquids.as_mut().unwrap().remove(&stack.liquid, amount);
                 }
             }
             _ => {}
@@ -373,7 +373,7 @@ impl ConsumerRef {
         if self.is_item_explode() { return; }
         if self.is_item_filter() {
             if let Some(item) = self.consumed_item(build, content.items) {
-                build.items.as_mut().unwrap().remove(item, 1);
+                build.items.as_mut().unwrap().remove(&item, 1);
             }
         } else if matches!(&*self.borrow(), Consumer::Items(_)) {
             let items = {
@@ -383,13 +383,13 @@ impl ConsumerRef {
             };
             let length = items.len();
             for index in 0..length {
-                let reference = items.borrow()[index].clone();
+                let reference = items.get(index).unwrap();
                 let (item, amount) = {
                     let stack = reference.borrow();
-                    (stack.item, stack.amount)
+                    (stack.item.clone().unwrap(), stack.amount)
                 };
                 let multiplier = multiplier.unwrap_or_else(|| self.multiplier(build));
-                build.items.as_mut().unwrap().remove(item, ConsumeItems::required_amount(amount, multiplier));
+                build.items.as_mut().unwrap().remove(&item, ConsumeItems::required_amount(amount, multiplier));
             }
         }
     }
@@ -402,9 +402,9 @@ impl ConsumerRef {
                 let filter = c.filter;
                 drop(consumer);
                 let stacks = content.items.iter().filter(|item| filter(item))
-                    .map(|item| crate::type_::ItemStack { item: item.id, amount: 1 }).collect();
+                    .map(|item| crate::type_::ItemStackRef::from_item(item.reference(), 1)).collect();
                 stats.add(stat, StatValue::Items {
-                    stacks,
+                    stacks: crate::type_::ItemStackArrayRef::from_stacks(stacks),
                     display_name: true,
                     time_period: (stats.time_period >= 0.0).then_some(stats.time_period),
                 });
@@ -416,8 +416,8 @@ impl ConsumerRef {
                     let consumer = self.borrow();
                     let Consumer::ItemEfficiency(c) = &*consumer else { unreachable!() };
                     let duration = c.item_duration_multipliers.as_ref()
-                        .and_then(|durations| durations.get(&item.id).copied()).unwrap_or(1.0);
-                    (item.id, 1.0, duration)
+                        .and_then(|durations| durations.borrow().get(&item.reference()).copied()).unwrap_or(1.0);
+                    (item.reference(), 1.0, duration)
                 }).collect();
                 stats.add(stat, StatValue::ItemEfficiency { entries, time_period: stats.time_period });
             }
@@ -426,7 +426,7 @@ impl ConsumerRef {
                 let filter = c.filter;
                 drop(consumer);
                 let values = content.liquids.iter().filter(|liquid| filter(liquid))
-                    .map(|liquid| stat_values::liquid(liquid.id, amount, true)).collect();
+                    .map(|liquid| stat_values::liquid(liquid.reference(), amount, true)).collect();
                 stats.add(stat, StatValue::Sequence(values));
             }
             _ => consumer.display(stats, content),

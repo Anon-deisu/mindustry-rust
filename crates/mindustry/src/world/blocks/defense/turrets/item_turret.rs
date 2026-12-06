@@ -1,15 +1,15 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/ItemTurret.java
 use super::{Turret, TurretBuild, turret::TurretEvent};
-use crate::{ContentId, entities::bullet::BulletDefinition};
+use crate::{ContentId, entities::bullet::BulletDefinition, type_::ItemRef};
 use std::{
-    collections::BTreeMap,
+    collections::HashMap,
     io::{Read, Write},
 };
 #[derive(Debug)]
 pub struct ItemTurret {
     pub turret: Turret,
-    pub ammo_types: Vec<(ContentId, ContentId)>,
-    pub ammo_multipliers: BTreeMap<ContentId, f32>,
+    pub ammo_types: Vec<(ItemRef, ContentId)>,
+    pub ammo_multipliers: HashMap<ItemRef, f32>,
 }
 impl std::ops::Deref for ItemTurret {
     type Target = Turret;
@@ -29,23 +29,23 @@ impl ItemTurret {
         Self {
             turret,
             ammo_types: Vec::new(),
-            ammo_multipliers: BTreeMap::new(),
+            ammo_multipliers: HashMap::new(),
         }
     }
-    pub fn bullet(&self, item: ContentId) -> Option<ContentId> {
+    pub fn bullet(&self, item: &ItemRef) -> Option<ContentId> {
         self.ammo_types
             .iter()
-            .find(|entry| entry.0 == item)
+            .find(|entry| &entry.0 == item)
             .map(|entry| entry.1)
     }
     pub fn init(&mut self, block: &mut crate::world::Block, bullets: &[BulletDefinition]) {
-        for &(item, bullet) in &self.ammo_types {
+        for (item, bullet) in &self.ammo_types {
             self.ammo_multipliers
-                .insert(item, bullets[bullet as usize].ammo_multiplier);
+                .insert(item.clone(), bullets[*bullet as usize].ammo_multiplier);
             if self.turret.target_ground {
                 block.place_overlap_range = block.place_overlap_range.max(
                     self.turret.range
-                        + bullets[bullet as usize].range_change
+                        + bullets[*bullet as usize].range_change
                         + self.turret.place_overlap_margin,
                 );
             }
@@ -53,22 +53,22 @@ impl ItemTurret {
         self.turret.init(block);
     }
     pub fn limit_range(&self, bullets: &mut [BulletDefinition], margin: f32) {
-        for &(_, bullet) in &self.ammo_types {
+        for (_, bullet) in &self.ammo_types {
             self.turret
-                .limit_range(&mut bullets[bullet as usize], margin);
+                .limit_range(&mut bullets[*bullet as usize], margin);
         }
     }
-    pub fn accept_item(&self, state: &TurretBuild, item: ContentId) -> bool {
+    pub fn accept_item(&self, state: &TurretBuild, item: &ItemRef) -> bool {
         self.ammo_multipliers
-            .get(&item)
+            .get(item)
             .is_some_and(|mult| state.total_ammo as f32 + mult <= self.max_ammo as f32)
     }
-    pub fn accept_stack(&self, state: &TurretBuild, item: ContentId, amount: i32) -> i32 {
-        self.ammo_multipliers.get(&item).map_or(0, |mult| {
+    pub fn accept_stack(&self, state: &TurretBuild, item: &ItemRef, amount: i32) -> i32 {
+        self.ammo_multipliers.get(item).map_or(0, |mult| {
             (((self.max_ammo - state.total_ammo) as f32 / mult) as i32).min(amount)
         })
     }
-    pub fn handle_item(&self, state: &mut TurretBuild, item: ContentId, pyratite: bool) {
+    pub fn handle_item(&self, state: &mut TurretBuild, item: &ItemRef, pyratite: bool) {
         if pyratite {
             state.events.push(TurretEvent::Trigger("flameAmmo".into()));
         }
@@ -79,18 +79,18 @@ impl ItemTurret {
         }
         self.handle_item_ammo(state, item);
     }
-    pub fn handle_item_ammo(&self, state: &mut TurretBuild, item: ContentId) {
-        let Some(&multiplier) = self.ammo_multipliers.get(&item) else {
+    pub fn handle_item_ammo(&self, state: &mut TurretBuild, item: &ItemRef) {
+        let Some(&multiplier) = self.ammo_multipliers.get(item) else {
             return;
         };
         state.total_ammo = (state.total_ammo as f32 + multiplier) as i32;
-        if let Some(index) = state.ammo.iter().position(|entry| entry.item == item) {
+        if let Some(index) = state.ammo.iter().position(|entry| &entry.item == item) {
             state.ammo[index].amount = (state.ammo[index].amount as f32 + multiplier) as i32;
             let last = state.ammo.len() - 1;
             state.ammo.swap(index, last);
         } else {
             state.ammo.push(ItemEntry {
-                item,
+                item: item.clone(),
                 amount: multiplier as i32,
             });
         }
@@ -98,7 +98,7 @@ impl ItemTurret {
     pub fn handle_stack(
         &self,
         state: &mut TurretBuild,
-        item: ContentId,
+        item: &ItemRef,
         amount: i32,
         pyratite: bool,
     ) {
@@ -106,14 +106,14 @@ impl ItemTurret {
             self.handle_item(state, item, pyratite);
         }
     }
-    pub fn remove_stack(&self, _item: ContentId, _amount: i32) -> i32 {
+    pub fn remove_stack(&self, _item: &ItemRef, _amount: i32) -> i32 {
         0
     }
     pub fn write_state(&self, state: &TurretBuild, output: &mut impl Write) -> std::io::Result<()> {
         state.write_base(output)?;
         output.write_all(&[state.ammo.len() as u8])?;
         for entry in &state.ammo {
-            output.write_all(&entry.item.to_be_bytes())?;
+            output.write_all(&entry.item.id().to_be_bytes())?;
             output.write_all(&(entry.amount as i16).to_be_bytes())?;
         }
         Ok(())
@@ -123,15 +123,16 @@ impl ItemTurret {
         state: &mut TurretBuild,
         input: &mut impl Read,
         revision: i8,
+        resolve_item: impl FnMut(ContentId) -> Option<ItemRef>,
     ) -> std::io::Result<()> {
-        self.read_state_mapped(state, input, revision, Some)
+        self.read_state_mapped(state, input, revision, resolve_item)
     }
     pub fn read_state_mapped(
         &self,
         state: &mut TurretBuild,
         input: &mut impl Read,
         revision: i8,
-        mut item_map: impl FnMut(ContentId) -> Option<ContentId>,
+        mut item_map: impl FnMut(ContentId) -> Option<ItemRef>,
     ) -> std::io::Result<()> {
         state.read_base(input, revision)?;
         state.ammo.clear();
@@ -147,7 +148,7 @@ impl ItemTurret {
                 read_short(input)?
             };
             let amount = (read_short(input)? as i32).min(self.max_ammo);
-            if let Some(item) = item_map(item).filter(|&item| self.bullet(item).is_some()) {
+            if let Some(item) = item_map(item).filter(|item| self.bullet(item).is_some()) {
                 state.total_ammo += amount;
                 state.ammo.push(ItemEntry { item, amount });
             }
@@ -157,7 +158,7 @@ impl ItemTurret {
 }
 #[derive(Clone, Debug)]
 pub struct ItemEntry {
-    pub item: ContentId,
+    pub item: ItemRef,
     pub amount: i32,
 }
 fn read_short(input: &mut impl Read) -> std::io::Result<i16> {

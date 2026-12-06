@@ -32,7 +32,7 @@ impl SectorDamage {
         // Every source tile is enqueued, including linked enemy-core tiles.
         for tile in &world.tiles {
             if (is_core(world, &tile.block)
-                && tile_team(world, tile) == frame.state.rules.wave_team)
+                && tile_team(world, tile) == frame.state.rules.borrow().wave_team)
                 || tile.overlay == world.block_ref(Blocks::SPAWN)
             {
                 frontier.push_back((tile.x as i32, tile.y as i32));
@@ -43,7 +43,7 @@ impl SectorDamage {
         let core = frame
             .state
             .teams
-            .cores(frame.state.rules.default_team)
+            .cores(frame.state.rules.borrow().default_team)
             .first()
             .cloned();
         if let Some(core) = core.filter(|_| !frontier.is_empty()) {
@@ -85,7 +85,7 @@ impl SectorDamage {
                                     let other = world.tiles.getn(wx, wy);
                                     if !is_core(world, &other.block) {
                                         sum += if tile_team(world, other)
-                                            == frame.state.rules.default_team
+                                            == frame.state.rules.borrow().default_team
                                         {
                                             let size = world.resolve_block(&other.block).size;
                                             world.buildings[&other.build_id().unwrap()].health
@@ -118,7 +118,7 @@ impl SectorDamage {
                             {
                                 let other = world.tiles.getn(wx, wy);
                                 if let Some(id) = other.build_id() {
-                                    if tile_team(world, other) == frame.state.rules.default_team
+                                    if tile_team(world, other) == frame.state.rules.borrow().default_team
                                         && !is_core(world, &other.block)
                                     {
                                         rubble(world, frame, wx, wy, id);
@@ -166,7 +166,7 @@ impl SectorDamage {
             let cores = frame
                 .state
                 .teams
-                .cores(frame.state.rules.default_team)
+                .cores(frame.state.rules.borrow().default_team)
                 .to_vec();
             for reference in cores {
                 let core = world.resolve_building_ref(access.world, &reference, None);
@@ -198,7 +198,7 @@ impl SectorDamage {
                         let other = world.tiles.getn(cx, cy);
                         let mut result_damage = current_damage;
                         if other.build.is_some()
-                            && tile_team(world, other) == frame.state.rules.default_team
+                            && tile_team(world, other) == frame.state.rules.borrow().default_team
                         {
                             let id = other.build_id().unwrap();
                             let core = is_core(world, &other.block);

@@ -23,7 +23,7 @@ pub struct BuildingIndexContext<'a> {
     owners: crate::world::building_ref::BuildingRefParts<'a>,
     detached_buildings: &'a [&'a Building],
     detached_units: &'a [&'a crate::entities::Unit],
-    detached_payloads: &'a [&'a crate::world::blocks::payloads::BuildPayload],
+    detached_payloads: &'a [&'a crate::world::blocks::payloads::BuildingOwnedState],
 }
 impl<'a> BuildingIndexContext<'a> {
     pub fn new(world: &'a World, units: &'a crate::entities::UnitWorld) -> Self {
@@ -38,7 +38,7 @@ impl<'a> BuildingIndexContext<'a> {
         mut self,
         buildings: &'a [&'a Building],
         units: &'a [&'a crate::entities::Unit],
-        payloads: &'a [&'a crate::world::blocks::payloads::BuildPayload],
+        payloads: &'a [&'a crate::world::blocks::payloads::BuildingOwnedState],
     ) -> Self {
         self.detached_buildings = buildings;
         self.detached_units = units;
@@ -48,11 +48,10 @@ impl<'a> BuildingIndexContext<'a> {
     fn resolve(&self, reference: &BuildingRef) -> &'a Building {
         self.owners.resolve(reference, self.detached_buildings, self.detached_units, self.detached_payloads)
     }
-    fn find_payload(&self, reference: &BuildingRef) -> Option<&'a crate::world::blocks::payloads::BuildPayload> {
-        use crate::world::building_ref::{find_in_build_payload, find_in_unit};
+    fn find_payload(&self, reference: &BuildingRef) -> Option<&'a crate::world::blocks::payloads::BuildingOwnedState> {
+        use crate::world::building_ref::find_in_build_payload;
         self.detached_payloads.iter()
             .find_map(|payload| find_in_build_payload(payload, reference))
-            .or_else(|| self.detached_units.iter().find_map(|unit| find_in_unit(unit, reference)))
             .or_else(|| self.owners.find_payload(reference))
     }
 }
@@ -65,7 +64,7 @@ pub struct BlockIndexer {
     wall_ores: Vec<Option<OreQuadrants>>,
     all_ores: Vec<i32>,
     all_wall_ores: Vec<i32>,
-    all_present_ores: Vec<ContentId>,
+    all_present_ores: Vec<ContentRef>,
     damaged: RefCell<[Vec<EntityId>; 256]>,
     was_damaged: HashSet<EntityId>,
     flags: Vec<Vec<Vec<EntityId>>>,
@@ -133,50 +132,50 @@ impl BlockIndexer {
             );
             if tile.block == air {
                 if let Some(item) =
-                    Self::drop(world, tile).filter(|&item| (item as usize) < self.ores.len())
+                    Self::drop(world, tile).filter(|item| (item.id() as usize) < self.ores.len())
                 {
-                    let quadrant = self.ores[item as usize].get_or_insert_with(|| {
+                    let quadrant = self.ores[item.id() as usize].get_or_insert_with(|| {
                         vec![vec![Vec::new(); self.quad_height]; self.quad_width]
                     });
                     quadrant[qx][qy].push(tile.pos());
-                    self.all_ores[item as usize] += 1;
+                    self.all_ores[item.id() as usize] += 1;
                 }
             } else if let Some(item) =
-                Self::wall_drop(world, tile).filter(|&item| (item as usize) < self.wall_ores.len())
+                Self::wall_drop(world, tile).filter(|item| (item.id() as usize) < self.wall_ores.len())
             {
-                let quadrant = self.wall_ores[item as usize].get_or_insert_with(|| {
+                let quadrant = self.wall_ores[item.id() as usize].get_or_insert_with(|| {
                     vec![vec![Vec::new(); self.quad_height]; self.quad_width]
                 });
                 quadrant[qx][qy].push(tile.pos());
-                self.all_wall_ores[item as usize] += 1;
+                self.all_wall_ores[item.id() as usize] += 1;
             }
         }
-        self.update_present_ores();
+        self.update_present_ores(world);
     }
-    pub fn drop(world: &World, tile: &Tile) -> Option<ContentId> {
+    pub fn drop(world: &World, tile: &Tile) -> Option<ContentRef> {
         world
             .resolve_block(&tile.overlay)
-            .item_drop
-            .or(world.resolve_block(&tile.floor).item_drop)
+            .item_drop.clone()
+            .or_else(|| world.resolve_block(&tile.floor).item_drop.clone())
     }
-    pub fn wall_drop(world: &World, tile: &Tile) -> Option<ContentId> {
+    pub fn wall_drop(world: &World, tile: &Tile) -> Option<ContentRef> {
         let block = world.resolve_block(&tile.block);
         if !block.solid {
             return None;
         }
-        block.item_drop.or_else(|| {
+        block.item_drop.clone().or_else(|| {
             (world.floor(&tile.overlay).unwrap().wall_ore && !block.synthetic())
-                .then(|| world.resolve_block(&tile.overlay).item_drop)
+                .then(|| world.resolve_block(&tile.overlay).item_drop.clone())
                 .flatten()
         })
     }
-    fn update_present_ores(&mut self) {
+    fn update_present_ores(&mut self, world: &World) {
         self.all_present_ores = (0..self.ores.len())
             .filter(|&id| self.all_ores[id] > 0 || self.all_wall_ores[id] > 0)
-            .map(|id| id as ContentId)
+            .map(|id| world.items.current_ref(id as ContentId))
             .collect();
     }
-    pub fn all_present_ores(&self) -> &[ContentId] {
+    pub fn all_present_ores(&self) -> &[ContentRef] {
         &self.all_present_ores
     }
     pub fn has_building_tree(&self, team: TeamId) -> bool {
@@ -242,14 +241,14 @@ impl BlockIndexer {
             visit_turret_tree(tree, visitor);
         }
     }
-    pub fn has_ore(&self, item: ContentId) -> bool {
+    pub fn has_ore(&self, item: &ContentRef) -> bool {
         self.all_ores
-            .get(item as usize)
+            .get(item.id() as usize)
             .is_some_and(|&count| count > 0)
     }
-    pub fn has_wall_ore(&self, item: ContentId) -> bool {
+    pub fn has_wall_ore(&self, item: &ContentRef) -> bool {
         self.all_wall_ores
-            .get(item as usize)
+            .get(item.id() as usize)
             .is_some_and(|&count| count > 0)
     }
     pub fn is_block_present(&self, block: ContentId) -> bool {
@@ -264,7 +263,7 @@ impl BlockIndexer {
         &self.floor_flags.as_ref().unwrap()[flag as usize]
     }
     pub fn enemy_flagged(&self, team: TeamId, flag: BlockFlag, state: &GameState) -> Vec<EntityId> {
-        self.enemy_flagged_parts(team, flag, &state.teams.present, state.rules.core_capture)
+        self.enemy_flagged_parts(team, flag, &state.teams.present, state.rules.borrow().core_capture)
     }
     pub fn enemy_flagged_parts(
         &self,
@@ -322,46 +321,46 @@ impl BlockIndexer {
         let mut changed = false;
         let air = world.block_ref(crate::content::Blocks::AIR);
         if tile.block == air {
-            if let Some(item) = drop.filter(|&item| (item as usize) < self.ores.len()) {
-                let quadrant = self.ores[item as usize].get_or_insert_with(|| {
+            if let Some(item) = drop.filter(|item| (item.id() as usize) < self.ores.len()) {
+                let quadrant = self.ores[item.id() as usize].get_or_insert_with(|| {
                     vec![vec![Vec::new(); self.quad_height]; self.quad_width]
                 });
                 if !quadrant[qx][qy].contains(&tile.pos()) {
                     quadrant[qx][qy].push(tile.pos());
-                    changed |= self.all_ores[item as usize] == 0;
-                    self.all_ores[item as usize] += 1;
+                    changed |= self.all_ores[item.id() as usize] == 0;
+                    self.all_ores[item.id() as usize] += 1;
                 }
             }
             if let Some(item) = wall_drop {
-                if let Some(quadrants) = &mut self.wall_ores[item as usize] {
+                if let Some(quadrants) = &mut self.wall_ores[item.id() as usize] {
                     if remove_unordered(&mut quadrants[qx][qy], tile.pos()) {
-                        changed |= self.all_wall_ores[item as usize] == 1;
-                        self.all_wall_ores[item as usize] -= 1;
+                        changed |= self.all_wall_ores[item.id() as usize] == 1;
+                        self.all_wall_ores[item.id() as usize] -= 1;
                     }
                 }
             }
         } else {
-            if let Some(item) = wall_drop.filter(|&item| (item as usize) < self.wall_ores.len()) {
-                let quadrant = self.wall_ores[item as usize].get_or_insert_with(|| {
+            if let Some(item) = wall_drop.filter(|item| (item.id() as usize) < self.wall_ores.len()) {
+                let quadrant = self.wall_ores[item.id() as usize].get_or_insert_with(|| {
                     vec![vec![Vec::new(); self.quad_height]; self.quad_width]
                 });
                 if !quadrant[qx][qy].contains(&tile.pos()) {
                     quadrant[qx][qy].push(tile.pos());
-                    changed |= self.all_wall_ores[item as usize] == 0;
-                    self.all_wall_ores[item as usize] += 1;
+                    changed |= self.all_wall_ores[item.id() as usize] == 0;
+                    self.all_wall_ores[item.id() as usize] += 1;
                 }
             }
-            if let Some(item) = drop.filter(|&item| (item as usize) < self.ores.len()) {
-                if let Some(quadrants) = &mut self.ores[item as usize] {
+            if let Some(item) = drop.filter(|item| (item.id() as usize) < self.ores.len()) {
+                if let Some(quadrants) = &mut self.ores[item.id() as usize] {
                     if remove_unordered(&mut quadrants[qx][qy], tile.pos()) {
-                        changed |= self.all_ores[item as usize] == 1;
-                        self.all_ores[item as usize] -= 1;
+                        changed |= self.all_ores[item.id() as usize] == 1;
+                        self.all_ores[item.id() as usize] -= 1;
                     }
                 }
             }
         }
         if changed {
-            self.update_present_ores();
+            self.update_present_ores(world);
         }
     }
     pub fn remove_index(
@@ -501,7 +500,7 @@ impl BlockIndexer {
         world: &World,
         x: f32,
         y: f32,
-        item: ContentId,
+        item: &ContentRef,
     ) -> Option<TilePosition> {
         self.closest_ore(world, x, y, item, false)
     }
@@ -510,7 +509,7 @@ impl BlockIndexer {
         world: &World,
         x: f32,
         y: f32,
-        item: ContentId,
+        item: &ContentRef,
     ) -> Option<TilePosition> {
         self.closest_ore(world, x, y, item, true)
     }
@@ -519,11 +518,11 @@ impl BlockIndexer {
         world: &World,
         x: f32,
         y: f32,
-        item: ContentId,
+        item: &ContentRef,
         wall: bool,
     ) -> Option<TilePosition> {
         let quadrants = (if wall { &self.wall_ores } else { &self.ores })
-            .get(item as usize)?
+            .get(item.id() as usize)?
             .as_ref()?;
         let mut best = None;
         let mut distance = 0.0;

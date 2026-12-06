@@ -1,10 +1,10 @@
 // Source: core/src/mindustry/world/blocks/production/SolidPump.java
 use super::{ProductionBlock, ProductionContext, ProductionEffect, Pump, PumpBuild, lerp_delta};
-use crate::{ContentId, world::{Block, Building, Definition}};
+use crate::{ctype::ContentRef, world::{Block, Building, Definition}};
 
 pub struct SolidPump {
     pub pump: Pump,
-    pub result: ContentId,
+    pub result: ContentRef,
     pub update_effect_chance: f32,
     pub update_effect: String,
     pub rotate_speed: f32,
@@ -12,7 +12,7 @@ pub struct SolidPump {
     pub attribute: Option<usize>,
 }
 impl SolidPump {
-    pub fn new(block: &mut Block, water: ContentId) -> Self {
+    pub fn new(block: &mut Block, water: ContentRef) -> Self {
         let pump = Pump::new(block);
         block.has_power = true;
         Self {
@@ -72,7 +72,7 @@ impl SolidPumpBuild {
         self.type_liquid(block) < definition.liquid_capacity - 0.01
     }
     pub fn type_liquid(&self, block: &SolidPump) -> f32 {
-        self.pump.base.liquids.as_ref().unwrap().get(block.result)
+        self.pump.base.liquids.as_ref().unwrap().get(&block.result)
     }
     pub fn on_proximity_update(
         &mut self,
@@ -102,7 +102,7 @@ impl SolidPumpBuild {
                 _ => unreachable!(),
             };
             let base = context.block(definition.content_ref());
-            self.pump.liquid_drop = Some(block.result);
+            self.pump.liquid_drop = Some(block.result.clone());
             let fraction = (self.valid_tiles
                 + self.boost
                 + block.attribute.map_or(0.0, |attribute| {
@@ -118,7 +118,7 @@ impl SolidPumpBuild {
                         * fraction
                         * self.pump.base.efficiency,
                 );
-                self.pump.base.liquids.as_mut().unwrap().add(block.result, amount);
+                self.pump.base.liquids.as_mut().unwrap().add(&block.result, amount);
                 self.last_pump = amount / delta;
                 self.warmup = lerp_delta(self.warmup, 1.0, 0.02, delta);
                 Some((self.pump.base.delta(delta) * block.update_effect_chance) as f64)
@@ -143,8 +143,8 @@ impl SolidPumpBuild {
         let result = {
             let config = definition.borrow();
             match &*config {
-                ProductionBlock::SolidPump(block) => block.result,
-                ProductionBlock::Fracker(block) => block.pump.result,
+                ProductionBlock::SolidPump(block) => block.result.clone(),
+                ProductionBlock::Fracker(block) => block.pump.result.clone(),
                 _ => unreachable!(),
             }
         };

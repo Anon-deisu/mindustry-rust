@@ -61,13 +61,13 @@ impl World {
         let building = &self.buildings[&id];
         let (block, position) = (building.block.clone(), building.tile);
         if definition_matches(self.logistics.definitions.get(&block.object_id()), |definition| matches!(definition, LogisticsBlock::LiquidSource(_))) {
-            let source=match value {Object::Null=>Some(None),Object::Content(ContentType::Liquid,id)=>Some((!self.liquids[*id as usize].removed).then_some(*id)),_=>None};
+            let source=match value {Object::Null=>Some(None),Object::Liquid(reference)=>Some((!self.liquids.resolve(reference).removed).then(|| reference.clone())),_=>None};
             if let Some(source)=source {let LogisticsState::LiquidSource(state)=self.logistics.states.get_mut(&position).unwrap() else {unreachable!()};state.source=source;return Ok(());}
         }
         if definition_matches(self.cargo.definitions.get(&block.object_id()), |definition| matches!(definition, CargoDefinition::UnloadPoint(_))) {
             let item = match value {
                 Object::Null => Some(None),
-                Object::Content(ContentType::Item, item) => Some(Some(*item)),
+                Object::Item(item) => Some(Some(item.clone())),
                 _ => None,
             };
             if let Some(item) = item {
@@ -94,7 +94,7 @@ impl World {
                     | LogisticsBlock::DirectionalUnloader(_))) {
             let item = match value {
                 Object::Null => Some(None),
-                Object::Content(ContentType::Item, item) => Some(Some(*item)),
+                Object::Item(item) => Some(Some(item.clone())),
                 _ => None,
             };
             if let Some(item) = item {
@@ -110,7 +110,7 @@ impl World {
             let applied = match value {
                 Object::Integer(link) => Some(self.configure_item_bridge(position, *link)),
                 Object::Point2(offset) => {
-                    Some(self.configure_item_bridge_offset(position, [offset.x, offset.y]))
+                    Some(self.configure_item_bridge_offset(position, [offset.borrow().x, offset.borrow().y]))
                 }
                 _ => None,
             };
@@ -131,7 +131,7 @@ impl World {
                 }
                 Object::Point2Array(offsets) => {
                     let offsets: Vec<_> =
-                        offsets.iter().map(|offset| [offset.x, offset.y]).collect();
+                        offsets.borrow().iter().map(|offset| { let p = offset.borrow(); [p.x, p.y] }).collect();
                     self.configure_power_offsets(position, &offsets);
                     return Ok(());
                 }
@@ -210,19 +210,19 @@ impl World {
         }
 
         if let Some(state) = self.logistics.states.get(&position) {
-            if let LogisticsState::LiquidSource(state)=state {return Ok(state.source.map_or(Object::Null,|id|Object::Content(ContentType::Liquid,id)));}
+            if let LogisticsState::LiquidSource(state)=state {return Ok(state.source.clone().map_or(Object::Null,Object::Liquid));}
             let item = match state {
-                LogisticsState::ItemSource(state) => Some(state.output_item),
-                LogisticsState::Sorter(state) => Some(state.sort_item),
-                LogisticsState::DuctRouter(state) => Some(state.sort_item),
-                LogisticsState::StackRouter(state) => Some(state.router.sort_item),
-                LogisticsState::Unloader(state) => Some(state.sort_item),
-                LogisticsState::DirectionalUnloader(state) => Some(state.unload_item),
+                LogisticsState::ItemSource(state) => Some(state.output_item.clone()),
+                LogisticsState::Sorter(state) => Some(state.sort_item.clone()),
+                LogisticsState::DuctRouter(state) => Some(state.sort_item.clone()),
+                LogisticsState::StackRouter(state) => Some(state.router.sort_item.clone()),
+                LogisticsState::Unloader(state) => Some(state.sort_item.clone()),
+                LogisticsState::DirectionalUnloader(state) => Some(state.unload_item.clone()),
                 _ => None,
             };
             if let Some(item) = item {
                 return Ok(item.map_or(Object::Null, |item| {
-                    Object::Content(ContentType::Item, item)
+                    Object::Item(item)
                 }));
             }
         }
@@ -232,13 +232,13 @@ impl World {
             let offset = self
                 .item_bridge_offset(position)
                 .ok_or_else(|| unavailable(self, &block, "bridge configuration state"))?;
-            return Ok(Object::Point2(Point2::new(offset[0], offset[1])));
+            return Ok(Object::Point2(Point2::new(offset[0], offset[1]).into()));
         }
         if PowerNode::definition(self, position).is_some() {
             return Ok(Object::Point2Array(
                 self.power_link_offsets(position)
                     .into_iter()
-                    .map(|offset| Point2::new(offset[0], offset[1]))
+                    .map(|offset| Point2::new(offset[0], offset[1]).into())
                     .collect(),
             ));
         }
@@ -305,7 +305,7 @@ fn cargo_configuration(world: &World, reference: &BuildingRef) -> Object {
     let CargoState::UnloadPoint(state) = &*body else {
         unreachable!("item configuration belongs to UnitCargoUnloadPoint");
     };
-    state.item.map_or(Object::Null, |item| Object::Content(ContentType::Item, item))
+    state.item.clone().map_or(Object::Null, Object::Item)
 }
 
 /// Reads Building.config() from its actual allocation, including carried and
@@ -329,9 +329,7 @@ pub fn configuration_for_reference_detached(
         return Ok(value);
     }
     let parts = world.building_ref_parts(units);
-    let payload = detached_units.iter()
-        .find_map(|unit| crate::world::building_ref::find_in_unit(unit, reference))
-        .or_else(|| parts.find_payload(reference));
+    let payload = world.building_owned_state(reference);
     let building = parts.resolve(reference, detached_buildings, detached_units, &[]);
     if definition_matches(world.cargo.definitions.get(&building.block.object_id()), |definition| matches!(definition, CargoDefinition::UnloadPoint(_))) {
         return Ok(cargo_configuration(world, reference));
@@ -342,20 +340,20 @@ pub fn configuration_for_reference_detached(
         .get_ref(reference)
         .or_else(|| payload.and_then(|payload| payload.logistics.as_deref()));
     if let Some(state) = logistics {
-        if let LogisticsState::LiquidSource(state)=state {return Ok(state.source.map_or(Object::Null,|id|Object::Content(ContentType::Liquid,id)));}
+        if let LogisticsState::LiquidSource(state)=state {return Ok(state.source.clone().map_or(Object::Null,Object::Liquid));}
         let item = match state {
-            LogisticsState::ItemSource(state) => Some(state.output_item),
-                LogisticsState::Sorter(state) => Some(state.sort_item),
-            LogisticsState::DuctRouter(state) => Some(state.sort_item),
-            LogisticsState::StackRouter(state) => Some(state.router.sort_item),
-            LogisticsState::Unloader(state) => Some(state.sort_item),
-            LogisticsState::DirectionalUnloader(state) => Some(state.unload_item),
-            LogisticsState::LandingPad(state) => Some(state.config),
+            LogisticsState::ItemSource(state) => Some(state.output_item.clone()),
+                LogisticsState::Sorter(state) => Some(state.sort_item.clone()),
+            LogisticsState::DuctRouter(state) => Some(state.sort_item.clone()),
+            LogisticsState::StackRouter(state) => Some(state.router.sort_item.clone()),
+            LogisticsState::Unloader(state) => Some(state.sort_item.clone()),
+            LogisticsState::DirectionalUnloader(state) => Some(state.unload_item.clone()),
+            LogisticsState::LandingPad(state) => Some(state.config.clone()),
             _ => None,
         };
         if let Some(item) = item {
             return Ok(item.map_or(Object::Null, |item| {
-                Object::Content(ContentType::Item, item)
+                Object::Item(item)
             }));
         }
         let link = match state {
@@ -370,7 +368,7 @@ pub fn configuration_for_reference_detached(
             return Ok(Object::Point2(Point2::new(
                 (link >> 16) as i16 as i32 - building.tile_x(),
                 link as i16 as i32 - building.tile_y(),
-            )));
+            ).into()));
         }
         if matches!(state, LogisticsState::PowerNode | LogisticsState::LongPowerNode(_)) {
             return Ok(Object::Point2Array(
@@ -384,7 +382,7 @@ pub fn configuration_for_reference_detached(
                         Point2::new(
                             (link >> 16) as i16 as i32 - building.tile_x(),
                             link as i16 as i32 - building.tile_y(),
-                        )
+                        ).into()
                     })
                     .collect(),
             ));
@@ -424,7 +422,7 @@ pub fn configuration_for_reference_detached(
                     Some(PayloadExtraConfig::Content(Some(content))) => {
                         payload_content_object(&content)
                     }
-                    Some(PayloadExtraConfig::Relative(x, y)) => Object::Point2(Point2::new(x, y)),
+                    Some(PayloadExtraConfig::Relative(x, y)) => Object::Point2(Point2::new(x, y).into()),
                     Some(PayloadExtraConfig::Packed(link)) => Object::Integer(link),
                     Some(PayloadExtraConfig::Content(None) | PayloadExtraConfig::Clear) | None => {
                         Object::Null
@@ -446,7 +444,7 @@ pub fn configuration_for_reference_detached(
             return Ok(Object::Boolean(state.config()));
         }
         Some(crate::world::blocks::defense::runtime::DefenseState::TargetDummy(state)) => {
-            return Ok(Object::Ints(state.config(building.team).to_vec()));
+            return Ok(Object::Ints(state.config(building.team).to_vec().into()));
         }
         _ => {}
     }
@@ -531,7 +529,7 @@ fn configured_base_parts_detached(
     if definition_matches(world.cargo.definitions.get(&block.object_id()), |definition| matches!(definition, CargoDefinition::UnloadPoint(_))) {
         let item = match value {
             Object::Null => Some(None),
-            Object::Content(ContentType::Item, item) => Some(Some(*item)),
+            Object::Item(item) => Some(Some(item.clone())),
             _ => None,
         };
         if let Some(item) = item {
@@ -555,10 +553,10 @@ fn configured_base_parts_detached(
         detached.as_deref_mut(),
         |target, world, _units, _detached| match target {
             BuildingRefTarget::Live(id) => {
-                LogicRuntime::configure(id, value, world, &frame.state.rules)
+                LogicRuntime::configure(id, value, world, &frame.state.rules.borrow())
             }
             BuildingRefTarget::Payload(payload) => {
-                LogicRuntime::configure_payload(payload, value, world, &frame.state.rules)
+                LogicRuntime::configure_payload(payload, value, world, &frame.state.rules.borrow())
             }
         },
     )
@@ -589,7 +587,7 @@ fn configured_base_parts_detached(
                 ),
             };
             if let Some(DefenseState::TargetDummy(state)) = state {
-                state.configure(building.team, frame.state.rules.wave_team, values);
+                state.configure(building.team, frame.state.rules.borrow().wave_team, &values.borrow());
                 true
             } else {
                 false
@@ -610,7 +608,7 @@ fn configured_base_parts_detached(
                     );
                 }
                 Object::Point2Array(offsets) => {
-                    let offsets: Vec<_> = offsets.iter().map(|p| [p.x, p.y]).collect();
+                    let offsets: Vec<_> = offsets.borrow().iter().map(|p| { let p = p.borrow(); [p.x, p.y] }).collect();
                     world.configure_power_offsets_ref(
                         reference, &offsets, &mut access, combat.environment.delta,
                         detached.as_deref_mut(), None,
@@ -652,10 +650,10 @@ fn configure_logistics_reference(
     if !world.logistics.definitions.contains_key(&block.object_id()) {
         return false;
     }
-    let liquid = match value {Object::Null=>Some(None),Object::Content(ContentType::Liquid,id)=>Some((!world.liquids[*id as usize].removed).then_some(*id)),_=>None};
+    let liquid = match value {Object::Null=>Some(None),Object::Liquid(reference)=>Some((!world.liquids.resolve(reference).removed).then(|| reference.clone())),_=>None};
     let item = match value {
         Object::Null => Some(None),
-        Object::Content(ContentType::Item, id) => Some(Some(*id)),
+        Object::Item(item) => Some(Some(item.clone())),
         _ => None,
     };
     let landing = definition_matches(world.logistics.definitions.get(&block.object_id()), |definition| matches!(definition, LogisticsBlock::LandingPad(_)));
@@ -663,13 +661,13 @@ fn configure_logistics_reference(
         crate::world::blocks::campaign::landing_pad::LandingPadBuild::accessible(
             building,
             frame.state,
-        ) && item.flatten().is_none_or(|id| {
-            let item = &world.items[id as usize];
+        ) && item.as_ref().and_then(Option::as_ref).is_none_or(|reference| {
+            let item = world.items.resolve(reference);
             item.is_on_planet(Some(frame.state.get_planet()), crate::content::Planets::SUN)
                 && item.unlocked_now_rules(
                     frame.state.is_campaign(),
                     frame.services.net.client(),
-                    &frame.state.rules.researched,
+                    &frame.state.rules.borrow().researched,
                 )
         })
     } else {
@@ -678,11 +676,12 @@ fn configure_logistics_reference(
     let link = match value {
         Object::Integer(link) => Some(*link),
         Object::Point2(point) => {
+            let point = point.borrow();
             Some(((building.tile_x() + point.x) << 16) | ((building.tile_y() + point.y) & 0xffff))
         }
         _ => None,
     };
-    let item = if definition_matches(world.logistics.definitions.get(&block.object_id()), |definition| matches!(definition, LogisticsBlock::ItemSource(_))) { item.map(|entry| entry.filter(|id| !world.items[*id as usize].removed)) } else { item };
+    let item = if definition_matches(world.logistics.definitions.get(&block.object_id()), |definition| matches!(definition, LogisticsBlock::ItemSource(_))) { item.map(|entry| entry.filter(|reference| !world.items.resolve(reference).removed)) } else { item };
     let mut access = UnitCombatAccess::new(units);
     let Some(state) = crate::world::blocks::distribution::state_refs::state_mut(
         world,
@@ -750,7 +749,7 @@ fn configure_payload_reference(
         frame.state,
         frame.services.net.client(),
     );
-    let planet = frame.state.rules.sector.map(|sector| sector.planet);
+    let planet = frame.state.rules.borrow().sector.map(|sector| sector.planet);
     let sun = crate::content::Planets::SUN;
     let extra_config = {
         let definition = definition.borrow();
@@ -767,6 +766,7 @@ fn configure_payload_reference(
                     Some(PayloadExtraConfig::Packed(*link))
                 }
                 (PayloadExtraDefinition::MassDriver(_), Object::Point2(point)) => {
+                    let point = point.borrow();
                     Some(PayloadExtraConfig::Relative(point.x, point.y))
                 }
                 _ => None,
@@ -777,7 +777,7 @@ fn configure_payload_reference(
     if let Some(config) = extra_config {
         if let Some(config) = config {
             let selection = PayloadSourceSelection {
-                rules: &frame.state.rules,
+                rules: &frame.state.rules.borrow(),
                 visibility: Some(&visibility),
                 advanced_launch_pad_unlocked: advanced,
                 planet,
@@ -802,8 +802,8 @@ fn configure_payload_reference(
                 let block = world.resolve_block(reference);
                 definition.can_produce(
                     block,
-                    block.is_visible(&frame.state.rules, Some(&visibility), advanced),
-                    block.is_banned(&frame.state.rules),
+                    block.is_visible(&frame.state.rules.borrow(), Some(&visibility), advanced),
+                    block.is_banned(&frame.state.rules.borrow()),
                     block.environment_buildable(planet, sun),
                 )
             }
@@ -886,10 +886,10 @@ fn registered_configuration(class: Option<&str>, value: &Object) -> bool {
             | "LandingPad"
             | "UnitCargoUnloadPoint"
             | "ItemSource",
-        ) => matches!(value, Object::Null | Object::Content(ContentType::Item, _)),
+        ) => matches!(value, Object::Null | Object::Item(_)),
         Some("LiquidSource") => matches!(
             value,
-            Object::Null | Object::Content(ContentType::Liquid, _)
+            Object::Null | Object::Liquid(_)
         ),
         Some(
             "ItemBridge" | "BufferedItemBridge" | "LiquidBridge" | "MassDriver"

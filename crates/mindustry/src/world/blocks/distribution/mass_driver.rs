@@ -7,7 +7,7 @@ use crate::{
     entities::{UnitWorld, bullet::mass_driver_bolt::MassDriverBolt},
     graphics::{DrawList, Drawf, Layer, Pal, draw::RegionSource},
     world::{
-        Block, Building, BuildingRef, ItemContext,
+        Block, Building, BuildingRef,
         building_ref::{self, BuildingRefTarget},
     },
 };
@@ -43,8 +43,8 @@ pub struct MassDriver {
     pub shoot_sound_volume: f32,
     pub shake: f32,
 }
-impl Default for MassDriver {
-    fn default() -> Self {
+impl MassDriver {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
         Self {
             range: 0.0,
             rotate_speed: 5.0,
@@ -52,7 +52,7 @@ impl Default for MassDriver {
             min_distribute: 10,
             knockback: 4.0,
             reload: 100.0,
-            bullet: MassDriverBolt::new(),
+            bullet: MassDriverBolt::new(registry),
             bullet_speed: 5.5,
             bullet_lifetime: 200.0,
             shoot_effect: "shootBig2".into(),
@@ -187,7 +187,6 @@ pub struct DriverShot {
 }
 
 pub trait MassDriverFireContext {
-    fn item_context(&self) -> ItemContext<'_>;
     /// Resolves the exact object through World, unit/build payloads and retired
     /// owners. Only the first invalid queued shooter is discarded each tick.
     fn building_position(&self, world: &World, reference: &DriverBuildingRef) -> [f32; 2];
@@ -351,7 +350,7 @@ impl MassDriverBuild {
         let building = world.build_at(position).unwrap();
         let capacity = world.resolve_block(&building.block).item_capacity;
         let item_count = world.item_count;
-        let building = world.build_at_mut(position).unwrap();
+        let mut inventory = building.items.as_ref().unwrap().share();
         let mut data = DriverBulletData {
             from: building.reference.clone(),
             to,
@@ -359,11 +358,10 @@ impl MassDriverBuild {
         };
         let mut total_used = 0;
         for (id, amount) in data.items.iter_mut().enumerate() {
-            let item = id as ContentId;
-            let inventory = building.items.as_mut().unwrap();
-            *amount = inventory.get(item).min(capacity - total_used);
+            let item = world.items.current_ref(id as ContentId);
+            *amount = inventory.get(&item).min(capacity - total_used);
             total_used += *amount;
-            inventory.remove(item, *amount);
+            inventory.remove(&item, *amount);
         }
         // Tile.getX/getY use drawx/drawy, including the multiblock offset.
         let angle = Angles::angle_between(building.x, building.y, target_x, target_y);
@@ -391,6 +389,7 @@ impl MassDriverBuild {
         &mut self,
         building: &mut Building,
         item_capacity: i32,
+        items: &crate::type_::ItemStore,
         data: &mut DriverBulletData,
         mut receive_effects: impl FnMut(&Building),
     ) {
@@ -398,7 +397,7 @@ impl MassDriverBuild {
         let mut total = inventory.total();
         for (id, amount) in data.items.iter_mut().enumerate() {
             let add = (*amount).min(item_capacity * 2 - total);
-            inventory.add(id as ContentId, add);
+            inventory.add(&items.current_ref(id as ContentId), add);
             *amount -= add;
             total += add;
             if total >= item_capacity * 2 {

@@ -158,6 +158,15 @@ impl<T: GroupEntity> EntityReferenceGroup<T> {
         state.array.get(state.index as usize).cloned()
     }
 
+    /// Source each(filter, consumer) rereads the current slot after its filter.
+    pub fn current_update(&self) -> Option<T> {
+        let state = self.state.borrow();
+        state.array.get(state.index as usize).cloned()
+    }
+    pub fn allocation_id(&self) -> usize {
+        Rc::as_ptr(&self.state) as usize
+    }
+
     pub fn each(&self, mut action: impl FnMut(T)) {
         self.begin_update();
         while let Some(entity) = self.next_update() {

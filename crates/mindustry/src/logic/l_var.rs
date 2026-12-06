@@ -13,6 +13,9 @@ pub enum LogicObject {
     Unit(crate::entities::unit_ref::UnitRef),
     Bullet(crate::entities::entity_pool::EntityHandle),
     Team(TeamId),
+    Item(crate::ctype::ContentRef),
+    Liquid(crate::ctype::ContentRef),
+    Status(crate::ctype::ContentRef),
     Block(crate::ctype::ContentRef),
     TeamEntry(crate::ctype::ContentRef),
     Weather(crate::ctype::ContentRef),
@@ -44,8 +47,17 @@ impl PartialEq for LogicData {
             (Object::Double(a), Object::Double(b)) => {
                 (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits()
             }
-            (Object::Point2(a), Object::Point2(b)) => a == b,
+            (Object::Point2(a), Object::Point2(b)) => *a.borrow() == *b.borrow(),
+            (Object::IntSeq(a), Object::IntSeq(b)) => *a.borrow() == *b.borrow(),
+            (Object::Point2Array(a), Object::Point2Array(b)) => a.ptr_eq(b),
+            (Object::Bytes(a), Object::Bytes(b)) => a.ptr_eq(b),
+            (Object::Booleans(a), Object::Booleans(b)) => a.ptr_eq(b),
+            (Object::Vec2Array(a), Object::Vec2Array(b)) => a.ptr_eq(b),
+            (Object::Ints(a), Object::Ints(b)) => a.ptr_eq(b),
+            (Object::Objects(a), Object::Objects(b)) => a.ptr_eq(b),
             (Object::Vec2(a), Object::Vec2(b)) => {
+                let a = a.borrow();
+                let b = b.borrow();
                 ((a.x.is_nan() && b.x.is_nan()) || a.x.to_bits() == b.x.to_bits())
                     && ((a.y.is_nan() && b.y.is_nan()) || a.y.to_bits() == b.y.to_bits())
             }

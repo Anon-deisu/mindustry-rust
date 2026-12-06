@@ -5,7 +5,7 @@ use super::LiquidWorldView;
 pub struct LiquidRouter {
     pub liquid_padding: f32,
 }
-use crate::ContentId;
+use crate::ctype::ContentRef;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LiquidRouterBuild;
@@ -13,7 +13,7 @@ impl LiquidRouterBuild {
     pub fn accept_liquid<K: Copy + Eq>(
         world: &impl LiquidWorldView<K>,
         position: K,
-        liquid: ContentId,
+        liquid: &ContentRef,
     ) -> bool {
         let liquids = world.building(position).liquids.as_ref().unwrap();
         liquids.current() == liquid || liquids.current_amount() < 0.2
@@ -27,9 +27,9 @@ impl LiquidRouterBuild {
     ) -> std::io::Result<()> {
         let current = crate::world::blocks::defense::block_unit_world::resolve_building(
             world, access, receiver, None, None,
-        ).liquids.as_ref().unwrap().current();
+        ).liquids.as_ref().unwrap().current().clone();
         super::transfer_refs::dump_liquid_ref(
-            world, combat, access, frame, receiver, current, 2.0, -1, None, None,
+            world, combat, access, frame, receiver, &current, 2.0, -1, None, None,
         )
     }
 }

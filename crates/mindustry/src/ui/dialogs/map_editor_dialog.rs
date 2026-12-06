@@ -12,7 +12,7 @@ use crate::{
     core::runtime_context::UnitFrameContext,
     editor::{EditorTool, MapEditor, editor_tool::line_tiles},
     entities::{CombatWorld, UnitCombatAccess},
-    game::{Rules, State},
+    game::{Rules, RulesRef, State},
     graphics::draw::{DrawList, FontKind, align},
     input::{Binding, InputState, Key, KeyBindings},
     io::type_io::Object,
@@ -112,7 +112,7 @@ pub struct MapEditorDialog {
     drawing: bool,
     last_tool: Option<EditorTool>,
     tool_modes: [i32; EditorTool::ALL.len()],
-    last_saved_rules: Option<Rules>,
+    last_saved_rules: Option<RulesRef>,
     start: (i32, i32),
     last: (i32, i32),
     search: String,
@@ -183,8 +183,8 @@ impl MapEditorDialog {
         self.editor.clear_op();
     }
     /// The editInGame caller transfers the original Rules before installing its
-    /// editor-mode copy; resumeEditing restores this same owned rules value.
-    pub fn preserve_rules_for_edit_in_game(&mut self, rules: Rules) {
+    /// editor-mode copy; resumeEditing restores this same rules object.
+    pub fn preserve_rules_for_edit_in_game(&mut self, rules: RulesRef) {
         self.last_saved_rules = Some(rules);
     }
 
@@ -192,16 +192,19 @@ impl MapEditorDialog {
         &mut self,
         world: &mut World,
         access: &mut UnitCombatAccess<'_>,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
-        frame.set_state(world, access, State::Menu)?;
+        frame.set_state(world, access, combat, State::Menu)?;
         // Source shownWithMap suppresses beginEdit(200, 200). show() here only
         // resets dialog/history state and leaves the canonical world untouched.
         self.show();
         frame.state.rules = match self.last_saved_rules.take() {
             Some(rules) => rules,
-            None => Rules::default(),
+            None => RulesRef::new(Rules::default()),
         };
+        access.world.rules = frame.state.rules.clone();
+        world.processors.rules = frame.state.rules.clone();
         self.saved = false;
         self.editor.invalidations.resized = Some((world.width(), world.height()));
         self.editor
@@ -230,7 +233,6 @@ impl MapEditorDialog {
         &mut self,
         world: &mut World,
         registry: &ContentRegistry,
-        weathers: &[crate::type_::Weather],
         map: &Map,
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
@@ -238,7 +240,7 @@ impl MapEditorDialog {
     ) -> std::io::Result<()> {
         let stone = world.block_ref(Blocks::STONE);
         self.editor
-            .begin_edit_map(world, registry, weathers, map, stone, combat, access, frame)?;
+            .begin_edit_map(world, registry, map, stone, combat, access, frame)?;
         self.show();
         Ok(())
     }

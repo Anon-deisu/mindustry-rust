@@ -62,7 +62,7 @@ pub fn draw_select(
                     if direction != -1 {
                         let direction = direction.wrapping_add(building.rotation);
                         let distance = block.size as f32 * TILE_SIZE / 2.0 + 4.0;
-                        let region = world.liquids[output.liquid as usize].full_icon.as_ref().unwrap();
+                        let region = world.liquids.resolve(&output.liquid).full_icon.as_ref().unwrap();
                         draw.sprite(
                             &region.name,
                             building.x + Geometry::d4x(direction) as f32 * distance,
@@ -75,7 +75,7 @@ pub fn draw_select(
         }
     }
     if building_status(world, units, building, game) == BlockStatus::InactiveUnitFactory {
-        let remaining = (f64::from(game.rules.unit_activation_delay(building.team)) - game.tick).max(0.0) as f32;
+        let remaining = (f64::from(game.rules.borrow().unit_activation_delay(building.team)) - game.tick).max(0.0) as f32;
         let text = bundle.format("rules.unitfactoryactivation.objective", &[&format_time(remaining)]);
         if !pixelate {
             let scale = 0.25 / ui_scale;

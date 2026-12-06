@@ -10,12 +10,12 @@ impl Unit {
     /// The caller is in the original non-headless visual branch.
     pub(crate) fn in_fog_to_player(&self, frame: &UnitFrameContext<'_, '_>) -> bool {
         let viewer = frame.players.player(frame.services.local_player_id.unwrap()).team;
-        if self.team == viewer || !frame.state.rules.fog {
+        if self.team == viewer || !frame.state.rules.borrow().fog {
             return false;
         }
         let visible = |x, y| {
             frame.fog.is_visible(
-                Some(viewer), x, y, &frame.state.rules, frame.state.is_campaign(),
+                Some(viewer), x, y, &frame.state.rules.borrow(), frame.state.is_campaign(),
             )
         };
         if self.hit_size <= 16.0 {

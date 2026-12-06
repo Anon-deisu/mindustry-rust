@@ -8,8 +8,8 @@ pub struct OverlayFloor {
     pub floor: Floor,
 }
 impl OverlayFloor {
-    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
-        let floor = Floor::new(block, air);
+    pub fn new(block: &mut Block, air: &ContentRef, registry: &crate::content::ContentRegistry) -> Self {
+        let floor = Floor::new(block, air, registry);
         block.kind = BlockKind::OverlayFloor;
         block.use_color = false;
         Self { floor }

@@ -8,14 +8,14 @@ pub struct FlakBulletType {
     pub flak_delay: f32,
     pub flak_interval: f32,
 }
-impl Default for FlakBulletType {
-    fn default() -> Self {
-        Self::new(1.0, 1.0)
+impl FlakBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(1.0, 1.0, registry)
     }
 }
 impl FlakBulletType {
-    pub fn new(speed: f32, damage: f32) -> Self {
-        let mut basic = BasicBulletType::with_sprite(speed, damage, "shell");
+    pub fn new(speed: f32, damage: f32, registry: &crate::content::ContentRegistry) -> Self {
+        let mut basic = BasicBulletType::with_sprite(speed, damage, "shell", registry);
         basic.splash_damage = 15.0;
         basic.splash_damage_radius = 34.0;
         basic.hit_effect = "flakExplosionBig".into();

@@ -11,7 +11,7 @@ use crate::{
     },
     content::Blocks,
     core::{World, runtime_context::UnitFrameContext},
-    ctype::{ContentKey, ContentRef, ContentType},
+    ctype::{ContentRef, ContentValue},
     entities::{CombatWorld, UnitCombatAccess, UnitWorld},
     game::{GameState, Schematics},
     io::type_io::Object,
@@ -157,7 +157,7 @@ impl BaseGenerator {
         let wall_large = Self::get_difficulty_wall(world, 2, difficulty, environment);
 
         for &(x, y) in cores {
-            world.set_overlay(x, y, Blocks::AIR, access, frame)?;
+            world.set_overlay(x, y, Blocks::AIR, access, combat, frame)?;
             let fraction = (difficulty + world.rng.range(0.4)) / 1.4;
             let part = get_frac(&bases.cores, fraction).unwrap();
             Schematics::place_loadout(
@@ -182,7 +182,7 @@ impl BaseGenerator {
             let capacity = world
                 .resolve_block(&world.buildings[&building].block)
                 .item_capacity;
-            let items: Vec<_> = world.items.iter().map(|item| item.id).collect();
+            let items = world.items.active_refs().to_vec();
             for item in items {
                 world
                     .buildings
@@ -191,7 +191,7 @@ impl BaseGenerator {
                     .items
                     .as_mut()
                     .unwrap()
-                    .add(item, capacity);
+                    .add(&item, capacity);
             }
         }
 
@@ -202,23 +202,17 @@ impl BaseGenerator {
                 if !world.resolve_block(&tile.block).always_replace {
                     continue;
                 }
-                let overlay_drop = world.resolve_block(&tile.overlay).item_drop;
+                let overlay_drop = world.resolve_block(&tile.overlay).item_drop.clone();
                 let drop = tile_drop(world, x, y);
-                let liquid = world.floor(&tile.floor).unwrap().liquid_drop;
+                let liquid = world.floor(&tile.floor).unwrap().liquid_drop.clone();
                 if ((overlay_drop.is_some()
                     || (drop.is_some() && world.rng.chance(non_resource_chance)))
                     || (liquid.is_some() && world.rng.chance(non_resource_chance * 2.0)))
                     && world.rng.chance(resource_chance)
                 {
                     let resource = match drop {
-                        Some(id) => ContentKey {
-                            content_type: ContentType::Item,
-                            id,
-                        },
-                        None => ContentKey {
-                            content_type: ContentType::Liquid,
-                            id: liquid.unwrap(),
-                        },
+                        Some(item) => ContentValue::Item(item),
+                        None => ContentValue::Liquid(liquid.unwrap()),
                     };
                     let parts = bases.for_resource(resource);
                     if !parts.is_empty() {
@@ -336,7 +330,7 @@ impl BaseGenerator {
                     |_, tile| {
                         let coordinates = (tile.x as i32, tile.y as i32);
                         if tile_team(world, coordinates.0, coordinates.1)
-                            == frame.state.rules.wave_team
+                            == frame.state.rules.borrow().wave_team
                             && !within_tiles(world, coordinates, core, 10.0 * 8.0)
                         {
                             100000.0
@@ -357,7 +351,7 @@ impl BaseGenerator {
                 .collect();
             for (x, y) in path {
                 if !within_tiles(world, (x, y), core, 10.0 * 8.0) {
-                    if tile_team(world, x, y) == frame.state.rules.wave_team {
+                    if tile_team(world, x, y) == frame.state.rules.borrow().wave_team {
                         world.set_block_ref(
                             x,
                             y,
@@ -372,7 +366,7 @@ impl BaseGenerator {
                     for offset in Geometry::D8 {
                         let (nx, ny) = (x + offset.x, y + offset.y);
                         if world.tile(nx, ny).is_some()
-                            && tile_team(world, nx, ny) == frame.state.rules.wave_team
+                            && tile_team(world, nx, ny) == frame.state.rules.borrow().wave_team
                         {
                             world.set_block_ref(
                                 nx,
@@ -408,7 +402,7 @@ impl BaseGenerator {
                 continue;
             };
             let building = world.resolve_building_ref(access.world, &receiver, None);
-            if building.tile_ref() != &tile || building.team != frame.state.rules.wave_team {
+            if building.tile_ref() != &tile || building.team != frame.state.rules.borrow().wave_team {
                 continue;
             }
             let block = world.resolve_tile(&tile).block.clone();
@@ -425,7 +419,7 @@ impl BaseGenerator {
                     access.world,
                     combat,
                     &receiver,
-                    &Object::Point2Array(Vec::new()),
+                    &Object::Point2Array(Vec::new().into()),
                 )?;
                 // Java evaluates tile.build again after synchronous ConfigEvent callbacks.
                 let receiver = world.tile_build_ref(&tile).unwrap();
@@ -475,6 +469,7 @@ impl BaseGenerator {
                 i32,
                 i32,
                 &mut UnitCombatAccess<'_>,
+                &mut CombatWorld,
                 &mut UnitFrameContext<'_, '_>,
             ) -> Result<(), E>,
         >,
@@ -514,13 +509,10 @@ impl BaseGenerator {
         }
         if let Some(callback) = position_callback.as_mut() {
             for tile in &result.tiles {
-                callback(world, random, tile.x as i32 + cx, tile.y as i32 + cy, access, frame)?;
+                callback(world, random, tile.x as i32 + cx, tile.y as i32 + cy, access, combat, frame)?;
             }
         }
-        if let Some(ContentKey {
-            content_type: ContentType::Item,
-            id: item,
-        }) = part.required
+        if let Some(ContentValue::Item(item)) = &part.required
         {
             for tile in &result.tiles {
                 let block = world.resolve_block(&tile.block);
@@ -541,7 +533,7 @@ impl BaseGenerator {
                                 .unwrap()
                                 .has_surface(world.resolve_block(&placed.floor))
                             {
-                                set_resource(world, bases, ex, ey, item, access, frame)?;
+                                set_resource(world, bases, ex, ey, item, access, combat, frame)?;
                             }
                             let rx = ex + random.with(world, |random| random.range_int(1));
                             let ry = ey + random.with(world, |random| random.range_int(1));
@@ -553,7 +545,7 @@ impl BaseGenerator {
                                 .unwrap()
                                 .has_surface(world.resolve_block(&floor))
                             {
-                                set_resource(world, bases, rx, ry, item, access, frame)?;
+                                set_resource(world, bases, rx, ry, item, access, combat, frame)?;
                             }
                         }
                     }
@@ -574,10 +566,7 @@ impl BaseGenerator {
                 (callbacks.configure)(world, building, config, access, frame)
             },
         )?;
-        if let Some(ContentKey {
-            content_type: ContentType::Item,
-            id: item,
-        }) = part.required
+        if let Some(ContentValue::Item(item)) = &part.required
         {
             for tile in &result.tiles {
                 if is_drill(world.resolve_block(&tile.block)) {
@@ -605,11 +594,11 @@ impl BaseGenerator {
     ) -> bool {
         let block = world.resolve_block(block);
         if state.teams.any_enemy_cores_within(
-            state.rules.wave_team,
+            state.rules.borrow().wave_team,
             x as f32 * TILE_SIZE + block.offset,
             y as f32 * TILE_SIZE + block.offset,
-            state.rules.enemy_core_build_radius + TILE_SIZE,
-            &state.rules,
+            state.rules.borrow().enemy_core_build_radius + TILE_SIZE,
+            &state.rules.borrow(),
             world,
             units,
         ) {
@@ -662,15 +651,15 @@ fn float_compare(left: f32, right: f32) -> std::cmp::Ordering {
 fn tile_team(world: &World, x: i32, y: i32) -> TeamId {
     world.build(x, y).map_or(0, |building| building.team)
 }
-fn tile_drop(world: &World, x: i32, y: i32) -> Option<ContentId> {
+fn tile_drop(world: &World, x: i32, y: i32) -> Option<crate::type_::ItemRef> {
     let tile = world.tiles.getn(x, y);
     if tile.overlay == world.block_ref(Blocks::AIR) {
-        world.resolve_block(&tile.floor).item_drop
+        world.resolve_block(&tile.floor).item_drop.clone()
     } else {
         world
             .resolve_block(&tile.overlay)
-            .item_drop
-            .or(world.resolve_block(&tile.floor).item_drop)
+            .item_drop.clone()
+            .or_else(|| world.resolve_block(&tile.floor).item_drop.clone())
     }
 }
 fn tile_position(world: &World, coordinates: (i32, i32)) -> Vec2 {
@@ -691,16 +680,17 @@ fn set_resource(
     bases: &BaseRegistry,
     x: i32,
     y: i32,
-    item: ContentId,
+    item: &ContentRef,
     access: &mut UnitCombatAccess<'_>,
+    combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
 ) -> std::io::Result<()> {
-    if let Some(ore) = bases.ores.get(&item) {
+    if let Some(ore) = bases.ores.get(item) {
         let tile = world.tiles.getn(x, y).object_ref();
-        world.set_overlay_on_tile(&tile, ore.clone(), access, frame, None)?;
-    } else if let Some(floor) = bases.ore_floors.get(&item) {
+        world.set_overlay_on_tile(&tile, ore.clone(), access, combat, frame, None)?;
+    } else if let Some(floor) = bases.ore_floors.get(item) {
         let tile = world.tiles.getn(x, y).object_ref();
-        world.set_floor_on_tile(&tile, floor.clone(), access, frame, None)?;
+        world.set_floor_on_tile(&tile, floor.clone(), access, combat, frame, None)?;
     }
     Ok(())
 }

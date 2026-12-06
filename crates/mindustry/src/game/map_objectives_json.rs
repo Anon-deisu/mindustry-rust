@@ -4,7 +4,7 @@ use super::{MapObjective, MapObjectiveKind, MapObjectives, ObjectiveMarker, Obje
 use crate::{
     ContentId,
     content::ContentRegistry,
-    ctype::{ContentKey, ContentRef, ContentType, ContentValue},
+    ctype::{ContentRef, ContentType, ContentValue},
     world::BlockStore,
 };
 use serde_json::{Map, Value};
@@ -128,7 +128,7 @@ fn objective_to_json(
         MapObjectiveKind::Item { item, amount } | MapObjectiveKind::CoreItem { item, amount } => {
             object.insert(
                 "item".into(),
-                name(registry, ContentType::Item, *item)?.into(),
+                item.declared_name().into(),
             );
             object.insert("amount".into(), (*amount).into());
         }
@@ -214,10 +214,7 @@ fn objective_from_json(
                 .get("content")
                 .and_then(Value::as_str)
                 .and_then(|name| registry.by_name_value(name))
-                .unwrap_or(ContentValue::Other(ContentKey {
-                    content_type: ContentType::Item,
-                    id: 0,
-                }));
+                .unwrap_or_else(|| ContentValue::Item(registry.item_builtin_reference(crate::content::Items::COPPER)));
             if class == "Research" {
                 Research { content }
             } else {
@@ -225,7 +222,11 @@ fn objective_from_json(
             }
         }
         "Item" | "CoreItem" => {
-            let item = content(object, "item", ContentType::Item, "copper", registry)?;
+            let item = object.get("item")
+                .and_then(Value::as_str)
+                .and_then(|name| registry.id(ContentType::Item, name))
+                .map(|id| registry.item_reference(id))
+                .unwrap_or_else(|| registry.item_builtin_reference(crate::content::Items::COPPER));
             if class == "Item" {
                 Item {
                     item,
@@ -332,6 +333,7 @@ fn content_name<'a>(
     value: &'a ContentValue,
 ) -> Result<&'a str, String> {
     match value {
+        ContentValue::Item(reference) | ContentValue::Liquid(reference) | ContentValue::Status(reference) => Ok(reference.declared_name()),
         ContentValue::Block(reference) => Ok(&blocks.resolve(reference).name),
         ContentValue::Unit(reference) => Ok(reference.declared_name()),
         ContentValue::Weather(reference) => Ok(reference.declared_name()),

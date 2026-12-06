@@ -85,7 +85,7 @@ impl EnergyFieldWorld for UnitAbilityContext<'_, '_, '_> {
                 let building = &self.world.buildings[&id];
                 let block = self.world.resolve_block(&building.block);
                 if (building.team != crate::game::team::DERELICT
-                    || self.frame.state.rules.core_capture)
+                    || self.frame.state.rules.borrow().core_capture)
                     && ((building.team != owner.team && block.targetable) || building.damaged())
                     && !block.privileged
                 {
@@ -202,7 +202,7 @@ impl EnergyFieldWorld for UnitAbilityContext<'_, '_, '_> {
         }
     }
     fn unit_damage_multiplier(&self, team: TeamId) -> f32 {
-        self.frame.state.rules.unit_damage(team)
+        self.frame.state.rules.borrow().unit_damage(team)
     }
 }
 
@@ -327,7 +327,7 @@ impl ShieldArcWorld for UnitAbilityContext<'_, '_, '_> {
         }
     }
     fn arc_unit_damage_multiplier(&self, team: TeamId) -> f32 {
-        self.frame.state.rules.unit_damage(team)
+        self.frame.state.rules.borrow().unit_damage(team)
     }
     fn arc_team_color(&self, team: TeamId) -> Color {
         crate::game::Team::get(team.into()).color
@@ -379,7 +379,7 @@ impl MoveLightningWorld for UnitAbilityContext<'_, '_, '_> {
         spawn.owner_unit = Some(owner.unit_ref());
         spawn.owner_velocity = Some(owner.vel);
         spawn.damage_multiplier =
-            owner.damage_multiplier * self.frame.state.rules.unit_damage(owner.team);
+            owner.damage_multiplier * self.frame.state.rules.borrow().unit_damage(owner.team);
         self.combat.create_with_owner(
             self.world,
             spawn,
@@ -422,7 +422,7 @@ impl SuppressionFieldWorld for UnitAbilityContext<'_, '_, '_> {
 
 impl UnitSpawnWorld for UnitAbilityContext<'_, '_, '_> {
     fn unit_build_speed(&self, team: TeamId) -> f32 {
-        self.frame.state.rules.unit_build_speed(team)
+        self.frame.state.rules.borrow().unit_build_speed(team)
     }
     fn can_create_unit(&self, team: TeamId, unit_type: &crate::ctype::ContentRef) -> bool {
         self.units
@@ -438,7 +438,7 @@ impl UnitSpawnWorld for UnitAbilityContext<'_, '_, '_> {
         let mut newborn = self.units.create_detached_ref(
             unit_type,
             owner.team,
-            &self.frame.state.rules,
+            &self.frame.state.rules.borrow(),
             self.world,
         )?;
         newborn.unit.x = x;
@@ -447,6 +447,7 @@ impl UnitSpawnWorld for UnitAbilityContext<'_, '_, '_> {
         if let Err(error) = self.frame.fire_unit_create(
             self.world,
             self.units,
+            self.combat,
             &mut newborn.unit,
             Some(owner),
             None,
@@ -467,7 +468,7 @@ impl UnitSpawnWorld for UnitAbilityContext<'_, '_, '_> {
                 self.frame.services.net,
                 self.world,
                 self.units,
-                self.frame.state.rules.fog,
+                self.frame.state.rules.borrow().fog,
                 &reference,
                 self.frame.services.registry,
             )?;

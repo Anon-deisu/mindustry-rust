@@ -8,14 +8,48 @@ use crate::arc::{
 use crate::ctype::{ContentKey, ContentRef, ContentType};
 use crate::content::TechNodeRef;
 use crate::world::BuildingRef;
-use crate::type_::{ItemStack, LiquidStack};
+use crate::type_::{ItemStackRef, ItemStackArrayRef, LiquidStack};
 use crate::{ContentId, EntityId, TeamId, TilePosition};
 use std::io::{self, Read, Write};
+use std::cell::{Ref, RefCell, RefMut};
+use std::rc::Rc;
 
 pub const MAX_ARRAY_SIZE: usize = 1000;
 pub const MAX_BYTE_ARRAY_SIZE: usize = 40_000;
 pub const MAX_SYNCED_PLANS: usize = 20;
 pub const MAX_PLAYER_PREVIEW_PLANS: i16 = 1000;
+
+/// A mutable Java object body. Cloning a configuration or retaining an event
+/// keeps the same array/point allocation; only explicit copy operations allocate.
+pub struct ObjectValueRef<T>(Rc<RefCell<T>>);
+pub type ObjectArrayRef<T> = ObjectValueRef<Vec<T>>;
+impl<T> Clone for ObjectValueRef<T> {
+    fn clone(&self) -> Self { Self(self.0.clone()) }
+}
+impl<T> std::fmt::Debug for ObjectValueRef<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("ObjectValueRef").field(&self.allocation_id()).finish()
+    }
+}
+impl<T> From<T> for ObjectValueRef<T> {
+    fn from(value: T) -> Self { Self(Rc::new(RefCell::new(value))) }
+}
+impl<T> ObjectValueRef<T> {
+    pub fn borrow(&self) -> Ref<'_, T> { self.0.borrow() }
+    pub fn borrow_mut(&self) -> RefMut<'_, T> { self.0.borrow_mut() }
+    pub fn ptr_eq(&self, other: &Self) -> bool { Rc::ptr_eq(&self.0, &other.0) }
+    pub fn allocation_id(&self) -> usize { Rc::as_ptr(&self.0) as usize }
+    pub fn reference_count(&self) -> usize { Rc::strong_count(&self.0) }
+}
+impl<T> ObjectValueRef<Vec<T>> {
+    pub fn len(&self) -> usize { self.borrow().len() }
+    pub fn is_empty(&self) -> bool { self.borrow().is_empty() }
+}
+impl<T> FromIterator<T> for ObjectValueRef<Vec<T>> {
+    fn from_iter<I: IntoIterator<Item=T>>(items: I) -> Self {
+        items.into_iter().collect::<Vec<_>>().into()
+    }
+}
 
 #[derive(Clone, Debug)]
 pub enum Object<B = ContentRef, E = BuildingRef, N = TechNodeRef> {
@@ -28,24 +62,27 @@ pub enum Object<B = ContentRef, E = BuildingRef, N = TechNodeRef> {
     Block(B),
     Weather(ContentRef),
     TeamEntry(ContentRef),
+    Item(ContentRef),
+    Liquid(ContentRef),
+    Status(ContentRef),
     UnitType(ContentRef),
     Content(ContentType, ContentId),
-    IntSeq(Vec<i32>),
-    Point2(Point2),
-    Point2Array(Vec<Point2>),
+    IntSeq(ObjectArrayRef<i32>),
+    Point2(ObjectValueRef<Point2>),
+    Point2Array(ObjectArrayRef<ObjectValueRef<Point2>>),
     TechNode(N),
     Boolean(bool),
     Double(f64),
     Building(E),
     LAccess(i16),
-    Bytes(Vec<u8>),
-    Booleans(Vec<bool>),
+    Bytes(ObjectArrayRef<u8>),
+    Booleans(ObjectArrayRef<bool>),
     Unit(EntityId),
-    Vec2Array(Vec<Vec2>),
-    Vec2(Vec2),
+    Vec2Array(ObjectArrayRef<ObjectValueRef<Vec2>>),
+    Vec2(ObjectValueRef<Vec2>),
     Team(TeamId),
-    Ints(Vec<i32>),
-    Objects(Vec<Object<B, E, N>>),
+    Ints(ObjectArrayRef<i32>),
+    Objects(ObjectArrayRef<Object<B, E, N>>),
     UnitCommand(u16),
 }
 /// Pure decoded document values retain only tag-9 wire coordinates. They are
@@ -68,7 +105,8 @@ impl<B, E, N> Object<B, E, N> {
     /// Consumes a decoded value and binds each Block exactly once. Nested arrays
     /// move their other values unchanged; only actual content handles are cloned
     /// by callers that deliberately share an already resolved runtime object.
-    pub fn map_blocks<C>(self, bind: &mut impl FnMut(B) -> Option<C>) -> Object<C, E, N> {
+    pub fn map_blocks<C>(self, bind: &mut impl FnMut(B) -> Option<C>) -> Object<C, E, N>
+    where B: Clone, E: Clone, N: Clone {
         match self {
             Self::Null => Object::Null,
             Self::Integer(value) => Object::Integer(value),
@@ -79,6 +117,9 @@ impl<B, E, N> Object<B, E, N> {
             Self::Block(value) => bind(value).map_or(Object::Null, Object::Block),
             Self::Weather(value) => Object::Weather(value),
             Self::TeamEntry(value) => Object::TeamEntry(value),
+            Self::Item(value) => Object::Item(value),
+            Self::Liquid(value) => Object::Liquid(value),
+            Self::Status(value) => Object::Status(value),
             Self::UnitType(value) => Object::UnitType(value),
             Self::Content(kind, id) => Object::Content(kind, id),
             Self::IntSeq(value) => Object::IntSeq(value),
@@ -97,7 +138,7 @@ impl<B, E, N> Object<B, E, N> {
             Self::Team(value) => Object::Team(value),
             Self::Ints(value) => Object::Ints(value),
             Self::Objects(values) => Object::Objects(
-                values.into_iter().map(|value| value.map_blocks(bind)).collect(),
+                values.borrow().iter().cloned().map(|value| value.map_blocks(bind)).collect(),
             ),
             Self::UnitCommand(value) => Object::UnitCommand(value),
         }
@@ -107,7 +148,8 @@ impl<B, E, N> Object<B, E, N> {
 impl<B, E, N> Object<B, E, N> {
     /// Binds decoded Building positions once, preserving each already-bound
     /// Block handle and moving the remaining values without an object copy.
-    pub fn map_buildings<F>(self, bind: &mut impl FnMut(E) -> Option<F>) -> Object<B, F, N> {
+    pub fn map_buildings<F>(self, bind: &mut impl FnMut(E) -> Option<F>) -> Object<B, F, N>
+    where B: Clone, E: Clone, N: Clone {
         match self {
             Self::Null => Object::Null,
             Self::Integer(value) => Object::Integer(value),
@@ -118,6 +160,9 @@ impl<B, E, N> Object<B, E, N> {
             Self::Block(value) => Object::Block(value),
             Self::Weather(value) => Object::Weather(value),
             Self::TeamEntry(value) => Object::TeamEntry(value),
+            Self::Item(value) => Object::Item(value),
+            Self::Liquid(value) => Object::Liquid(value),
+            Self::Status(value) => Object::Status(value),
             Self::UnitType(value) => Object::UnitType(value),
             Self::Content(kind, id) => Object::Content(kind, id),
             Self::IntSeq(value) => Object::IntSeq(value),
@@ -136,14 +181,14 @@ impl<B, E, N> Object<B, E, N> {
             Self::Team(value) => Object::Team(value),
             Self::Ints(value) => Object::Ints(value),
             Self::Objects(values) => Object::Objects(
-                values.into_iter().map(|value| value.map_buildings(bind)).collect(),
+                values.borrow().iter().cloned().map(|value| value.map_buildings(bind)).collect(),
             ),
             Self::UnitCommand(value) => Object::UnitCommand(value),
         }
     }
 }
 
-impl<N> Object<ContentId, TilePosition, N> {
+impl<N: Clone> Object<ContentId, TilePosition, N> {
     pub fn resolve_blocks(
         self,
         blocks: &crate::world::BlockStore,
@@ -176,7 +221,7 @@ pub fn map_wire_content<N>(
                 .map_or(Object::Null, |id| Object::UnitCommand(id as u16));
         }
         Object::Objects(values) => {
-            for value in values {
+            for value in values.borrow_mut().iter_mut() {
                 map_wire_content(value, map);
             }
         }
@@ -185,7 +230,7 @@ pub fn map_wire_content<N>(
 }
 
 /// Bind pure document tag-9 coordinates once through the actual owner.
-pub fn bind_tech_nodes<B, E>(
+pub fn bind_tech_nodes<B: Clone, E: Clone>(
     object: Object<B, E, ContentKey>,
     tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
 ) -> io::Result<Object<B, E>> {
@@ -199,7 +244,10 @@ pub fn bind_tech_nodes<B, E>(
         Object::Block(value) => Object::Block(value),
         Object::Weather(value) => Object::Weather(value),
         Object::TeamEntry(value) => Object::TeamEntry(value),
-        Object::UnitType(value) => Object::UnitType(value),
+        Object::Item(value) => Object::Item(value),
+            Object::Liquid(value) => Object::Liquid(value),
+            Object::Status(value) => Object::Status(value),
+            Object::UnitType(value) => Object::UnitType(value),
         Object::IntSeq(value) => Object::IntSeq(value),
         Object::Point2(value) => Object::Point2(value),
         Object::Point2Array(value) => Object::Point2Array(value),
@@ -218,7 +266,7 @@ pub fn bind_tech_nodes<B, E>(
         Object::Content(kind, id) => Object::Content(kind, id),
         Object::TechNode(key) => tech_node(key)?.map_or(Object::Null, Object::TechNode),
         Object::Objects(values) => Object::Objects(
-            values.into_iter().map(|value| bind_tech_nodes(value, tech_node))
+            values.borrow().iter().cloned().map(|value| bind_tech_nodes(value, tech_node))
                 .collect::<io::Result<_>>()?,
         ),
     })
@@ -240,7 +288,7 @@ fn resolve_object_units(object: &mut Object, unit_exists: &impl Fn(EntityId) -> 
     match object {
         Object::Unit(id) if !unit_exists(*id) => *object = Object::Null,
         Object::Objects(values) => {
-            for value in values {
+            for value in values.borrow_mut().iter_mut() {
                 resolve_object_units(value, unit_exists);
             }
         }
@@ -259,6 +307,12 @@ pub fn resolve_object_content<E>(
         Object::Content(kind, id) => {
             if *id < 0 || *id as usize >= registry.count(*kind) {
                 *object = Object::Null;
+            } else if *kind == ContentType::Item {
+                *object = Object::Item(registry.item_reference(*id));
+            } else if *kind == ContentType::Liquid {
+                *object = Object::Liquid(registry.liquid_reference(*id));
+            } else if *kind == ContentType::Status {
+                *object = Object::Status(registry.status_reference(*id));
             } else if *kind == ContentType::Weather {
                 *object = Object::Weather(registry.weather_reference(*id));
             } else if *kind == ContentType::Team {
@@ -273,7 +327,7 @@ pub fn resolve_object_content<E>(
             }
         }
         Object::Objects(values) => {
-            for value in values {
+            for value in values.borrow_mut().iter_mut() {
                 resolve_object_content(value, registry, blocks)?;
             }
         }
@@ -293,7 +347,7 @@ pub fn bind_team_entries<E, N>(
             *object = entries.current(*id).map_or(Object::Null, Object::TeamEntry);
         }
         Object::Objects(values) => {
-            for value in values { bind_team_entries(value, entries)?; }
+            for value in values.borrow_mut().iter_mut() { bind_team_entries(value, entries)?; }
         }
         _ => {}
     }
@@ -310,7 +364,7 @@ pub fn bind_unit_types<E, N>(
             *object = Object::UnitType(units.unit_type_ref(*id));
         }
         Object::Objects(values) => {
-            for value in values {
+            for value in values.borrow_mut().iter_mut() {
                 bind_unit_types(value, units);
             }
         }
@@ -415,6 +469,18 @@ pub(crate) fn write_object_with_buildings<W: Write, E>(
             output.write_u8(5)?;
             write_content(output, ContentType::Weather, reference.id())
         }
+        Object::Item(reference) => {
+            output.write_u8(5)?;
+            write_content(output, ContentType::Item, reference.id())
+        }
+        Object::Liquid(reference) => {
+            output.write_u8(5)?;
+            write_content(output, ContentType::Liquid, reference.id())
+        }
+        Object::Status(reference) => {
+            output.write_u8(5)?;
+            write_content(output, ContentType::Status, reference.id())
+        }
         Object::UnitType(reference) => {
             output.write_u8(5)?;
             write_content(output, ContentType::Unit, reference.id())
@@ -422,19 +488,19 @@ pub(crate) fn write_object_with_buildings<W: Write, E>(
         Object::IntSeq(values) => {
             limit(values.len(), MAX_ARRAY_SIZE)?;
             output.write_u8(6)?;
-            write_ints(output, values)
+            write_ints(output, &values.borrow())
         }
         Object::Point2(point) => {
             output.write_u8(7)?;
-            output.write_i32(point.x)?;
-            output.write_i32(point.y)
+            output.write_i32(point.borrow().x)?;
+            output.write_i32(point.borrow().y)
         }
         Object::Point2Array(points) => {
             limit(points.len(), 255)?;
             output.write_u8(8)?;
             output.write_u8(points.len() as u8)?;
-            for point in points {
-                output.write_i32(point.packed())?;
+            for point in points.borrow().iter() {
+                output.write_i32(point.borrow().packed())?;
             }
             Ok(())
         }
@@ -463,13 +529,13 @@ pub(crate) fn write_object_with_buildings<W: Write, E>(
             limit(bytes.len(), MAX_BYTE_ARRAY_SIZE)?;
             output.write_u8(14)?;
             output.write_i32(bytes.len() as i32)?;
-            output.write_all(bytes)
+            output.write_all(&bytes.borrow())
         }
         Object::Booleans(values) => {
             limit(values.len(), MAX_ARRAY_SIZE)?;
             output.write_u8(16)?;
             output.write_i32(values.len() as i32)?;
-            for &value in values {
+            for &value in values.borrow().iter() {
                 output.write_bool(value)?;
             }
             Ok(())
@@ -482,14 +548,14 @@ pub(crate) fn write_object_with_buildings<W: Write, E>(
             limit(values.len(), MAX_ARRAY_SIZE)?;
             output.write_u8(18)?;
             output.write_i16(values.len() as i16)?;
-            for &value in values {
-                write_vec2(output, Some(value))?;
+            for value in values.borrow().iter() {
+                write_vec2(output, Some(*value.borrow()))?;
             }
             Ok(())
         }
         Object::Vec2(value) => {
             output.write_u8(19)?;
-            write_vec2(output, Some(*value))
+            write_vec2(output, Some(*value.borrow()))
         }
         Object::Team(id) => {
             output.write_u8(20)?;
@@ -498,13 +564,13 @@ pub(crate) fn write_object_with_buildings<W: Write, E>(
         Object::Ints(values) => {
             limit(values.len(), MAX_ARRAY_SIZE)?;
             output.write_u8(21)?;
-            write_ints(output, values)
+            write_ints(output, &values.borrow())
         }
         Object::Objects(values) => {
             limit(values.len(), MAX_ARRAY_SIZE)?;
             output.write_u8(22)?;
             output.write_i32(values.len() as i32)?;
-            for value in values {
+            for value in values.borrow().iter() {
                 write_object_with_buildings(output, value, position)?;
             }
             Ok(())
@@ -606,13 +672,13 @@ fn read_object_type_with_node<R: Read, N>(
                     .collect::<io::Result<_>>()?,
             )
         }
-        7 => Object::Point2(Point2::new(input.read_i32()?, input.read_i32()?)),
+        7 => Object::Point2(Point2::new(input.read_i32()?, input.read_i32()?).into()),
         8 => {
             array_allowed(allow_arrays)?;
             let length = input.read_u8()? as usize;
             Object::Point2Array(
                 (0..length)
-                    .map(|_| Ok(Point2::unpack(input.read_i32()?)))
+                    .map(|_| Ok(Point2::unpack(input.read_i32()?).into()))
                     .collect::<io::Result<_>>()?,
             )
         }
@@ -628,7 +694,7 @@ fn read_object_type_with_node<R: Read, N>(
             array_allowed(allow_arrays)?;
             let length = array_length(input.read_i32()?)?;
             limit(length, MAX_BYTE_ARRAY_SIZE)?;
-            Object::Bytes(input.read_bytes(length)?)
+            Object::Bytes(input.read_bytes(length)?.into())
         }
         15 => {
             input.read_i8()?;
@@ -651,13 +717,13 @@ fn read_object_type_with_node<R: Read, N>(
             limit(length, max)?;
             Object::Vec2Array(
                 (0..length)
-                    .map(|_| read_vec2(input))
+                    .map(|_| read_vec2(input).map(Into::into))
                     .collect::<io::Result<_>>()?,
             )
         }
-        19 => Object::Vec2(read_vec2(input)?),
+        19 => Object::Vec2(read_vec2(input)?.into()),
         20 => Object::Team(input.read_u8()?),
-        21 => Object::Ints(read_ints(input)?),
+        21 => Object::Ints(read_ints(input)?.into()),
         22 => {
             array_allowed(allow_arrays)?;
             let length = array_length(input.read_i32()?)?;
@@ -855,23 +921,40 @@ pub fn read_content_id<R: Read>(input: &mut Reads<R>) -> io::Result<Option<Conte
     let id = input.read_i16()?;
     Ok(if id == -1 { None } else { Some(id) })
 }
-pub fn write_items<W: Write>(output: &mut Writes<W>, stack: &ItemStack) -> io::Result<()> {
-    output.write_i16(stack.item)?;
+pub fn write_items<W: Write>(output: &mut Writes<W>, stack: &ItemStackRef, item_id: impl Fn(&crate::ctype::ContentRef) -> ContentId) -> io::Result<()> {
+    let stack = stack.borrow();
+    output.write_i16(stack.item.as_ref().map_or(-1, item_id))?;
     output.write_i32(stack.amount)
 }
-pub fn read_items<R: Read>(input: &mut Reads<R>) -> io::Result<ItemStack> {
-    Ok(ItemStack::new(input.read_i16()?, input.read_i32()?))
+/// TypeIO.readItems(Reads, ItemStack): updates the supplied original object and preserves null item.
+pub fn read_items_into<R: Read>(
+    input: &mut Reads<R>, stack: &ItemStackRef,
+    mut resolve_item: impl FnMut(ContentId) -> Option<crate::ctype::ContentRef>,
+) -> io::Result<ItemStackRef> {
+    let item = resolve_item(input.read_i16()?);
+    Ok(stack.set(item, input.read_i32()?))
 }
-pub fn write_item_stacks<W: Write>(output: &mut Writes<W>, stacks: &[ItemStack]) -> io::Result<()> {
+/// TypeIO.readItems(Reads): allocates a new stack; its constructor normalizes null to static copper.
+pub fn read_items<R: Read>(
+    input: &mut Reads<R>,
+    mut resolve_item: impl FnMut(ContentId) -> Option<crate::ctype::ContentRef>,
+    copper: &crate::ctype::ContentRef,
+) -> io::Result<ItemStackRef> {
+    let item = resolve_item(input.read_i16()?);
+    Ok(ItemStackRef::new(item, input.read_i32()?, copper))
+}
+pub fn write_item_stacks<W: Write>(output: &mut Writes<W>, stacks: &ItemStackArrayRef, item_id: impl Fn(&crate::ctype::ContentRef) -> ContentId) -> io::Result<()> {
     output.write_i16(stacks.len() as i16)?;
-    for stack in stacks {
-        write_items(output, stack)?;
-    }
+    for stack in stacks { write_items(output, &stack, &item_id)?; }
     Ok(())
 }
-pub fn read_item_stacks<R: Read>(input: &mut Reads<R>) -> io::Result<Vec<ItemStack>> {
+pub fn read_item_stacks<R: Read>(
+    input: &mut Reads<R>,
+    mut resolve_item: impl FnMut(ContentId) -> Option<crate::ctype::ContentRef>,
+    copper: &crate::ctype::ContentRef,
+) -> io::Result<ItemStackArrayRef> {
     let length = array_length(input.read_i16()? as i32)?;
-    (0..length).map(|_| read_items(input)).collect()
+    (0..length).map(|_| read_items(input, &mut resolve_item, copper)).collect::<io::Result<Vec<_>>>().map(ItemStackArrayRef::from_stacks)
 }
 pub fn write_liquid_stacks<W: Write>(
     output: &mut Writes<W>,
@@ -879,15 +962,15 @@ pub fn write_liquid_stacks<W: Write>(
 ) -> io::Result<()> {
     output.write_i16(stacks.len() as i16)?;
     for stack in stacks {
-        output.write_i16(stack.liquid)?;
+        output.write_i16(stack.liquid.id())?;
         output.write_f32(stack.amount)?;
     }
     Ok(())
 }
-pub fn read_liquid_stacks<R: Read>(input: &mut Reads<R>) -> io::Result<Vec<LiquidStack>> {
+pub fn read_liquid_stacks<R: Read>(input: &mut Reads<R>, registry: &crate::content::ContentRegistry) -> io::Result<Vec<LiquidStack>> {
     let length = array_length(input.read_i16()? as i32)?;
     (0..length)
-        .map(|_| Ok(LiquidStack::new(input.read_i16()?, input.read_f32()?)))
+        .map(|_| Ok(LiquidStack::new(registry.liquid_reference(input.read_i16()?), input.read_f32()?)))
         .collect()
 }
 pub fn write_color<W: Write>(output: &mut Writes<W>, color: Color) -> io::Result<()> {
@@ -953,6 +1036,7 @@ pub fn read_plan<R: Read>(
         })?;
         map_wire_content(&mut config, &|kind, id| header.map_id(registry, kind, id));
         let mut config = config.resolve_blocks(&world.blocks, Some);
+        resolve_object_content(&mut config, registry, &world.blocks)?;
         bind_team_entries(&mut config, &world.team_entries)?;
         bind_unit_types(&mut config, units);
         let config = resolve_object_entities(
@@ -1061,7 +1145,7 @@ pub fn write_client_plans<W: Write>(
                 | Object::Float(_)
                 | Object::Block(_)
                 | Object::Weather(_)
-                | Object::UnitType(_)
+                | Object::Item(_) | Object::Liquid(_) | Object::Status(_) | Object::UnitType(_)
                 | Object::TeamEntry(_)
                 | Object::Content(_, _)
                 | Object::UnitCommand(_)
@@ -1115,6 +1199,12 @@ pub fn read_client_plans<R: Read>(
         if let Object::Content(kind, id) = config {
             if id < 0 || id as usize >= registry.count(kind) {
                 config = Object::Null;
+            } else if kind == ContentType::Item {
+                config = Object::Item(registry.item_reference(id));
+            } else if kind == ContentType::Liquid {
+                config = Object::Liquid(registry.liquid_reference(id));
+            } else if kind == ContentType::Status {
+                config = Object::Status(registry.status_reference(id));
             } else if kind == ContentType::Unit {
                 config = Object::UnitType(registry.unit_reference(id));
             } else if kind == ContentType::Weather {

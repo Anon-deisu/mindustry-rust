@@ -277,13 +277,14 @@ impl super::Application {
         self.native_campaign.listener = None;
         for key in announced {
             let planet = &mut self.planets.all[key.planet as usize];
-            let sector = &mut planet.sectors[key.id as usize];
+            let mut sector_borrow = planet.sectors[key.id as usize].borrow_mut();
+            let sector = &mut *sector_borrow;
             sector.info.shown = true;
             sector.save_info(
                 &planet.unlockable.mappable.name,
                 &mut self.ui.settings.settings,
                 &self.content,
-                &self.logic.world.blocks,
+                &self.logic.world.blocks, &self.logic.world.items
             )?;
         }
         Ok(())
@@ -335,7 +336,7 @@ impl super::Application {
                     )?;
                     mindustry::net::call::set_rules(
                         &mut self.net,
-                        &self.logic.state.rules,
+                        &self.logic.state.rules.borrow(),
                         &self.content,
                         &self.logic.world.blocks,
                         &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile,
@@ -375,7 +376,7 @@ impl super::Application {
             }
             PlanetCommand::PlaySector { sector, from } => {
                 self.save_before_campaign_selection();
-                let has_base = self.planets.all[sector.planet as usize].sectors[sector.id as usize]
+                let has_base = self.planets.all[sector.planet as usize].sectors[sector.id as usize].borrow()
                     .has_base(&self.logic.state);
                 if !has_base && from.is_none() {
                     // Only PlanetDialog's genuine no-launcher/start-sector branch clears the loadout.
@@ -410,12 +411,12 @@ impl super::Application {
             }
             PlanetCommand::RenameSector { sector, name } => {
                 let planet = &mut self.planets.all[sector.planet as usize];
-                planet.sectors[sector.id as usize].set_name(
+                planet.sectors[sector.id as usize].borrow_mut().set_name(
                     name,
                     &planet.unlockable.mappable.name,
                     &mut self.ui.settings.settings,
                     &self.content,
-                    &self.logic.world.blocks,
+                    &self.logic.world.blocks, &self.logic.world.items
                 )?;
             }
             PlanetCommand::SetSectorIcon {
@@ -424,20 +425,23 @@ impl super::Application {
                 content,
             } => {
                 let planet = &mut self.planets.all[sector.planet as usize];
-                let sector = &mut planet.sectors[sector.id as usize];
+                let mut sector_borrow = planet.sectors[sector.id as usize].borrow_mut();
+                let sector = &mut *sector_borrow;
                 sector.info.icon = icon;
                 sector.info.content_icon = content;
                 sector.save_info(
                     &planet.unlockable.mappable.name,
                     &mut self.ui.settings.settings,
                     &self.content,
-                    &self.logic.world.blocks,
+                    &self.logic.world.blocks, &self.logic.world.items
                 )?;
             }
             PlanetCommand::AbandonSector(key) => {
                 let planet = &mut self.planets.all[key.planet as usize];
-                let sector = &mut planet.sectors[key.id as usize];
+                let mut sector_borrow = planet.sectors[key.id as usize].borrow_mut();
+                let sector = &mut *sector_borrow;
                 if sector.is_being_played(&self.logic.state, self.logic.network_client) {
+                    drop(sector_borrow);
                     self.ui.planet_dialog.play_completed();
                     self.schedule_campaign(7.0, CampaignTask::Abandon);
                 } else {
@@ -448,7 +452,7 @@ impl super::Application {
                         &planet.unlockable.mappable.name,
                         &mut self.ui.settings.settings,
                         &self.content,
-                        &self.logic.world.blocks,
+                        &self.logic.world.blocks, &self.logic.world.items
                     )?;
                 }
             }
@@ -519,11 +523,11 @@ impl super::Application {
             }
             CampaignBuildConfigCommand::RedirectExports => {
                 let pad = landing_pad::state_for_ref(&self.logic.world, &self.logic.units, &building);
-                let Some(item) = pad.config else {
+                let Some(item) = pad.config.as_ref() else {
                     return Ok(());
                 };
                 campaign_build_config::redirect_exports(
-                    item,
+                    self.logic.world.items.resolve(item).id,
                     &self.logic,
                     &mut self.planets,
                     &mut self.ui.settings.settings,
@@ -537,6 +541,8 @@ impl super::Application {
     fn fire_campaign_event<E: 'static>(&mut self, event: &mut E) -> io::Result<()> {
         self.with_simulation(|logic, services| {
             let mut frame = UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
                 detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
@@ -547,7 +553,7 @@ impl super::Application {
                 unit_physics: &mut logic.physics,
                 services,
             };
-            frame.fire_event(&mut logic.world, &mut logic.units, event, None, None)
+            frame.fire_event(&mut logic.world, &mut logic.units, &mut logic.combat, event, None, None)
         })
     }
 
@@ -555,6 +561,8 @@ impl super::Application {
         if trigger == Trigger::NewGame { return self.fire_native_control(false); }
         self.with_simulation(|logic, services| {
             let mut frame = UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
                 detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
@@ -565,7 +573,7 @@ impl super::Application {
                 unit_physics: &mut logic.physics,
                 services,
             };
-            frame.fire_trigger(&mut logic.world, &mut logic.units, trigger)
+            frame.fire_trigger(&mut logic.world, &mut logic.units, &mut logic.combat, trigger)
         })
     }
 
@@ -594,7 +602,7 @@ impl super::Application {
         }).and_then(|building| building.items.as_mut())
             .map(|items| (items, capacity.unwrap()));
         let planet = &mut self.planets.all[from.planet as usize];
-        planet.sectors[from.id as usize].remove_items(
+        planet.sectors[from.id as usize].borrow_mut().remove_items(
             items,
             &self.logic.state,
             self.logic.network_client,
@@ -603,6 +611,7 @@ impl super::Application {
             &mut self.ui.settings.settings,
             &self.content,
             &self.logic.world.blocks,
+            &self.logic.world.items,
         )
     }
 
@@ -612,19 +621,17 @@ impl super::Application {
             .get_last_loadout(Rc::clone(&self.loadouts.basic_shard));
         let requirements = loadout
             .borrow()
-            .requirements(&self.logic.world.blocks, self.logic.world.item_count);
+            .requirements(&self.logic.world.blocks, &self.logic.world.items);
         self.remove_campaign_launch_items(from, &requirements)?;
         let resources = self
             .universe
-            .get_launch_resources(&self.ui.settings.settings, &self.content)
+            .get_launch_resources(&self.ui.settings.settings, &self.logic.world.items)
             .map_err(io::Error::other)?
             .copy();
         self.remove_campaign_launch_items(from, &resources)?;
-        self.fire_campaign_event(&mut SectorLaunchLoadoutEvent {
-            sector: to,
-            from,
-            loadout,
-        })?;
+        let target_sector = self.planets.all[to.planet as usize].sector_ref(to.id);
+        let source_sector = self.planets.all[from.planet as usize].sector_ref(from.id);
+        self.fire_campaign_event(&mut SectorLaunchLoadoutEvent::new(target_sector, source_sector, loadout))?;
         let core = self
             .logic
             .state
@@ -753,7 +760,7 @@ impl super::Application {
                 }
                 CampaignTask::HidePlanet => self.ui.planet_dialog.play_completed(),
                 CampaignTask::LaunchFrom { from, to, core } => {
-                    if self.planets.all[from.planet as usize].sectors[from.id as usize]
+                    if self.planets.all[from.planet as usize].sectors[from.id as usize].borrow()
                         .is_being_played(&self.logic.state, self.logic.network_client)
                     {
                         self.show_campaign_core_launch(from, to, core)?;
@@ -772,6 +779,8 @@ impl super::Application {
                 CampaignTask::Accelerator(task) => {
                     let destination = self.with_simulation(|logic, services| {
                         let mut frame = UnitFrameContext {
+                            event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                            weather: &mut logic.weather,
                             detached_turrets: Vec::new(),
                             state: &mut logic.state,
                             paths: &mut logic.pathfinder,
@@ -787,7 +796,6 @@ impl super::Application {
                             &mut logic.combat,
                             &mut UnitCombatAccess::new(&mut logic.units),
                             &mut frame,
-                            &logic.weather.definitions,
                             task,
                         )
                     })?;
@@ -797,6 +805,8 @@ impl super::Application {
                     self.with_simulation(|logic, services| {
                         let cores = logic.state.teams.cores(logic.player_team).to_vec();
                         let mut frame = UnitFrameContext {
+                            event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                            weather: &mut logic.weather,
                             detached_turrets: Vec::new(),
                             state: &mut logic.state,
                             paths: &mut logic.pathfinder,
@@ -850,7 +860,8 @@ impl super::Application {
             self.saves.reset_save();
         }
         let planet = &self.planets.all[key.planet as usize];
-        let sector = &planet.sectors[key.id as usize];
+        let sector_borrow = planet.sectors[key.id as usize].borrow();
+        let sector = &*sector_borrow;
         if let Some(preset) = sector.preset {
             self.sector_presets.all[preset as usize].quiet_unlock(
                 &mut mindustry::ctype::RuntimeUnlockContext {
@@ -866,6 +877,7 @@ impl super::Application {
         let clear_save = planet.clear_sector_on_lose || planet.campaign_rules.clear_sector_on_lose;
         let slot = sector.save.filter(|_| !clear_save || sector.info.has_core);
         let had_no_core = !sector.info.has_core;
+        drop(sector_borrow);
         let mut reloader = WorldReloader::new();
         if let Some(slot) = slot {
             self.begin_campaign_reload(&mut reloader)?;
@@ -878,7 +890,7 @@ impl super::Application {
                 Ok(meta) => meta,
                 Err(error) => {
                     eprintln!("{error}");
-                    self.planets.all[key.planet as usize].sectors[key.id as usize].save = None;
+                    self.planets.all[key.planet as usize].sectors[key.id as usize].borrow_mut().save = None;
                     self.schedule_campaign(10.0, CampaignTask::CorruptedSave);
                     self.delete_game_save(slot)?;
                     self.play_campaign_sector(origin, key)?;
@@ -889,29 +901,31 @@ impl super::Application {
             self.saves
                 .slot(slot)
                 .set_autosave(true, &mut self.ui.settings.settings);
-            self.logic.state.rules.sector = Some(key);
-            self.logic.state.rules.cloud_color =
+            self.logic.state.rules.borrow_mut().sector = Some(key);
+            self.logic.state.rules.borrow_mut().cloud_color =
                 self.planets.all[key.planet as usize].land_cloud_color;
             if self
                 .logic
                 .state
                 .teams
-                .cores(self.logic.state.rules.default_team)
+                .cores(self.logic.state.rules.borrow().default_team)
                 .is_empty()
                 || had_no_core
             {
-                let sector = &self.planets.all[key.planet as usize].sectors[key.id as usize];
+                let sector_borrow = self.planets.all[key.planet as usize].sectors[key.id as usize].borrow();
+                let sector = &*sector_borrow;
                 let preset = sector.preset.map(|id| {
                     let preset = &self.sector_presets.all[id as usize];
                     let map = preset.generator.as_ref().unwrap().map.as_ref().unwrap();
                     (preset.name.as_str(), map.width, map.height)
                 });
                 let position = sector.info.spawn_position;
-                if clear_save
+                let regenerate = clear_save
                     || position == 0
                     || !sector.info.sector_data_matches(preset)
-                    || self.logic.world.tile_at(position).is_none()
-                {
+                    || self.logic.world.tile_at(position).is_none();
+                drop(sector_borrow);
+                if regenerate {
                     self.play_new_campaign_sector(
                         origin,
                         key,
@@ -957,9 +971,9 @@ impl super::Application {
     fn campaign_rules_loaded(&mut self, from_save: bool) -> io::Result<()> {
         self.with_save_runtime(|runtime| {
             use mindustry::io::save_runtime::SaveRuntimeHooks;
-            runtime
-                .hooks
-                .rules_load_event(runtime.logic, runtime.registry, from_save)
+            runtime.asset_runtime.with_map_resources(&mut |resources| {
+                runtime.hooks.rules_load_event(runtime.logic, runtime.registry, from_save, resources)
+            })
         })
     }
 
@@ -984,9 +998,11 @@ impl super::Application {
                 &mut |map, logic, registry, hooks, resources| {
                     use mindustry::io::save_runtime::SaveRuntimeHooks;
                     hooks.with_runtime_services(logic, registry, resources, &mut |logic, services| {
-                        let default_team = logic.state.rules.default_team;
-                        let wave_team = logic.state.rules.wave_team;
+                        let default_team = logic.state.rules.borrow().default_team;
+                        let wave_team = logic.state.rules.borrow().wave_team;
                         let mut frame = UnitFrameContext {
+                            event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                            weather: &mut logic.weather,
                             detached_turrets: Vec::new(),
                             state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
                             players: &mut logic.players, effects: &mut logic.effects, spawner: &mut logic.spawner,
@@ -997,7 +1013,7 @@ impl super::Application {
                             &mut mindustry::entities::UnitCombatAccess::new(&mut logic.units),
                             &mut frame, registry, default_team, wave_team, |filter, world, combat, access, frame| {
                             mindustry::world::blocks::logic::runtime::LogicRuntime::run_map_filter(
-                                filter, world, &mut *access.world, &logic.weather.definitions, combat, frame, 1.0,
+                                filter, world, &mut *access.world, combat, frame, 1.0,
                             ).map(|_| ()).map_err(|error| error.to_string())
                         }).map_err(io::Error::other)
                     })
@@ -1005,11 +1021,13 @@ impl super::Application {
         });
         self.native_campaign.loader = Some(loader);
         result?;
-        self.logic.state.rules.sector = Some(key);
-        let sector = &mut self.planets.all[key.planet as usize].sectors[key.id as usize];
+        self.logic.state.rules.borrow_mut().sector = Some(key);
+        let mut sector_borrow = self.planets.all[key.planet as usize].sectors[key.id as usize].borrow_mut();
+        let sector = &mut *sector_borrow;
         sector.info.origin = origin;
         sector.info.destination = origin;
         sector.info.attempts = sector.info.attempts.wrapping_add(1);
+        drop(sector_borrow);
         if let Some(retained) = retained {
             self.restore_lost_campaign_sector(retained)?;
         }
@@ -1024,7 +1042,8 @@ impl super::Application {
         self.campaign_rules_loaded(false)?;
         self.with_simulation(|logic, services| logic.play(services))?;
         self.save_current_game()?;
-        self.fire_campaign_event(&mut SectorLaunchEvent { sector: key })?;
+        let sector = self.planets.all[key.planet as usize].sector_ref(key.id);
+        self.fire_campaign_event(&mut SectorLaunchEvent::new(sector))?;
         self.fire_campaign_trigger(Trigger::NewGame)?;
         self.finish_network_reload(reloader)?;
         self.with_simulation(|logic, services| logic.set_state(State::Playing, services))?;
@@ -1039,6 +1058,8 @@ impl super::Application {
         let core = self.planets.all[key.planet as usize].default_core.clone();
         self.with_simulation(|logic, services| {
             let mut frame = UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
                 detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
@@ -1049,7 +1070,7 @@ impl super::Application {
                 unit_physics: &mut logic.physics,
                 services,
             };
-            let team = frame.state.rules.default_team;
+            let team = frame.state.rules.borrow().default_team;
             let mut access = UnitCombatAccess::new(&mut logic.units);
             logic.world.set_block_ref(
                 position >> 16,
@@ -1105,6 +1126,8 @@ impl super::Application {
                 world::{blocks::power::PowerGraph, build::Build},
             };
             let mut frame = UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
                 detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
@@ -1212,7 +1235,7 @@ impl super::Application {
                         && Build::valid_place(
                             &environment.context(&logic.world, access.world),
                             &block,
-                            frame.state.rules.default_team,
+                            frame.state.rules.borrow().default_team,
                             x,
                             y,
                             rotation,
@@ -1237,13 +1260,14 @@ impl super::Application {
                         true,
                     )
                     .map_err(io::Error::other)?;
-                    let id = logic
+                    let default_team = frame.state.rules.borrow().default_team;
+                    logic
                         .world
                         .set_block_from_ref(
                             x,
                             y,
                             block,
-                            frame.state.rules.default_team,
+                            default_team,
                             rotation,
                             reference,
                             &mut logic.combat,
@@ -1262,7 +1286,9 @@ impl super::Application {
                         None,
                         None,
                     )?;
-                    logic.world.dropped_payload(id).map_err(io::Error::other)?;
+                    logic.world.dropped_building_ref(
+                        &mut access, &mut frame, reference,
+                    )?;
                 }
             }
             for reference in retained.buildings {
@@ -1276,7 +1302,7 @@ impl super::Application {
             let team = frame
                 .state
                 .teams
-                .get(frame.state.rules.default_team)
+                .get(frame.state.rules.borrow().default_team)
                 .unwrap();
             for plan in retained.plans {
                 let keep = {
@@ -1288,7 +1314,7 @@ impl super::Application {
                             building.block == plan.block
                                 && building.tile_x() == i32::from(plan.x)
                                 && building.tile_y() == i32::from(plan.y)
-                                && building.team != frame.state.rules.wave_team
+                                && building.team != frame.state.rules.borrow().wave_team
                         })
                 };
                 if keep {

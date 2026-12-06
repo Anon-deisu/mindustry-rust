@@ -1,12 +1,11 @@
 // Source: core/src/mindustry/game/EventType.java
-pub use super::game_state::StateChangeEvent;
 use crate::{
     ContentId, EntityId, TeamId, TilePosition,
     arc::math::Vec2,
     ctype::{ContentKey, ContentValue},
     entities::entity_pool::EntityHandle,
     io::type_io::Object,
-    type_::{ItemStack, SectorId},
+    type_::{ItemStackRef, SectorRef},
     world::building_ref::BuildingRef,
 };
 
@@ -146,23 +145,26 @@ impl Trigger {
     }
 }
 
+// Every class event is an allocated object, even when it has no fields.
+// Cloning a handle retains that object; constructors allocate a fresh body.
 macro_rules! empty_events { ($($name:ident),* $(,)?) => { $(
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct $name;
+    #[derive(Clone, Debug)]
+    pub struct $name { identity: std::rc::Rc<()> }
+    impl $name {
+        pub fn new() -> Self { Self { identity: std::rc::Rc::new(()) } }
+        pub fn allocation_id(&self) -> usize { std::rc::Rc::as_ptr(&self.identity) as usize }
+    }
+    impl Default for $name { fn default() -> Self { Self::new() } }
+    impl PartialEq for $name { fn eq(&self, other: &Self) -> bool { std::rc::Rc::ptr_eq(&self.identity, &other.identity) } }
+    impl Eq for $name {}
 )* }; }
 empty_events! {
     WinEvent, LoseEvent, ResizeEvent, MapMakeEvent, MapPublishEvent, SaveWriteEvent, ClientCreateEvent, ServerLoadEvent, DisposeEvent, PlayEvent, ResetEvent, HostEvent, WaveEvent, TurnEvent, LineConfirmEvent, BlockInfoEvent, ContentInitEvent, ModContentLoadEvent, ClientLoadEvent, MusicRegisterEvent, FileTreeInitEvent, WorldLoadEvent, WorldLoadBeginEvent, WorldLoadEndEvent
 }
 
+// Fields are borrowed only for a read/write, never across Events.fire or a
+// listener callback. Reentrant listeners therefore observe the same live body.
 macro_rules! event {
-    ($name:ident { $($field:ident : $ty:ty),* $(,)? }) => {
-        #[derive(Clone, Debug)]
-        pub struct $name { $(pub $field: $ty,)* }
-        impl $name { pub fn new($($field: $ty),*) -> Self { Self { $($field,)* } } }
-    }
-}
-// These completed event families retain their original mutable event body.
-macro_rules! shared_event {
     ($name:ident, $fields:ident { $($field:ident : $ty:ty),* $(,)? }) => {
         #[derive(Debug)]
         pub struct $fields { $(pub $field: $ty,)* }
@@ -181,160 +183,155 @@ macro_rules! shared_event {
         impl Eq for $name {}
     }
 }
-// These completed event families retain their original mutable event body.
-macro_rules! shared_event {
-    ($name:ident, $fields:ident { $($field:ident : $ty:ty),* $(,)? }) => {
-        #[derive(Debug)]
-        pub struct $fields { $(pub $field: $ty,)* }
-        #[derive(Clone, Debug)]
-        pub struct $name { data: std::rc::Rc<std::cell::RefCell<$fields>> }
-        impl $name {
-            pub fn new($($field: $ty),*) -> Self {
-                Self { data: std::rc::Rc::new(std::cell::RefCell::new($fields { $($field,)* })) }
-            }
-            pub fn allocation_id(&self) -> usize { std::rc::Rc::as_ptr(&self.data) as usize }
-            pub fn fields(&self) -> std::cell::Ref<'_, $fields> { self.data.borrow() }
-            pub fn fields_mut(&self) -> std::cell::RefMut<'_, $fields> { self.data.borrow_mut() }
-            $(pub fn $field(&self) -> $ty { self.data.borrow().$field.clone() })*
-        }
-        impl PartialEq for $name { fn eq(&self, other: &Self) -> bool { std::rc::Rc::ptr_eq(&self.data, &other.data) } }
-        impl Eq for $name {}
-    }
-}
-event!(TextureStreamEvent { name: String });
-event!(SaveLoadEvent { is_map: bool });
-event!(SectorLoseEvent { sector: SectorId });
-event!(SectorInvasionEvent { sector: SectorId });
-event!(LaunchItemEvent { stack: ItemStack });
-event!(SectorLaunchEvent { sector: SectorId });
-event!(ClientServerConnectEvent {
+event!(StateChangeEvent, StateChangeEventFields { from: super::game_state::State, to: super::game_state::State });
+event!(TextureStreamEvent, TextureStreamEventFields { name: String });
+event!(AtlasPackEvent, AtlasPackEventFields {
+    multi_packer: crate::graphics::multi_packer::MultiPackerRef
+});
+event!(SaveLoadEvent, SaveLoadEventFields { is_map: bool });
+event!(SectorLoseEvent, SectorLoseEventFields { sector: SectorRef });
+event!(SectorInvasionEvent, SectorInvasionEventFields { sector: SectorRef });
+event!(LaunchItemEvent, LaunchItemEventFields { stack: ItemStackRef });
+event!(SectorLaunchEvent, SectorLaunchEventFields { sector: SectorRef });
+event!(ClientServerConnectEvent, ClientServerConnectEventFields {
     ip: String,
     port: i32
 });
-event!(MenuOptionChooseEvent {
-    player: EntityId,
+event!(MenuOptionChooseEvent, MenuOptionChooseEventFields {
+    player: EntityHandle,
     menu_id: i32,
     option: i32
 });
-shared_event!(MenuBuilderOptionChooseEvent, MenuBuilderOptionChooseEventFields {
+event!(MenuBuilderOptionChooseEvent, MenuBuilderOptionChooseEventFields {
     player: EntityHandle,
     menu_id: i32,
     result: crate::ui::menu_builder::MenuResult
 });
-event!(TextInputEvent { player: EntityId, text_input_id: i32, text: Option<String> });
-event!(PlayerChatEvent {
-    player: EntityId,
+event!(TextInputEvent, TextInputEventFields { player: EntityHandle, text_input_id: i32, text: Option<String> });
+event!(PlayerChatEvent, PlayerChatEventFields {
+    player: EntityHandle,
     message: String
 });
-event!(ClientChatEvent { message: String });
-event!(SectorCaptureEvent {
-    sector: SectorId,
+event!(ClientChatEvent, ClientChatEventFields { message: String });
+event!(SectorCaptureEvent, SectorCaptureEventFields {
+    sector: SectorRef,
     initial_capture: bool
 });
-event!(WithdrawEvent {
-    tile: EntityId,
-    player: EntityId,
-    item: ContentId,
+event!(WithdrawEvent, WithdrawEventFields {
+    tile: BuildingRef,
+    player: EntityHandle,
+    item: crate::ctype::ContentRef,
     amount: i32
 });
-event!(DepositEvent {
-    tile: EntityId,
-    player: EntityId,
-    item: ContentId,
+event!(DepositEvent, DepositEventFields {
+    tile: BuildingRef,
+    player: EntityHandle,
+    item: crate::ctype::ContentRef,
     amount: i32
 });
-event!(ConfigEvent { tile: EntityId, player: Option<EntityId>, value: Object });
-event!(TapEvent {
-    player: Option<EntityId>,
-    tile: TilePosition
-});
-event!(PickupEvent { carrier: crate::entities::unit_ref::UnitRef, unit: Option<crate::entities::unit_ref::UnitRef>, build: Option<BuildingRef> });
-event!(PayloadDropEvent { carrier: crate::entities::unit_ref::UnitRef, unit: Option<crate::entities::unit_ref::UnitRef>, build: Option<BuildingRef> });
-event!(UnitControlEvent { player: EntityHandle, unit: Option<crate::entities::unit_ref::UnitRef> });
-event!(BuildingCommandEvent {
+event!(ConfigEvent, ConfigEventFields { tile: BuildingRef, player: Option<EntityHandle>, value: Object });
+event!(TapEvent, TapEventFields {
+    player: Option<EntityHandle>,
+    tile: crate::world::TileRef});
+event!(PickupEvent, PickupEventFields { carrier: crate::entities::unit_ref::UnitRef, unit: Option<crate::entities::unit_ref::UnitRef>, build: Option<BuildingRef> });
+event!(PayloadDropEvent, PayloadDropEventFields { carrier: crate::entities::unit_ref::UnitRef, unit: Option<crate::entities::unit_ref::UnitRef>, build: Option<BuildingRef> });
+event!(UnitControlEvent, UnitControlEventFields { player: EntityHandle, unit: Option<crate::entities::unit_ref::UnitRef> });
+event!(BuildingCommandEvent, BuildingCommandEventFields {
     player: EntityHandle,
     building: BuildingRef,
     position: crate::world::command_building::CommandPositionRef
 });
-event!(GameOverEvent { winner: TeamId });
-event!(CoreChangeEvent { core: BuildingRef });
-event!(UnlockEvent {
+event!(GameOverEvent, GameOverEventFields { winner: TeamId });
+event!(CoreChangeEvent, CoreChangeEventFields { core: BuildingRef });
+event!(UnlockEvent, UnlockEventFields {
     content: ContentValue
 });
-event!(ResearchEvent {
+event!(ResearchEvent, ResearchEventFields {
     content: ContentValue
 });
-event!(BlockBuildBeginEvent { tile: crate::world::TileRef, team: TeamId, unit: Option<crate::entities::unit_ref::UnitRef>, breaking: bool });
-event!(BlockBuildEndEvent { tile: crate::world::TileRef, team: TeamId, unit: Option<crate::entities::unit_ref::UnitRef>, breaking: bool, config: Object });
-event!(BuildRotateEvent { build: EntityId, unit: Option<EntityId>, previous: i32 });
-event!(BuildSelectEvent {
-    tile: TilePosition,
+event!(BlockBuildBeginEvent, BlockBuildBeginEventFields { tile: crate::world::TileRef, team: TeamId, unit: Option<crate::entities::unit_ref::UnitRef>, breaking: bool });
+event!(BlockBuildEndEvent, BlockBuildEndEventFields { tile: crate::world::TileRef, team: TeamId, unit: Option<crate::entities::unit_ref::UnitRef>, breaking: bool, config: Object });
+event!(BuildRotateEvent, BuildRotateEventFields { build: BuildingRef, unit: Option<crate::entities::unit_ref::UnitRef>, previous: i32 });
+event!(BuildSelectEvent, BuildSelectEventFields {
+    tile: crate::world::TileRef,
     team: TeamId,
-    builder: EntityId,
+    builder: crate::entities::unit_ref::UnitRef,
     breaking: bool
 });
-event!(BlockDestroyEvent {
+event!(BlockDestroyEvent, BlockDestroyEventFields {
     tile: super::building_events::SourceTileRef
 });
-event!(GeneratorPressureExplodeEvent { build: BuildingRef });
-event!(BuildingBulletDestroyEvent {
-    build: BuildingRef,
-    bullet: EntityHandle
+event!(GeneratorPressureExplodeEvent, GeneratorPressureExplodeEventFields { build: BuildingRef });
+event!(BuildingBulletDestroyEvent, BuildingBulletDestroyEventFields {
+    build: Option<BuildingRef>,
+    bullet: Option<EntityHandle>
 });
-event!(UnitDestroyEvent {
+impl Default for BuildingBulletDestroyEvent { fn default() -> Self { Self::new(None, None) } }
+event!(UnitDestroyEvent, UnitDestroyEventFields {
     unit: crate::entities::unit_ref::UnitRef
 });
-event!(UnitBulletDestroyEvent {
-    unit: crate::entities::unit_ref::UnitRef,
-    bullet: EntityHandle
+event!(UnitBulletDestroyEvent, UnitBulletDestroyEventFields {
+    unit: Option<crate::entities::unit_ref::UnitRef>,
+    bullet: Option<EntityHandle>
 });
-event!(UnitDrownEvent {
+impl Default for UnitBulletDestroyEvent { fn default() -> Self { Self::new(None, None) } }
+event!(UnitDrownEvent, UnitDrownEventFields {
     unit: crate::entities::unit_ref::UnitRef
 });
-event!(UnitCreateEvent { unit: crate::entities::unit_ref::UnitRef, spawner: Option<BuildingRef>, spawner_unit: Option<crate::entities::unit_ref::UnitRef> });
-event!(UnitSpawnEvent {
+event!(UnitCreateEvent, UnitCreateEventFields { unit: crate::entities::unit_ref::UnitRef, spawner: Option<BuildingRef>, spawner_unit: Option<crate::entities::unit_ref::UnitRef> });
+event!(UnitSpawnEvent, UnitSpawnEventFields {
     unit: crate::entities::unit_ref::UnitRef
 });
-event!(UnitUnloadEvent {
+event!(UnitUnloadEvent, UnitUnloadEventFields {
     unit: crate::entities::unit_ref::UnitRef
 });
-event!(UnitChangeEvent {
+event!(UnitChangeEvent, UnitChangeEventFields {
     player: EntityHandle,
     unit: Option<crate::entities::unit_ref::UnitRef>
 });
-event!(PlayerConnectionConfirmed { player: EntityHandle });
-event!(PlayerJoin { player: EntityHandle });
-event!(PlayerConnect { player: EntityHandle });
-event!(PlayerLeave { player: EntityId });
-event!(PlayerBanEvent { player: Option<EntityId>, uuid: String });
-event!(PlayerUnbanEvent { player: Option<EntityId>, uuid: String });
-event!(PlayerIpBanEvent { ip: String });
-event!(PlayerIpUnbanEvent { ip: String });
-event!(AdminRequestEvent { player: EntityId, other: Option<EntityId>, action: crate::net::packets::AdminAction });
+event!(PlayerConnectionConfirmed, PlayerConnectionConfirmedFields { player: EntityHandle });
+event!(ConnectionEvent, ConnectionEventFields {
+    connection: crate::net::net_connection::NetConnectionRef
+});
+event!(ConnectPacketEvent, ConnectPacketEventFields {
+    connection: crate::net::net_connection::NetConnectionRef,
+    packet: crate::net::packets::ConnectPacketRef
+});
+event!(PlayerJoin, PlayerJoinFields { player: EntityHandle });
+event!(PlayerConnect, PlayerConnectFields { player: EntityHandle });
+event!(PlayerLeave, PlayerLeaveFields { player: EntityHandle});
+event!(PlayerBanEvent, PlayerBanEventFields { player: Option<EntityHandle>, uuid: String });
+event!(PlayerUnbanEvent, PlayerUnbanEventFields { player: Option<EntityHandle>, uuid: String });
+event!(PlayerIpBanEvent, PlayerIpBanEventFields { ip: String });
+event!(PlayerIpUnbanEvent, PlayerIpUnbanEventFields { ip: String });
+event!(AdminRequestEvent, AdminRequestEventFields { player: EntityHandle, other: Option<EntityHandle>, action: crate::net::packets::AdminAction });
 
 macro_rules! reusable_event {
-    ($name:ident { $($field:ident : $ty:ty),* $(,)? }) => {
-        #[derive(Clone, Debug, Default)]
-        pub struct $name { $(pub $field: Option<$ty>,)* }
-        impl $name { pub fn set(&mut self, $($field: $ty),*) -> &mut Self { $(self.$field = Some($field);)* self } }
+    ($name:ident, $fields:ident { $($field:ident : $ty:ty),* $(,)? }) => {
+        event!($name, $fields { $($field: Option<$ty>,)* });
+        impl Default for $name { fn default() -> Self { Self::new($( { let _ = stringify!($field); None } ),*) } }
+        impl $name {
+            pub fn set(&mut self, $($field: $ty),*) -> &mut Self {
+                { let mut fields = self.data.borrow_mut(); $(fields.$field = Some($field);)* }
+                self
+            }
+        }
     }
 }
-reusable_event!(BuildDamageEvent {
+reusable_event!(BuildDamageEvent, BuildDamageEventFields {
     build: BuildingRef,
     source: EntityHandle
 });
-#[derive(Clone, Debug, Default)]
-pub struct BulletCreateEvent {
-    pub bullet: Option<EntityHandle>,
-}
+event!(BulletCreateEvent, BulletCreateEventFields { bullet: Option<EntityHandle> });
+impl Default for BulletCreateEvent { fn default() -> Self { Self::new(None) } }
 impl BulletCreateEvent {
     pub fn set(&mut self, bullet: Option<EntityHandle>) -> &mut Self {
-        self.bullet = bullet;
+        self.data.borrow_mut().bullet = bullet;
         self
     }
 }
-reusable_event!(TilePreChangeEvent { tile: crate::world::TileRef });
-reusable_event!(TileChangeEvent { tile: crate::world::TileRef });
+reusable_event!(TilePreChangeEvent, TilePreChangeEventFields { tile: crate::world::TileRef });
+reusable_event!(TileChangeEvent, TileChangeEventFields { tile: crate::world::TileRef });
 // Tile keeps one floor event and one overlay event and reuses them through
 // nested dispatch. A handle clone shares their fields; no RefCell guard crosses
 // Events.fire or a listener. The application's unique World owns these handles.
@@ -351,6 +348,10 @@ macro_rules! terrain_event {
             data: std::rc::Rc<std::cell::RefCell<$data>>,
         }
         impl $name {
+            pub fn allocation_id(&self) -> usize { std::rc::Rc::as_ptr(&self.data) as usize }
+            pub fn set_tile(&self, tile: Option<crate::world::TileRef>) { self.data.borrow_mut().tile = tile; }
+            pub fn set_previous(&self, previous: Option<crate::ctype::ContentRef>) { self.data.borrow_mut().previous = previous; }
+            pub fn set_current(&self, current: Option<crate::ctype::ContentRef>) { self.data.borrow_mut().$current = current; }
             pub fn set(
                 &mut self,
                 tile: crate::world::TileRef,
@@ -380,30 +381,21 @@ macro_rules! terrain_event {
 terrain_event!(TileFloorChangeEvent, TileFloorChangeData, floor);
 terrain_event!(TileOverlayChangeEvent, TileOverlayChangeData, overlay);
 
-reusable_event!(BuildTeamChangeEvent {
+reusable_event!(BuildTeamChangeEvent, BuildTeamChangeEventFields {
     previous: TeamId,
     build: BuildingRef
 });
-reusable_event!(UnitDamageEvent {
+reusable_event!(UnitDamageEvent, UnitDamageEventFields {
     unit: crate::entities::unit_ref::UnitRef,
     bullet: EntityHandle
 });
 
-pub struct RulesLoadEvent<'a> {
-    pub rules: &'a mut super::Rules,
-    pub from_save: bool,
-}
-shared_event!(SchematicCreateEvent, SchematicCreateEventFields {
-    schematic: super::SchematicHandle,
+event!(RulesLoadEvent, RulesLoadEventFields { rules: super::RulesRef, from_save: bool });
+event!(SchematicCreateEvent, SchematicCreateEventFields { schematic: super::SchematicHandle });
+event!(SectorLaunchLoadoutEvent, SectorLaunchLoadoutEventFields {
+    sector: SectorRef,
+    from: SectorRef,
+    loadout: super::SchematicHandle,
 });
-pub struct SectorLaunchLoadoutEvent {
-    pub sector: SectorId,
-    pub from: SectorId,
-    pub loadout: super::SchematicHandle,
-}
-shared_event!(ClientPreConnectEvent, ClientPreConnectEventFields {
-    host: crate::net::host::HostRef,
-});
-pub struct DataPatchLoadEvent<'a> {
-    pub assets: &'a mut Vec<crate::modding::data::Asset>,
-}
+event!(ClientPreConnectEvent, ClientPreConnectEventFields { host: crate::net::host::HostRef });
+event!(DataPatchLoadEvent, DataPatchLoadEventFields { assets: crate::modding::data::AssetSeq });

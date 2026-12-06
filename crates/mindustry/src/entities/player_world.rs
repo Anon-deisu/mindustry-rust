@@ -69,10 +69,25 @@ impl PlayerGroup {
     fn remove(&self, handle: &EntityHandle) {
         self.group.remove(&SyncEntity::Player(handle.clone()));
     }
-    fn begin_update(&self) {
+    pub fn index(&self, index: usize) -> EntityHandle {
+        match self.group.index(index) {
+            SyncEntity::Player(handle) => handle,
+            _ => unreachable!(),
+        }
+    }
+    pub fn current_update(&self) -> Option<EntityHandle> {
+        self.group.current_update().map(|entity| match entity {
+            SyncEntity::Player(handle) => handle,
+            _ => unreachable!(),
+        })
+    }
+    pub fn allocation_id(&self) -> usize {
+        self.group.allocation_id()
+    }
+    pub fn begin_update(&self) {
         self.group.begin_update();
     }
-    fn next_update(&self) -> Option<EntityHandle> {
+    pub fn next_update(&self) -> Option<EntityHandle> {
         self.group.next_update().map(|entity| match entity {
             SyncEntity::Player(handle) => handle,
             _ => unreachable!(),
@@ -167,8 +182,12 @@ impl PlayerWorld {
         self.retired.push(self.pending.remove(index));
     }
     pub(crate) fn visit_retained(&self, visit: &mut dyn FnMut(&Player, bool)) {
-        for player in self.players.values().chain(self.pending.iter()) { visit(player, true); }
-        for player in &self.retired { visit(player, false); }
+        for player in self.players.values().chain(self.pending.iter()) {
+            visit(player, true);
+        }
+        for player in &self.retired {
+            visit(player, false);
+        }
     }
     pub(crate) fn retain_reachable(&mut self, mut live: impl FnMut(&EntityHandle) -> bool) {
         self.retired.retain(|player| live(&player.reference));

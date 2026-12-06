@@ -5,17 +5,17 @@ use crate::graphics::Pal;
 pub struct MissileBulletType {
     pub basic: BasicBulletType,
 }
-impl Default for MissileBulletType {
-    fn default() -> Self {
-        Self::new(1.0, 1.0)
+impl MissileBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(1.0, 1.0, registry)
     }
 }
 impl MissileBulletType {
-    pub fn new(speed: f32, damage: f32) -> Self {
-        Self::with_sprite(speed, damage, "missile")
+    pub fn new(speed: f32, damage: f32, registry: &crate::content::ContentRegistry) -> Self {
+        Self::with_sprite(speed, damage, "missile", registry)
     }
-    pub fn with_sprite(speed: f32, damage: f32, sprite: impl Into<String>) -> Self {
-        let mut basic = BasicBulletType::with_sprite(speed, damage, sprite);
+    pub fn with_sprite(speed: f32, damage: f32, sprite: impl Into<String>, registry: &crate::content::ContentRegistry) -> Self {
+        let mut basic = BasicBulletType::with_sprite(speed, damage, sprite, registry);
         basic.back_color = Pal::MISSILE_YELLOW_BACK;
         basic.front_color = Pal::MISSILE_YELLOW;
         basic.homing_power = 0.08;

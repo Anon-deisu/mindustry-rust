@@ -77,9 +77,9 @@ pub fn direction_bridge(
             .liquids
             .as_ref()
             .unwrap()
-            .current();
+            .current().clone();
         super::transfer_refs::move_liquid_ref(
-            world, combat, access, frame, receiver, target, current, delta, None, None,
+            world, combat, access, frame, receiver, target, &current, delta, None, None,
         )?;
         // Source evaluates rotation after the synchronous moveLiquid call.
         let rotation = resolve_building(world, access, receiver, None, None).rotation;
@@ -104,9 +104,9 @@ pub fn direction_bridge(
                 .liquids
                 .as_ref()
                 .unwrap()
-                .current();
+                .current().clone();
             super::transfer_refs::move_liquid_forward_ref(
-                world, combat, access, frame, receiver, false, current, delta, None, None,
+                world, combat, access, frame, receiver, false, &current, delta, None, None,
             )?;
         }
     }
@@ -146,9 +146,9 @@ pub fn conduit(
             .liquids
             .as_ref()
             .unwrap()
-            .current();
+            .current().clone();
         super::transfer_refs::move_liquid_forward_ref(
-            world, combat, access, frame, receiver, leaks, current, delta, None, None,
+            world, combat, access, frame, receiver, leaks, &current, delta, None, None,
         )?;
         resolve_building_mut(world, access, receiver, None, None).no_sleep();
     } else {

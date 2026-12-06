@@ -130,6 +130,13 @@ impl UnitDefinition {
     ) {
         let block = world.resolve_block(&building.block);
         let (x, y, rotation) = (building.x, building.y, building.rotation as f32 * 90.0);
+        if let (Self::Assembler(config), UnitState::Assembler(state)) = (self, &mut *state) {
+            draw_assembler(
+                self, config, state, world, building, units, regions, draw, payload_draw,
+            );
+            return;
+        }
+        if payload_draw.phase() == 0 {
         sprite(draw, &regions.region(&block.name), x, y, 0.0);
         let draw_payload = match (self, &mut *state) {
             (Self::Factory(config), UnitState::Factory(state)) => {
@@ -170,29 +177,33 @@ impl UnitDefinition {
                     sprite(draw, &self.region(block, "-in", regions), x, y, rotation);
                 }
                 sprite(draw, &self.region(block, "-out", regions), x, y, rotation);
-                if state.is_constructing(config, building.team, units, game)
+                if state.is_constructing(config, building.team, world, units, game)
                     && state.unit.payload.has_arrived()
                 {
-                    let Payload::Unit(payload) = state.unit.payload.payload.as_ref().unwrap()
-                    else {
-                        unreachable!("Reconstructor owns a unit payload");
+                    let reference = {
+                        let payload = state.unit.payload.payload.as_ref().unwrap().borrow();
+                        let Payload::Unit(payload) = &*payload else {
+                            unreachable!("Reconstructor owns a unit payload");
+                        };
+                        payload.unit.clone()
                     };
+                    let unit = units.resolve_ref(world, &reference, None);
                     draw.z = Layer::BLOCK_OVER;
                     draw.color.a = 1.0 - state.unit.progress / config.construct_time;
                     sprite(
                         draw,
-                        &payload_draw.unit_full_icon(payload.unit.type_ref()),
+                        &payload_draw.unit_full_icon(unit.type_ref()),
                         x,
                         y,
-                        payload.unit.rotation - 90.0,
+                        unit.rotation - 90.0,
                     );
                     draw.reset();
                     Drawf::construct_building(
                         draw,
                         building,
-                        &payload_draw.unit_full_icon(&config.upgrade(payload.unit.type_ref()).unwrap()),
+                        &payload_draw.unit_full_icon(&config.upgrade(unit.type_ref()).unwrap()),
                         Pal::ACCENT,
-                        payload.unit.rotation - 90.0,
+                        unit.rotation - 90.0,
                         state.unit.progress / config.construct_time,
                         state.unit.speed_scale,
                         state.unit.time,
@@ -202,20 +213,6 @@ impl UnitDefinition {
                 } else {
                     true
                 }
-            }
-            (Self::Assembler(config), UnitState::Assembler(state)) => {
-                draw_assembler(
-                    self,
-                    config,
-                    state,
-                    world,
-                    building,
-                    units,
-                    regions,
-                    draw,
-                    payload_draw,
-                );
-                return;
             }
             (Self::AssemblerModule(_), UnitState::AssemblerModule(state)) => {
                 for direction in 0..4 {
@@ -245,7 +242,9 @@ impl UnitDefinition {
         };
         if draw_payload {
             draw.z = Layer::BLOCK_OVER;
-            draw_block_payload(building, state.base_mut(), draw, payload_draw);
+            payload_draw.resume_at(1);
+            if draw_block_payload(building, state.base_mut(), draw, payload_draw) { return; }
+        }
         }
         draw.z = Layer::BLOCK_OVER + 0.1;
         sprite(draw, &self.region(block, "-top", regions), x, y, 0.0);
@@ -265,6 +264,8 @@ fn draw_assembler(
 ) {
     let (x, y, rotation) = (building.x, building.y, building.rotation as f32 * 90.0);
     let block = world.resolve_block(&building.block);
+    if payload_draw.phase() == 0 {
+    sprite(draw, &regions.region(&block.name), x, y, 0.0);
     for direction in 0..4 {
         if blends(world, building, block, direction) && direction != building.rotation {
             sprite(
@@ -285,7 +286,9 @@ fn draw_assembler(
     );
     draw.z = Layer::BLOCK_OVER;
     state.payload.pay_rotation = rotation;
-    draw_block_payload(building, &mut state.payload, draw, payload_draw);
+    payload_draw.resume_at(1);
+    if draw_block_payload(building, &mut state.payload, draw, payload_draw) { return; }
+    }
     draw.z = Layer::BLOCK_OVER + 0.1;
     sprite(draw, &definition.region(block, "-top", regions), x, y, 0.0);
     if building.tile_ref() == &world.empty_tile_ref() {

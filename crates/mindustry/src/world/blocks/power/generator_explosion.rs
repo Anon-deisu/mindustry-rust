@@ -107,7 +107,7 @@ pub fn dispatch_on_explosion(
     detached_unit: Option<&mut Unit>,
     detached_building: Option<&mut Building>,
 ) -> io::Result<()> {
-    if !frame.state.rules.reactor_explosions {
+    if !frame.state.rules.borrow().reactor_explosions {
         return Ok(());
     }
     let build = source(
@@ -328,7 +328,7 @@ fn on_explosion(
                 let (x, y) = (build.x, build.y);
                 let angle = world.rng.random_max(360.0);
                 let velocity = world.rng.random(0.5, 1.0);
-                let fireball = combat.special_bullets.unwrap().fireball;
+                let fireball = combat.special_bullets.as_ref().unwrap().fireball.clone();
                 let mut spawn = BulletSpawn::new(fireball, DERELICT, x, y, angle);
                 spawn.velocity_scale = velocity;
                 combat.create_net_with_detached(
@@ -361,7 +361,7 @@ fn on_explosion(
         let sound = read_generator(definition, |config| config.explode_sound.clone());
         frame.services.sound_at(&mut world.rng, &sound, x, y, 1.0, 1.0);
 
-        if read_generator(definition, |config| config.explosion_puddle_liquid).is_some() {
+        if read_generator(definition, |config| config.explosion_puddle_liquid.is_some()) {
             let mut i = 0;
             while i < read_generator(definition, |config| config.explosion_puddles) {
                 i += 1;
@@ -386,14 +386,14 @@ fn on_explosion(
                         frame.services.net.client(),
                         frame.services.headless,
                     );
-                    Puddles::deposit_with_detached(
+                    Puddles::deposit_with_detached_ref(
                         world,
                         combat,
                         access,
                         frame,
                         tile,
                         tile,
-                        read_generator(definition, |config| config.explosion_puddle_liquid).unwrap(),
+                        &read_generator(definition, |config| config.explosion_puddle_liquid.clone()).unwrap(),
                         read_generator(definition, |config| config.explosion_puddle_amount),
                         true,
                         false,

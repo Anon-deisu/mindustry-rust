@@ -186,6 +186,8 @@ impl super::Application {
         if is_core {
                 self.with_simulation(|logic, services| {
                     let mut frame = UnitFrameContext {
+                        event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                        weather: &mut logic.weather,
                         detached_turrets: Vec::new(),
                         state: &mut logic.state,
                         paths: &mut logic.pathfinder,
@@ -237,6 +239,8 @@ impl super::Application {
         } else {
                 let overlay = self.with_simulation(|logic, services| {
                     let mut frame = UnitFrameContext {
+                        event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                        weather: &mut logic.weather,
                         detached_turrets: Vec::new(),
                         state: &mut logic.state,
                         paths: &mut logic.pathfinder,
@@ -265,6 +269,8 @@ impl super::Application {
                     ));
                     self.with_simulation(|logic, services| {
                         let mut frame = UnitFrameContext {
+                            event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                            weather: &mut logic.weather,
                             detached_turrets: Vec::new(),
                             state: &mut logic.state, paths: &mut logic.pathfinder,
                             fog: &mut logic.fog, players: &mut logic.players,
@@ -304,6 +310,8 @@ impl super::Application {
                 if is_core {
                     self.with_simulation(|logic, services| {
                         let mut frame = UnitFrameContext {
+                            event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                            weather: &mut logic.weather,
                             detached_turrets: Vec::new(),
                             state: &mut logic.state,
                             paths: &mut logic.pathfinder,
@@ -328,6 +336,8 @@ impl super::Application {
                     let mut audio = self.audio.take();
                     let result = self.with_simulation(|logic, services| {
                         let mut frame = UnitFrameContext {
+                            event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                            weather: &mut logic.weather,
                             detached_turrets: Vec::new(),
                             state: &mut logic.state,
                             paths: &mut logic.pathfinder,
@@ -452,7 +462,7 @@ impl super::Application {
             ui_scale: self.ui_scale,
             launching: renderer.launching,
             camera: [camera.x, camera.y, camera.width, camera.height],
-            cloud_color: self.logic.state.rules.cloud_color,
+            cloud_color: self.logic.state.rules.borrow().cloud_color,
             time: self.logic.time.time,
         };
         let world = &mut self.logic.world;

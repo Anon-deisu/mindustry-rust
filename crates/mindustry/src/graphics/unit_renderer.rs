@@ -81,7 +81,7 @@ impl UnitRenderer {
             Self::draw_after_payload(unit, def, context, regions, draw, z, offset);
         }
     }
-    fn draw_before_payload(
+    pub(crate) fn draw_before_payload(
         unit: &mut Unit,
         def: &UnitType,
         context: &UnitDrawContext<'_>,
@@ -147,7 +147,7 @@ impl UnitRenderer {
         }
         Some((z, offset))
     }
-    fn draw_after_payload(
+    pub(crate) fn draw_after_payload(
         unit: &mut Unit,
         def: &UnitType,
         context: &UnitDrawContext<'_>,
@@ -980,7 +980,8 @@ impl UnitRenderer {
                 a: sin * 0.1,
                 ..Pal::ACCENT
             };
-            let item = &world.items[unit.stack.item as usize];
+            let item_ref = unit.stack.borrow().item.as_ref().unwrap().clone();
+            let item = world.items.resolve(&item_ref);
             let icon = item
                 .full_icon
                 .as_ref()
@@ -998,7 +999,7 @@ impl UnitRenderer {
                 let integer_positions = draw.text_integer_positions;
                 draw.text_integer_positions = false;
                 draw.text(
-                    unit.stack.amount.to_string(),
+                    unit.stack.borrow().amount.to_string(),
                     [x, y - 3.0],
                     0.25 * unit.item_time,
                     0.0,

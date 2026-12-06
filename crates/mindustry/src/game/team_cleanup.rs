@@ -16,7 +16,6 @@ use crate::{
         blocks::{
             defense::block_unit_world,
             distribution::{runtime::LogisticsState, state_refs},
-            payloads::Payload,
         },
     },
 };
@@ -63,7 +62,7 @@ pub fn run_core_destroyed(
 ) -> io::Result<()> {
     let core = world.resolve_building_ref(units.world, core, None);
     let (team, x, y) = (core.team, core.x, core.y);
-    let range = frame.state.rules.enemy_core_build_radius;
+    let range = frame.state.rules.borrow().enemy_core_build_radius;
     time_destroy(world, combat, units, frame, team, x, y, range)
 }
 
@@ -94,7 +93,7 @@ pub fn destroy_to_derelict(
                 world, combat, units, frame, &reference, None, None,
             )?;
         } else {
-            schedule_derelict(world, units, frame, reference)?;
+            schedule_derelict(world, units, combat, frame, reference)?;
         }
     }
     finish_schedule_derelict(world, combat, units, frame)?;
@@ -141,7 +140,7 @@ pub fn time_destroy(
                 range,
             )
         {
-            schedule_derelict(world, units, frame, reference)?;
+            schedule_derelict(world, units, combat, frame, reference)?;
         }
     }
     finish_schedule_derelict(world, combat, units, frame)?;
@@ -176,7 +175,7 @@ pub fn time_destroy(
                     ) {
                         let reference = tile.object_ref();
                         let floor = world.floor(&floor).map(|_| floor.clone()).unwrap();
-                        world.set_floor_on_tile(&reference, floor, units, frame, None)?;
+                        world.set_floor_on_tile(&reference, floor, units, combat, frame, None)?;
                     }
                 }
             }
@@ -188,6 +187,7 @@ pub fn time_destroy(
 fn schedule_derelict(
     world: &mut World,
     units: &mut UnitCombatAccess<'_>,
+    combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     reference: BuildingRef,
 ) -> io::Result<()> {
@@ -200,11 +200,11 @@ fn schedule_derelict(
             Some(building) => building.payload(world),
             None => world.building_payload(parts.resolve(&reference, &[], &[], &[]).id),
         }.map_err(io::Error::other)?;
-        matches!(payload, Some(Payload::Unit(_)))
+        payload.is_some_and(|payload| payload.unit_ref().is_some())
     };
     if has_unit_payload {
         if frame.services.net.invokes_locally(RpcId::DestroyPayload) {
-            units.destroy_building_unit_payload(world, frame, &reference)?;
+            units.destroy_building_unit_payload(world, combat, frame, &reference)?;
         }
         if frame.services.net.transmits(RpcId::DestroyPayload) {
             let position = world.resolve_building_ref(units.world, &reference, None).pos();

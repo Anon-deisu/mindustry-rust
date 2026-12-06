@@ -19,9 +19,9 @@ pub struct Floor {
     pub walk_sound_volume: f32,
     pub walk_sound_pitch_min: f32,
     pub walk_sound_pitch_max: f32,
-    pub status: Option<ContentId>,
+    pub status: Option<crate::type_::StatusEffectRef>,
     pub status_duration: f32,
-    pub liquid_drop: Option<ContentId>,
+    pub liquid_drop: Option<ContentRef>,
     pub liquid_multiplier: f32,
     pub is_liquid: bool,
     pub overlay_alpha: f32,
@@ -48,10 +48,10 @@ pub struct Floor {
     pub draw_edge_out: bool,
 }
 impl Floor {
-    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
-        Self::with_variants(block, air, 3)
+    pub fn new(block: &mut Block, air: &ContentRef, registry: &crate::content::ContentRegistry) -> Self {
+        Self::with_variants(block, air, 3, registry)
     }
-    pub fn with_variants(block: &mut Block, air: &ContentRef, variants: i32) -> Self {
+    pub fn with_variants(block: &mut Block, air: &ContentRef, variants: i32, registry: &crate::content::ContentRegistry) -> Self {
         block.kind = BlockKind::Floor;
         block.variants = variants;
         block.placeable_liquid = true;
@@ -72,7 +72,7 @@ impl Floor {
             walk_sound_volume: 0.1,
             walk_sound_pitch_min: 0.8,
             walk_sound_pitch_max: 1.2,
-            status: Some(0),
+            status: Some(registry.status_builtin_reference(crate::content::StatusEffects::NONE)),
             status_duration: 60.0,
             liquid_drop: None,
             liquid_multiplier: 1.0,
@@ -134,10 +134,11 @@ impl Floor {
     pub fn is_deep(&self) -> bool {
         self.drown_time > 0.0
     }
-    pub fn damages(&self, status_damage: impl FnOnce(ContentId) -> f32) -> bool {
+    pub fn damages(&self, status_damage: impl FnOnce(&crate::type_::StatusEffectRef) -> f32) -> bool {
         self.damage_taken > 0.0
             || self
                 .status
+                .as_ref()
                 .is_some_and(|status| status_damage(status) > 0.0)
     }
     pub fn variant(&self, x: i32, y: i32, max: i32) -> i32 {

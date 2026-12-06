@@ -61,6 +61,12 @@ impl GlobalVars {
                         LogicObject::Block(blocks.current_ref(id as i16))
                     } else if kind == ContentType::Weather {
                         LogicObject::Weather(registry.weather_reference(id as i16))
+                    } else if kind == ContentType::Item {
+                        LogicObject::Item(registry.item_reference(id as i16))
+                    } else if kind == ContentType::Liquid {
+                        LogicObject::Liquid(registry.liquid_reference(id as i16))
+                    } else if kind == ContentType::Status {
+                        LogicObject::Status(registry.status_reference(id as i16))
                     } else if kind == ContentType::Unit {
                         LogicObject::UnitType(registry.unit_reference(id as i16))
                     } else { LogicObject::Content {
@@ -98,6 +104,12 @@ impl GlobalVars {
                 if let Some(id) = registry.id(kind, &name) {
                     *slot = Some(if kind == ContentType::Block {
                         LogicObject::Block(blocks.current_ref(id))
+                    } else if kind == ContentType::Item {
+                        LogicObject::Item(registry.item_reference(id))
+                    } else if kind == ContentType::Liquid {
+                        LogicObject::Liquid(registry.liquid_reference(id))
+                    } else if kind == ContentType::Status {
+                        LogicObject::Status(registry.status_reference(id))
                     } else if kind == ContentType::Unit {
                         LogicObject::UnitType(registry.unit_reference(id))
                     } else { LogicObject::Content {

@@ -15,7 +15,7 @@ use crate::{
 pub struct LogicItemTransfer {
     pub unit: EntityId,
     pub building: EntityId,
-    pub item: ContentId,
+    pub item: crate::ctype::ContentRef,
     pub amount: i32,
     pub to_building: bool,
     pub x: f32,
@@ -79,7 +79,7 @@ pub fn control(
     params: &[VarRef; 5],
     access: LogicAccess,
 ) -> Result<(), LogicExecutionError> {
-    if !access.privileged && !frame.state.rules.logic_unit_control {
+    if !access.privileged && !frame.state.rules.borrow().logic_unit_control {
         return Ok(());
     }
     let Some(LogicObject::Unit(reference)) = unit_var.obj() else {
@@ -113,7 +113,7 @@ pub fn control(
         LUnitControl::Unbind => {
             let unit = units.resolve_ref(world, reference, None);
             if matches!(&unit.controller, UnitControllerKind::Logic(_)) {
-                units.reset_controller_ref(world, reference, &frame.state.rules)?;
+                units.reset_controller_ref(world, reference, &frame.state.rules.borrow())?;
             }
         }
         LUnitControl::Within => params[3].borrow_mut().setbool(
@@ -165,7 +165,7 @@ pub fn control(
         LUnitControl::Mine => {
             let unit = &units.units[&id];
             let definition = units.resolve_unit_type(unit.type_ref());
-            if unit.can_mine_any(definition, &frame.state.rules) {
+            if unit.can_mine_any(definition, &frame.state.rules.borrow()) {
                 let tile = world.tile_world(x, y);
                 let mine = if unit.valid_mine(tile, true, definition, world) {
                     tile.map(|tile| tile.pos())
@@ -224,19 +224,19 @@ pub fn control(
             let block = world.resolve_block(block_reference);
             let unit = &units.units[&id];
             let definition = units.resolve_unit_type(unit.type_ref());
-            if !(frame.state.rules.logic_unit_build || access.privileged)
+            if !(frame.state.rules.borrow().logic_unit_build || access.privileged)
                 || !unit.can_build(&definition)
                 || !block.can_be_built()
             {
                 return Ok(());
             }
-            let campaign = frame.state.rules.sector.is_some();
+            let campaign = frame.state.rules.borrow().sector.is_some();
             if !block.unlocked_now_rules(
                 campaign,
                 frame.services.net.client(),
-                &frame.state.rules.researched,
+                &frame.state.rules.borrow().researched,
             ) && !crate::game::Team::all()[unit.team as usize]
-                .is_ai(&frame.state.rules, campaign)
+                .is_ai(&frame.state.rules.borrow(), campaign)
             {
                 return Ok(());
             }
@@ -269,6 +269,15 @@ pub fn control(
                     }
                     Some(LogicObject::Weather(reference)) => {
                         Some(std::rc::Rc::new(crate::io::type_io::Object::Weather(reference.clone())))
+                    }
+                    Some(LogicObject::Item(reference)) => {
+                        Some(std::rc::Rc::new(crate::io::type_io::Object::Item(reference.clone())))
+                    }
+                    Some(LogicObject::Liquid(reference)) => {
+                        Some(std::rc::Rc::new(crate::io::type_io::Object::Liquid(reference.clone())))
+                    }
+                    Some(LogicObject::Status(reference)) => {
+                        Some(std::rc::Rc::new(crate::io::type_io::Object::Status(reference.clone())))
                     }
                     Some(LogicObject::UnitType(reference)) => {
                         Some(std::rc::Rc::new(crate::io::type_io::Object::UnitType(reference.clone())))
@@ -303,7 +312,7 @@ pub fn control(
         LUnitControl::Deconstruct => {
             let unit = &units.units[&id];
             let definition = units.resolve_unit_type(unit.type_ref());
-            if !(frame.state.rules.logic_unit_deconstruct || access.privileged)
+            if !(frame.state.rules.borrow().logic_unit_deconstruct || access.privileged)
                 || !unit.can_build(&definition)
             {
                 return Ok(());
@@ -330,7 +339,7 @@ pub fn control(
             units.with_unit_ref_mut_access(world, reference, |unit, world, units| {
                 unit.clear_building();
                 if crate::world::build::Build::valid_break_with_rules(
-                    world, &frame.state.rules, team, tx, ty,
+                    world, &frame.state.rules.borrow(), team, tx, ty,
                 ) {
                     unit.update_building = true;
                     let definition = units.resolve_unit_type(unit.type_ref());
@@ -381,17 +390,17 @@ pub fn control(
                 return Ok(());
             };
             let target = world.resolve_building_ref(units, &target_ref, None);
-            let dropped = unit.stack.amount.min(p2.numi());
+            let dropped = unit.stack.borrow().amount.min(p2.numi());
             let block = world.resolve_block(&target.block);
             if target.team == unit.team
                 && world.building_is_valid(target)
-                && (block.always_allow_deposit || !frame.state.rules.only_deposit_core)
+                && (block.always_allow_deposit || !frame.state.rules.borrow().only_deposit_core)
                 && dropped > 0
                 && unit.within(target.x, target.y, 45.0 + block.size as f32 * 4.0)
             {
                 let (target_id, item, team, x, y, has_items) = (
                     target.id,
-                    unit.stack.item,
+                    unit.stack.borrow().item.as_ref().unwrap().clone(),
                     unit.team,
                     unit.x,
                     unit.y,
@@ -402,7 +411,7 @@ pub fn control(
                     &UnitCombatAccess::new(units),
                     frame,
                     &target_ref,
-                    item,
+                    &item,
                     dropped,
                     Some(team),
                     None,
@@ -413,14 +422,16 @@ pub fn control(
                         return Ok(());
                     }
                     let unit = units.units.get_mut(&id).unwrap();
-                    unit.stack.amount = (unit.stack.amount - accepted).max(0);
+                    let mut stack = unit.stack.borrow_mut();
+                    stack.amount = (stack.amount - accepted).max(0);
+                    drop(stack);
                     crate::world::blocks::distribution::stack_refs::handle_stack_ref(
                         world,
                         combat,
                         &mut UnitCombatAccess::new(units),
                         frame,
                         &target_ref,
-                        item,
+                        &item,
                         accepted,
                         Some(team),
                         None,
@@ -448,10 +459,10 @@ pub fn control(
                 return Ok(());
             };
             let target = world.resolve_building_ref(units, &target_ref, None);
-            let Some(LogicObject::Content { kind: 0, id: item }) = p2.obj() else {
+            let Some(LogicObject::Item(item_reference)) = p2.obj() else {
                 return Ok(());
             };
-            let item = *item;
+            let item = item_reference.clone();
             let Some(items) = &target.items else {
                 return Ok(());
             };
@@ -465,8 +476,8 @@ pub fn control(
                 )
             {
                 let taken = items
-                    .get(item)
-                    .min(p3.numi().min(unit.max_accepted(item, def)));
+                    .get(&item)
+                    .min(p3.numi().min(unit.max_accepted(&item, def)));
                 if taken > 0 {
                     let (target_id, x, y) = (target.id, target.x, target.y);
                     let removed = crate::world::blocks::distribution::stack_refs::remove_stack_ref(
@@ -474,7 +485,7 @@ pub fn control(
                         &mut UnitCombatAccess::new(units),
                         frame,
                         &target_ref,
-                        item,
+                        &item,
                         taken,
                         None,
                         None,
@@ -482,7 +493,7 @@ pub fn control(
                     if removed != 0 {
                         units.with_unit_ref_mut_access(world, reference, |unit, _, units| {
                             let definition = units.resolve_unit_type(unit.type_ref());
-                            unit.add_item(item, removed, definition);
+                            unit.add_item(item.clone(), removed, definition);
                         });
                         runtime.item_transfers.push(LogicItemTransfer {
                             unit: id,

@@ -14,7 +14,7 @@ use crate::{
     },
     type_::weapons::PointDefenseWeapon,
 };
-pub(super) fn cyerce(combat: &mut CombatWorld) -> UnitType {
+pub(super) fn cyerce(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
     let mut unit = UnitType::new(UnitTypes::CYERCE, "cyerce");
     unit.constructor = UnitEntityKind::WaterMove;
     unit.health = 870.0;
@@ -40,15 +40,15 @@ pub(super) fn cyerce(combat: &mut CombatWorld) -> UnitType {
         repair_speed: 0.7,
         ..RepairBeamWeapon::default()
     };
-    let mut weapon = Weapon::repair_beam("repair-beam-weapon-center", repair);
+    let mut weapon = Weapon::repair_beam("repair-beam-weapon-center", repair, registry);
     weapon.x = 11.0;
     weapon.y = -10.0;
     weapon.shoot_y = 6.0;
-    let mut bullet = BulletType::default();
+    let mut bullet = BulletType::with_defaults(registry);
     bullet.max_range = 130.0;
     weapon.bullet = combat.allocate_definition(bullet.into());
     unit.weapons.push(weapon);
-    let mut weapon = Weapon::new("plasma-missile-mount");
+    let mut weapon = Weapon::new("plasma-missile-mount", registry);
     weapon.reload = 60.0;
     weapon.x = 9.0;
     weapon.y = 3.0;
@@ -59,7 +59,7 @@ pub(super) fn cyerce(combat: &mut CombatWorld) -> UnitType {
     weapon.velocity_rnd = 0.1;
     weapon.shoot_sound = "shootMissilePlasma".into();
     weapon.eject_effect = "none".into();
-    let mut bullet = FlakBulletType::new(2.5, 25.0);
+    let mut bullet = FlakBulletType::new(2.5, 25.0, registry);
     bullet.sprite = "missile-large".into();
     bullet.collides_air = true;
     bullet.collides_ground = true;
@@ -87,7 +87,7 @@ pub(super) fn cyerce(combat: &mut CombatWorld) -> UnitType {
     bullet.trail_length = 29;
     bullet.frag_bullets = 7;
     bullet.frag_velocity_min = 0.3;
-    let mut fragment = MissileBulletType::new(3.9, 11.0);
+    let mut fragment = MissileBulletType::new(3.9, 11.0, registry);
     fragment.homing_power = 0.2;
     fragment.weave_mag = 4.0;
     fragment.weave_scale = 4.0;
@@ -120,7 +120,7 @@ pub(super) fn cyerce(combat: &mut CombatWorld) -> UnitType {
     unit.weapons.push(weapon);
     unit
 }
-pub(super) fn aegires(combat: &mut CombatWorld) -> UnitType {
+pub(super) fn aegires(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
     let mut unit = UnitType::new(UnitTypes::AEGIRES, "aegires");
     unit.constructor = UnitEntityKind::WaterMove;
     unit.health = 12000.0;
@@ -144,7 +144,7 @@ pub(super) fn aegires(combat: &mut CombatWorld) -> UnitType {
     unit.rotate_to_building = false;
     unit.max_range = 180.0;
     unit.range = 180.0;
-    let mut ability = EnergyFieldAbility::new(40.0, 65.0, 180.0);
+    let mut ability = EnergyFieldAbility::new(40.0, 65.0, 180.0, registry);
     ability.status_duration = 60.0 * 6.0;
     ability.max_targets = 25;
     ability.heal_percent = 1.5;
@@ -152,13 +152,13 @@ pub(super) fn aegires(combat: &mut CombatWorld) -> UnitType {
     unit.abilities.push(Ability::EnergyField(ability));
     for mount_y in [-18.0, 14.0] {
         let mut weapon =
-            Weapon::point_defense("point-defense-mount", PointDefenseWeapon::default());
+            Weapon::point_defense("point-defense-mount", PointDefenseWeapon::default(), registry);
         weapon.x = 12.5;
         weapon.reload = 4.0;
         weapon.target_interval = 8.0;
         weapon.target_switch_interval = 8.0;
         weapon.y = mount_y;
-        let mut bullet = BulletType::default();
+        let mut bullet = BulletType::with_defaults(registry);
         bullet.shoot_effect = "sparkShoot".into();
         bullet.hit_effect = "pointHit".into();
         bullet.max_range = 180.0;
@@ -239,7 +239,7 @@ pub(super) fn navanax(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     unit.trail_scl = 3.5;
     unit.build_speed = 3.5;
     unit.rotate_to_building = false;
-    let mut weapon = Weapon::new("emp-cannon-mount");
+    let mut weapon = Weapon::new("emp-cannon-mount", registry);
     weapon.rotate = true;
     weapon.x = 70.0 / 4.0;
     weapon.y = -26.0 / 4.0;
@@ -251,7 +251,7 @@ pub(super) fn navanax(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     weapon.recoil = 4.0;
     weapon.shoot_sound = "shootNavanax".into();
     weapon.cooldown_time = weapon.reload - 10.0;
-    let mut bullet = EmpBulletType::default();
+    let mut bullet = EmpBulletType::with_defaults(registry);
     bullet.scale_life = true;
     bullet.light_opacity = 0.7;
     bullet.unit_damage_scl = 0.8;
@@ -281,7 +281,7 @@ pub(super) fn navanax(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     bullet.splash_damage_radius = 100.0;
     bullet.hit_shake = 4.0;
     bullet.trail_rotation = true;
-    bullet.status = registry.id(ContentType::Status, "electrified").unwrap();
+    bullet.status = Some(registry.status_builtin_reference(crate::content::StatusEffects::ELECTRIFIED));
     bullet.hit_sound = "explosionNavanax".into();
     unit.clip_size = 250.0;
     bullet.trail_effect = "unit-navanax-trail".into();
@@ -290,7 +290,7 @@ pub(super) fn navanax(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     unit.weapons.push(weapon);
     for mount_y in [-117.0 / 4.0, 50.0 / 4.0] {
         for sign in [-1.0, 1.0] {
-            let mut weapon = Weapon::new("plasma-laser-mount");
+            let mut weapon = Weapon::new("plasma-laser-mount", registry);
             weapon.shadow = 20.0;
             weapon.controllable = false;
             weapon.auto_target = true;
@@ -310,8 +310,8 @@ pub(super) fn navanax(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
             weapon.x = 84.0 / 4.0 * sign;
             weapon.y = mount_y;
             unit.immunities
-                .insert(registry.id(ContentType::Status, "burning").unwrap());
-            let mut bullet = ContinuousLaserBulletType::default();
+                .insert(registry.status_builtin_reference(crate::content::StatusEffects::BURNING));
+            let mut bullet = ContinuousLaserBulletType::with_defaults(registry);
             bullet.max_range = 90.0;
             bullet.damage = 27.0;
             bullet.length = 95.0;

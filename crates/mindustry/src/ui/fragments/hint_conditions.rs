@@ -33,24 +33,24 @@ pub struct HintContext<'a> {
 }
 
 impl HintContext<'_> {
-    fn sector(&self, key: SectorId) -> &Sector {
+    fn sector(&self, key: SectorId) -> std::cell::Ref<'_, Sector> {
         self.planets.all[key.planet as usize].get_sector(key.id)
     }
 
-    fn preset_sector(&self, preset: ContentId) -> &Sector {
+    fn preset_sector(&self, preset: ContentId) -> std::cell::Ref<'_, Sector> {
         self.sector(self.presets.all[preset as usize].sector.unwrap())
     }
 
-    fn current_sector(&self) -> Option<&Sector> {
+    fn current_sector(&self) -> Option<std::cell::Ref<'_, Sector>> {
         self.logic.state.get_sector().map(|key| self.sector(key))
     }
 
     fn is_tutorial(&self) -> bool {
-        self.logic.state.rules.sector == self.presets.all[SectorPresets::GROUND_ZERO as usize].sector
+        self.logic.state.rules.borrow().sector == self.presets.all[SectorPresets::GROUND_ZERO as usize].sector
     }
 
     fn is_serpulo(&self) -> bool {
-        !self.logic.state.rules.has_env(env::SCORCHING)
+        !self.logic.state.rules.borrow().has_env(env::SCORCHING)
     }
 
     fn player_unit(&self) -> Option<&Unit> {
@@ -62,18 +62,18 @@ impl HintContext<'_> {
     }
 
     fn core(&self) -> Option<&Building> {
-        Team::get(self.logic.state.rules.default_team.into())
+        Team::get(self.logic.state.rules.borrow().default_team.into())
             .core(&self.logic.state.teams, &self.logic.world, &self.logic.units)
     }
 
     fn unlocked(&self, block: ContentId) -> bool {
         self.logic.world.block(block).content
-            .unlocked_rules(self.logic.network_client, &self.logic.state.rules.researched)
+            .unlocked_rules(self.logic.network_client, &self.logic.state.rules.borrow().researched)
     }
 
     fn unlocked_now(&self, block: ContentId) -> bool {
         self.logic.world.block(block).content.unlocked_now_rules(
-            self.logic.state.is_campaign(), self.logic.network_client, &self.logic.state.rules.researched,
+            self.logic.state.is_campaign(), self.logic.network_client, &self.logic.state.rules.borrow().researched,
         )
     }
 
@@ -99,12 +99,12 @@ pub fn register(events: &SimulationEventBus, state: Rc<RefCell<HintEvents>>) {
     let actor = state.clone();
     events.on(&EventListener::<SimulationEvents, BlockBuildEndEvent>::new(move |_, context, event| {
         let mut hints = actor.borrow_mut();
-        if !event.breaking && event.unit.as_ref().is_some_and(|unit| {
+        if !event.breaking() && event.unit().as_ref().is_some_and(|unit| {
             context.players.player(context.local_player_id.unwrap()).unit.as_ref() == Some(unit)
         }) {
-            hints.placed_blocks.insert(context.world.resolve_tile(&event.tile).block.clone());
+            hints.placed_blocks.insert(context.world.resolve_tile(&event.tile()).block.clone());
         }
-        if event.breaking {
+        if event.breaking() {
             hints.events.insert("break".into());
         }
         Ok(())
@@ -131,7 +131,7 @@ pub fn register(events: &SimulationEventBus, state: Rc<RefCell<HintEvents>>) {
 
     let actor = state.clone();
     events.on(&EventListener::<SimulationEvents, BuildingCommandEvent>::new(move |_, context, event| {
-        let building = context.building(&event.building);
+        let building = context.building(&event.building());
         // PayloadConveyorBuild and PayloadRouterBuild derive from Building, not PayloadBlockBuild.
         let is_payload_block = context.world.payloads.definitions.get(&building.block.object_id())
             .is_some_and(|definition| !matches!(&*definition.borrow(), PayloadDefinition::Conveyor(_) | PayloadDefinition::Router(_)));
@@ -142,10 +142,10 @@ pub fn register(events: &SimulationEventBus, state: Rc<RefCell<HintEvents>>) {
     }));
 
     events.on(&EventListener::<SimulationEvents, BlockBuildBeginEvent>::new(move |_, context, event| {
-        if event.unit.as_ref().is_some_and(|unit| {
+        if event.unit().as_ref().is_some_and(|unit| {
             context.players.player(context.local_player_id.unwrap()).unit.as_ref() == Some(unit)
         }) {
-            let derelict = context.world.resolve_tile(&event.tile).build.as_ref()
+            let derelict = context.world.resolve_tile(&event.tile()).build.as_ref()
                 .and_then(|reference| context.world.construction.states.get(&context.building(reference).id))
                 .is_some_and(|construct| construct.prev_build.iter().any(|reference| context.building(reference).team == DERELICT));
             if derelict {
@@ -242,21 +242,21 @@ impl DefaultHintKind {
         let world = &ctx.logic.world;
         match self {
             Self::DesktopMove | Self::Zoom => true,
-            Self::Breaking => ctx.is_tutorial() && state.teams.get(state.rules.default_team)
+            Self::Breaking => ctx.is_tutorial() && state.teams.get(state.rules.borrow().default_team)
                 .is_some_and(|team| team.get_count(&world.block_ref(Blocks::CONVEYOR)) > 5),
             Self::DesktopShoot => ctx.is_serpulo() && state.enemies > 0,
             Self::DepositItems => ctx.live_player_unit().is_some_and(Unit::has_item),
             Self::DesktopPause => ctx.is_tutorial() && !ctx.network_active && state.wave >= 2,
             Self::UnitControl => ctx.is_serpulo()
-                && state.teams.get(state.rules.default_team).is_some_and(|team| team.units.len() > 2)
+                && state.teams.get(state.rules.borrow().default_team).is_some_and(|team| team.units.len() > 2)
                 && !ctx.network_active && ctx.live_player_unit().is_some(),
             Self::UnitSelectControl => ctx.is_serpulo()
-                && state.teams.get(state.rules.default_team).is_some_and(|team| team.units.len() > 3)
+                && state.teams.get(state.rules.borrow().default_team).is_some_and(|team| team.units.len() > 3)
                 && !ctx.network_active && ctx.live_player_unit().is_some()
                 && state.get_sector() != ctx.presets.all[SectorPresets::FUNGAL_PASS as usize].sector
                 && ctx.preset_sector(SectorPresets::FUNGAL_PASS).save.is_none(),
             Self::Respawn => ctx.live_player_unit().is_some_and(|unit| !unit.spawned_by_core),
-            Self::Launch => (ctx.is_tutorial() || state.rules.sector == ctx.presets.all[SectorPresets::ONSET as usize].sector)
+            Self::Launch => (ctx.is_tutorial() || state.rules.borrow().sector == ctx.presets.all[SectorPresets::ONSET as usize].sector)
                 && ctx.current_sector().is_some_and(|sector| sector.is_captured(state, ctx.logic.network_client)),
             Self::SchematicSelect => events.placed_blocks.contains(&world.block_ref(Blocks::ROUTER))
                 || events.placed_blocks.contains(&world.block_ref(Blocks::DUCT_ROUTER)),
@@ -267,14 +267,14 @@ impl DefaultHintKind {
             Self::PayloadPickup => ctx.is_serpulo() && ctx.live_player_unit().is_some_and(|unit| is_payload(unit) && unit.payloads.is_empty()),
             Self::PayloadDrop => ctx.live_player_unit().is_some_and(|unit| is_payload(unit) && !unit.payloads.is_empty()),
             Self::WaveFire => events.events.contains("fire") && ctx.unlocked_now(Blocks::WAVE),
-            Self::RebuildSelect => state.teams.get(state.rules.default_team).is_some_and(|team| team.plans.borrow().len() >= 10),
+            Self::RebuildSelect => state.teams.get(state.rules.borrow().default_team).is_some_and(|team| team.plans.borrow().len() >= 10),
             Self::Guardian => state.boss().is_some_and(|reference| {
                 let boss = ctx.logic.units.resolve_ref(world, reference, None);
                 ctx.is_serpulo() && boss.shield_comp.armor >= 4.0 && ctx.unlocked(Blocks::SALVO) && !boss.is_flying()
             }),
             Self::CannotUpgrade => events.events.contains("cannotupgrade"),
             Self::FactoryControl => !(state.is_campaign() && ctx.current_sector().unwrap().preset == Some(SectorPresets::ONSET))
-                && state.teams.get(state.rules.default_team).is_some_and(|team| {
+                && state.teams.get(state.rules.borrow().default_team).is_some_and(|team| {
                     team.get_count(&world.block_ref(Blocks::TANK_FABRICATOR))
                         + team.get_count(&world.block_ref(Blocks::GROUND_FACTORY)) > 0
                 }),
@@ -285,7 +285,7 @@ impl DefaultHintKind {
                 }),
             Self::SerpuloCoreZone => state.is_campaign() && state.get_planet() == Planets::SERPULO
                 && world.block_indexer.is_block_present(Blocks::CORE_ZONE)
-                && (!state.rules.attack_mode || state.stats.get_destroyed(&world.block_ref(Blocks::CORE_SHARD))
+                && (!state.rules.borrow().attack_mode || state.stats.get_destroyed(&world.block_ref(Blocks::CORE_SHARD))
                     + state.stats.get_destroyed(&world.block_ref(Blocks::CORE_FOUNDATION))
                     + state.stats.get_destroyed(&world.block_ref(Blocks::CORE_NUCLEUS)) > 0),
             Self::PresetLaunch => state.is_campaign() && ctx.current_sector().unwrap().preset.is_none(),
@@ -294,7 +294,7 @@ impl DefaultHintKind {
                 && !ctx.preset_sector(SectorPresets::TAR_FIELDS).is_captured(state, ctx.logic.network_client),
             Self::CoreIncinerate => state.is_campaign() && ctx.core().is_some_and(|core| {
                 let storage = core_state_in_world(world, &ctx.logic.units, &core.object_ref());
-                core.items.as_ref().unwrap().get(Items::COPPER) >= storage.storage_capacity - 10
+                core.items.as_ref().unwrap().get(&Items::copper_reference()) >= storage.storage_capacity - 10
             }),
         }
     }
@@ -324,13 +324,13 @@ impl DefaultHintKind {
             Self::Derelict => events.events.contains("derelictbreak"),
             Self::PayloadPickup => ctx.player_unit().is_some_and(|unit| is_payload(unit) && !unit.payloads.is_empty()),
             Self::PayloadDrop => ctx.player_unit().is_some_and(|unit| is_payload(unit) && unit.payloads.is_empty()),
-            Self::WaveFire => !ctx.logic.world.block_indexer.flagged(state.rules.default_team, BlockFlag::Extinguisher).is_empty(),
+            Self::WaveFire => !ctx.logic.world.block_indexer.flagged(state.rules.borrow().default_team, BlockFlag::Extinguisher).is_empty(),
             Self::RebuildSelect => ctx.input.down(ctx.bindings, Binding::RebuildSelect),
             Self::Guardian => state.boss().is_none(),
             Self::CannotUpgrade | Self::CoreIncinerate => false,
             Self::FactoryControl => events.events.contains("factorycontrol"),
             Self::CoreUpgrade => events.placed_blocks.contains(&ctx.logic.world.block_ref(Blocks::CORE_FOUNDATION)),
-            Self::SerpuloCoreZone => state.teams.cores(state.rules.default_team).len() > 1,
+            Self::SerpuloCoreZone => state.teams.cores(state.rules.borrow().default_team).len() > 1,
             Self::PresetLaunch => state.is_campaign() && ctx.current_sector().unwrap().preset == Some(SectorPresets::FROZEN_FOREST),
             Self::PresetDifficulty => state.is_campaign() && ctx.current_sector().unwrap().preset.is_some(),
         }

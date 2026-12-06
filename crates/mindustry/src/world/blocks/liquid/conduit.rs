@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/liquid/Conduit.java
 use super::LiquidWorldView;
 
-use crate::{ContentId, ctype::ContentRef};
+use crate::ctype::ContentRef;
 
 pub const ROTATE_PAD: f32 = 6.0;
 // Block.timerDump is allocated first; Conduit.timerFlow is final and does not
@@ -62,7 +62,7 @@ impl ConduitBuild {
         world: &impl LiquidWorldView<K>,
         position: K,
         source: K,
-        liquid: ContentId,
+        liquid: &ContentRef,
     ) -> bool {
         let b = world.building(position);
         let liquids = b.liquids.as_ref().unwrap();

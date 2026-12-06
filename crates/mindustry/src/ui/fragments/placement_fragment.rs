@@ -29,14 +29,14 @@ pub struct PlacementContext<'a, U: UnlockContext> {
 impl<U: UnlockContext> PlacementContext<'_, U> {
     fn visible(&self, block: &Block) -> bool {
         block.is_visible(
-            &self.logic.state.rules,
+            &self.logic.state.rules.borrow(),
             Some(self.visibility),
             self.advanced_launch_pad_unlocked,
         )
     }
     fn placeable(&self, block: &Block) -> bool {
         block.is_placeable(
-            &self.logic.state.rules,
+            &self.logic.state.rules.borrow(),
             Some(self.visibility),
             self.advanced_launch_pad_unlocked,
         )
@@ -105,7 +105,7 @@ impl PlacementCategories {
         let advanced = crate::core::logic::advanced_launch_pad_unlocked_for(world, state, client);
         self.rebuild(|category| unlocked_category_blocks(
             world, state, category, &visibility, advanced, crate::content::Planets::SUN,
-            |block| block.unlocked_now_host_rules(state.is_campaign(), client, &state.rules.researched),
+            |block| block.unlocked_now_host_rules(state.is_campaign(), client, &state.rules.borrow().researched),
         ));
     }
 }
@@ -118,7 +118,7 @@ fn placement_unlocked(
 ) -> bool {
     unlocked && block.placeable_player
         && block.environment_buildable(Some(state.get_planet()), sun_id)
-        && block.supports_env(state.rules.env)
+        && block.supports_env(state.rules.borrow().env)
 }
 
 fn unlocked_category_blocks(
@@ -132,11 +132,11 @@ fn unlocked_category_blocks(
 ) -> Vec<ContentRef> {
     let mut result: Vec<_> = world.blocks.iter().filter(|block| {
         block.category == category
-            && block.is_visible(&state.rules, Some(visibility), advanced_launch_pad_unlocked)
+            && block.is_visible(&state.rules.borrow(), Some(visibility), advanced_launch_pad_unlocked)
             && placement_unlocked(block, state, sun_id, unlocked(block))
     }).map(|block| block.reference()).collect();
     result.sort_by_key(|reference| !world.resolve_block(reference).is_placeable(
-        &state.rules, Some(visibility), advanced_launch_pad_unlocked,
+        &state.rules.borrow(), Some(visibility), advanced_launch_pad_unlocked,
     ));
     result
 }
@@ -499,7 +499,7 @@ impl PlacementFragment {
             }
             if self.hovered_unit.is_none() {
                 if let Some(tile) = logic.world.tile_world(cursor[0], cursor[1]) {
-                    let rules = &logic.state.rules;
+                    let rules = &logic.state.rules.borrow();
                     let in_tile_area = !rules.limit_map_area || crate::arc::math::Rect::new(
                         rules.limit_x as f32, rules.limit_y as f32, rules.limit_width as f32, rules.limit_height as f32,
                     ).contains(tile.x as f32,tile.y as f32);
@@ -616,15 +616,16 @@ impl PlacementFragment {
             if let Some(content) = self.building_consumption.content_at(point) {
                 let hidden = match &content {
                     crate::ctype::ContentValue::Block(reference) => context.logic.world.resolve_block(reference)
-                        .is_hidden(&context.logic.state.rules, Some(context.visibility), context.advanced_launch_pad_unlocked),
+                        .is_hidden(&context.logic.state.rules.borrow(), Some(context.visibility), context.advanced_launch_pad_unlocked),
                     crate::ctype::ContentValue::Weather(reference) => crate::type_::Weather::resolve(
                         &context.logic.weather.definitions, reference,
                     ).is_hidden(),
                     crate::ctype::ContentValue::TeamEntry(reference) => context.logic.world.team_entries.resolve(reference).is_hidden(),
+                    crate::ctype::ContentValue::Item(reference) => context.logic.world.items.resolve(reference).is_hidden(),
+                    crate::ctype::ContentValue::Liquid(reference) => context.logic.world.liquids.resolve(reference).is_hidden(),
+                    crate::ctype::ContentValue::Status(reference) => context.logic.units.status_effects.resolve(reference).is_hidden(),
                     crate::ctype::ContentValue::Unit(reference) => context.logic.units.resolve_unit_type(reference).is_hidden(),
                     crate::ctype::ContentValue::Other(key) => match key.content_type {
-                        crate::ctype::ContentType::Item => context.logic.world.items[key.id as usize].is_hidden(),
-                        crate::ctype::ContentType::Liquid => context.logic.world.liquids[key.id as usize].is_hidden(),
                         crate::ctype::ContentType::Unit => context.logic.units.unit_type(key.id).is_hidden(),
                         _ => unreachable!("requirement images are item, liquid or payload content"),
                     },
@@ -807,10 +808,10 @@ impl PlacementFragment {
         if state.is_editor() {
             return None;
         }
-        if !block.supports_env(state.rules.env) {
+        if !block.supports_env(state.rules.borrow().env) {
             return Some(PlacementReason::Environment);
         }
-        if block.is_banned(&state.rules) {
+        if block.is_banned(&state.rules.borrow()) {
             return Some(PlacementReason::Banned);
         }
         let count = state
@@ -819,11 +820,11 @@ impl PlacementFragment {
             .map_or(0, |team| team.get_count(&block.reference()));
         if block.is_over_placement_limit(
             context.logic.player_team,
-            &state.rules,
+            &state.rules.borrow(),
             state.is_campaign(),
             count,
         ) {
-            return Some(PlacementReason::Limit(state.rules.block_limits[&block.reference()]));
+            return Some(PlacementReason::Limit(state.rules.borrow().block_limits[&block.reference()]));
         }
         None
     }
@@ -875,10 +876,10 @@ impl PlacementFragment {
                 })
                 .unwrap()
                 .draw(list, bounds, self.scale, 1.0);
-            let affordable = state.rules.is_infinite_resources(context.logic.player_team)
+            let affordable = state.rules.borrow().is_infinite_resources(context.logic.player_team)
                 || context.core.is_some_and(|core| {
-                    core.has_stacks(&block.requirements, state.rules.build_cost_multiplier)
-                        || state.rules.infinite_resources
+                    core.has_stacks(&block.requirements, state.rules.borrow().build_cost_multiplier)
+                        || state.rules.borrow().infinite_resources
                 });
             list.color = if !context.placeable(block) {
                 crate::arc::graphics::Color::DARK_GRAY
@@ -1015,7 +1016,9 @@ impl PlacementFragment {
                 FontKind::Default,
             );
             for (index, requirement) in block.requirements.iter().enumerate() {
-                let item = &context.logic.world.items[requirement.item as usize];
+                let requirement = requirement.borrow();
+                let item_ref = requirement.item.as_ref().unwrap();
+                let item = context.logic.world.items.resolve(item_ref);
                 let icon = item
                     .ui_icon
                     .as_ref()
@@ -1041,14 +1044,14 @@ impl PlacementFragment {
                     align::LEFT,
                     FontKind::Default,
                 );
-                let cost = (requirement.amount as f32 * state.rules.build_cost_multiplier + 0.5)
+                let cost = (requirement.amount as f32 * state.rules.borrow().build_cost_multiplier + 0.5)
                     .floor() as i32;
                 let amount = if context.core.is_none()
-                    || state.rules.is_infinite_resources(context.logic.player_team)
+                    || state.rules.borrow().is_infinite_resources(context.logic.player_team)
                 {
                     format!("*/{cost}")
                 } else {
-                    let amount = context.core.unwrap().get(requirement.item);
+                    let amount = context.core.unwrap().get(item_ref);
                     let tint = if (amount as f32) < cost as f32 / 2.0 {
                         "[scarlet]"
                     } else if amount < cost {

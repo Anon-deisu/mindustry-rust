@@ -1156,6 +1156,15 @@ impl LExecutor {
             if kind == 10 {
                 let packed = match p1.obj() {
                     // DisplayCmd is the source's numeric graphics protocol.
+                    Some(LogicObject::Item(reference)) => {
+                        (reference.id() as i32) << 5 | crate::ctype::ContentType::Item as i32
+                    }
+                    Some(LogicObject::Liquid(reference)) => {
+                        (reference.id() as i32) << 5 | crate::ctype::ContentType::Liquid as i32
+                    }
+                    Some(LogicObject::Status(reference)) => {
+                        (reference.id() as i32) << 5 | crate::ctype::ContentType::Status as i32
+                    }
                     Some(LogicObject::Block(reference)) => {
                         (reference.id() as i32) << 5 | crate::ctype::ContentType::Block as i32
                     }

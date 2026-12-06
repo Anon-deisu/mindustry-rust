@@ -183,7 +183,7 @@ impl CoreInfo {
                 state.attack_action = true;
                 state.attack_actions += 1;
             }
-            state.boss_visible = logic.state.rules.waves && logic.state.boss().is_some()
+            state.boss_visible = logic.state.rules.borrow().waves && logic.state.boss().is_some()
                 && !(mobile && viewport[1] > viewport[0]);
             state.hud_alpha = Mathf::lerp_delta(state.hud_alpha, if state.show_hud_text { 1.0 } else { 0.0 }, 0.2, ticks);
         }

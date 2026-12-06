@@ -37,7 +37,7 @@ impl Schematics {
                         building,
                         viewer,
                         world,
-                        &environment.state.rules,
+                        &environment.state.rules.borrow(),
                         environment.state.is_campaign(),
                     )
                 {
@@ -75,7 +75,7 @@ impl Schematics {
                         building,
                         viewer,
                         world,
-                        &environment.state.rules,
+                        &environment.state.rules.borrow(),
                         environment.state.is_campaign(),
                     )
                 {
@@ -129,7 +129,7 @@ impl Schematics {
                     && block.unlocked_now_rules(
                         environment.state.is_campaign(),
                         network_client,
-                        &environment.state.rules.researched,
+                        &environment.state.rules.borrow().researched,
                     )
             })
             .map(|tile| {
@@ -156,7 +156,7 @@ impl Schematics {
 }
 fn visible(block: &Block, environment: &BuildEnvironment<'_>) -> bool {
     block.is_visible(
-        &environment.state.rules,
+        &environment.state.rules.borrow(),
         Some(environment.visibility),
         environment.advanced_launch_pad_unlocked,
     ) || block.flags.contains(&BlockFlag::Core)

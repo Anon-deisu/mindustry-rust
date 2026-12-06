@@ -16,7 +16,7 @@ pub struct ConsumeGenerator {
     pub base_light_radius: f32,
     pub output_liquid: Option<LiquidStack>,
     pub explode_on_full: bool,
-    pub item_duration_multipliers: BTreeMap<ContentId, f32>,
+    pub item_duration_multipliers: crate::type_::item::ItemMultiplierMap,
 }
 impl Default for ConsumeGenerator {
     fn default() -> Self {
@@ -33,7 +33,7 @@ impl Default for ConsumeGenerator {
             base_light_radius: 65.0,
             output_liquid: None,
             explode_on_full: false,
-            item_duration_multipliers: BTreeMap::new(),
+            item_duration_multipliers: Default::default(),
         }
     }
 }
@@ -47,7 +47,7 @@ impl ConsumeGenerator {
             block.outputs_liquid = true;
             block.has_liquids = true;
             if self.explode_on_full && self.generator.explosion_puddle_liquid.is_none() {
-                self.generator.explosion_puddle_liquid = Some(output.liquid);
+                self.generator.explosion_puddle_liquid = Some(output.liquid.clone());
             }
         }
         block.emit_light = true;

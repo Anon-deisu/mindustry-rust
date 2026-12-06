@@ -13,15 +13,15 @@ pub struct ContinuousBulletType {
     pub timescale_damage: bool,
 }
 
-impl Default for ContinuousBulletType {
-    fn default() -> Self {
-        Self::new()
+impl ContinuousBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(registry)
     }
 }
 
 impl ContinuousBulletType {
-    pub fn new() -> Self {
-        let mut base = BulletType::default();
+    pub fn new(registry: &crate::content::ContentRegistry) -> Self {
+        let mut base = BulletType::with_defaults(registry);
         base.remove_after_pierce = false;
         base.pierce_cap = -1;
         base.speed = 0.0;

@@ -125,7 +125,7 @@ impl PatchObject for BulletType {
             "lifesteal" => Field::F32(&mut self.lifesteal),
             "knockback" => Field::F32(&mut self.knockback),
             "impact" => Field::Bool(&mut self.impact),
-            "status" => Field::Content(&mut self.status, ContentType::Status),
+            "status" => Field::OptionalContentRef(&mut self.status, ContentType::Status),
             "statusDuration" => Field::F32(&mut self.status_duration),
             "statusChance" => Field::F32(&mut self.status_chance),
             "ammoMultiplier" => Field::F32(&mut self.ammo_multiplier),
@@ -484,7 +484,7 @@ impl PatchObject for RailBulletType {
 impl PatchObject for LiquidBulletType {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
-            "liquid" => Field::OptionalContent(&mut self.liquid, ContentType::Liquid),
+            "liquid" => Field::OptionalContentRef(&mut self.liquid, ContentType::Liquid),
             "puddleSize" => Field::F32(&mut self.puddle_size),
             "orbSize" => Field::F32(&mut self.orb_size),
             "boilTime" => Field::F32(&mut self.boil_time),

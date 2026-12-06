@@ -147,7 +147,7 @@ pub fn update_nuclear(
         },
     );
     if overheated {
-        frame.fire_trigger(world, access, Trigger::ThoriumReactorOverheat)?;
+        frame.fire_trigger(world, access, combat, Trigger::ThoriumReactorOverheat)?;
         block_unit_world::kill_building_ref(world, combat, access, frame, &reference, None, None)?;
     }
     Ok(())
@@ -155,7 +155,7 @@ pub fn update_nuclear(
 
 pub fn update_impact(
     world: &mut World,
-    _combat: &mut CombatWorld,
+    combat: &mut CombatWorld,
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     position: TilePosition,
@@ -177,7 +177,7 @@ pub fn update_impact(
         },
     );
     if update.impact_power {
-        frame.fire_trigger(world, access, Trigger::ImpactPower)?;
+        frame.fire_trigger(world, access, combat, Trigger::ImpactPower)?;
     }
     with_reactor(
         world,

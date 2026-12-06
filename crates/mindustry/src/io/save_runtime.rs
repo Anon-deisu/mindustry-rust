@@ -25,7 +25,7 @@ use crate::{
     graphics::draw::RegionSource,
     maps::Map,
     modding::{
-        data::Asset, data_asset_cache::DataAssetCache, data_manager::DataAssetRuntime,
+        data::AssetSeq, data_asset_cache::DataAssetCache, data_manager::DataAssetRuntime,
         data_patcher::PatchContext,
     },
     type_::SectorId,
@@ -113,7 +113,7 @@ pub type SaveMapFilter<'a, H> = dyn for<'resources> FnMut(
     + 'a;
 /// Application event/campaign listeners are required; the save backend does not emulate them.
 pub trait SaveRuntimeHooks: MetaWriteHooks {
-    fn block_post_init(&self, block: &mut crate::world::Block, items: &[crate::type_::Item]);
+    fn block_post_init(&self, block: &mut crate::world::Block, items: &crate::type_::ItemStore);
     fn with_runtime_services(
         &mut self,
         logic: &mut Logic,
@@ -159,11 +159,43 @@ pub trait SaveRuntimeHooks: MetaWriteHooks {
         logic: &mut Logic,
         registry: &ContentRegistry,
         from_save: bool,
+        resources: MapRuntimeResources<'_>,
     ) -> io::Result<()>;
     fn apply_planet_rules(&mut self, sector: SectorId, rules: &mut Rules) -> io::Result<()>;
     fn random_uuid(&mut self) -> String;
-    fn data_patch_load_event(&mut self, assets: &mut Vec<Asset>) -> io::Result<()>;
 }
+/// SaveVersion.readDataPatches fires on the application's canonical bus while
+/// the decoded sequence and every data asset remain shared, retainable objects.
+pub(crate) fn fire_data_patch_load(
+    logic: &mut Logic,
+    services: &mut RuntimeServices<'_>,
+    assets: &AssetSeq,
+) -> io::Result<()> {
+    let mut event = crate::game::event_type::DataPatchLoadEvent::new(assets.clone());
+    let mut frame = UnitFrameContext {
+        event_owners: crate::core::simulation_events::EventOwners::default(),
+        weather: &mut logic.weather,
+        detached_turrets: Vec::new(),
+        state: &mut logic.state,
+        paths: &mut logic.pathfinder,
+        fog: &mut logic.fog,
+        players: &mut logic.players,
+        effects: &mut logic.effects,
+        spawner: &mut logic.spawner,
+        unit_physics: &mut logic.physics,
+        services,
+    };
+    frame.fire_combat_event(
+        &mut logic.world,
+        &mut logic.units,
+        &mut logic.combat,
+        &mut event,
+        None,
+        None,
+        None,
+    )
+}
+
 pub trait CustomChunk {
     fn should_write(&self, logic: &Logic) -> bool;
     /// SaveFileReader.CustomChunk.writeNet defaults to true in the original API.
@@ -222,7 +254,7 @@ impl CustomChunks {
 struct StaticFogChunk;
 impl CustomChunk for StaticFogChunk {
     fn should_write(&self, logic: &Logic) -> bool {
-        logic.fog.should_write(&logic.state.rules)
+        logic.fog.should_write(&logic.state.rules.borrow())
     }
     fn write(&mut self, output: &mut dyn Write, logic: &Logic) -> io::Result<()> {
         logic.fog.write(output)
@@ -325,7 +357,7 @@ pub fn build_save_document(
             units: &logic.units,
             registry: context.registry,
 
-            fog: logic.state.rules.fog,
+            fog: logic.state.rules.borrow().fog,
         };
         save_version::write_map(
             &mut Writes::new(&mut map),
@@ -503,6 +535,8 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                 &mut |logic, services| {
                     let mut access = UnitCombatAccess::new(&mut logic.units);
                     let mut frame = UnitFrameContext {
+                        event_owners: crate::core::simulation_events::EventOwners::default(),
+                        weather: &mut logic.weather,
                         detached_turrets: Vec::new(),
                         state: &mut logic.state,
                         paths: &mut logic.pathfinder,
@@ -637,13 +671,26 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                         .get("planet")
                         .and_then(serde_json::Value::as_str)
                         .unwrap_or("serpulo");
-                    self.logic.state.rules.planet = self
+                    self.logic.state.rules.borrow_mut().planet = self
                         .registry
                         .id(ContentType::Planet, name)
                         .unwrap_or(crate::content::Planets::SERPULO);
                 }
             }
         }
+        let assets = map_io::read_document_assets(
+            document,
+            self.asset_cache,
+            || self.hooks.random_uuid(),
+        )?;
+        self.asset_runtime.with_map_resources(&mut |resources| {
+            self.hooks.with_runtime_services(
+                self.logic,
+                self.registry,
+                resources,
+                &mut |logic, services| fire_data_patch_load(logic, services, &assets),
+            )
+        })?;
         let data = self.logic.state.data.clone();
         let mut runtime = self
             .asset_runtime
@@ -654,7 +701,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
         }
         let planet = self
             .registry
-            .name(ContentType::Planet, self.logic.state.rules.planet)
+            .name(ContentType::Planet, self.logic.state.rules.borrow().planet)
             .map(str::to_owned);
         {
             let effects = std::cell::RefCell::new(&mut self.logic.effects);
@@ -663,10 +710,10 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                     value, &mut **effects.borrow_mut(), sounds, warnings, false,
                 )
             };
-            map_io::apply_document_patches(
+            map_io::apply_decoded_patches(
                 &mut self.logic.world,
                 self.registry,
-                document,
+                assets,
                 MapPatchContext {
                     state: &mut data.borrow_mut(),
                     cache: self.asset_cache,
@@ -679,7 +726,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                     block_post_init: &mut |block, items| hooks.borrow().block_post_init(block, items),
                     random_uuid: &mut || hooks.borrow_mut().random_uuid(),
                     runtime,
-                    on_load: Some(&mut |assets| hooks.borrow_mut().data_patch_load_event(assets)),
+                    on_load: None,
                 },
             )?;
         }
@@ -697,6 +744,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
             })?;
         }
         self.logic.units.rules = self.logic.state.rules.clone();
+        self.logic.world.processors.rules = self.logic.state.rules.clone();
         let header = match early_header {
             Some(header) => header,
             None => self.read_header(document)?,
@@ -716,6 +764,8 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                     let time = logic.time.time;
                     let mut access = UnitCombatAccess::new(&mut logic.units);
                     let mut frame = UnitFrameContext {
+                        event_owners: crate::core::simulation_events::EventOwners::default(),
+                        weather: &mut logic.weather,
                         detached_turrets: Vec::new(),
                         state: &mut logic.state,
                         paths: &mut logic.pathfinder,
@@ -730,7 +780,6 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                         file,
                         &mut logic.world,
                         registry,
-                        &logic.weather.definitions,
                         document,
                         None,
                         false,
@@ -804,8 +853,9 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                     )
                 })?;
         if !self.is_map && !self.logic.state.is_campaign() {
-            self.hooks
-                .rules_load_event(self.logic, self.registry, true)?;
+            self.asset_runtime.with_map_resources(&mut |resources| {
+                self.hooks.rules_load_event(self.logic, self.registry, true, resources)
+            })?;
         }
         Ok(())
     }
@@ -920,6 +970,8 @@ pub fn reset_game_with_hooks<H: SaveRuntimeHooks>(
         |logic, registry, runtime| {
             let mut reset = |logic: &mut Logic, services: &mut RuntimeServices<'_>| {
                 let mut frame = UnitFrameContext {
+                    event_owners: crate::core::simulation_events::EventOwners::default(),
+                    weather: &mut logic.weather,
                     detached_turrets: Vec::new(),
                     state: &mut logic.state,
                     paths: &mut logic.pathfinder,
@@ -933,7 +985,8 @@ pub fn reset_game_with_hooks<H: SaveRuntimeHooks>(
                 frame.fire_event(
                     &mut logic.world,
                     &mut logic.units,
-                    &mut crate::game::event_type::ResetEvent,
+                    &mut logic.combat,
+                    &mut crate::game::event_type::ResetEvent::new(),
                     None,
                     None,
                 )
@@ -999,7 +1052,7 @@ pub fn reset_game(
                 let data = logic.state.data.clone();
                 let mut registry = registry.borrow_mut();
                 let planet = registry
-                    .name(ContentType::Planet, logic.state.rules.planet)
+                    .name(ContentType::Planet, logic.state.rules.borrow().planet)
                     .map(str::to_owned);
                 let effects = std::cell::RefCell::new(&mut logic.effects);
                 let effect_reader = |value: &crate::io::json_reader::Jval, sounds: &crate::modding::declared_assets::EffectSoundContext<'_>, warnings: &mut Vec<String>| {
@@ -1013,7 +1066,7 @@ pub fn reset_game(
                     combat: Some(&mut logic.combat),
                     registry: &mut registry,
                     headless,
-                    editor: logic.state.rules.editor,
+                    editor: logic.state.rules.borrow().editor,
                     planet: planet.as_deref(),
                     block_post_init,
                     effect_reader: &effect_reader,

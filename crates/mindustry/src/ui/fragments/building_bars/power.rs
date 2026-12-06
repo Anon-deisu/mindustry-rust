@@ -8,7 +8,7 @@
 // Source: core/src/mindustry/world/blocks/power/BeamNode.java (setBars)
 //! Subclass bar registrations and read-only samples from the original building.
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     arc::{math::Mathf, util::strings},
     core::World,
     entities::UnitWorld,
@@ -23,11 +23,11 @@ use crate::{
     },
 };
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum PowerBarKind {
     Generation,
     ImpactGeneration,
-    OutputLiquid(ContentId),
+    OutputLiquid(ContentRef),
     NuclearHeat,
     VariableInstability,
     VariableHeat,
@@ -107,8 +107,8 @@ pub(super) fn overrides(
     };
     if let Some(output) = output {
         result.push((
-            format!("liquid-{}", world.liquids[output.liquid as usize].name),
-            Some(PowerBarKind::OutputLiquid(output.liquid)),
+            format!("liquid-{}", world.liquids.resolve(&output.liquid).name),
+            Some(PowerBarKind::OutputLiquid(output.liquid.clone())),
         ));
     }
     match &*definition {
@@ -190,11 +190,11 @@ pub(super) fn sample(
             LogisticsRuntime::node_connections_bar(world, building, bundle).unwrap().1
         }
         PowerBarKind::OutputLiquid(id) => {
-            let liquid = &world.liquids[id as usize];
+            let liquid = world.liquids.resolve(&id);
             Bar::new(
                 &liquid.localized_name,
                 liquid.bar_color(),
-                building.liquids.as_ref().unwrap().get(id) / block.liquid_capacity,
+                building.liquids.as_ref().unwrap().get(&id) / block.liquid_capacity,
             )
         }
         PowerBarKind::Generation => {

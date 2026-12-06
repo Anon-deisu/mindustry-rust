@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/liquid/LiquidJunction.java
 use super::LiquidWorldView;
 
-use crate::ContentId;
+use crate::ctype::ContentRef;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LiquidJunctionBuild;
@@ -10,7 +10,7 @@ impl LiquidJunctionBuild {
         world: &impl LiquidWorldView<K>,
         position: K,
         source: K,
-        liquid: ContentId,
+        liquid: &ContentRef,
     ) -> K {
         if !world.building(position).enabled {
             return position;

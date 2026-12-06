@@ -17,7 +17,7 @@ use crate::{
     core::{Logic, World, logic::CampaignSimulation},
     ctype::{ContentKey, ContentRef, ContentType, ContentValue, UnlockableContent},
     entities::UnitWorld,
-    type_::{ItemStack, Planet, SectorPreset, UnitProductionRecipe, UnitRequirementSource, UnitType, Weather},
+    type_::{ItemStack, ItemStackArrayRef, Planet, SectorPreset, UnitProductionRecipe, UnitRequirementSource, UnitType, Weather},
     ui::Bundle,
     world::blocks::{
         defense::turrets::TurretDefinition, distribution::runtime::LogisticsBlock, units::content,
@@ -124,8 +124,8 @@ pub fn read_tech_node(
 pub fn read_tech_node_parts(
     blocks: &crate::world::BlockStore,
     team_entries: &crate::type_::TeamEntryStore,
-    items: &[crate::type_::Item],
-    liquids: &[crate::type_::Liquid],
+    items: &crate::type_::ItemStore,
+    liquids: &crate::type_::LiquidStore,
     units: &UnitWorld,
     weathers: &[Weather],
     planets: &[Planet],
@@ -172,6 +172,9 @@ pub fn unlockable_content_value_slices<'a>(
     content: &ContentValue,
 ) -> &'a UnlockableContent {
     match content {
+        ContentValue::Item(reference) => &world.items.resolve(reference).unlockable,
+        ContentValue::Liquid(reference) => &world.liquids.resolve(reference).unlockable,
+        ContentValue::Status(reference) => &units.status_effects.resolve(reference).unlockable,
         ContentValue::Block(reference) => &world.resolve_block(reference).content,
         ContentValue::Weather(reference) => &Weather::resolve(weathers, reference).unlockable,
         ContentValue::Unit(reference) => &units.resolve_unit_type(reference).unlockable,
@@ -208,7 +211,7 @@ pub fn unlocked_with_tech_node(
                 presets,
                 key,
             );
-            content.unlocked_rules(logic.network_client, &logic.state.rules.researched)
+            content.unlocked_rules(logic.network_client, &logic.state.rules.borrow().researched)
                 && content.tech_node.is_some()
         }
     }
@@ -218,14 +221,16 @@ impl UnitRequirementSource for RuntimeUnitRequirements<'_> {
     fn unit_type(&self, unit: &ContentRef) -> &UnitType {
         self.units.resolve_unit_type(unit)
     }
-    fn block_requirements(&self, block: &ContentRef) -> &[ItemStack] {
+    fn block_requirements(&self, block: &ContentRef) -> &ItemStackArrayRef {
         &self.world.resolve_block(block).requirements
     }
+    fn item_reference(&self, item: ContentId) -> ContentRef { self.world.items.current_ref(item) }
+    fn item_id(&self, item: &ContentRef) -> ContentId { self.world.items.resolve(item).id }
     fn item_count(&self) -> usize {
         self.world.items.len()
     }
-    fn item_cost(&self, item: ContentId) -> f32 {
-        self.world.items[item as usize].cost
+    fn item_cost(&self, item: &ContentRef) -> f32 {
+        self.world.items.resolve(item).cost
     }
     fn production_recipe(&self, unit: &ContentRef) -> Option<UnitProductionRecipe> {
         content::production_recipe(&self.world.blocks, &self.world.payloads.definitions, unit)
@@ -239,14 +244,16 @@ impl UnitRequirementSource for RuntimeTechContext<'_> {
     fn unit_type(&self, unit: &ContentRef) -> &UnitType {
         self.units.resolve_unit_type(unit)
     }
-    fn block_requirements(&self, block: &ContentRef) -> &[ItemStack] {
+    fn block_requirements(&self, block: &ContentRef) -> &ItemStackArrayRef {
         &self.world.resolve_block(block).requirements
     }
+    fn item_reference(&self, item: ContentId) -> ContentRef { self.world.items.current_ref(item) }
+    fn item_id(&self, item: &ContentRef) -> ContentId { self.world.items.resolve(item).id }
     fn item_count(&self) -> usize {
         self.world.items.len()
     }
-    fn item_cost(&self, item: ContentId) -> f32 {
-        self.world.items[item as usize].cost
+    fn item_cost(&self, item: &ContentRef) -> f32 {
+        self.world.items.resolve(item).cost
     }
     fn production_recipe(&self, unit: &ContentRef) -> Option<UnitProductionRecipe> {
         content::production_recipe(&self.world.blocks, &self.world.payloads.definitions, unit)
@@ -259,6 +266,9 @@ impl UnitRequirementSource for RuntimeTechContext<'_> {
 impl TechTreeContext for RuntimeTechContext<'_> {
     fn bind_content(&self, key: ContentKey) -> ContentValue {
         match key.content_type {
+            ContentType::Item => ContentValue::Item(self.world.items.current_ref(key.id)),
+            ContentType::Liquid => ContentValue::Liquid(self.world.liquids.current_ref(key.id)),
+            ContentType::Status => ContentValue::Status(self.units.status_effects.current_ref(key.id)),
             ContentType::Block => ContentValue::Block(self.world.block_ref(key.id)),
             ContentType::Unit => ContentValue::Unit(self.units.unit_type_ref(key.id)),
             ContentType::Weather => ContentValue::Weather(self.weathers[key.id as usize].reference()),
@@ -271,6 +281,9 @@ impl TechTreeContext for RuntimeTechContext<'_> {
     }
     fn content_mut(&mut self, content: &ContentValue) -> &mut UnlockableContent {
         let key = match content {
+            ContentValue::Item(reference) => return &mut self.world.items.resolve_mut(reference).unlockable,
+            ContentValue::Liquid(reference) => return &mut self.world.liquids.resolve_mut(reference).unlockable,
+            ContentValue::Status(reference) => return &mut self.units.status_effects.resolve_mut(reference).unlockable,
             ContentValue::Block(reference) => return &mut self.world.resolve_block_mut(reference).content,
             ContentValue::Weather(reference) => return &mut Weather::resolve_mut(self.weathers, reference).unlockable,
             ContentValue::Unit(reference) => return &mut self.units.resolve_unit_type_mut(reference).unlockable,
@@ -278,36 +291,35 @@ impl TechTreeContext for RuntimeTechContext<'_> {
             ContentValue::Other(key) => key,
         };
         match key.content_type {
-            ContentType::Item => &mut self.world.items[key.id as usize].unlockable,
-            ContentType::Liquid => &mut self.world.liquids[key.id as usize].unlockable,
-            ContentType::Status => &mut self.units.status_effects[key.id as usize].unlockable,
             ContentType::Weather => &mut self.weathers[key.id as usize].unlockable,
             ContentType::Planet => &mut self.planets.all[key.id as usize].unlockable,
             ContentType::Sector => &mut self.presets.all[key.id as usize].unlockable,
             kind => panic!("{kind} is not technology-tree content"),
         }
     }
-    fn research_requirements(&mut self, content: &ContentValue) -> Vec<ItemStack> {
+    fn research_requirements(&mut self, content: &ContentValue) -> ItemStackArrayRef {
         let key = match content {
             ContentValue::Block(reference) => return self.world.resolve_block(reference).research_requirements(),
-            ContentValue::Weather(_) | ContentValue::TeamEntry(_) => return Vec::new(),
-            ContentValue::Unit(reference) => return self.units.resolve_unit_type(reference).research_requirements(self).to_vec(),
+            ContentValue::Item(_) | ContentValue::Liquid(_) | ContentValue::Status(_) | ContentValue::Weather(_) | ContentValue::TeamEntry(_) => return ItemStackArrayRef::empty(),
+            ContentValue::Unit(reference) => return self.units.resolve_unit_type(reference).research_requirements(self),
             ContentValue::Other(key) => key,
         };
         match key.content_type {
             ContentType::Item | ContentType::Liquid | ContentType::Planet | ContentType::Sector
-                | ContentType::Status | ContentType::Weather => Vec::new(),
+                | ContentType::Status | ContentType::Weather => ItemStackArrayRef::empty(),
             kind => panic!("{kind} is not technology-tree content"),
         }
     }
+    fn item_reference(&self, item: ContentId) -> ContentRef { self.world.items.current_ref(item) }
+    fn copper_reference(&self) -> ContentRef { self.world.processors.registry.item_builtin_reference(crate::content::Items::COPPER) }
     fn dependencies(&mut self, content: &ContentValue) -> Vec<ContentValue> {
         let key = match content {
             ContentValue::Block(reference) => {
                 let mut result = Vec::new();
-                self.world.resolve_block(reference).get_dependencies(|dependency| result.push(ContentValue::Other(dependency)));
+                self.world.resolve_block(reference).get_dependencies(|dependency| result.push(ContentValue::Item(dependency)));
                 return result;
             }
-            ContentValue::Weather(_) | ContentValue::TeamEntry(_) => return Vec::new(),
+            ContentValue::Item(_) | ContentValue::Liquid(_) | ContentValue::Status(_) | ContentValue::Weather(_) | ContentValue::TeamEntry(_) => return Vec::new(),
             ContentValue::Unit(reference) => return self.units.resolve_unit_type(reference).get_dependencies(self),
             ContentValue::Other(key) => key,
         };
@@ -332,7 +344,7 @@ impl TechTreeContext for RuntimeTechContext<'_> {
 }
 
 /// ErekirTechTree.rebalance visits the canonical projectile definitions once per load.
-fn rebalance(logic: &mut Logic, serpulo_items: &[ContentId]) {
+fn rebalance(logic: &mut Logic, serpulo_items: &[ContentRef]) {
     let mut balanced = HashSet::new();
     for unit in logic.units.unit_types.values() {
         if unit.type_class().is_erekir() {
@@ -346,14 +358,14 @@ fn rebalance(logic: &mut Logic, serpulo_items: &[ContentId]) {
         if block
             .requirements
             .iter()
-            .any(|stack| !serpulo_items.contains(&stack.item))
+            .any(|stack| !serpulo_items.contains(stack.borrow().item.as_ref().unwrap()))
         {
             match &*definition.borrow() {
                 TurretDefinition::Item(turret) => {
-                    balanced.extend(turret.ammo_types.iter().map(|&(_, bullet)| bullet));
+                    balanced.extend(turret.ammo_types.iter().map(|(_, bullet)| *bullet));
                 }
                 TurretDefinition::ContinuousLiquid(turret) => {
-                    balanced.extend(turret.ammo_types.iter().map(|&(_, bullet)| bullet));
+                    balanced.extend(turret.ammo_types.iter().map(|(_, bullet)| *bullet));
                 }
                 TurretDefinition::Continuous(turret) => {
                     balanced.insert(turret.shoot_type);
@@ -375,7 +387,7 @@ pub fn initialize(
     presets: &mut SectorPresets,
     settings: &mut Settings,
     bundle: Option<&Bundle>,
-    serpulo_items: &[ContentId],
+    serpulo_items: &[ContentRef],
 ) -> io::Result<TechTree> {
     let tree = load_tech_tree(logic, planets, presets, settings, bundle, serpulo_items);
     initialize_progression(logic, registry, planets, presets, settings, bundle, &tree)?;
@@ -389,7 +401,7 @@ pub fn load_tech_tree(
     presets: &mut SectorPresets,
     settings: &mut Settings,
     bundle: Option<&Bundle>,
-    serpulo_items: &[ContentId],
+    serpulo_items: &[ContentRef],
 ) -> TechTree {
     let mut tree = TechTree::new();
     let load_services = |content: &mut UnlockableContent| {
@@ -402,13 +414,16 @@ pub fn load_tech_tree(
     logic.world.blocks.for_each_active_mut(|block| {
         load_services(&mut block.content);
     });
-    for item in &mut logic.world.items {
+    for reference in logic.world.items.snapshot_membership() {
+        let item = logic.world.items.resolve_mut(&reference);
         load_services(&mut item.unlockable);
     }
-    for liquid in &mut logic.world.liquids {
+    for reference in logic.world.liquids.snapshot_membership() {
+        let liquid = logic.world.liquids.resolve_mut(&reference);
         load_services(&mut liquid.unlockable);
     }
-    for status in &mut logic.units.status_effects {
+    for reference in logic.units.status_effects.snapshot_membership() {
+        let status = logic.units.status_effects.resolve_mut(&reference);
         load_services(&mut status.unlockable);
     }
     logic.units.unit_types.for_each_active_mut(|unit| {
@@ -468,10 +483,10 @@ pub fn initialize_progression(
     logic.combat.initialize_definitions(|reference| {
         let unit = logic.units.resolve_unit_type(reference);
         unit.lifetime * unit.speed
-    });
+    }, registry);
     let unit_refs = logic.units.unit_types.snapshot_membership();
     for reference in unit_refs.values() {
-        logic.units.resolve_unit_type_mut(reference).init_gameplay(&mut logic.combat, &mut logic.effects);
+        logic.units.resolve_unit_type_mut(reference).init_gameplay(&mut logic.combat, &mut logic.effects, registry);
         logic.units.estimate_dps_ref(reference, &logic.combat.bullet_types);
     }
     presets.init(&mut planets.all);
@@ -496,22 +511,25 @@ pub fn initialize_progression(
                 context.settings,
                 registry,
                 &logic.state,
-                &context.presets.all,
+                &context.presets.all, &context.world.items
             )?;
         }
     }
     // ContentLoader's postInit pass follows every content.init, in ContentType order.
-    for item in &mut logic.world.items {
+    for reference in logic.world.items.snapshot_membership() {
+        let item = logic.world.items.resolve_mut(&reference);
         item.unlockable.post_init();
     }
     let items = &logic.world.items;
     logic.world.blocks.for_each_active_mut(|block| {
         block.post_init(items, &planets.all, Planets::SUN);
     });
-    for liquid in &mut logic.world.liquids {
+    for reference in logic.world.liquids.snapshot_membership() {
+        let liquid = logic.world.liquids.resolve_mut(&reference);
         liquid.unlockable.post_init();
     }
-    for status in &mut logic.units.status_effects {
+    for reference in logic.units.status_effects.snapshot_membership() {
+        let status = logic.units.status_effects.resolve_mut(&reference);
         status.unlockable.post_init();
     }
     logic.units.unit_types.for_each_active_mut(|unit| unit.post_init());
@@ -554,16 +572,17 @@ pub fn prepare_campaign_slices(
     presets: &[SectorPreset],
     settings: &mut Settings,
 ) -> io::Result<()> {
-    let key = logic.state.rules.sector.unwrap();
+    let key = logic.state.rules.borrow().sector.unwrap();
     let planet = &mut planets[key.planet as usize];
-    let sector = &mut planet.sectors[key.id as usize];
+    let mut sector_borrow = planet.sectors[key.id as usize].borrow_mut();
+    let sector = &mut *sector_borrow;
     let preset_name = sector
         .preset
         .map(|id| presets[id as usize].name.as_str());
     let team_buildings = logic
         .state
         .teams
-        .get(logic.state.rules.default_team)
+        .get(logic.state.rules.borrow().default_team)
         .unwrap()
         .buildings();
     let launch_pad_efficiencies = team_buildings.iter().filter_map(|id| {
@@ -580,7 +599,7 @@ pub fn prepare_campaign_slices(
         logic.spawner.count_spawns(),
         launch_pad_efficiencies,
     );
-    sector.save_info(&planet.unlockable.mappable.name, settings, registry, &logic.world.blocks)
+    sector.save_info(&planet.unlockable.mappable.name, settings, registry, &logic.world.blocks, &logic.world.items)
 }
 
 /// Source: Logic's SaveLoadEvent listener and the campaign values read by Logic.update/play.
@@ -592,15 +611,15 @@ pub fn restore_campaign(
     settings: &mut Settings,
     is_map: bool,
 ) -> io::Result<()> {
-    let Some(key) = logic.state.rules.sector else {
+    let Some(key) = logic.state.rules.borrow().sector else {
         logic.campaign = None;
         return Ok(());
     };
-    logic.state.rules.core_incinerates = true;
-    logic.state.rules.can_game_over = true;
-    logic.state.rules.allow_edit_rules = false;
+    logic.state.rules.borrow_mut().core_incinerates = true;
+    logic.state.rules.borrow_mut().can_game_over = true;
+    logic.state.rules.borrow_mut().allow_edit_rules = false;
     let planet = &mut planets.all[key.planet as usize];
-    let preset = planet.sectors[key.id as usize]
+    let preset = planet.sectors[key.id as usize].borrow()
         .preset
         .map(|id| &presets.all[id as usize]);
     logic.campaign = Some(CampaignSimulation {
@@ -612,7 +631,7 @@ pub fn restore_campaign(
         legacy_launch_pads: planet.campaign_rules.legacy_launch_pads,
     });
     if !is_map {
-        planet.sectors[key.id as usize].info.write_to_state(
+        planet.sectors[key.id as usize].borrow_mut().info.write_to_state(
             &mut logic.state,
             &mut logic.world,
             &mut logic.units,
@@ -621,7 +640,7 @@ pub fn restore_campaign(
         );
         let mut reset_team = None;
         let is_game = logic.state.is_game();
-        planet.apply_rules(&mut logic.state.rules, false, is_game, |team| {
+        planet.apply_rules(&mut logic.state.rules.borrow_mut(), false, is_game, |team| {
             reset_team = Some(team)
         });
         if let Some(team) = reset_team {
@@ -632,14 +651,15 @@ pub fn restore_campaign(
                 if unit.team == team && !unit.is_player() {
                     logic
                         .units
-                        .reset_controller_ref(&mut logic.world, &reference, &logic.state.rules)
+                        .reset_controller_ref(&mut logic.world, &reference, &logic.state.rules.borrow())
                         .map_err(io::Error::other)?;
                 }
             }
         }
-        let sector = &mut planet.sectors[key.id as usize];
+        let mut sector_borrow = planet.sectors[key.id as usize].borrow_mut();
+        let sector = &mut *sector_borrow;
         sector.info.has_core = true;
-        sector.save_info(&planet.unlockable.mappable.name, settings, registry, &logic.world.blocks)?;
+        sector.save_info(&planet.unlockable.mappable.name, settings, registry, &logic.world.blocks, &logic.world.items)?;
     }
     Ok(())
 }
@@ -658,9 +678,10 @@ pub fn world_loaded_state(
     planets: &[crate::type_::Planet],
     settings: &mut Settings,
 ) -> io::Result<()> {
-    if let Some(key) = state.rules.sector {
+    let sector = state.rules.borrow().sector;
+    if let Some(key) = sector {
         let planet = &planets[key.planet as usize];
-        let rules = &mut state.rules;
+        let rules = &mut *state.rules.borrow_mut();
         rules.core_incinerates = true;
         rules.infinite_resources = false;
         rules.allow_edit_rules = false;

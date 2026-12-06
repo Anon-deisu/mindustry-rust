@@ -1,18 +1,18 @@
 // Source: core/src/mindustry/world/blocks/production/Drill.java
 use super::{BuildingLease, ProductionBlock, ProductionContext, ProductionEffect, approach, read_f32};
 use crate::{
-    ContentId,
+    type_::ItemRef,
     world::{Block, Building, Definition},
 };
 use std::{
-    collections::BTreeMap,
+    collections::HashMap,
     io::{Read, Write},
 };
 
 /// A tile's mineable drop and the content properties used in ore selection.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct OreSample {
-    pub item: ContentId,
+    pub item: ItemRef,
     pub hardness: i32,
     pub low_priority: bool,
     pub static_block: bool,
@@ -24,8 +24,8 @@ pub struct Drill {
     pub drill_time: f32,
     pub liquid_boost_intensity: f32,
     pub warmup_speed: f32,
-    pub blocked_items: Vec<ContentId>,
-    pub drill_multipliers: BTreeMap<ContentId, f32>,
+    pub blocked_items: Vec<ItemRef>,
+    pub drill_multipliers: crate::type_::item::ItemMultiplierMap,
     pub drill_effect_rnd: f32,
     pub drill_effect: String,
     pub update_effect: String,
@@ -56,7 +56,7 @@ impl Drill {
             liquid_boost_intensity: 1.6,
             warmup_speed: 0.015,
             blocked_items: Vec::new(),
-            drill_multipliers: BTreeMap::new(),
+            drill_multipliers: Default::default(),
             drill_effect_rnd: -1.0,
             drill_effect: "mine".into(),
             update_effect: "pulverizeSmall".into(),
@@ -74,29 +74,30 @@ impl Drill {
             self.drill_effect_rnd = block.size as f32;
         }
     }
-    pub fn get_drill_time(&self, item: ContentId, hardness: i32) -> f32 {
-        let multiplier = match self.drill_multipliers.get(&item) {
+    pub fn get_drill_time(&self, item: &ItemRef, hardness: i32) -> f32 {
+        let multipliers = self.drill_multipliers.borrow();
+        let multiplier = match multipliers.get(item) {
             Some(value) => *value,
             None => 1.0,
         };
         (self.drill_time + self.hardness_drill_multiplier * hardness as f32) / multiplier
     }
-    pub fn can_mine(&self, ore: OreSample) -> bool {
+    pub fn can_mine(&self, ore: &OreSample) -> bool {
         !ore.static_block && ore.hardness <= self.tier && !self.blocked_items.contains(&ore.item)
     }
     pub fn count_ore(
         &self,
         tiles: impl IntoIterator<Item = OreSample>,
     ) -> Option<(OreSample, i32)> {
-        let mut counts = BTreeMap::<ContentId, (OreSample, i32)>::new();
+        let mut counts = HashMap::<ItemRef, (OreSample, i32)>::new();
         for ore in tiles {
-            if self.can_mine(ore) {
-                counts.entry(ore.item).or_insert((ore, 0)).1 += 1;
+            if self.can_mine(&ore) {
+                counts.entry(ore.item.clone()).or_insert((ore, 0)).1 += 1;
             }
         }
         counts
             .into_values()
-            .max_by_key(|(ore, count)| (!ore.low_priority, *count, ore.item))
+            .max_by_key(|(ore, count)| (!ore.low_priority, *count, ore.item.id()))
     }
 }
 
@@ -107,7 +108,7 @@ pub struct DrillBuild {
     pub time_drilled: f32,
     pub last_drill_speed: f32,
     pub dominant_items: i32,
-    pub dominant_item: Option<ContentId>,
+    pub dominant_item: Option<ItemRef>,
     pub dominant_hardness: i32,
 }
 
@@ -167,18 +168,18 @@ impl DrillBuild {
             / self.base.time_scale;
         if context.dump_timer(&self.base, dump_interval) {
             let item = self
-                .dominant_item
-                .filter(|&item| self.base.items.as_ref().unwrap().get(item) > 0);
+                .dominant_item.as_ref()
+                .filter(|item| self.base.items.as_ref().unwrap().get(item) > 0);
             context.dump(&mut self.base, item)?;
         }
-        let Some(item) = self.dominant_item else {
+        let Some(item) = self.dominant_item.clone() else {
             return Ok(());
         };
         self.time_drilled += self.warmup * self.base.delta(delta);
         let delay = {
             let config = definition.borrow();
             let block = drill_config(&config);
-            block.get_drill_time(item, self.dominant_hardness)
+            block.get_drill_time(&item, self.dominant_hardness)
         };
         if self.base.items.as_ref().unwrap().total()
             < context.block(definition.content_ref()).item_capacity
@@ -219,7 +220,7 @@ impl DrillBuild {
         {
             let amount = (self.progress / delay) as i32;
             for _ in 0..amount {
-                context.offload(&mut self.base, item)?;
+                context.offload(&mut self.base, &item)?;
             }
             self.progress %= delay;
             if context.was_visible(&self.base) {
@@ -232,14 +233,14 @@ impl DrillBuild {
                         let config = definition.borrow();
                         drill_config(&config).drill_effect_rnd
                     };
-                    context.effect(&self.base, ProductionEffect::Drill, spread, Some(item));
+                    context.effect(&self.base, ProductionEffect::Drill, spread, Some(&item));
                 }
             }
         }
         Ok(())
     }
     pub fn progress(&self, block: &Drill) -> f32 {
-        match self.dominant_item {
+        match self.dominant_item.as_ref() {
             Some(item) => {
                 (self.progress / block.get_drill_time(item, self.dominant_hardness)).clamp(0.0, 1.0)
             }

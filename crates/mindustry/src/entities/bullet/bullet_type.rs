@@ -118,7 +118,7 @@ pub struct BulletType {
     pub puddles: i32,
     pub puddle_range: f32,
     pub puddle_amount: f32,
-    pub puddle_liquid: Option<ContentId>,
+    pub puddle_liquid: Option<crate::ctype::ContentRef>,
     pub spawn_bullet_random_spread: f32,
     pub layer: f32,
     pub trail_length: i32,
@@ -140,7 +140,7 @@ pub struct BulletType {
     pub lifesteal: f32,
     pub knockback: f32,
     pub impact: bool,
-    pub status: ContentId,
+    pub status: Option<crate::type_::StatusEffectRef>,
     pub status_duration: f32,
     pub status_chance: f32,
     pub ammo_multiplier: f32,
@@ -186,8 +186,8 @@ pub struct BulletType {
     pub incend_spread: f32,
     pub incend_chance: f32,
 }
-impl Default for BulletType {
-    fn default() -> Self {
+impl BulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
         Self {
             show_stats: false,
             stat_liquid_consumed: 0.0,
@@ -296,7 +296,7 @@ impl Default for BulletType {
             puddles: 0,
             puddle_range: 0.0,
             puddle_amount: 5.0,
-            puddle_liquid: Some(crate::content::Liquids::WATER),
+            puddle_liquid: Some(registry.liquid_builtin_reference(crate::content::Liquids::WATER)),
             spawn_bullet_random_spread: 0.0,
             layer: Layer::BULLET,
             trail_length: -1,
@@ -318,7 +318,7 @@ impl Default for BulletType {
             lifesteal: 0.0,
             knockback: 0.0,
             impact: false,
-            status: 0,
+            status: Some(registry.status_builtin_reference(crate::content::StatusEffects::NONE)),
             status_duration: 60.0 * 8.0,
             status_chance: 1.0,
             ammo_multiplier: 2.0,
@@ -376,11 +376,11 @@ pub struct Fragment {
     pub lifetime_scale: f32,
 }
 impl BulletType {
-    pub fn new(speed: f32, damage: f32) -> Self {
+    pub fn new(speed: f32, damage: f32, registry: &crate::content::ContentRegistry) -> Self {
         Self {
             speed,
             damage,
-            ..Self::default()
+            ..Self::with_defaults(registry)
         }
     }
     pub fn heals(&self) -> bool {
@@ -524,7 +524,7 @@ impl BulletType {
             }
         }
     }
-    pub fn init(&mut self) {
+    pub fn init(&mut self, registry: &crate::content::ContentRegistry) {
         if self.light_radius <= -1.0 {
             self.light_radius = 18.0f32.max(self.hit_size * 5.0);
         }
@@ -536,8 +536,10 @@ impl BulletType {
         {
             self.despawn_hit = true;
         }
-        if self.set_defaults && self.lightning > 0 && self.status == 0 {
-            self.status = crate::content::StatusEffects::SHOCKED;
+        if self.set_defaults && self.lightning > 0
+            && self.status.as_ref() == Some(&registry.status_builtin_reference(crate::content::StatusEffects::NONE))
+        {
+            self.status = Some(registry.status_builtin_reference(crate::content::StatusEffects::SHOCKED));
         }
         self.draw_size = self
             .draw_size

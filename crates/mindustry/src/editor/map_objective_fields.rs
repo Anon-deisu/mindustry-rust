@@ -209,7 +209,8 @@ fn group(array: Array, name: &str) -> Spec {
 // not the shortened object names used by LExecutor.PrintI.
 fn texture_content_text(value: &ContentValue, context: &DatabaseContext<'_>) -> String {
     match value {
-        ContentValue::Block(_) | ContentValue::Unit(_) | ContentValue::Weather(_)
+        ContentValue::Item(_) | ContentValue::Liquid(_) | ContentValue::Status(_)
+        | ContentValue::Block(_) | ContentValue::Unit(_) | ContentValue::Weather(_)
         | ContentValue::TeamEntry(_) => context.content_value(value).name.clone(),
         ContentValue::Other(key) => texture_content_key_text(*key, context),
     }
@@ -256,6 +257,9 @@ fn texture_logic_text(value: &crate::logic::LogicObject, context: &DatabaseConte
         }
         LogicObject::Bullet(reference) => format!("Bullet#{}", reference.id()),
         LogicObject::Team(id) => Team::all()[*id as usize].to_string(),
+        LogicObject::Item(reference) => context.logic.world.items.resolve(reference).name.clone(),
+        LogicObject::Liquid(reference) => context.logic.world.liquids.resolve(reference).name.clone(),
+        LogicObject::Status(reference) => context.logic.units.status_effects.resolve(reference).name.clone(),
         LogicObject::Block(reference) => context.logic.world.resolve_block(reference).name.clone(),
         LogicObject::TeamEntry(reference) => context.logic.world.team_entries.resolve(reference).name.clone(),
         LogicObject::Weather(reference) => crate::type_::Weather::resolve(
@@ -286,7 +290,6 @@ fn texture_data_text(value: &Rc<crate::logic::l_var::LogicData>, context: &Datab
         arc::util::floating_decimal::{double_to_java_string, float_to_java_string},
         io::type_io::Object,
     };
-    let allocation = Rc::as_ptr(value) as usize;
     match &value.0 {
         Object::Null => "null".into(),
         Object::Integer(value) => value.to_string(),
@@ -295,6 +298,9 @@ fn texture_data_text(value: &Rc<crate::logic::l_var::LogicData>, context: &Datab
         Object::Double(value) => double_to_java_string(*value),
         Object::String(value) => value.clone(),
         Object::StringUtf16(value) => String::from_utf16_lossy(value),
+        Object::Item(reference) => context.logic.world.items.resolve(reference).name.clone(),
+        Object::Liquid(reference) => context.logic.world.liquids.resolve(reference).name.clone(),
+        Object::Status(reference) => context.logic.units.status_effects.resolve(reference).name.clone(),
         Object::Block(reference) => context.logic.world.resolve_block(reference).name.clone(),
         Object::Weather(reference) => crate::type_::Weather::resolve(
             &context.logic.weather.definitions, reference,
@@ -305,26 +311,26 @@ fn texture_data_text(value: &Rc<crate::logic::l_var::LogicData>, context: &Datab
             ContentKey { content_type: *kind, id: *id }, context,
         ),
         Object::IntSeq(values) => format!(
-            "[{}]", values.iter().map(i32::to_string).collect::<Vec<_>>().join(", "),
+            "[{}]", values.borrow().iter().map(i32::to_string).collect::<Vec<_>>().join(", "),
         ),
-        Object::Point2(value) => value.to_string(),
-        Object::Point2Array(_) => texture_object_identity("[Larc.math.geom.Point2;", allocation),
+        Object::Point2(value) => value.borrow().to_string(),
+        Object::Point2Array(value) => texture_object_identity("[Larc.math.geom.Point2;", value.allocation_id()),
         Object::TechNode(reference) => format!(
             "mindustry.content.TechTree$TechNode@{:x}", reference.identity_hash() as u32,
         ),
         Object::Boolean(value) => value.to_string(),
         Object::Building(position) => format!("BuildingBox{{pos={position}}}"),
         Object::LAccess(index) => crate::logic::LAccess::ALL[*index as usize].name().into(),
-        Object::Bytes(_) => texture_object_identity("[B", allocation),
-        Object::Booleans(_) => texture_object_identity("[Z", allocation),
+        Object::Bytes(value) => texture_object_identity("[B", value.allocation_id()),
+        Object::Booleans(value) => texture_object_identity("[Z", value.allocation_id()),
         Object::Unit(id) => format!("UnitBox{{id={id}}}"),
-        Object::Vec2Array(_) => texture_object_identity("[Larc.math.geom.Vec2;", allocation),
+        Object::Vec2Array(value) => texture_object_identity("[Larc.math.geom.Vec2;", value.allocation_id()),
         Object::Vec2(value) => format!(
-            "({},{})", float_to_java_string(value.x), float_to_java_string(value.y),
+            "({},{})", float_to_java_string(value.borrow().x), float_to_java_string(value.borrow().y),
         ),
         Object::Team(id) => Team::all()[*id as usize].to_string(),
-        Object::Ints(_) => texture_object_identity("[I", allocation),
-        Object::Objects(_) => texture_object_identity("[Ljava.lang.Object;", allocation),
+        Object::Ints(value) => texture_object_identity("[I", value.allocation_id()),
+        Object::Objects(value) => texture_object_identity("[Ljava.lang.Object;", value.allocation_id()),
         Object::UnitCommand(id) => context.logic.world.unit_commands[*id as usize].to_string(),
     }
 }
@@ -438,10 +444,7 @@ fn specs(objective: &MapObjective, context: &DatabaseContext<'_>) -> Vec<Spec> {
                 Path::Item,
                 "item",
                 Widget::Content(ContentChoice::Item),
-                Value::Content(ContentValue::Other(ContentKey {
-                    content_type: ContentType::Item,
-                    id: *item,
-                })),
+                Value::Content(ContentValue::Item(item.clone())),
             ));
             rows.push(spec(
                 Path::Amount,
@@ -575,8 +578,8 @@ fn set(objective: &mut MapObjective, path: &Path, value: Value) {
             (Research { content } | Produce { content }, Path::Content, Value::Content(v)) => {
                 *content = v
             }
-            (Item { item, .. } | CoreItem { item, .. }, Path::Item, Value::Content(ContentValue::Other(v))) => {
-                *item = v.id
+            (Item { item, .. } | CoreItem { item, .. }, Path::Item, Value::Content(ContentValue::Item(v))) => {
+                *item = v
             }
             (Item { amount, .. } | CoreItem { amount, .. }, Path::Amount, Value::Int(v)) => {
                 *amount = v

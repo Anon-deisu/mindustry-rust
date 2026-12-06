@@ -29,7 +29,7 @@ impl<F: FnMut(ContentValue)> UnlockContext for RuntimeUnlockContext<'_, F> {
         self.network_client
     }
     fn is_researched(&self, content: &ContentValue) -> bool {
-        self.state.rules.researched.contains(content)
+        self.state.rules.borrow().researched.contains(content)
     }
     fn store_unlocked(&mut self, key: &str, unlocked: bool) {
         self.settings
@@ -256,7 +256,13 @@ impl UnlockableContent {
 
     /// A Block's current value retains this original body, not its reusable ID.
     pub fn content_value(&self) -> ContentValue {
-        if self.content_type == ContentType::Block {
+        if self.content_type == ContentType::Item {
+            ContentValue::Item(self.reference())
+        } else if self.content_type == ContentType::Liquid {
+            ContentValue::Liquid(self.reference())
+        } else if self.content_type == ContentType::Status {
+            ContentValue::Status(self.reference())
+        } else if self.content_type == ContentType::Block {
             ContentValue::Block(self.reference())
         } else if self.content_type == ContentType::Weather {
             ContentValue::Weather(self.reference())

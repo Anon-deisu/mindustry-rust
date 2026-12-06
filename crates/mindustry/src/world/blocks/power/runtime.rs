@@ -109,10 +109,9 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
     fn block(&self, reference: &crate::ctype::ContentRef) -> &Block { self.world.resolve_block(reference) }
     fn power_production(&self, reference: &BuildingRef) -> f32 {
         let building = self.building(reference);
-        let parts = crate::world::blocks::defense::block_unit_world::building_ref_parts(self.world, self.access);
         let payload_state = self.world.payloads.states.get(&building.id)
             .filter(|_| self.world.buildings.get(&building.id).is_some_and(|b| b.reference == *reference))
-            .or_else(|| self.detached_unit.as_deref().and_then(|unit| crate::world::building_ref::find_in_unit(unit, reference)).or_else(|| parts.find_payload(reference)).and_then(|payload| payload.payloads.as_deref()));
+            .or_else(|| self.world.building_owned_state(reference).and_then(|payload| payload.payloads.as_deref()));
         if let Some(state) = payload_state {
             if let Some(value) = self.world.payloads.payload_power_production(building, state) { return value; }
         }
@@ -127,10 +126,7 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
         let building = self.building(reference);
         if self.world.defense.blocks.get(&building.block.object_id()).is_some_and(|definition|
             matches!(&*definition.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(_))) {
-            let parts = crate::world::blocks::defense::block_unit_world::building_ref_parts(self.world, self.access);
-            let payload = self.detached_unit.as_deref()
-                .and_then(|unit| crate::world::building_ref::find_in_unit(unit, reference))
-                .or_else(|| parts.find_payload(reference));
+            let payload = self.world.building_owned_state(reference);
             let state = payload.and_then(|p| p.defense.as_ref()).and_then(|p| p.defense.as_ref())
                 .or_else(|| self.world.defense.states.get(&building.id)).unwrap();
             let crate::world::blocks::defense::runtime::DefenseState::BuildTurret(state) = state else { unreachable!() };
@@ -142,10 +138,7 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
         }
         if self.world.defense.blocks.get(&building.block.object_id()).is_some_and(|definition|
             matches!(&*definition.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(_))) {
-            let parts = crate::world::blocks::defense::block_unit_world::building_ref_parts(self.world, self.access);
-            let payload = self.detached_unit.as_deref()
-                .and_then(|unit| crate::world::building_ref::find_in_unit(unit, reference))
-                .or_else(|| parts.find_payload(reference));
+            let payload = self.world.building_owned_state(reference);
             let state = payload.and_then(|p| p.defense.as_ref()).and_then(|p| p.defense.as_ref())
                 .or_else(|| self.world.defense.states.get(&building.id)).unwrap();
             let crate::world::blocks::defense::runtime::DefenseState::RepairTurret(state) = state else { unreachable!() };
@@ -161,22 +154,18 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
         }
         if self.world.defense.blocks.get(&building.block.object_id()).is_some_and(|definition|
             matches!(&*definition.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(_))) {
-            let parts = crate::world::blocks::defense::block_unit_world::building_ref_parts(self.world, self.access);
-            let payload = self.detached_unit.as_deref()
-                .and_then(|unit| crate::world::building_ref::find_in_unit(unit, reference))
-                .or_else(|| parts.find_payload(reference));
+            let payload = self.world.building_owned_state(reference);
             let state = payload.and_then(|p| p.defense.as_ref()).and_then(|p| p.defense.as_ref())
                 .or_else(|| self.world.defense.states.get(&building.id)).unwrap();
             let crate::world::blocks::defense::runtime::DefenseState::RepairTower(state) = state else { unreachable!() };
             return self.world.resolve_block(&building.block).cons_power.as_ref().unwrap()
                 .requested_power(building, state.should_consume());
         }
-        let parts = crate::world::blocks::defense::block_unit_world::building_ref_parts(self.world, self.access);
         let payload_state = self.world.payloads.states.get(&building.id)
             .filter(|_| self.world.buildings.get(&building.id).is_some_and(|b| b.reference == *reference))
-            .or_else(|| self.detached_unit.as_deref().and_then(|unit| crate::world::building_ref::find_in_unit(unit, reference)).or_else(|| parts.find_payload(reference)).and_then(|payload| payload.payloads.as_deref()));
+            .or_else(|| self.world.building_owned_state(reference).and_then(|payload| payload.payloads.as_deref()));
         if let Some(state) = payload_state {
-            if let Some(value) = self.world.payloads.payload_requested_power(building, state, &self.world.blocks) { return value; }
+            if let Some(value) = self.world.payloads.payload_requested_power(building, state, self.world) { return value; }
         }
         let state = crate::world::blocks::distribution::state_refs::state(self.world, self.access, reference, self.detached_unit.as_deref(), self.detached_building.as_deref());
         let definition = self.world.logistics.definition(&building.block);
@@ -718,7 +707,7 @@ impl World {
             |building, _, block, _, content, _, _| {
                 building.update_time_scale(delta);
                 let mut consumption = ConsumptionState::base(building);
-                consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
+                consumption.cheating = frame.state.rules.borrow().teams.get(building.team).cheat;
                 building.update_consumption(block, delta, consumption, content);
                 building.enabled || !block.no_update_disabled
             },
@@ -778,7 +767,7 @@ impl World {
         let output = {
             let config = definition.borrow();
             let LogisticsBlock::ThermalGenerator(config) = &*config else { unreachable!() };
-            config.output_liquid
+            config.output_liquid.clone()
         };
         if let Some(output) = output {
             if self.resolve_block(&block).has_liquids {
@@ -790,11 +779,11 @@ impl World {
                 let amount = crate::arc::math::Mathf::min(
                     state.generator.production_efficiency * building.delta(delta) * output.amount,
                     self.resolve_block(&block).liquid_capacity
-                        - building.liquids.as_ref().unwrap().get(liquid),
+                        - building.liquids.as_ref().unwrap().get(&liquid),
                 );
                 resolve_building_mut(self, access, receiver, detached_unit.as_deref_mut(), None)
-                    .liquids.as_mut().unwrap().add(liquid, amount);
-                dump_liquid_ref(self, combat, access, frame, receiver, liquid, 2.0, -1, detached_unit.as_deref_mut(), None)?;
+                    .liquids.as_mut().unwrap().add(&liquid, amount);
+                dump_liquid_ref(self, combat, access, frame, receiver, &liquid, 2.0, -1, detached_unit.as_deref_mut(), None)?;
             }
         }
         Ok(())

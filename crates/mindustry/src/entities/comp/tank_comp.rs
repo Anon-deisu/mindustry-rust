@@ -130,7 +130,7 @@ impl Unit {
                         let damage = units.resolve_unit_type(self.type_ref()).crush_damage
                             * delta
                             * world.resolve_block(&tile.block).crush_damage_multiplier
-                            * frame.state.rules.unit_damage(self.team)
+                            * frame.state.rules.borrow().unit_damage(self.team)
                             * ((self.speed_multiplier - 1.0) / 5.0 + 1.0);
                         damage_building_ref(
                             world,
@@ -190,12 +190,12 @@ impl Unit {
     // UnitComp.inFogTo(player.team()) reads current visibility, not sync-hidden state.
     fn tank_in_fog_to_player(&self, frame: &UnitFrameContext<'_, '_>) -> bool {
         let viewer = frame.players.player(frame.services.local_player_id.unwrap()).team;
-        if self.team == viewer || !frame.state.rules.fog {
+        if self.team == viewer || !frame.state.rules.borrow().fog {
             return false;
         }
         let visible = |x, y| {
             frame.fog.is_visible(
-                Some(viewer), x, y, &frame.state.rules, frame.state.is_campaign(),
+                Some(viewer), x, y, &frame.state.rules.borrow(), frame.state.is_campaign(),
             )
         };
         if self.hit_size <= 16.0 {

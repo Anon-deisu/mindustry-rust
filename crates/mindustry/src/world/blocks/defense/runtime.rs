@@ -62,6 +62,11 @@ pub enum DefenseBlock {
     Force(ForceProjector),
 }
 impl DefenseBlock {
+    pub fn visit_resource_refs(&self, mut visitor: impl FnMut(&ContentRef)) {
+        if let Self::Regen(config) = self {
+            config.drawer.visit_resource_refs(&mut visitor);
+        }
+    }
     pub fn visit_block_refs(&self, visitor: &mut dyn FnMut(&ContentRef)) {
         if let Self::Regen(config) = self {
             config.drawer.visit_block_refs(visitor);
@@ -164,7 +169,7 @@ impl DefensePayloadState {
         let DefenseBlock::ShieldWall(config) = &*definition else { return damage; };
         shield_damage_fields(config, self.defense.as_mut().unwrap(), building, damage)
     }
-    pub fn payload_accept_item(&self, world: &World, building: &Building, item: ContentId) -> bool {
+    pub fn payload_accept_item(&self, world: &World, building: &Building, item: &crate::type_::ItemRef) -> bool {
         match world.defense.turrets.blocks.get(&building.block.object_id()).map(Definition::borrow).as_deref() {
             Some(super::turrets::TurretDefinition::Item(config)) => {
                 config.accept_item(self.turret.as_ref().unwrap(), item)
@@ -180,13 +185,13 @@ impl DefensePayloadState {
         &mut self,
         world: &mut World,
         building: &mut Building,
-        item: ContentId,
+        item: &crate::type_::ItemRef,
     ) {
         if let Some(super::turrets::TurretDefinition::Item(config)) =
             world.defense.turrets.blocks.get(&building.block.object_id()).map(Definition::borrow).as_deref()
         {
             let state = self.turret.as_mut().unwrap();
-            config.handle_item(state, item, world.items[item as usize].name == "pyratite");
+            config.handle_item(state, item, item == &world.processors.registry.item_builtin_reference(crate::content::Items::PYRATITE));
             world.defense.turrets.events.append(&mut state.events);
         } else {
             building.handle_item(item);
@@ -196,7 +201,7 @@ impl DefensePayloadState {
         &self,
         world: &World,
         building: &Building,
-        liquid: ContentId,
+        liquid: &crate::ctype::ContentRef,
     ) -> bool {
         match world.defense.turrets.blocks.get(&building.block.object_id()).map(Definition::borrow).as_deref() {
             Some(super::turrets::TurretDefinition::Liquid(config)) => {
@@ -212,7 +217,7 @@ impl DefensePayloadState {
         &mut self,
         world: &mut World,
         building: &mut Building,
-        liquid: ContentId,
+        liquid: &crate::ctype::ContentRef,
         amount: f32,
     ) {
         if !world
@@ -376,7 +381,7 @@ impl DefenseRuntime {
         &self,
         building: &Building,
         state: &DefensePayloadState,
-        payload: &crate::world::blocks::payloads::Payload,
+        content: &crate::world::blocks::payloads::PayloadContent,
     ) -> Option<bool> {
         let definition = self.turrets.blocks.get(&building.block.object_id())?.borrow();
         let super::turrets::TurretDefinition::PayloadAmmo(config) = &*definition
@@ -388,7 +393,7 @@ impl DefenseRuntime {
         else {
             unreachable!()
         };
-        Some(ammo.accept_payload(config, &super::turrets::runtime::payload_content(payload)))
+        Some(ammo.accept_payload(config, content))
     }
 
 
@@ -396,7 +401,7 @@ impl DefenseRuntime {
         &self,
         building: &Building,
         state: &mut DefensePayloadState,
-        payload: &crate::world::blocks::payloads::Payload,
+        content: &crate::world::blocks::payloads::PayloadContent,
     ) -> bool {
         if !self.turrets.blocks.get(&building.block.object_id()).is_some_and(|definition|
             matches!(&*definition.borrow(), super::turrets::TurretDefinition::PayloadAmmo(_))) {
@@ -407,7 +412,7 @@ impl DefenseRuntime {
         else {
             unreachable!()
         };
-        ammo.handle_payload(super::turrets::runtime::payload_content(payload));
+        ammo.handle_payload(content.clone());
         true
     }
 
@@ -422,12 +427,13 @@ impl DefenseRuntime {
         time: f32,
         random: &mut crate::arc::math::Rand,
         units: &mut UnitWorld,
+        copper: &ContentRef,
         sounds: &crate::modding::declared_sounds::DeclaredSounds,
     ) -> Option<DefensePayloadState> {
         let block = building.block.object_id();
         if let Some(config) = self.blocks.get(&block) {
             return Some(DefensePayloadState {
-                defense: Some(new_defense_state(&config.borrow(), building, base, time, random, units)),
+                defense: Some(new_defense_state(&config.borrow(), building, base, time, random, units, copper)),
                 turret: None,
                 point: None,
                 tractor: None,
@@ -505,14 +511,15 @@ impl DefenseRuntime {
         revision: i8,
         random: &mut crate::arc::math::Rand,
         units: &mut UnitWorld,
-        resolve_item: impl FnMut(ContentId) -> Option<ContentId>,
+        copper: &ContentRef,
+        resolve_item: impl FnMut(ContentId) -> Option<crate::type_::ItemRef>,
         resolve_payload: impl FnMut(
             crate::ctype::ContentType,
             ContentId,
         ) -> Option<crate::world::blocks::payloads::PayloadContent>,
         sounds: &crate::modding::declared_sounds::DeclaredSounds,
     ) -> std::io::Result<Option<DefensePayloadState>> {
-        let Some(mut state) = self.create_payload_state(building, base, time, random, units, sounds) else {
+        let Some(mut state) = self.create_payload_state(building, base, time, random, units, copper, sounds) else {
             return Ok(None);
         };
         self.read_payload_state_into(&building.block, &mut state, input, revision, resolve_item, resolve_payload)?;
@@ -524,7 +531,7 @@ impl DefenseRuntime {
         state: &mut DefensePayloadState,
         input: &mut R,
         revision: i8,
-        resolve_item: impl FnMut(ContentId) -> Option<ContentId>,
+        resolve_item: impl FnMut(ContentId) -> Option<crate::type_::ItemRef>,
         resolve_payload: impl FnMut(
             crate::ctype::ContentType,
             ContentId,
@@ -616,12 +623,13 @@ impl DefenseRuntime {
         time: f32,
         random: &mut crate::arc::math::Rand,
         units: &mut UnitWorld,
+        copper: &ContentRef,
         sounds: &crate::modding::declared_sounds::DeclaredSounds,
     ) {
         if let Some(config) = self.blocks.get(&building.block.object_id()) {
             self.states.insert(
                 building.id,
-                new_defense_state(&config.borrow(), building, base, time, random, units),
+                new_defense_state(&config.borrow(), building, base, time, random, units, copper),
             );
         }
         self.turrets.initialize_new_state(building, base, sounds);
@@ -669,16 +677,16 @@ impl DefenseRuntime {
         )
         .then_some(false)
     }
-    pub fn accept_item(&self, building: &Building, item: ContentId) -> Option<bool> {
+    pub fn accept_item(&self, building: &Building, item: &crate::type_::ItemRef) -> Option<bool> {
         self.turrets.accept_item(building, item)
     }
-    pub fn handle_item(&mut self, building: &Building, item: ContentId, pyratite: bool) -> bool {
+    pub fn handle_item(&mut self, building: &Building, item: &crate::type_::ItemRef, pyratite: bool) -> bool {
         self.turrets.handle_item(building, item, pyratite)
     }
-    pub fn accept_stack(&self, building: &Building, item: ContentId, amount: i32) -> Option<i32> {
+    pub fn accept_stack(&self, building: &Building, item: &crate::type_::ItemRef, amount: i32) -> Option<i32> {
         self.turrets.accept_stack(building, item, amount)
     }
-    pub fn accept_liquid(&self, building: &Building, liquid: ContentId) -> Option<bool> {
+    pub fn accept_liquid(&self, building: &Building, liquid: &crate::ctype::ContentRef) -> Option<bool> {
         self.turrets.accept_liquid(building, liquid)
     }
     /// ExplosionShield dispatch used by crashing units and dynamic explosion waves.
@@ -835,10 +843,11 @@ impl DefenseRuntime {
         input: &mut R,
         revision: i8,
         random: &mut crate::arc::math::Rand,
+        resolve_item: impl FnMut(ContentId) -> Option<crate::type_::ItemRef>,
         resolve_payload: impl FnMut(crate::ctype::ContentType, ContentId)
             -> Option<crate::world::blocks::payloads::PayloadContent>,
     ) -> std::io::Result<bool> {
-        self.read_state_mapped(id, block, input, revision, random, Some, resolve_payload)
+        self.read_state_mapped(id, block, input, revision, random, resolve_item, resolve_payload)
     }
     pub fn read_state_mapped<R: Read>(
         &mut self,
@@ -847,7 +856,7 @@ impl DefenseRuntime {
         input: &mut R,
         revision: i8,
         _random: &mut crate::arc::math::Rand,
-        resolve_item: impl FnMut(ContentId) -> Option<ContentId>,
+        resolve_item: impl FnMut(ContentId) -> Option<crate::type_::ItemRef>,
         resolve_payload: impl FnMut(
             crate::ctype::ContentType,
             ContentId,
@@ -920,10 +929,11 @@ fn new_defense_state(
     time: f32,
     random: &mut crate::arc::math::Rand,
     units: &mut UnitWorld,
+    copper: &ContentRef,
 ) -> DefenseState {
     match config {
         DefenseBlock::BuildTurret(config) => DefenseState::BuildTurret(
-            super::build_turret::BuildTurretBuild::create(config, building, base, units),
+            super::build_turret::BuildTurretBuild::create(config, building, base, units, copper),
         ),
         DefenseBlock::RepairTurret(_) => DefenseState::RepairTurret(crate::world::blocks::units::repair_turret::RepairPointBuild::default()),
         DefenseBlock::RepairTower(_) => DefenseState::RepairTower(crate::world::blocks::units::repair_tower::RepairTowerBuild::new(random)),

@@ -131,18 +131,16 @@ pub struct Weapon {
     pub initial_shoot_sound: String,
     pub charge_sound: String,
     pub heat_color: WeaponColorRef,
-    pub shoot_status: ContentId,
+    pub shoot_status: Option<crate::type_::StatusEffectRef>,
     pub shoot_status_duration: f32,
     pub shoot_on_death: bool,
     pub shoot_on_death_effect: Option<String>,
 }
-impl Default for Weapon {
-    fn default() -> Self {
-        Self::new("")
-    }
-}
 impl Weapon {
-    pub fn new(name: impl Into<String>) -> Self {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new("", registry)
+    }
+    pub fn new(name: impl Into<String>, registry: &crate::content::ContentRegistry) -> Self {
         Self {
             behavior: WeaponBehavior::Base,
             parts: crate::entities::part::PartArray::default(),
@@ -211,7 +209,7 @@ impl Weapon {
             initial_shoot_sound: "none".into(),
             charge_sound: "none".into(),
             heat_color: Color::rgba8888(0xab3400ff).into(),
-            shoot_status: 0,
+            shoot_status: Some(registry.status_builtin_reference(crate::content::StatusEffects::NONE)),
             shoot_status_duration: 300.0,
             shoot_on_death: false,
             shoot_on_death_effect: None,
@@ -220,32 +218,32 @@ impl Weapon {
     pub fn has_stats(&self) -> bool {
         self.display
     }
-    pub fn repair_beam(name: impl Into<String>, config: RepairBeamWeapon) -> Self {
-        let mut weapon = Self::new(name);
+    pub fn repair_beam(name: impl Into<String>, config: RepairBeamWeapon, registry: &crate::content::ContentRegistry) -> Self {
+        let mut weapon = Self::new(name, registry);
         config.configure_base(&mut weapon);
         weapon.behavior = WeaponBehavior::RepairBeam(config);
         weapon
     }
-    pub fn point_defense(name: impl Into<String>, config: PointDefenseWeapon) -> Self {
-        let mut weapon = Self::new(name);
+    pub fn point_defense(name: impl Into<String>, config: PointDefenseWeapon, registry: &crate::content::ContentRegistry) -> Self {
+        let mut weapon = Self::new(name, registry);
         config.configure_base(&mut weapon);
         weapon.behavior = WeaponBehavior::PointDefense(config);
         weapon
     }
-    pub fn mine(name: impl Into<String>, config: MineWeapon) -> Self {
-        let mut weapon = Self::new(name);
+    pub fn mine(name: impl Into<String>, config: MineWeapon, registry: &crate::content::ContentRegistry) -> Self {
+        let mut weapon = Self::new(name, registry);
         config.configure_base(&mut weapon);
         weapon.behavior = WeaponBehavior::Mine(config);
         weapon
     }
-    pub fn point_defense_bullet(name: impl Into<String>, config: PointDefenseBulletWeapon) -> Self {
-        let mut weapon = Self::new(name);
+    pub fn point_defense_bullet(name: impl Into<String>, config: PointDefenseBulletWeapon, registry: &crate::content::ContentRegistry) -> Self {
+        let mut weapon = Self::new(name, registry);
         config.configure_base(&mut weapon);
         weapon.behavior = WeaponBehavior::PointDefenseBullet(config);
         weapon
     }
-    pub fn build(name: impl Into<String>, config: BuildWeapon) -> Self {
-        let mut weapon = Self::new(name);
+    pub fn build(name: impl Into<String>, config: BuildWeapon, registry: &crate::content::ContentRegistry) -> Self {
+        let mut weapon = Self::new(name, registry);
         config.configure_base(&mut weapon);
         weapon.behavior = WeaponBehavior::Build(config);
         weapon

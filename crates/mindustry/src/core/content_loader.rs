@@ -11,13 +11,13 @@ use crate::{
 /// and technology linking run after these source-order registrations.
 pub struct BaseContent {
     pub world: World,
-    pub statuses: Vec<StatusEffect>,
+    pub statuses: crate::type_::StatusEffectStore,
     pub unit_types: crate::entities::UnitTypeStore,
     pub combat: crate::entities::CombatWorld,
     pub planets: crate::content::Planets,
-    pub serpulo_items: Vec<crate::ContentId>,
-    pub erekir_items: Vec<crate::ContentId>,
-    pub erekir_only_items: Vec<crate::ContentId>,
+    pub serpulo_items: Vec<crate::ctype::ContentRef>,
+    pub erekir_items: Vec<crate::ctype::ContentRef>,
+    pub erekir_only_items: Vec<crate::ctype::ContentRef>,
 }
 pub struct ContentLoader {
     pub registry: ContentRegistry,
@@ -45,7 +45,7 @@ impl ContentLoader {
         let mut liquids = Liquids::load(&mut self.registry)?;
         crate::content::UnitTypes::register_names(&mut self.registry)?;
         let mut combat = crate::entities::CombatWorld::default();
-        crate::content::Bullets::load(&mut combat);
+        crate::content::Bullets::load(&mut combat, &self.registry);
         let unit_types = crate::content::UnitTypes::load(
             &mut self.registry,
             &mut combat,

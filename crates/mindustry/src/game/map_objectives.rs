@@ -2,11 +2,12 @@
 use super::{GameStats, objective_markers::ObjectiveMarker};
 use crate::{
     ContentId, TeamId,
-    ctype::{ContentKey, ContentRef, ContentType, ContentValue},
+    ctype::{ContentRef, ContentValue},
+    type_::ItemRef,
 };
 use std::{
     cell::{Ref, RefCell, RefMut},
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fmt,
     hash::{Hash, Hasher},
     rc::{Rc, Weak},
@@ -22,11 +23,11 @@ pub enum MapObjectiveKind {
         content: ContentValue,
     },
     Item {
-        item: ContentId,
+        item: ItemRef,
         amount: i32,
     },
     CoreItem {
-        item: ContentId,
+        item: ItemRef,
         amount: i32,
     },
     BuildCount {
@@ -84,7 +85,7 @@ impl MapObjectiveKind {
     pub fn update(&mut self, context: &impl MapObjectiveUpdateContext, delta: f32) -> bool {
         match self {
             Self::Research { content } | Self::Produce { content } => context.unlocked(content),
-            Self::Item { item, amount } => context.core_items(*item) >= *amount,
+            Self::Item { item, amount } => context.core_items(item) >= *amount,
             Self::CoreItem { item, amount } => {
                 context
                     .stats()
@@ -115,7 +116,7 @@ impl MapObjectiveKind {
                 .all(|&(x, y)| context.building_at(x, y) != Some((*team, block.clone()))),
             Self::DestroyCore => context.wave_core_count() == 0,
             Self::CommandMode => context.headless() || context.selected_commanded_unit(),
-            Self::Flag { flag, .. } => context.flags().contains(flag),
+            Self::Flag { flag, .. } => context.has_flag(flag),
         }
     }
     pub fn reset(&mut self) {
@@ -135,18 +136,12 @@ impl MapObjectiveKind {
             Self::Produce { content } => format_content("objective.produce", content, vec![]),
             Self::Item { item, amount } => format_content(
                 "objective.item",
-                &ContentValue::Other(ContentKey {
-                    content_type: ContentType::Item,
-                    id: *item,
-                }),
-                vec![context.core_items(*item).to_string(), amount.to_string()],
+                &ContentValue::Item(item.clone()),
+                vec![context.core_items(item).to_string(), amount.to_string()],
             ),
             Self::CoreItem { item, amount } => format_content(
                 "objective.coreitem",
-                &ContentValue::Other(ContentKey {
-                    content_type: ContentType::Item,
-                    id: *item,
-                }),
+                &ContentValue::Item(item.clone()),
                 vec![
                     context
                         .stats()
@@ -550,7 +545,7 @@ impl MapObjectives {
 
 pub trait MapObjectiveUpdateContext {
     fn unlocked(&self, content: &ContentValue) -> bool;
-    fn core_items(&self, item: ContentId) -> i32;
+    fn core_items(&self, item: &ItemRef) -> i32;
     fn stats(&self) -> &GameStats;
     fn unit_count(&self, unit: ContentId) -> i32;
     fn timer_multiplier(&self) -> f32;
@@ -558,12 +553,12 @@ pub trait MapObjectiveUpdateContext {
     fn wave_core_count(&self) -> usize;
     fn headless(&self) -> bool;
     fn selected_commanded_unit(&self) -> bool;
-    fn flags(&self) -> &HashSet<String>;
+    fn has_flag(&self, flag: &str) -> bool;
     fn complete_objective(&mut self, index: i32) -> std::io::Result<()>;
 }
 
 pub trait MapObjectiveContext {
-    fn core_items(&self, item: ContentId) -> i32;
+    fn core_items(&self, item: &ItemRef) -> i32;
     fn stats(&self) -> &GameStats;
     fn unit_count(&self, unit: ContentId) -> i32;
     fn timer_multiplier(&self) -> f32;

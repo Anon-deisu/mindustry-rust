@@ -188,6 +188,7 @@ impl Schematics {
                 remap_config(&mut config, &content_map);
             }
             let mut config = config.resolve_blocks(block_store, Some);
+            type_io::resolve_object_content(&mut config, registry, block_store)?;
             type_io::bind_team_entries(&mut config, team_entries)?;
             let rotation = input.read_i8()?;
             if block != block_store.current_ref(0) {
@@ -250,6 +251,9 @@ impl Schematics {
                     reference.id(),
                     block_store.resolve(reference).name.as_str(),
                 )),
+                Object::Item(reference) => Some((ContentType::Item, reference.id(), reference.declared_name())),
+                Object::Liquid(reference) => Some((ContentType::Liquid, reference.id(), reference.declared_name())),
+                Object::Status(reference) => Some((ContentType::Status, reference.id(), reference.declared_name())),
                 Object::TeamEntry(reference) => Some((
                     ContentType::Team, reference.id(), reference.declared_name(),
                 )),
@@ -328,7 +332,7 @@ fn remap_config(
                 .map_or(BoundWireObject::Null, |id| BoundWireObject::Content(*kind, id));
         }
         BoundWireObject::Objects(objects) => {
-            for object in objects {
+            for object in objects.borrow_mut().iter_mut() {
                 remap_config(object, mapping);
             }
         }
@@ -358,7 +362,7 @@ fn map_config(
             let mut point = Point2::unpack(value);
             point.x -= (position >> 16) as i16 as i32;
             point.y -= position as i16 as i32;
-            BoundWireObject::Point2(point)
+            BoundWireObject::Point2(point.into())
         }
         SchematicBlockKind::Light => BoundWireObject::Integer(value),
         _ => BoundWireObject::Null,

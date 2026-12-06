@@ -100,7 +100,7 @@ impl CommandWorld<'_, '_, '_> {
                         let spawn_positions: Vec<_> = units.ai.frame_spawns.iter()
                             .map(|position| World::to_tile(position.x) + World::to_tile(position.y) * world.width())
                             .collect();
-                        let status_damage = |id: crate::ContentId| units.status_effects[id as usize].damage;
+                        let status_damage = |reference: &crate::type_::StatusEffectRef| units.status_effects.resolve(reference).damage;
                         let building_solid = |building: &crate::world::Building| world.resolve_block(&building.block).solid;
                         let adapter = crate::ai::WorldPathAdapter {
                             world, rules: &state.rules, status_damage: &status_damage, building_solid: &building_solid,
@@ -193,7 +193,7 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
                 let base = AIController::new(unit.id, self.time, &mut self.world.rng);
                 let mut builder = BuilderAI::new(base, always_flee, flee_range, only_assist);
                 builder.base.bind_unit_object(unit);
-                builder.init(unit, &self.frame.state.rules);
+                builder.init(unit, &self.frame.state.rules.borrow());
                 NestedController::Builder(builder)
             }
             ControllerFactory::Missile => {
@@ -248,7 +248,7 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         let definition = self.units.unit_types.resolve(unit.type_ref());
         let grid = ControlPathGrid::for_unit(
             self.world,
-            &self.frame.state.rules,
+            &self.frame.state.rules.borrow(),
             &self.frame.paths.pathfinder.tiles,
             unit,
             definition,
@@ -259,13 +259,13 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
             let tile = world.tiles.getn(x, y);
             let floor = world.floor(&tile.floor).unwrap();
             !world.resolve_block(&tile.block).solid
-                && (floor.is_deep() || floor.damages(|id| statuses[id as usize].damage))
+                && (floor.is_deep() || floor.damages(|reference| statuses.resolve(reference).damage))
         };
         let result = self.units.ai.control_pathfinder.get_path_position(
             unit,
             definition,
             world,
-            &self.frame.state.rules,
+            &self.frame.state.rules.borrow(),
             &grid,
             destination,
             main_destination,
@@ -286,7 +286,7 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
     fn is_near_obstacle(&self, unit: &Unit, other: &Unit) -> bool {
         let grid = ControlPathGrid::for_unit(
             self.world,
-            &self.frame.state.rules,
+            &self.frame.state.rules.borrow(),
             &self.frame.paths.pathfinder.tiles,
             unit,
             self.units.unit_types.resolve(unit.type_ref()),
@@ -299,7 +299,7 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
             && self.world.tile(x, y).is_some()
             && ControlPathGrid::for_unit(
                 self.world,
-                &self.frame.state.rules,
+                &self.frame.state.rules.borrow(),
                 &self.frame.paths.pathfinder.tiles,
                 unit,
                 definition,
@@ -319,7 +319,7 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
     fn update_group_raycast(&mut self, unit: &Unit, group: usize, index: usize, destination: Vec2) {
         let grid = ControlPathGrid::for_unit(
             self.world,
-            &self.frame.state.rules,
+            &self.frame.state.rules.borrow(),
             &self.frame.paths.pathfinder.tiles,
             unit,
             self.units.unit_types.resolve(unit.type_ref()),
@@ -354,11 +354,12 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         building: EntityId,
     ) -> Result<bool, CommandError> {
         let definition = self.units.unit_types.resolve(carrier.type_ref());
+        let reference = self.world.buildings[&building].object_ref();
         self.world
-            .building_payload(building)
+            .building_payload_ref(self.units, &reference, Some(carrier))
             .map(|payload| {
                 payload.is_some_and(|payload| {
-                    carrier.can_pickup_payload(definition, payload, self.world)
+                    carrier.can_pickup_payload(&payload, definition, self.world, self.units)
                 })
             })
             .map_err(CommandError::Payload)
@@ -372,11 +373,11 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         let build = &self.world.buildings[&building];
         let block = self.world.resolve_block(&build.block);
         self.world
-            .building_can_pickup(building)
+            .building_can_pickup_ref(self.units, &build.object_ref(), Some(carrier))
             .map(|can_pickup| {
                 can_pickup
                     && build.team == carrier.team
-                    && carrier.payload_used(&self.world.blocks)
+                    && carrier.payload_used(self.world, self.units)
                         + (block.size * block.size * 64) as f32
                         <= definition.payload_capacity + 0.001
             })
@@ -388,8 +389,9 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         building: EntityId,
         whole_building: bool,
     ) -> Result<(), CommandError> {
+        let reference = self.world.buildings[&building].object_ref();
         self.units
-            .pickup_build_payload(self.world, carrier, building, whole_building, self.combat, self.frame)
+            .pickup_build_payload_ref(self.world, carrier, &reference, whole_building, self.combat, self.frame)
             .map_err(CommandError::Payload)
     }
     fn drop_payload(
@@ -419,7 +421,7 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         }
         let receiver = building.clone();
         self.world
-            .accept_unit_payload_ref_with_frame(&receiver, &receiver, unit, self.units, self.frame)
+            .accept_unit_payload_ref_with_frame(&receiver, &receiver, unit, self.units, self.combat, self.frame)
             .map(|accepted| accepted.then_some(receiver))
             .map_err(CommandError::Payload)
     }

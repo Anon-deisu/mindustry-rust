@@ -107,6 +107,9 @@ impl TextureReference {
         use crate::logic::LogicObject;
         match value {
             Some(LogicObject::String(value)) => Self::String(String::from_utf16_lossy(&value)),
+            Some(LogicObject::Item(reference)) => Self::Content(ContentValue::Item(reference)),
+            Some(LogicObject::Liquid(reference)) => Self::Content(ContentValue::Liquid(reference)),
+            Some(LogicObject::Status(reference)) => Self::Content(ContentValue::Status(reference)),
             Some(LogicObject::Block(reference)) => Self::Content(ContentValue::Block(reference)),
             Some(LogicObject::UnitType(reference)) => Self::Content(ContentValue::Unit(reference)),
             Some(LogicObject::Weather(reference)) => Self::Content(ContentValue::Weather(reference)),
@@ -122,10 +125,9 @@ impl TextureReference {
     pub fn unlockable_content(&self) -> Option<&ContentValue> {
         use crate::ctype::ContentType;
         match self {
-            Self::Content(content @ (ContentValue::Block(_) | ContentValue::Unit(_) | ContentValue::Weather(_) | ContentValue::TeamEntry(_))) => Some(content),
+            Self::Content(content @ (ContentValue::Item(_) | ContentValue::Liquid(_) | ContentValue::Status(_) | ContentValue::Block(_) | ContentValue::Unit(_) | ContentValue::Weather(_) | ContentValue::TeamEntry(_))) => Some(content),
             Self::Content(content @ ContentValue::Other(key)) if matches!(key.content_type,
-                ContentType::Item | ContentType::Liquid | ContentType::Status | ContentType::Unit |
-                ContentType::Weather | ContentType::Sector | ContentType::Planet | ContentType::Team
+                ContentType::Sector | ContentType::Planet
             ) => Some(content),
             _ => None,
         }
@@ -163,10 +165,7 @@ impl TextureHolder {
             TextureReference::String(value) => serde_json::json!({"string": value}),
             TextureReference::Content(content) if holder.value.unlockable_content().is_some() => {
                 let name = match content {
-                    ContentValue::Block(reference) | ContentValue::Unit(reference) | ContentValue::Weather(reference) | ContentValue::TeamEntry(reference) => reference.declared_name(),
-                    ContentValue::Unit(reference) => reference.declared_name(),
-                    ContentValue::Weather(reference) => reference.declared_name(),
-                    ContentValue::TeamEntry(reference) => reference.declared_name(),
+                    ContentValue::Item(reference) | ContentValue::Liquid(reference) | ContentValue::Status(reference) | ContentValue::Block(reference) | ContentValue::Unit(reference) | ContentValue::Weather(reference) | ContentValue::TeamEntry(reference) => reference.declared_name(),
                     ContentValue::Other(key) => registry
                         .name(key.content_type, key.id)
                         .ok_or("Unknown marker texture content")?,

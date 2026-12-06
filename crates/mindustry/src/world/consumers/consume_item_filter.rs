@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/consumers/ConsumeItemFilter.java
 use super::Consume;
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     type_::Item,
     world::{Block, Building},
 };
@@ -26,19 +26,19 @@ impl ConsumeItemFilter {
     pub fn consumes(&self, item: &Item) -> bool {
         (self.filter)(item)
     }
-    pub fn apply(&self, block: &mut Block, items: &[Item]) {
+    pub fn apply(&self, block: &mut Block, items: &crate::type_::ItemStore) {
         apply_filter(block, items, self.filter);
     }
-    pub fn get_consumed(&self, build: &Building, items: &[Item]) -> Option<ContentId> {
+    pub fn get_consumed(&self, build: &Building, items: &crate::type_::ItemStore) -> Option<ContentRef> {
         get_consumed(build, items, self.filter)
     }
-    pub fn trigger(&self, build: &mut Building, items: &[Item]) {
+    pub fn trigger(&self, build: &mut Building, items: &crate::type_::ItemStore) {
         trigger_filter(build, items, self.filter);
     }
-    pub fn efficiency(&self, build: &Building, items: &[Item], trigger_valid: bool) -> f32 {
+    pub fn efficiency(&self, build: &Building, items: &crate::type_::ItemStore, trigger_valid: bool) -> f32 {
         filter_efficiency(build, items, trigger_valid, self.filter)
     }
-    pub fn efficiency_multiplier(&self, build: &Building, items: &[Item]) -> f32 {
+    pub fn efficiency_multiplier(&self, build: &Building, items: &crate::type_::ItemStore) -> f32 {
         if self.get_consumed(build, items).is_some() {
             1.0
         } else {
@@ -46,7 +46,7 @@ impl ConsumeItemFilter {
         }
     }
 }
-pub(crate) fn apply_filter(block: &mut Block, items: &[Item], filter: impl Fn(&Item) -> bool) {
+pub(crate) fn apply_filter(block: &mut Block, items: &crate::type_::ItemStore, filter: impl Fn(&Item) -> bool) {
     block.has_items = true;
     block.accepts_items = true;
     for item in items.iter().filter(|item| filter(item)) {
@@ -57,23 +57,23 @@ pub(crate) fn apply_filter(block: &mut Block, items: &[Item], filter: impl Fn(&I
 }
 pub(crate) fn get_consumed(
     build: &Building,
-    items: &[Item],
+    items: &crate::type_::ItemStore,
     filter: impl Fn(&Item) -> bool,
-) -> Option<ContentId> {
+) -> Option<ContentRef> {
     let inventory = build.items.as_ref().unwrap();
     items
         .iter()
-        .find(|item| inventory.has(item.id) && filter(item))
-        .map(|item| item.id)
+        .find(|item| inventory.has(&item.reference()) && filter(item))
+        .map(|item| item.reference())
 }
-pub(crate) fn trigger_filter(build: &mut Building, items: &[Item], filter: impl Fn(&Item) -> bool) {
+pub(crate) fn trigger_filter(build: &mut Building, items: &crate::type_::ItemStore, filter: impl Fn(&Item) -> bool) {
     if let Some(item) = get_consumed(build, items, filter) {
-        build.items.as_mut().unwrap().remove(item, 1);
+        build.items.as_mut().unwrap().remove(&item, 1);
     }
 }
 pub(crate) fn filter_efficiency(
     build: &Building,
-    items: &[Item],
+    items: &crate::type_::ItemStore,
     trigger_valid: bool,
     filter: impl Fn(&Item) -> bool,
 ) -> f32 {

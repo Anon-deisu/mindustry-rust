@@ -48,7 +48,7 @@ impl DefenseRuntime {
         let block = world.resolve_block(&building.block);
         building.update_time_scale(delta);
         let mut consumption = ConsumptionState::base(building);
-        consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
+        consumption.cheating = frame.state.rules.borrow().teams.get(building.team).cheat;
         consumption.should_consume = !units.resolve_ref(world, &state.unit, detached_unit.as_deref()).plans.is_empty()
             && !building.is_heal_suppressed(block.suppressable, world.time);
         building.update_consumption(block, delta, consumption,
@@ -80,7 +80,7 @@ impl DefenseRuntime {
         let block = world.blocks.resolve(&building.block);
         building.update_time_scale(delta);
         let mut consumption = ConsumptionState::base(building);
-        consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
+        consumption.cheating = frame.state.rules.borrow().teams.get(building.team).cheat;
         consumption.should_consume = should_consume;
         building.update_consumption(block, delta, consumption,
             ConsumerContext { items: &world.items, liquids: &world.liquids });

@@ -126,10 +126,11 @@ pub struct Logic {
 impl Logic {
     pub fn new(
         mut world: World,
-        status_effects: Vec<StatusEffect>,
+        status_effects: crate::type_::StatusEffectStore,
         unit_types: crate::entities::UnitTypeStore,
         combat: CombatWorld,
         unit_content_count: usize,
+        registry: &crate::content::ContentRegistry,
     ) -> Self {
         let mut state = GameState::default();
         world
@@ -138,7 +139,7 @@ impl Logic {
         let pathfinder = WorldPathfinder::new(&WorldPathAdapter {
             world: &world,
             rules: &state.rules,
-            status_damage: &|id| status_effects[id as usize].damage,
+            status_damage: &|reference| status_effects.resolve(reference).damage,
             building_solid: &Building::check_solid,
         });
         let mut units = UnitWorld::new(
@@ -146,10 +147,12 @@ impl Logic {
             world.draw_entities.clone(),
             state.teams.unit_counts(),
             unit_content_count,
+            registry,
         );
+        units.rules = state.rules.clone();
+        world.processors.rules = state.rules.clone();
         units.unit_types = unit_types;
         units.status_effects = status_effects;
-        units.boss_status = StatusEffects::BOSS;
         let mut physics_random = crate::arc::math::Rand::new(
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -199,6 +202,8 @@ impl Logic {
             return Ok(());
         }
         let mut frame = UnitFrameContext {
+            event_owners: crate::core::simulation_events::EventOwners::default(),
+            weather: &mut self.weather,
             detached_turrets: Vec::new(),
             state: &mut self.state,
             paths: &mut self.pathfinder,
@@ -209,17 +214,14 @@ impl Logic {
             unit_physics: &mut self.physics,
             services,
         };
-        frame.set_state(&mut self.world, &mut self.units, state)?;
-        self.events.push(LogicEvent::StateChanged(StateChangeEvent {
-            from: previous,
-            to: state,
-        }));
+        frame.set_state(&mut self.world, &mut self.units, &mut self.combat, state)?;
+        self.events.push(LogicEvent::StateChanged(StateChangeEvent::new(previous, state)));
         Ok(())
     }
 
     /// Called after the save/map loader has populated World and GameState.
     pub fn on_world_load(&mut self) {
-        self.world.default_team = self.state.rules.default_team;
+        self.world.default_team = self.state.rules.borrow().default_team;
         self.world
             .set_building_updates_enabled(!self.state.is_editor());
         let spawn_overlay = self.world.block_ref(crate::content::Blocks::SPAWN);
@@ -235,17 +237,17 @@ impl Logic {
         });
         self.fog
             .world_loaded(self.world.width(), self.world.height());
-        self.fog.world_load_static(&self.world, &self.state.rules);
+        self.fog.world_load_static(&self.world, &self.state.rules.borrow());
         self.pathfinder.world_loaded(&WorldPathAdapter {
             world: &self.world,
             rules: &self.state.rules,
-            status_damage: &|id| self.units.status_effects[id as usize].damage,
+            status_damage: &|reference| self.units.status_effects.resolve(reference).damage,
             building_solid: &Building::check_solid,
         });
         self.refresh_building_teams();
         for team in 0..=255u8 {
             let data = self.state.teams.get(team).unwrap();
-            if self.state.rules.teams.get(team).prebuild_ai && data.has_core() {
+            if self.state.rules.borrow().teams.get(team).prebuild_ai && data.has_core() {
                 crate::ai::types::PrebuildAI::sort_plans(&mut data.plans.borrow_mut(), &self.world);
             }
         }
@@ -255,10 +257,10 @@ impl Logic {
 
     pub fn play(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
         self.set_state(State::Playing, services)?;
-        let initial = if self.state.rules.initial_wave_spacing <= 0.0 {
-            self.state.rules.wave_spacing * 2.0
+        let initial = if self.state.rules.borrow().initial_wave_spacing <= 0.0 {
+            self.state.rules.borrow().wave_spacing * 2.0
         } else {
-            self.state.rules.initial_wave_spacing
+            self.state.rules.borrow().initial_wave_spacing
         };
         let multiplier = if self.state.is_campaign() {
             services.planets[self.state.get_planet() as usize]
@@ -273,6 +275,8 @@ impl Logic {
         self.events.push(LogicEvent::Play);
         {
             let mut frame = UnitFrameContext {
+                event_owners: crate::core::simulation_events::EventOwners::default(),
+                weather: &mut self.weather,
                 detached_turrets: Vec::new(),
                 state: &mut self.state,
                 paths: &mut self.pathfinder,
@@ -286,24 +290,25 @@ impl Logic {
             frame.fire_event(
                 &mut self.world,
                 &mut self.units,
-                &mut crate::game::event_type::PlayEvent,
+                &mut self.combat,
+                &mut crate::game::event_type::PlayEvent::new(),
                 None,
                 None,
             )?;
         }
 
         let add_starting = if self.state.is_campaign() {
-            let key = self.state.rules.sector.unwrap();
+            let key = self.state.rules.borrow().sector.unwrap();
             let planet = &services.planets[key.planet as usize];
             !planet.allow_launch_loadout
-                || planet.sectors[key.id as usize]
+                || planet.sectors[key.id as usize].borrow()
                     .preset
                     .is_some_and(|id| services.presets[id as usize].add_starting_items)
         } else {
             true
         };
         if add_starting {
-            for team in self.state.teams.get_active(&self.state.rules).to_vec() {
+            for team in self.state.teams.get_active(&self.state.rules.borrow()).to_vec() {
                 if let Some(reference) = self.state.teams.cores(team).first() {
                     let capacity =
                         crate::world::blocks::storage::core_lifecycle::core_state_in_world(
@@ -317,16 +322,15 @@ impl Logic {
                             .resolve_building_ref_mut(&mut self.units, reference, None);
                     let items = building.items.as_mut().unwrap();
                     items.clear();
-                    for stack in &self.state.rules.loadout {
-                        items.add(
-                            stack.item,
-                            stack.amount.min(capacity - items.get(stack.item)),
-                        );
+                    for stack in &self.state.rules.borrow().loadout {
+                        let stack = stack.borrow();
+                        let item = stack.item.as_ref().unwrap();
+                        items.add(item, stack.amount.min(capacity - items.get(item)));
                     }
                 }
             }
         }
-        for team in self.state.teams.get_active(&self.state.rules).to_vec() {
+        for team in self.state.teams.get_active(&self.state.rules.borrow()).to_vec() {
             for reference in self.state.teams.cores(team).to_vec() {
                 let core = self
                     .world
@@ -348,6 +352,8 @@ impl Logic {
                 AllEntity::Puddle(handle) => Puddles::remove_ref(&mut self.world, &handle, services),
                 AllEntity::Fire(handle) => {
                     let mut frame = UnitFrameContext {
+                        event_owners: crate::core::simulation_events::EventOwners::default(),
+                        weather: &mut self.weather,
                         detached_turrets: Vec::new(),
                         state: &mut self.state,
                         paths: &mut self.pathfinder,
@@ -368,6 +374,8 @@ impl Logic {
                 }
                 AllEntity::LaunchPayload(handle) => {
                     let mut frame = UnitFrameContext {
+                        event_owners: crate::core::simulation_events::EventOwners::default(),
+                        weather: &mut self.weather,
                         detached_turrets: Vec::new(),
                         state: &mut self.state,
                         paths: &mut self.pathfinder,
@@ -402,7 +410,7 @@ impl Logic {
         })?;
         self.effects.clear(&self.world.entity_free_queue);
         self.players
-            .clear(&mut self.world, &mut self.units, &self.state.rules)
+            .clear(&mut self.world, &mut self.units, &self.state.rules.borrow())
             .map_err(io::Error::other)?;
         self.combat.clear(&mut self.world);
         let units = self.units.unit_group.clone();
@@ -420,10 +428,12 @@ impl Logic {
                 }
                 SyncEntity::Player(handle) => self
                     .players
-                    .remove_handle(&handle, &mut self.world, &mut self.units, &self.state.rules)
+                    .remove_handle(&handle, &mut self.world, &mut self.units, &self.state.rules.borrow())
                     .map_err(io::Error::other)?,
                 SyncEntity::Fire(handle) => {
                     let mut frame = UnitFrameContext {
+                        event_owners: crate::core::simulation_events::EventOwners::default(),
+                        weather: &mut self.weather,
                         detached_turrets: Vec::new(),
                         state: &mut self.state,
                         paths: &mut self.pathfinder,
@@ -465,10 +475,12 @@ impl Logic {
                     self.effects.remove_ref(&reference, &self.world.entity_free_queue)
                 }
                 DrawEntity::Player(reference) => self.players.remove_handle(
-                    &reference, &mut self.world, &mut self.units, &self.state.rules,
+                    &reference, &mut self.world, &mut self.units, &self.state.rules.borrow(),
                 ).map_err(io::Error::other)?,
                 DrawEntity::Fire(reference) => {
                     let mut frame = UnitFrameContext {
+                        event_owners: crate::core::simulation_events::EventOwners::default(),
+                        weather: &mut self.weather,
                         detached_turrets: Vec::new(),
                         state: &mut self.state,
                         paths: &mut self.pathfinder,
@@ -491,6 +503,8 @@ impl Logic {
                 }
                 DrawEntity::LaunchPayload(reference) => {
                     let mut frame = UnitFrameContext {
+                        event_owners: crate::core::simulation_events::EventOwners::default(),
+                        weather: &mut self.weather,
                         detached_turrets: Vec::new(),
                         state: &mut self.state,
                         paths: &mut self.pathfinder,
@@ -547,25 +561,24 @@ impl Logic {
         unload(self).map_err(LogicResetError::Unload)?;
         let previous = self.state.get_state();
         self.state = GameState::default();
+        self.units.rules = self.state.rules.clone();
+        self.world.processors.rules = self.state.rules.clone();
         self.bind_team_building_indices();
-        let event = StateChangeEvent {
-            from: previous,
-            to: State::Menu,
-        };
-        self.events.push(LogicEvent::StateChanged(event));
+        let event = StateChangeEvent::new(previous, State::Menu);
+        self.events.push(LogicEvent::StateChanged(event.clone()));
         reset_completed(self, event).map_err(LogicResetError::ResetCompleted)?;
         self.pathfinder = WorldPathfinder::new(&WorldPathAdapter {
             world: &self.world,
             rules: &self.state.rules,
-            status_damage: &|id| self.units.status_effects[id as usize].damage,
+            status_damage: &|reference| self.units.status_effects.resolve(reference).damage,
             building_solid: &Building::check_solid,
         });
         Ok(())
     }
 
     pub fn is_waiting_wave(&self) -> bool {
-        (self.state.rules.wait_enemies
-            || (self.state.wave >= self.state.rules.win_wave && self.state.rules.win_wave > 0))
+        (self.state.rules.borrow().wait_enemies
+            || (self.state.wave >= self.state.rules.borrow().win_wave && self.state.rules.borrow().win_wave > 0))
             && self.state.enemies > 0
     }
 
@@ -575,6 +588,8 @@ impl Logic {
             &mut self.units,
             &mut self.combat,
             &mut UnitFrameContext {
+                event_owners: crate::core::simulation_events::EventOwners::default(),
+                weather: &mut self.weather,
                 detached_turrets: Vec::new(),
                 state: &mut self.state,
                 paths: &mut self.pathfinder,
@@ -602,9 +617,9 @@ impl Logic {
         } else {
             1.0
         };
-        frame.state.wavetime = frame.state.rules.wave_spacing * multiplier;
+        frame.state.wavetime = frame.state.rules.borrow().wave_spacing * multiplier;
         frame.fire_combat_event(
-            world, units, combat, &mut crate::game::event_type::WaveEvent,
+            world, units, combat, &mut crate::game::event_type::WaveEvent::new(),
             None, None, None,
         )
     }
@@ -625,6 +640,8 @@ impl Logic {
             &mut self.units,
             &self.state.rules,
             WaveFrame {
+                event_owners: crate::core::simulation_events::EventOwners::default(),
+                weather: &mut self.weather,
                 detached_turrets: Vec::new(),
                 combat: &mut self.combat,
                 paths: &mut self.pathfinder,
@@ -643,6 +660,8 @@ impl Logic {
 
     pub fn fire_wave_event(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
         UnitFrameContext {
+            event_owners: crate::core::simulation_events::EventOwners::default(),
+            weather: &mut self.weather,
             detached_turrets: Vec::new(),
             state: &mut self.state,
             paths: &mut self.pathfinder,
@@ -656,7 +675,7 @@ impl Logic {
             &mut self.world,
             &mut self.units,
             &mut self.combat,
-            &mut crate::game::event_type::WaveEvent,
+            &mut crate::game::event_type::WaveEvent::new(),
             None,
             None,
             None,
@@ -700,11 +719,13 @@ impl Logic {
         }
         // Original Trigger.update listeners execute before the game-state gate.
         UnitFrameContext {
+            event_owners: crate::core::simulation_events::EventOwners::default(),
+            weather: &mut self.weather,
             detached_turrets: Vec::new(),
             state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
             players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
             unit_physics: &mut self.physics, services,
-        }.fire_trigger(&mut self.world, &mut self.units, Trigger::Update)?;
+        }.fire_trigger(&mut self.world, &mut self.units, &mut self.combat, Trigger::Update)?;
         services.universe.update_global(services.planets, self.network_client);
         let raw_delta = delta_seconds * 60.0;
         let delta = if raw_delta.is_nan() || raw_delta.is_infinite() {
@@ -729,13 +750,13 @@ impl Logic {
         let run_state_check = !self.network_client
             && !self.world.is_invalid_map()
             && !self.state.is_editor()
-            && self.state.rules.can_game_over;
+            && self.state.rules.borrow().can_game_over;
         if !self.state.is_game() {
             PerfCounter::StateUpdate.end();
             return Ok(());
         }
         if !self.network_client {
-            self.state.enemies = self.units.enemy_count(self.state.rules.wave_team) as i32;
+            self.state.enemies = self.units.enemy_count(self.state.rules.borrow().wave_team) as i32;
         }
         if !self.state.is_paused() {
             self.events
@@ -749,7 +770,7 @@ impl Logic {
             self.state.update_id = self.state.update_id.wrapping_add(1);
             self.refresh_building_teams();
             self.refresh_team_stats();
-            if self.state.rules.fog {
+            if self.state.rules.borrow().fog {
                 let events = &mut self.fog_render_events;
                 self.fog_discovered_buildings.extend(self.fog.update_world(
                     &mut self.world,
@@ -760,7 +781,8 @@ impl Logic {
                     |event| events.push(event),
                 ));
             }
-            if let Some(sector) = self.state.rules.sector {
+            let current_sector = self.state.rules.borrow().sector;
+            if let Some(sector) = current_sector {
                 crate::game::SectorInfo::update_sector_stats(
                     sector, services.planets, &self.state, self.time.time,
                     self.network_client, self.world.items.len(),
@@ -788,9 +810,10 @@ impl Logic {
             if !self.state.is_editor() {
                 let environment = crate::game::objective_runtime::ObjectiveEnvironment {
                     selected_units: services.command_selection.clone(),
-                    weather: &self.weather.definitions,
                 };
                 let mut frame = UnitFrameContext {
+                    event_owners: crate::core::simulation_events::EventOwners::default(),
+                    weather: &mut self.weather,
                     detached_turrets: Vec::new(),
                     state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
                     players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
@@ -804,18 +827,18 @@ impl Logic {
                 }
             }
 
-            if self.state.rules.waves
-                && self.state.rules.wave_timer
+            if self.state.rules.borrow().waves
+                && self.state.rules.borrow().wave_timer
                 && !self.state.game_over
                 && !self.is_waiting_wave()
             {
                 self.state.wavetime = (self.state.wavetime - delta).max(0.0);
             }
-            if !self.network_client && self.state.wavetime <= 0.0 && self.state.rules.waves {
+            if !self.network_client && self.state.wavetime <= 0.0 && self.state.rules.borrow().waves {
                 self.run_wave(services)?;
             }
             self.state.env_attrs.clear();
-            self.state.env_attrs.add(&self.state.rules.attributes);
+            self.state.env_attrs.add(&self.state.rules.borrow().attributes);
             self.weather
                 .add_environment_attributes(&self.world, &mut self.state.env_attrs);
             self.combat
@@ -833,6 +856,8 @@ impl Logic {
             self.units.update_physics(self.world.get_quad_bounds());
             {
                 let mut frame = UnitFrameContext {
+                    event_owners: crate::core::simulation_events::EventOwners::default(),
+                    weather: &mut self.weather,
                     detached_turrets: Vec::new(),
                     state: &mut self.state,
                     paths: &mut self.pathfinder,
@@ -874,6 +899,8 @@ impl Logic {
                 self.update_buildings(delta, services)?;
                 PerfCounter::BulletUpdate.begin();
                 let mut frame = UnitFrameContext {
+                    event_owners: crate::core::simulation_events::EventOwners::default(),
+                    weather: &mut self.weather,
                     detached_turrets: Vec::new(),
                     state: &mut self.state,
                     paths: &mut self.pathfinder,
@@ -917,11 +944,11 @@ impl Logic {
     }
 
     fn sync_runtime_rules(&mut self) {
-        self.world.default_team = self.state.rules.default_team;
-        self.world.logistics.editor = self.state.rules.editor;
-        self.world.logistics.allow_core_unloaders = self.state.rules.allow_core_unloaders;
+        self.world.default_team = self.state.rules.borrow().default_team;
+        self.world.logistics.editor = self.state.rules.borrow().editor;
+        self.world.logistics.allow_core_unloaders = self.state.rules.borrow().allow_core_unloaders;
         self.world.logistics.cheating_teams = (0..=255u8)
-            .filter(|&team| self.state.rules.teams.get(team).cheat)
+            .filter(|&team| self.state.rules.borrow().teams.get(team).cheat)
             .collect();
     }
 
@@ -934,6 +961,8 @@ impl Logic {
         queue.begin_update(delta);
         while let Some(task) = queue.next_due() {
             let mut frame = UnitFrameContext {
+                event_owners: crate::core::simulation_events::EventOwners::default(),
+                weather: &mut self.weather,
                 detached_turrets: Vec::new(),
                 state: &mut self.state,
                 paths: &mut self.pathfinder,
@@ -946,10 +975,10 @@ impl Logic {
             };
             match task {
                 SimulationTask::AudioWaveMusic => {
-                    if !frame.state.rules.disable_music {
+                    if !frame.state.rules.borrow().disable_music {
                         let wave = frame.state.wave.wrapping_sub(2);
-                        let boss_spawned = frame.state.rules.spawns.iter().any(|group| {
-                            group.get_spawned(wave) > 0 && group.borrow().effect == Some(StatusEffects::BOSS)
+                        let boss_spawned = frame.state.rules.borrow().spawns.iter().any(|group| {
+                            group.get_spawned(wave) > 0 && group.borrow().effect.as_ref() == Some(&self.units.boss_status)
                         });
                         let core_health = frame.players
                             .player(frame.services.local_player_id.unwrap())
@@ -1120,6 +1149,8 @@ impl Logic {
         match task {
                 crate::entities::application_tasks::ApplicationTask::TeamCleanup(task) => {
                     let mut frame = UnitFrameContext {
+                        event_owners: crate::core::simulation_events::EventOwners::default(),
+                        weather: &mut self.weather,
                         detached_turrets: Vec::new(),
                         state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
                         players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
@@ -1163,6 +1194,8 @@ impl Logic {
                 }
                 crate::entities::application_tasks::ApplicationTask::UnitDestroy(reference) => {
                     let mut frame = UnitFrameContext {
+                        event_owners: crate::core::simulation_events::EventOwners::default(),
+                        weather: &mut self.weather,
                         detached_turrets: Vec::new(),
                         state: &mut self.state,
                         paths: &mut self.pathfinder,
@@ -1237,6 +1270,8 @@ impl Logic {
             self.units.ai = runtime;
         }
         let mut frame = UnitFrameContext {
+            event_owners: crate::core::simulation_events::EventOwners::default(),
+            weather: &mut self.weather,
             detached_turrets: Vec::new(),
             state: &mut self.state,
             paths: &mut self.pathfinder,
@@ -1278,32 +1313,33 @@ impl Logic {
     }
 
     fn update_weather(&mut self, delta: f32, net: &mut crate::net::Net) -> std::io::Result<()> {
-        self.state
-            .rules
-            .weather
-            .retain(|entry| entry.weather.is_some());
-        for entry in &mut self.state.rules.weather {
-            entry.cooldown -= delta;
-            let weather = entry.weather.unwrap();
-            if (entry.cooldown < 0.0 || entry.always) && !self.weather.is_active(&self.world, weather) {
-                let duration = if entry.always {
-                    f32::INFINITY
+        self.state.rules.borrow_mut().weather.retain(|entry| entry.weather.is_some());
+        let count = self.state.rules.borrow().weather.len();
+        for index in 0..count {
+            let next = {
+                let mut rules = self.state.rules.borrow_mut();
+                let entry = &mut rules.weather[index];
+                entry.cooldown -= delta;
+                let weather = entry.weather.unwrap();
+                if (entry.cooldown < 0.0 || entry.always) && !self.weather.is_active(&self.world, weather) {
+                    let duration = if entry.always {
+                        f32::INFINITY
+                    } else {
+                        self.world.rng.random(entry.min_duration, entry.max_duration)
+                    };
+                    entry.cooldown = duration + self.world.rng.random(entry.min_frequency, entry.max_frequency);
+                    Some((weather, entry.intensity, duration))
                 } else {
-                    self.world
-                        .rng
-                        .random(entry.min_duration, entry.max_duration)
-                };
-                entry.cooldown = duration
-                    + self
-                        .world
-                        .rng
-                        .random(entry.min_frequency, entry.max_frequency);
+                    None
+                }
+            };
+            if let Some((weather, intensity, duration)) = next {
                 let mut wind = crate::arc::math::Vec2::ZERO;
                 wind.set_to_random_direction(&mut self.world.rng);
                 crate::net::weather_calls::create_weather(
                     net, &mut self.world,
                     self.weather.definitions[weather as usize].reference(),
-                    entry.intensity, duration, wind.x, wind.y,
+                    intensity, duration, wind.x, wind.y,
                 )?;
             }
         }
@@ -1313,7 +1349,7 @@ impl Logic {
     fn fill_core_items(&mut self) {
         let planet = self.state.get_planet();
         for team in self.state.teams.active.clone() {
-            if !self.state.rules.teams.get(team).fill_items {
+            if !self.state.rules.borrow().teams.get(team).fill_items {
                 continue;
             }
             let Some(reference) = self.state.teams.cores(team).first() else {
@@ -1333,7 +1369,7 @@ impl Logic {
                     item.is_on_planet(Some(planet), crate::content::Planets::SUN)
                         && !item.is_hidden()
                 })
-                .map(|item| item.id)
+                .map(|item| item.reference())
                 .collect();
             let inventory = self
                 .world
@@ -1342,7 +1378,7 @@ impl Logic {
                 .as_mut()
                 .unwrap();
             for item in items {
-                inventory.set(item, capacity);
+                inventory.set(&item, capacity);
             }
         }
     }
@@ -1357,6 +1393,8 @@ impl Logic {
         group.begin_update();
         while let Some(entity) = group.next_update() {
             let mut frame = UnitFrameContext {
+                event_owners: crate::core::simulation_events::EventOwners::default(),
+                weather: &mut self.weather,
                 detached_turrets: Vec::new(),
                 state: &mut self.state,
                 paths: &mut self.pathfinder,
@@ -1368,16 +1406,19 @@ impl Logic {
                 services,
             };
             match entity {
-                AllEntity::Weather(handle) => self.weather.update_ref(
+                AllEntity::Weather(handle) => {
+                    let wave_team = frame.state.rules.borrow().wave_team;
+                    WeatherWorld::update_ref(
                     &mut self.world,
                     &mut self.combat,
                     &mut self.units,
                     &handle,
                     delta,
-                    frame.state.rules.wave_team,
+                    wave_team,
                     frame.services.headless,
                     &mut frame,
-                )?,
+                    )?;
+                },
                 AllEntity::Puddle(handle) => {
                     let context = PuddleContext::from_state(
                         frame.state,
@@ -1481,9 +1522,9 @@ impl Logic {
     }
 
     fn refresh_building_teams(&mut self) {
-        self.state.teams.get_active(&self.state.rules);
+        self.state.teams.get_active(&self.state.rules.borrow());
         for id in 0..=255u8 {
-            self.state.teams.update_active(id, &self.state.rules);
+            self.state.teams.update_active(id, &self.state.rules.borrow());
         }
     }
 
@@ -1512,22 +1553,22 @@ impl Logic {
                 unit.team,
                 unit.unit_ref(),
                 unit.type_id(),
-                unit.has_effect(self.units.boss_status),
-                &self.state.rules,
+                unit.has_effect(&self.units.boss_status),
+                &self.state.rules.borrow(),
                 type_count,
             );
-            count_payloads(&mut self.state.teams, &unit.payloads, type_count);
+            count_payloads(&mut self.state.teams, &unit.payloads, type_count, &self.world, &self.units);
         }
         for player in self.players.iter_group() {
             self.state.teams.record_player(player.team, player.id);
         }
-        self.state.teams.finish_stats_update(&self.state.rules);
+        self.state.teams.finish_stats_update(&self.state.rules.borrow());
         self.units
             .update_team_index(self.world.get_quad_bounds(), &self.state.teams.present);
     }
 
     fn refresh_pathfinder(&mut self) {
-        let status_damage = |id: ContentId| self.units.status_effects[id as usize].damage;
+        let status_damage = |reference: &crate::type_::StatusEffectRef| self.units.status_effects.resolve(reference).damage;
         let adapter = WorldPathAdapter {
             world: &self.world,
             rules: &self.state.rules,
@@ -1545,9 +1586,9 @@ impl Logic {
     ) -> io::Result<()> {
         PerfCounter::PowerUpdate.begin();
         let environment = &mut self.world.logistics.power_environment;
-        environment.solar_multiplier = self.state.rules.solar_multiplier;
-        environment.lighting = self.state.rules.lighting;
-        environment.ambient_alpha = self.state.rules.ambient_light.a;
+        environment.solar_multiplier = self.state.rules.borrow().solar_multiplier;
+        environment.lighting = self.state.rules.borrow().lighting;
+        environment.ambient_alpha = self.state.rules.borrow().ambient_light.a;
         environment.attributes = self.state.env_attrs.clone();
         self.world.update_power_graphs_ref(delta, &mut crate::entities::UnitCombatAccess::new(&mut self.units));
         PerfCounter::PowerUpdate.end();
@@ -1567,6 +1608,8 @@ impl Logic {
             let position = building.tile;
             if self.world.production.blocks.contains_key(&block_object) {
                 let mut frame = UnitFrameContext {
+                    event_owners: crate::core::simulation_events::EventOwners::default(),
+                    weather: &mut self.weather,
                     detached_turrets: Vec::new(),
                     state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
                     players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
@@ -1576,6 +1619,8 @@ impl Logic {
                 ProductionRuntime::update_one(&mut self.world, &mut self.combat, &mut access, &mut frame, id, delta)?;
             } else if self.world.defense.handles(&block_ref) {
                 let mut frame = UnitFrameContext {
+                    event_owners: crate::core::simulation_events::EventOwners::default(),
+                    weather: &mut self.weather,
                     detached_turrets: Vec::new(),
                     state: &mut self.state,
                     paths: &mut self.pathfinder,
@@ -1601,6 +1646,8 @@ impl Logic {
             }) {
                 let reference = building.object_ref();
                 let mut frame = UnitFrameContext {
+                    event_owners: crate::core::simulation_events::EventOwners::default(),
+                    weather: &mut self.weather,
                     detached_turrets: Vec::new(),
                     state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
                     players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
@@ -1616,7 +1663,7 @@ impl Logic {
                 let block = self.world.blocks.resolve(&block_ref);
                 building.update_time_scale(delta);
                 let mut consumption = ConsumptionState::base(building);
-                consumption.cheating = self.state.rules.teams.get(building.team).cheat;
+                consumption.cheating = self.state.rules.borrow().teams.get(building.team).cheat;
                 consumption.should_consume = body.borrow().should_consume(building);
                 building.update_consumption(
                     block, delta, consumption,
@@ -1624,6 +1671,8 @@ impl Logic {
                 );
                 if building.enabled || !block.no_update_disabled {
                     let mut frame = UnitFrameContext {
+                        event_owners: crate::core::simulation_events::EventOwners::default(),
+                        weather: &mut self.weather,
                         detached_turrets: Vec::new(),
                         state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
                         players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
@@ -1644,6 +1693,8 @@ impl Logic {
                 let building = &self.world.buildings[&id];
                 if building.enabled || !self.world.resolve_block(&block_ref).no_update_disabled {
                     let mut frame = UnitFrameContext {
+                        event_owners: crate::core::simulation_events::EventOwners::default(),
+                        weather: &mut self.weather,
                         detached_turrets: Vec::new(),
                         state: &mut self.state,
                         paths: &mut self.pathfinder,
@@ -1674,7 +1725,7 @@ impl Logic {
                 let block = self.world.blocks.resolve(&block_ref);
                 building.update_time_scale(delta);
                 let mut consumption = ConsumptionState::base(building);
-                consumption.cheating = self.state.rules.teams.get(building.team).cheat;
+                consumption.cheating = self.state.rules.borrow().teams.get(building.team).cheat;
                 let content = ConsumerContext {
                     items: &self.world.items,
                     liquids: &self.world.liquids,
@@ -1702,6 +1753,8 @@ impl Logic {
                 if building.enabled || !block.no_update_disabled {
                     if self.world.construction.states.contains_key(&id) {
                         let mut frame = UnitFrameContext {
+                            event_owners: crate::core::simulation_events::EventOwners::default(),
+                            weather: &mut self.weather,
                             detached_turrets: Vec::new(),
                             state: &mut self.state,
                             paths: &mut self.pathfinder,
@@ -1723,6 +1776,8 @@ impl Logic {
                         )?;
                     } else if self.world.processors.definitions.contains_key(&block_object) {
                         let mut frame = UnitFrameContext {
+                            event_owners: crate::core::simulation_events::EventOwners::default(),
+                            weather: &mut self.weather,
                             detached_turrets: Vec::new(),
                             state: &mut self.state,
                             paths: &mut self.pathfinder,
@@ -1737,7 +1792,6 @@ impl Logic {
                         let result = processors.update_one(
                             &mut self.world,
                             &mut self.units,
-                            &self.weather.definitions,
                             &mut self.combat,
                             &mut frame,
                             id,
@@ -1748,6 +1802,8 @@ impl Logic {
                         result.map_err(io::Error::other)?;
                     } else {
                         let mut frame = UnitFrameContext {
+                            event_owners: crate::core::simulation_events::EventOwners::default(),
+                            weather: &mut self.weather,
                             detached_turrets: Vec::new(),
                             state: &mut self.state,
                             paths: &mut self.pathfinder,
@@ -1773,6 +1829,8 @@ impl Logic {
             // reactions can destroy them or append new Groups.all entities.
             {
                 let mut frame = UnitFrameContext {
+                    event_owners: crate::core::simulation_events::EventOwners::default(),
+                    weather: &mut self.weather,
                     detached_turrets: Vec::new(),
                     state: &mut self.state,
                     paths: &mut self.pathfinder,
@@ -1814,7 +1872,7 @@ impl Logic {
                     self.fog.force_update(
                         building.team,
                         event,
-                        &self.state.rules,
+                        &self.state.rules.borrow(),
                         (!self.units.headless).then_some(self.player_team),
                         |event| render_events.push(event),
                     );
@@ -1843,39 +1901,39 @@ impl Logic {
         services: &mut RuntimeServices<'_>,
         capture_save: Option<&mut SectorCaptureSave<'_>>,
     ) -> io::Result<()> {
-        let rules = &self.state.rules;
-        let no_player_core = self.state.teams.player_cores(rules).is_empty();
+        let no_player_core = self.state.teams.player_cores(&self.state.rules.borrow()).is_empty();
         let wave_complete = self.state.enemies == 0
-            && rules.win_wave > 0
-            && self.state.wave >= rules.win_wave
+            && self.state.rules.borrow().win_wave > 0
+            && self.state.wave >= self.state.rules.borrow().win_wave
             && !self.spawner.is_spawning(self.network_client);
         if self.state.is_campaign() {
             if no_player_core && !self.state.game_over {
-                self.announce_game_over(self.state.rules.wave_team);
+                let winner = self.state.rules.borrow().wave_team;
+                self.announce_game_over(winner);
             }
-            if self.state.rules.waves
+            if self.state.rules.borrow().waves
                 && self.spawner.count_spawns()
-                    + self.state.teams.cores(self.state.rules.wave_team).len()
+                    + self.state.teams.cores(self.state.rules.borrow().wave_team).len()
                     == 0
             {
-                self.state.rules.waves = false;
+                self.state.rules.borrow_mut().waves = false;
             }
-            if (self.state.rules.waves && wave_complete)
-                || (self.state.rules.attack_mode
+            if (self.state.rules.borrow().waves && wave_complete)
+                || (self.state.rules.borrow().attack_mode
                     && self
                         .state
                         .teams
-                        .cores(self.state.rules.wave_team)
+                        .cores(self.state.rules.borrow().wave_team)
                         .is_empty())
             {
                 if self.campaign.as_ref().unwrap().attack_after_waves
-                    && !self.state.rules.attack_mode
+                    && !self.state.rules.borrow().attack_mode
                 {
-                    self.state.rules.attack_mode = true;
-                    self.state.rules.waves = false;
+                    self.state.rules.borrow_mut().attack_mode = true;
+                    self.state.rules.borrow_mut().waves = false;
                     crate::net::call::set_rules(
                         services.net,
-                        &self.state.rules,
+                        &self.state.rules.borrow(),
                         services.registry,
                         &self.world.blocks,
                         &|reference| self.world.resolve_building_ref(&self.units, reference, None).tile,
@@ -1890,9 +1948,10 @@ impl Logic {
                     }
                 }
             }
-        } else if !rules.attack_mode && no_player_core && !self.state.game_over {
-            self.announce_game_over(self.state.rules.wave_team);
-        } else if rules.attack_mode {
+        } else if !self.state.rules.borrow().attack_mode && no_player_core && !self.state.game_over {
+            let winner = self.state.rules.borrow().wave_team;
+                self.announce_game_over(winner);
+        } else if self.state.rules.borrow().attack_mode {
             let alive: Vec<_> = self
                 .state
                 .teams
@@ -1908,11 +1967,12 @@ impl Logic {
                             .is_some_and(|data| data.is_alive())
                 })
                 .collect();
-            if (alive.len() <= 1 || (!rules.pvp && no_player_core)) && !self.state.game_over {
+            if (alive.len() <= 1 || (!self.state.rules.borrow().pvp && no_player_core)) && !self.state.game_over {
                 self.announce_game_over(alive.first().copied().unwrap_or(0));
             }
-        } else if !self.state.game_over && rules.waves && wave_complete {
-            self.announce_game_over(self.state.rules.default_team);
+        } else if !self.state.game_over && self.state.rules.borrow().waves && wave_complete {
+            let winner = self.state.rules.borrow().default_team;
+            self.announce_game_over(winner);
         }
         Ok(())
     }
@@ -1922,27 +1982,31 @@ impl Logic {
         services: &mut RuntimeServices<'_>,
         mut capture_save: Option<&mut SectorCaptureSave<'_>>,
     ) -> io::Result<()> {
-        self.state.rules.waves = false;
-        let Some(sector) = self.state.rules.sector else {
-            self.state.rules.attack_mode = false;
+        self.state.rules.borrow_mut().waves = false;
+        let Some(sector) = self.state.rules.borrow().sector else {
+            self.state.rules.borrow_mut().attack_mode = false;
             return Ok(());
         };
-        let info = &mut services.planets[sector.planet as usize].sectors[sector.id as usize].info;
-        let initial_capture = !info.was_captured;
-        info.was_captured = true;
+        let sector = services.planets[sector.planet as usize].sector_ref(sector.id);
+        let initial_capture = {
+            let mut sector = sector.borrow_mut();
+            let initial_capture = !sector.info.was_captured;
+            sector.info.was_captured = true;
+            initial_capture
+        };
         super::campaign_capture::fire(
             self,
             services,
-            &mut crate::game::event_type::SectorCaptureEvent { sector, initial_capture },
+            &mut crate::game::event_type::SectorCaptureEvent::new(sector, initial_capture),
             capture_save.as_mut().map(|host| &mut **host as &mut dyn super::campaign_capture::CampaignControlHost),
         )?;
-        self.state.rules.attack_mode = false;
-        self.state.rules.disable_world_processors = true;
+        self.state.rules.borrow_mut().attack_mode = false;
+        self.state.rules.borrow_mut().disable_world_processors = true;
         self.state.markers.clear();
         services.net.generated_call(
             crate::net::rpc_schema::RpcId::ClearObjectives,
             || {
-                self.state.rules.objectives.clear();
+                self.state.rules.borrow_mut().objectives.clear();
                 Ok(())
             },
             || crate::net::rpc::RpcPacket::new(
@@ -1974,11 +2038,11 @@ pub fn build_visibility_for(
             .tiles
             .iter()
             .any(|tile| world.resolve_block(&tile.floor).name == "core-zone"),
-        allow_edit_world_processors: state.rules.allow_edit_world_processors,
-        infinite_resources: state.rules.infinite_resources,
+        allow_edit_world_processors: state.rules.borrow().allow_edit_world_processors,
+        infinite_resources: state.rules.borrow().infinite_resources,
         legacy_launch_pads,
-        lighting: state.rules.lighting,
-        fog: state.rules.fog,
+        lighting: state.rules.borrow().lighting,
+        fog: state.rules.borrow().fog,
     }
 }
 
@@ -2000,7 +2064,7 @@ pub fn advanced_launch_pad_unlocked_for(
 ) -> bool {
     world
         .block(crate::content::Blocks::ADVANCED_LAUNCH_PAD)
-        .unlocked_rules(network_client, &state.rules.researched)
+        .unlocked_rules(network_client, &state.rules.borrow().researched)
 }
 
 pub fn frame_build_environment<'a>(
@@ -2056,13 +2120,14 @@ pub fn effect_parent(
 
 fn count_payloads(
     teams: &mut crate::game::Teams,
-    payloads: &[crate::world::blocks::payloads::Payload],
-    type_count: usize,
+    payloads: &crate::world::blocks::payloads::PayloadSeq,
+    type_count: usize, world: &World, units: &UnitWorld,
 ) {
-    for payload in payloads {
-        if let crate::world::blocks::payloads::Payload::Unit(payload) = payload {
-            teams.record_payload_unit(payload.unit.team, payload.unit.type_id(), type_count);
-            count_payloads(teams, &payload.unit.payloads, type_count);
+    for payload in payloads.iter() {
+        if let Some(reference) = payload.unit_ref() {
+            let unit = units.resolve_ref(world, &reference, None);
+            teams.record_payload_unit(unit.team, unit.type_id(), type_count);
+            count_payloads(teams, &unit.payloads, type_count, world, units);
         }
     }
 }

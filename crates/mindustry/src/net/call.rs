@@ -163,6 +163,8 @@ pub fn unit_despawn(
     unit: Option<&crate::entities::unit_ref::UnitRef>,
 ) -> io::Result<()> {
     let mut frame = crate::core::runtime_context::UnitFrameContext {
+        event_owners: crate::core::simulation_events::EventOwners::default(),
+        weather: &mut logic.weather,
         detached_turrets: Vec::new(),
         state: &mut logic.state,
         paths: &mut logic.pathfinder,
@@ -188,6 +190,8 @@ pub fn unit_safe_death(
     unit: Option<&crate::entities::unit_ref::UnitRef>,
 ) -> io::Result<()> {
     let mut frame = crate::core::runtime_context::UnitFrameContext {
+        event_owners: crate::core::simulation_events::EventOwners::default(),
+        weather: &mut logic.weather,
         detached_turrets: Vec::new(),
         state: &mut logic.state,
         paths: &mut logic.pathfinder,
@@ -289,12 +293,11 @@ pub fn complete_objective_parts(
     units: &mut crate::entities::UnitWorld,
     combat: &mut crate::entities::CombatWorld,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    weathers: &[crate::type_::Weather],
     index: i32,
     delta: f32,
 ) -> io::Result<Option<crate::logic::LogicError>> {
     let error = if frame.services.net.invokes_locally(RpcId::CompleteObjective) {
-        crate::game::objective_runtime::complete_objective_body(world, units, combat, frame, weathers, index, delta)?
+        crate::game::objective_runtime::complete_objective_body(world, units, combat, frame, index, delta)?
     } else {
         None
     };

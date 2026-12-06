@@ -39,18 +39,18 @@ pub(crate) fn wave_music<B: MusicAssets + MusicBackend>(
     boss_spawned: bool,
 ) {
     let frame = MusicSelection {
-        disable_music: state.rules.disable_music,
+        disable_music: state.rules.borrow().disable_music,
         has_boss: state.boss().is_some(),
         core_health_fraction,
         wave: state.wave,
         enemies: state.enemies,
         music_volume_percent,
-        rule_music_volume: state.rules.music_volume,
+        rule_music_volume: state.rules.borrow().music_volume,
         ambient_music: None,
         dark_music: None,
         boss_music: None,
     };
     control.on_wave_music_with(audio, boss_spawned, &frame, |kind, audio| {
-        resolve_tracks(kind, audio, &mut state.rules, planet)
+        resolve_tracks(kind, audio, &mut state.rules.borrow_mut(), planet)
     });
 }

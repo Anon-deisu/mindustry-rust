@@ -43,15 +43,15 @@ impl HugAI {
                 }
             }
         }
-        let do_move = !(context.state.rules.waves
-            && unit.team == context.state.rules.default_team
+        let do_move = !(context.state.rules.borrow().waves
+            && unit.team == context.state.rules.borrow().default_team
             && context
                 .closest_spawner(unit.x, unit.y)
                 .is_some_and(|spawn| {
                     unit.within(
                         spawn.x,
                         spawn.y,
-                        context.state.rules.drop_zone_radius + 120.0,
+                        context.state.rules.borrow().drop_zone_radius + 120.0,
                     )
                 }));
         let target = self

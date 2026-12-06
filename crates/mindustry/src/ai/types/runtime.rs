@@ -135,7 +135,7 @@ impl AiRuntime {
         })
         .collect();
         {
-            let status_damage = |id: ContentId| units.status_effects[id as usize].damage;
+            let status_damage = |reference: &crate::type_::StatusEffectRef| units.status_effects.resolve(reference).damage;
             let building_solid = |building: &Building| world.resolve_block(&building.block).solid;
             let adapter = WorldPathAdapter {
                 world,
@@ -164,7 +164,7 @@ impl AiRuntime {
                 let unit = units.resolve_ref(world, reference, None);
                 let grid = ControlPathGrid::for_unit(
                     world,
-                    &state.rules,
+                    &state.rules.borrow(),
                     &paths.pathfinder.tiles,
                     unit,
                     units.unit_types.resolve(unit.type_ref()),
@@ -333,7 +333,7 @@ impl AiRuntime {
         }
         let id = unit.id;
         let (mut owned_controller, retired_controller) =
-            Self::take_update_controller(unit, units, world, &frame.state.rules);
+            Self::take_update_controller(unit, units, world, &frame.state.rules.borrow());
         if let ControllerState::Command(command) = &mut owned_controller {
             let time = world.time;
             let mut host = command_runtime::CommandWorld {
@@ -385,12 +385,12 @@ impl AiRuntime {
                 let definition = units.unit_types.resolve(unit.type_ref());
                 let grid = ControlPathGrid::for_unit(
                     world,
-                    &frame.state.rules,
+                    &frame.state.rules.borrow(),
                     &frame.paths.pathfinder.tiles,
                     unit,
                     definition,
                 );
-                let status_damage = |id: ContentId| units.status_effects[id as usize].damage;
+                let status_damage = |reference: &crate::type_::StatusEffectRef| units.status_effects.resolve(reference).damage;
                 let building_solid = |building: &Building| world.resolve_block(&building.block).solid;
                 let adapter = WorldPathAdapter {
                     world,
@@ -402,7 +402,7 @@ impl AiRuntime {
                     unit,
                     definition,
                     world,
-                    &frame.state.rules,
+                    &frame.state.rules.borrow(),
                     &grid,
                     destination,
                     destination,
@@ -611,7 +611,7 @@ impl AiRuntime {
             match Self::loaded_controller(
                 unit,
                 definition,
-                &frame.state.rules,
+                &frame.state.rules.borrow(),
                 world.time,
                 &mut world.rng,
             ) {
@@ -682,7 +682,7 @@ impl AiRuntime {
             .iter()
             .copied()
             .filter(|&team| {
-                Team::get(team.into()).needs_flow_field(&state.rules, state.is_campaign())
+                Team::get(team.into()).needs_flow_field(&state.rules.borrow(), state.is_campaign())
             })
             .flat_map(|team| &state.teams.get(team).unwrap().units)
             .map(|reference| units.resolve_ref(world, reference, None))

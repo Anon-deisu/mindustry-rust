@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/mod/DataManager.java
 use super::{
-    data::{Asset, BundleAsset, DataAssetType, ImageAsset, MusicAsset, SoundAsset},
+    data::{Asset, AssetRef, AssetSeq, BundleAsset, DataAssetType, ImageAsset, MusicAsset, SoundAsset},
     data_asset_cache::DataAssetCache,
     data_patcher::{DataPatcher, PatchContext, PatchReport},
 };
@@ -47,7 +47,7 @@ pub struct DataManager {
     pub patcher: DataPatcher,
     /// Shared by patch contexts from this actual map-data session.
     pub content_array_fix: Rc<Cell<bool>>,
-    pub assets: Vec<Asset>,
+    pub assets: Vec<AssetRef>,
     pub warnings: Vec<String>,
     audio_loaded: bool,
     bundles_loaded: bool,
@@ -110,7 +110,7 @@ impl DataManager {
     /// precedes bundles/images, which precede content and patches.
     pub fn load(
         &mut self,
-        new_assets: Vec<Asset>,
+        new_assets: AssetSeq,
         context: &mut PatchContext<'_>,
         cache: &DataAssetCache,
         mut runtime: Option<&mut dyn DataAssetRuntime>,
@@ -132,25 +132,24 @@ impl DataManager {
     /// renderer for actual Tile.remove operations and atlas publication in order.
     pub fn load_resources(
         &mut self,
-        new_assets: Vec<Asset>,
+        new_assets: AssetSeq,
         world: &mut World,
         headless: bool,
         cache: &DataAssetCache,
         mut runtime: Option<&mut dyn DataAssetRuntime>,
     ) -> Result<(), String> {
-        self.assets = new_assets;
-        let sounds: Vec<_> = self
-            .assets
+        self.assets = new_assets.borrow().clone();
+        let owners: Vec<_> = self.assets.iter().map(AssetRef::borrow).collect();
+        let sounds: Vec<_> = owners
             .iter()
-            .filter_map(|asset| match asset {
+            .filter_map(|asset| match &**asset {
                 Asset::Sound(value) => Some(value),
                 _ => None,
             })
             .collect();
-        let music: Vec<_> = self
-            .assets
+        let music: Vec<_> = owners
             .iter()
-            .filter_map(|asset| match asset {
+            .filter_map(|asset| match &**asset {
                 Asset::Music(value) => Some(value),
                 _ => None,
             })
@@ -165,10 +164,9 @@ impl DataManager {
             backend.load_audio(&sounds, &music, cache, world, headless)?;
         }
         if !headless {
-            let bundles: Vec<_> = self
-                .assets
+            let bundles: Vec<_> = owners
                 .iter()
-                .filter_map(|asset| match asset {
+                .filter_map(|asset| match &**asset {
                     Asset::Bundle(value) => Some(value),
                     _ => None,
                 })
@@ -180,10 +178,9 @@ impl DataManager {
                 self.bundles_loaded = true;
                 backend.load_bundles(&bundles, cache)?;
             }
-            let images: Vec<_> = self
-                .assets
+            let images: Vec<_> = owners
                 .iter()
-                .filter_map(|asset| match asset {
+                .filter_map(|asset| match &**asset {
                     Asset::Image(value) => Some(value),
                     _ => None,
                 })
@@ -199,8 +196,8 @@ impl DataManager {
         Ok(())
     }
 
-    /// The temporary vectors move assets out of the canonical list while the
-    /// existing typed parser sorts/filter-mutates them. No asset is cloned.
+    /// Typed working lists retain references to the same asset bodies. Removing
+    /// a patch from this manager does not remove it from a retained load event.
     pub fn reload_content(
         &mut self,
         context: &mut PatchContext<'_>,
@@ -217,11 +214,11 @@ impl DataManager {
         let mut patches = Vec::new();
         let mut content = Vec::new();
         let mut external = Vec::new();
-        for asset in std::mem::take(&mut self.assets) {
-            match asset {
-                Asset::Patch(asset) => patches.push(asset),
-                Asset::Content(asset) => content.push(asset),
-                asset => external.push(asset),
+        for asset in &self.assets {
+            match asset.base().asset_type {
+                DataAssetType::Patch => patches.push(asset.clone()),
+                DataAssetType::Content => content.push(asset.clone()),
+                _ => external.push(asset.clone()),
             }
         }
         let result = self.patcher.apply_with_reload(
@@ -230,8 +227,9 @@ impl DataManager {
             context,
             reload_arrays,
         );
-        self.assets.extend(patches.into_iter().map(Asset::Patch));
-        self.assets.extend(content.into_iter().map(Asset::Content));
+        self.assets.clear();
+        self.assets.extend(patches);
+        self.assets.extend(content);
         self.assets.extend(external);
         self.rebuild_ordered_assets();
         let report = result?;
@@ -293,12 +291,12 @@ impl DataManager {
 
     pub fn reload_patches(
         &mut self,
-        patches: Vec<super::data::PatchAsset>,
+        patches: Vec<AssetRef>,
         context: &mut PatchContext<'_>,
     ) -> Result<PatchReport, String> {
         self.assets
-            .retain(|asset| !matches!(asset, Asset::Patch(_)));
-        self.assets.extend(patches.into_iter().map(Asset::Patch));
+            .retain(|asset| asset.base().asset_type != DataAssetType::Patch);
+        self.assets.extend(patches);
         self.reload_content(context)
     }
 
@@ -311,10 +309,10 @@ impl DataManager {
             runtime.unload_images()?;
             self.images_loaded = false;
         }
-        let images: Vec<_> = self
-            .assets
+        let owners: Vec<_> = self.assets.iter().map(AssetRef::borrow).collect();
+        let images: Vec<_> = owners
             .iter()
-            .filter_map(|asset| match asset {
+            .filter_map(|asset| match &**asset {
                 Asset::Image(image) => Some(image),
                 _ => None,
             })
@@ -323,19 +321,21 @@ impl DataManager {
             self.images_loaded = true;
             runtime.load_images(&images, cache)?;
         }
+        drop(images);
+        drop(owners);
         self.rebuild_ordered_assets();
         Ok(())
     }
 
     pub fn replace_images(
         &mut self,
-        images: Vec<ImageAsset>,
+        images: Vec<AssetRef>,
         cache: &DataAssetCache,
         runtime: &mut dyn DataAssetRuntime,
     ) -> Result<(), String> {
         self.assets
-            .retain(|asset| !matches!(asset, Asset::Image(_)));
-        self.assets.extend(images.into_iter().map(Asset::Image));
+            .retain(|asset| asset.base().asset_type != DataAssetType::Image);
+        self.assets.extend(images);
         self.reload_images(cache, runtime)
     }
 
@@ -350,18 +350,17 @@ impl DataManager {
             runtime.unload_audio(world, headless)?;
             self.audio_loaded = false;
         }
-        let sounds: Vec<_> = self
-            .assets
+        let owners: Vec<_> = self.assets.iter().map(AssetRef::borrow).collect();
+        let sounds: Vec<_> = owners
             .iter()
-            .filter_map(|asset| match asset {
+            .filter_map(|asset| match &**asset {
                 Asset::Sound(sound) => Some(sound),
                 _ => None,
             })
             .collect();
-        let music: Vec<_> = self
-            .assets
+        let music: Vec<_> = owners
             .iter()
-            .filter_map(|asset| match asset {
+            .filter_map(|asset| match &**asset {
                 Asset::Music(music) => Some(music),
                 _ => None,
             })
@@ -370,6 +369,9 @@ impl DataManager {
             self.audio_loaded = true;
             runtime.load_audio(&sounds, &music, cache, world, headless)?;
         }
+        drop(sounds);
+        drop(music);
+        drop(owners);
         self.rebuild_ordered_assets();
         Ok(())
     }
@@ -378,15 +380,15 @@ impl DataManager {
         // Stable sort preserves source order within each asset type.
         self.assets.sort_by_key(|asset| asset.base().asset_type);
     }
-    pub fn get_all_assets(&self) -> &[Asset] {
+    pub fn get_all_assets(&self) -> &[AssetRef] {
         &self.assets
     }
-    pub fn get_all_external_assets(&self) -> impl Iterator<Item = &Asset> {
+    pub fn get_all_external_assets(&self) -> impl Iterator<Item = &AssetRef> {
         self.assets
             .iter()
             .filter(|asset| !asset.base().is_always_embedded())
     }
-    pub fn get_missing_assets<'a>(&'a self, cache: &DataAssetCache) -> Vec<&'a Asset> {
+    pub fn get_missing_assets<'a>(&'a self, cache: &DataAssetCache) -> Vec<&'a AssetRef> {
         self.get_all_external_assets()
             .filter(|asset| !asset.base().is_cached(cache))
             .collect()
@@ -394,7 +396,7 @@ impl DataManager {
     pub fn has_external_assets(&self) -> bool {
         self.get_all_external_assets().next().is_some()
     }
-    pub fn get_assets(&self, kind: DataAssetType) -> impl Iterator<Item = &Asset> {
+    pub fn get_assets(&self, kind: DataAssetType) -> impl Iterator<Item = &AssetRef> {
         self.assets
             .iter()
             .filter(move |asset| asset.base().asset_type == kind)
@@ -414,6 +416,6 @@ impl DataManager {
     }
     pub fn clear_generated_images(&mut self) {
         self.assets
-            .retain(|asset| !matches!(asset, Asset::Image(image) if image.is_generated()));
+            .retain(|asset| !matches!(&*asset.borrow(), Asset::Image(image) if image.is_generated()));
     }
 }

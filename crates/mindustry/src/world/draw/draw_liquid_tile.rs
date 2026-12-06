@@ -1,14 +1,14 @@
 // Source: core/src/mindustry/world/draw/DrawLiquidTile.java
 use super::{DrawBehavior, DrawContext, white};
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     arc::math::Rand,
     graphics::draw::{DrawList, RegionSource},
     world::{TILE_SIZE, blocks::liquid::tiled_frames},
 };
 #[derive(Clone, Debug)]
 pub struct DrawLiquidTile {
-    pub draw_liquid: Option<ContentId>,
+    pub draw_liquid: Option<ContentRef>,
     pub padding: f32,
     pub pad_left: f32,
     pub pad_right: f32,
@@ -30,7 +30,7 @@ impl Default for DrawLiquidTile {
     }
 }
 impl DrawLiquidTile {
-    pub fn new(liquid: ContentId) -> Self {
+    pub fn new(liquid: ContentRef) -> Self {
         Self {
             draw_liquid: Some(liquid),
             ..Self::default()
@@ -52,9 +52,9 @@ impl DrawBehavior for DrawLiquidTile {
     }
     fn draw(&self, c: &DrawContext<'_>, r: &dyn RegionSource, d: &mut DrawList, _: &mut Rand) {
         let liquids = c.building.liquids.as_ref().unwrap();
-        let id = self.draw_liquid.unwrap_or_else(|| liquids.current());
-        let liquid = &c.world.liquids[id as usize];
-        let alpha = liquids.get(id) / c.block.liquid_capacity * self.alpha;
+        let liquid_ref = self.draw_liquid.as_ref().unwrap_or_else(|| liquids.current());
+        let liquid = c.world.liquids.resolve(liquid_ref);
+        let alpha = liquids.get(liquid_ref) / c.block.liquid_capacity * self.alpha;
         if alpha < 1.0 / 255.0 {
             return;
         }

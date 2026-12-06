@@ -4,7 +4,7 @@ use super::{
     block_module::{read_count, read_i32},
     flow::{Flow, FlowClass},
 };
-use crate::{ContentId, type_::ItemStack};
+use crate::{ContentId, ctype::ContentRef, type_::{ItemStore, ItemStackArrayRef}};
 use std::{
     cell::RefCell,
     io::{self, Read, Write},
@@ -25,7 +25,18 @@ struct ItemData {
     flow: Option<Flow>,
 }
 
+thread_local! {
+    /// ItemModule.empty is one mutable Java object, created on its first class use.
+    static EMPTY: std::cell::OnceCell<ItemModule> = const { std::cell::OnceCell::new() };
+}
+
 impl ItemModule {
+    pub fn canonical_empty(content_count: usize) -> Self {
+        EMPTY.with(|empty| empty.get_or_init(|| Self::new(content_count)).clone())
+    }
+    pub fn allocation_id(&self) -> usize {
+        Rc::as_ptr(&self.data) as usize
+    }
     pub fn new(content_count: usize) -> Self {
         Self {
             data: Rc::new(RefCell::new(ItemData {
@@ -73,41 +84,46 @@ impl ItemModule {
     pub fn stop_flow(&mut self) {
         self.data.borrow_mut().flow = None;
     }
-    pub fn get_flow_rate(&self, item: ContentId) -> f32 {
+    pub fn get_flow_rate(&self, item: &ContentRef) -> f32 {
         self.data
             .borrow()
             .flow
             .as_ref()
-            .map_or(-1.0, |flow| flow.rate(item as usize))
+            .map_or(-1.0, |flow| flow.rate(item.id() as usize))
     }
-    pub fn has_flow_item(&self, item: ContentId) -> bool {
+    pub fn has_flow_item(&self, item: &ContentRef) -> bool {
         self.data
             .borrow()
             .flow
             .as_ref()
-            .is_some_and(|flow| flow.has(item as usize))
+            .is_some_and(|flow| flow.has(item.id() as usize))
     }
     pub fn length(&self) -> usize {
         self.data.borrow().items.len()
     }
-    pub fn get(&self, item: ContentId) -> i32 {
-        self.data.borrow().items[item as usize]
+    pub fn get(&self, item: &ContentRef) -> i32 {
+        self.data.borrow().items[item.id() as usize]
     }
-    pub fn has(&self, item: ContentId) -> bool {
+    pub fn has(&self, item: &ContentRef) -> bool {
         self.get(item) > 0
     }
-    pub fn has_amount(&self, item: ContentId, amount: i32) -> bool {
+    pub fn has_amount(&self, item: &ContentRef, amount: i32) -> bool {
         self.get(item) >= amount
     }
-    pub fn has_stacks(&self, stacks: &[ItemStack], multiplier: f32) -> bool {
-        stacks.iter().all(|s| {
-            (s.item as usize) < self.length()
-                && self.has_amount(s.item, (s.amount as f32 * multiplier + 0.5).floor() as i32)
+    pub fn has_stacks(&self, stacks: &ItemStackArrayRef, multiplier: f32) -> bool {
+        stacks.iter().all(|stack| {
+            let stack = stack.borrow();
+            let item = stack.item.as_ref().unwrap();
+            (item.id() as usize) < self.length()
+                && self.has_amount(item, (stack.amount as f32 * multiplier + 0.5).floor() as i32)
         })
     }
-    pub fn has_one(&self, stacks: &[ItemStack]) -> bool {
-        stacks.iter().all(|s| self.has(s.item))
+    pub fn has_one(&self, stacks: &ItemStackArrayRef) -> bool {
+        stacks.iter().all(|stack| self.has(stack.borrow().item.as_ref().unwrap()))
     }
+    /// Original Java numeric-array overload; no content object is reconstructed.
+    pub fn get_id(&self, id: ContentId) -> i32 { self.data.borrow().items[id as usize] }
+    pub fn has_id(&self, id: ContentId) -> bool { self.get_id(id) > 0 }
     pub fn empty(&self) -> bool {
         self.total() == 0
     }
@@ -117,15 +133,15 @@ impl ItemModule {
     pub fn total(&self) -> i32 {
         self.data.borrow().total
     }
-    pub fn first(&self) -> Option<ContentId> {
+    pub fn first(&self, items: &ItemStore) -> Option<ContentRef> {
         self.data
             .borrow()
             .items
             .iter()
             .position(|&n| n > 0)
-            .map(|id| id as ContentId)
+            .map(|id| items.current_ref(id as ContentId))
     }
-    pub fn take(&mut self) -> Option<ContentId> {
+    pub fn take(&mut self, items: &ItemStore) -> Option<ContentRef> {
         let mut data = self.data.borrow_mut();
         for i in 0..data.items.len() {
             let mut index = i + data.take_rotation;
@@ -136,17 +152,20 @@ impl ItemModule {
                 data.items[index] -= 1;
                 data.total -= 1;
                 data.take_rotation = index + 1;
-                return Some(index as ContentId);
+                return Some(items.current_ref(index as ContentId));
             }
         }
         None
     }
-    pub fn set(&mut self, item: ContentId, amount: i32) {
+    pub fn set(&mut self, item: &ContentRef, amount: i32) {
         let mut data = self.data.borrow_mut();
-        data.total += amount - data.items[item as usize];
-        data.items[item as usize] = amount;
+        data.total += amount - data.items[item.id() as usize];
+        data.items[item.id() as usize] = amount;
     }
-    pub fn add(&mut self, item: ContentId, amount: i32) {
+    pub fn add(&mut self, item: &ContentRef, amount: i32) {
+        self.add_id(item.id(), amount);
+    }
+    fn add_id(&mut self, item: ContentId, amount: i32) {
         let mut data = self.data.borrow_mut();
         data.items[item as usize] += amount;
         data.total += amount;
@@ -154,33 +173,35 @@ impl ItemModule {
             flow.add(item as usize, amount as f32);
         }
     }
-    pub fn add_stacks(&mut self, stacks: &[ItemStack]) {
-        for stack in stacks {
-            self.add(stack.item, stack.amount);
+    pub fn add_stacks(&mut self, stacks: &ItemStackArrayRef) {
+        for stack in stacks.iter() {
+            let stack = stack.borrow();
+            self.add(stack.item.as_ref().unwrap(), stack.amount);
         }
     }
     pub fn add_module(&mut self, other: &Self) {
         for id in 0..other.length() {
-            self.add(id as ContentId, other.get(id as ContentId));
+            self.add_id(id as ContentId, other.get_id(id as ContentId));
         }
     }
-    pub fn handle_flow(&mut self, item: ContentId, amount: i32) {
+    pub fn handle_flow(&mut self, item: &ContentRef, amount: i32) {
         if let Some(flow) = &mut self.data.borrow_mut().flow {
-            flow.add(item as usize, amount as f32);
+            flow.add(item.id() as usize, amount as f32);
         }
     }
-    pub fn undo_flow(&mut self, item: ContentId) {
+    pub fn undo_flow(&mut self, item: &ContentRef) {
         self.handle_flow(item, -1);
     }
-    pub fn remove(&mut self, item: ContentId, amount: i32) {
+    pub fn remove(&mut self, item: &ContentRef, amount: i32) {
         let mut data = self.data.borrow_mut();
-        let amount = amount.min(data.items[item as usize]);
-        data.items[item as usize] -= amount;
+        let amount = amount.min(data.items[item.id() as usize]);
+        data.items[item.id() as usize] -= amount;
         data.total -= amount;
     }
-    pub fn remove_stacks(&mut self, stacks: &[ItemStack]) {
-        for stack in stacks {
-            self.remove(stack.item, stack.amount);
+    pub fn remove_stacks(&mut self, stacks: &ItemStackArrayRef) {
+        for stack in stacks.iter() {
+            let stack = stack.borrow();
+            self.remove(stack.item.as_ref().unwrap(), stack.amount);
         }
     }
     pub fn clear(&mut self) {
@@ -194,20 +215,20 @@ impl ItemModule {
         FlowClass::Items.invalidate_arrays();
         data.flow = None;
     }
-    pub fn each(&self, mut consumer: impl FnMut(ContentId, i32)) {
+    pub fn each(&self, items: &ItemStore, mut consumer: impl FnMut(ContentRef, i32)) {
         for id in 0..self.length() {
-            let amount = self.get(id as ContentId);
+            let amount = self.get_id(id as ContentId);
             if amount != 0 {
-                consumer(id as ContentId, amount);
+                consumer(items.current_ref(id as ContentId), amount);
             }
         }
     }
-    pub fn sum(&self, mut calculator: impl FnMut(ContentId, i32) -> f32) -> f32 {
+    pub fn sum(&self, items: &ItemStore, mut calculator: impl FnMut(ContentRef, i32) -> f32) -> f32 {
         let mut sum = 0.0;
         for id in 0..self.length() {
-            let amount = self.get(id as ContentId);
+            let amount = self.get_id(id as ContentId);
             if amount > 0 {
-                sum += calculator(id as ContentId, amount);
+                sum += calculator(items.current_ref(id as ContentId), amount);
             }
         }
         sum
@@ -216,7 +237,7 @@ impl ItemModule {
 
 impl ItemModule {
     /// Save content IDs are resolved before indexing the current content array.
-    pub fn read_mapped<R: Read>(&mut self, input: &mut R, legacy: bool, mut map: impl FnMut(ContentId) -> Option<ContentId>) -> io::Result<()> {
+    pub fn read_mapped<R: Read>(&mut self, input: &mut R, legacy: bool, mut map: impl FnMut(ContentId) -> Option<ContentRef>) -> io::Result<()> {
         let mut data = self.data.borrow_mut();
         data.items.fill(0);
         let count = read_count(input, legacy)?;
@@ -224,7 +245,8 @@ impl ItemModule {
         for _ in 0..count {
             let saved_id = read_count(input, legacy)? as ContentId;
             let amount = read_i32(input)?;
-            if let Some(id) = map(saved_id).filter(|id| *id >= 0 && (*id as usize) < data.items.len()) {
+            if let Some(reference) = map(saved_id) {
+                let id = reference.id();
                 data.items[id as usize] = amount;
                 data.total += amount;
             }
@@ -245,6 +267,16 @@ impl BlockModule for ItemModule {
         Ok(())
     }
     fn read<R: Read>(&mut self, input: &mut R, legacy: bool) -> io::Result<()> {
-        self.read_mapped(input, legacy, Some)
+        let mut data = self.data.borrow_mut();
+        data.items.fill(0);
+        let count = read_count(input, legacy)?;
+        data.total = 0;
+        for _ in 0..count {
+            let id = read_count(input, legacy)?;
+            let amount = read_i32(input)?;
+            data.items[id as usize] = amount;
+            data.total += amount;
+        }
+        Ok(())
     }
 }

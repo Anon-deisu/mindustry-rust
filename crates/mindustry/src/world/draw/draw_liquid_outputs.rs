@@ -16,7 +16,7 @@ impl DrawBehavior for DrawLiquidOutputs {
             };
             if side != -1 {
                 let rotation = (side + c.building.rotation) % 4;
-                let liquid = &c.world.liquids[stack.liquid as usize];
+                let liquid = c.world.liquids.resolve(&stack.liquid);
                 let name = format!(
                     "{}-{}-output{}",
                     c.block.name,
@@ -42,7 +42,7 @@ impl DrawBehavior for DrawLiquidOutputs {
             };
             if side != -1 {
                 let rotation = (side + c.rotation) % 4;
-                let liquid = &c.world.liquids[stack.liquid as usize];
+                let liquid = c.world.liquids.resolve(&stack.liquid);
                 sprite(
                     d,
                     &r.region(&format!(

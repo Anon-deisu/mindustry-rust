@@ -1,47 +1,44 @@
 // Source: core/src/mindustry/type/LiquidStack.java
-use crate::{ContentId, content::ContentRegistry, ctype::ContentType};
+use crate::{content::ContentRegistry, ctype::ContentType, type_::LiquidRef};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LiquidStack {
-    pub liquid: ContentId,
+    pub liquid: LiquidRef,
     pub amount: f32,
 }
 impl LiquidStack {
     pub const EMPTY: [Self; 0] = [];
-    pub const fn new(liquid: ContentId, amount: f32) -> Self {
+    pub fn new(liquid: LiquidRef, amount: f32) -> Self {
         Self { liquid, amount }
     }
-    pub fn set(&mut self, liquid: ContentId, amount: f32) -> &mut Self {
+    pub fn set(&mut self, liquid: LiquidRef, amount: f32) -> &mut Self {
         self.liquid = liquid;
         self.amount = amount;
         self
     }
     pub fn copy(&self) -> Self {
-        *self
+        self.clone()
     }
     pub fn compare_to(&self, other: &Self) -> std::cmp::Ordering {
-        self.liquid.cmp(&other.liquid)
+        self.liquid.id().cmp(&other.liquid.id())
     }
     pub fn mult(stacks: &[Self], amount: f32) -> Vec<Self> {
         stacks
             .iter()
-            .map(|s| Self::new(s.liquid, s.amount * amount))
+            .map(|s| Self::new(s.liquid.clone(), s.amount * amount))
             .collect()
     }
-    pub fn with(items: &[(ContentId, f32)]) -> Vec<Self> {
+    pub fn with(items: &[(LiquidRef, f32)]) -> Vec<Self> {
         items
             .iter()
-            .map(|&(liquid, amount)| Self::new(liquid, amount))
+            .map(|(liquid, amount)| Self::new(liquid.clone(), *amount))
             .collect()
     }
-    pub fn list(items: &[(ContentId, f32)]) -> Vec<Self> {
+    pub fn list(items: &[(LiquidRef, f32)]) -> Vec<Self> {
         Self::with(items)
     }
-    pub fn to_json(&self, registry: &ContentRegistry) -> Result<serde_json::Value, String> {
-        let name = registry
-            .name(ContentType::Liquid, self.liquid)
-            .ok_or_else(|| format!("Unknown liquid ID {}", self.liquid))?;
-        Ok(serde_json::json!({ "liquid": name, "amount": self.amount }))
+    pub fn to_json(&self, _registry: &ContentRegistry) -> Result<serde_json::Value, String> {
+        Ok(serde_json::json!({ "liquid": self.liquid.declared_name(), "amount": self.amount }))
     }
     pub fn from_json(
         value: &serde_json::Value,
@@ -61,7 +58,8 @@ impl LiquidStack {
         let liquid = name
             .as_deref()
             .and_then(|name| registry.id(ContentType::Liquid, name))
-            .unwrap_or(crate::content::Liquids::WATER);
+            .map(|id| registry.liquid_reference(id))
+            .unwrap_or_else(|| registry.liquid_builtin_reference(crate::content::Liquids::WATER));
         let amount = match object.get("amount") {
             Some(value) => value
                 .as_f64()

@@ -20,7 +20,7 @@ use crate::{
     },
 };
 
-pub(super) fn retusa(combat: &mut CombatWorld) -> UnitType {
+pub(super) fn retusa(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
     let mut unit = UnitType::new(UnitTypes::RETUSA, "retusa");
     unit.constructor = UnitEntityKind::WaterMove;
     unit.speed = 0.9;
@@ -44,16 +44,16 @@ pub(super) fn retusa(combat: &mut CombatWorld) -> UnitType {
         repair_speed: 0.75,
         ..RepairBeamWeapon::default()
     };
-    let mut weapon = Weapon::repair_beam("repair-beam-weapon-center", repair);
+    let mut weapon = Weapon::repair_beam("repair-beam-weapon-center", repair, registry);
     weapon.x = 0.0;
     weapon.y = -5.5;
     weapon.shoot_y = 6.0;
     weapon.mirror = false;
-    let mut bullet = BulletType::default();
+    let mut bullet = BulletType::with_defaults(registry);
     bullet.max_range = 120.0;
     weapon.bullet = combat.allocate_definition(bullet.into());
     unit.weapons.push(weapon);
-    let mut weapon = Weapon::new("retusa-weapon");
+    let mut weapon = Weapon::new("retusa-weapon", registry);
     weapon.shoot_sound = "shootLaser".into();
     weapon.reload = 22.0;
     weapon.x = 4.5;
@@ -61,7 +61,7 @@ pub(super) fn retusa(combat: &mut CombatWorld) -> UnitType {
     weapon.rotate_speed = 5.0;
     weapon.mirror = true;
     weapon.rotate = true;
-    let mut bullet = LaserBoltBulletType::new(5.2, 12.0);
+    let mut bullet = LaserBoltBulletType::new(5.2, 12.0, registry);
     bullet.basic.base.lifetime = 30.0;
     bullet.basic.base.heal_percent = 5.5;
     bullet.basic.base.collides_team = true;
@@ -69,7 +69,7 @@ pub(super) fn retusa(combat: &mut CombatWorld) -> UnitType {
     bullet.basic.front_color = Color::WHITE;
     weapon.bullet = combat.allocate_definition(bullet.into());
     unit.weapons.push(weapon);
-    let mut weapon = Weapon::new("");
+    let mut weapon = Weapon::new("", registry);
     weapon.mirror = false;
     weapon.rotate = true;
     weapon.reload = 90.0;
@@ -89,7 +89,7 @@ pub(super) fn retusa(combat: &mut CombatWorld) -> UnitType {
     // These assignments in BasicBulletType's Java initializer bind the enclosing Weapon.
     weapon.ignore_rotation = true;
     weapon.eject_effect = "none".into();
-    let mut bullet = BasicBulletType::default();
+    let mut bullet = BasicBulletType::with_defaults(registry);
     bullet.sprite = "mine-bullet".into();
     bullet.width = 8.0;
     bullet.height = 8.0;
@@ -148,14 +148,14 @@ pub(super) fn oxynoe(registry: &ContentRegistry, combat: &mut CombatWorld) -> Un
     unit.trail_scl = 1.9;
     unit.abilities
         .push(Ability::StatusField(StatusFieldAbility::new(
-            registry.id(ContentType::Status, "overclock").unwrap(),
+            &registry.status_builtin_reference(crate::content::StatusEffects::OVERCLOCK),
             60.0 * 6.0,
             60.0 * 6.0,
             60.0,
         )));
     unit.build_speed = 2.0;
     unit.rotate_to_building = false;
-    let mut weapon = Weapon::new("plasma-mount-weapon");
+    let mut weapon = Weapon::new("plasma-mount-weapon", registry);
     weapon.reload = 5.0;
     weapon.x = 4.5;
     weapon.y = 6.5;
@@ -166,7 +166,7 @@ pub(super) fn oxynoe(registry: &ContentRegistry, combat: &mut CombatWorld) -> Un
     weapon.shoot_sound = "shootFlamePlasma".into();
     weapon.shoot_sound_volume = 0.9;
     weapon.shoot_cone = 30.0;
-    let mut bullet = BulletType::new(3.4, 23.0);
+    let mut bullet = BulletType::new(3.4, 23.0, registry);
     bullet.heal_percent = 1.5;
     bullet.collides_team = true;
     bullet.ammo_multiplier = 3.0;
@@ -178,20 +178,20 @@ pub(super) fn oxynoe(registry: &ContentRegistry, combat: &mut CombatWorld) -> Un
     bullet.hit_effect = "hitFlamePlasma".into();
     weapon.eject_effect = "none".into();
     bullet.despawn_effect = "none".into();
-    bullet.status = registry.id(ContentType::Status, "burning").unwrap();
+    bullet.status = Some(registry.status_builtin_reference(crate::content::StatusEffects::BURNING));
     bullet.keep_velocity = false;
     bullet.hittable = false;
     bullet.shoot_effect = "unit-oxynoe-shoot".into();
     weapon.bullet = combat.allocate_definition(bullet.into());
     unit.weapons.push(weapon);
-    let mut weapon = Weapon::point_defense("point-defense-mount", PointDefenseWeapon::default());
+    let mut weapon = Weapon::point_defense("point-defense-mount", PointDefenseWeapon::default(), registry);
     weapon.mirror = false;
     weapon.x = 0.0;
     weapon.y = 1.0;
     weapon.reload = 9.0;
     weapon.target_interval = 10.0;
     weapon.target_switch_interval = 15.0;
-    let mut bullet = BulletType::default();
+    let mut bullet = BulletType::with_defaults(registry);
     bullet.shoot_effect = "sparkShoot".into();
     bullet.hit_effect = "pointHit".into();
     bullet.max_range = 100.0;

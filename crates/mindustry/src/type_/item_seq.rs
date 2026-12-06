@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/type/ItemSeq.java
-use super::ItemStack;
-use crate::{ContentId, content::ContentRegistry, ctype::ContentType};
+use super::{ItemStackRef, ItemStackArrayRef, ItemStackSeqRef};
+use crate::ctype::ContentRef;
+use crate::ContentId;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ItemSeq {
@@ -14,9 +15,9 @@ impl ItemSeq {
             total: 0,
         }
     }
-    pub fn from_stacks(item_count: usize, stacks: &[ItemStack]) -> Self {
+    pub fn from_stacks(item_count: usize, stacks: &ItemStackArrayRef, resolve_id: impl FnMut(&ContentRef) -> ContentId) -> Self {
         let mut result = Self::new(item_count);
-        result.add_stacks(stacks);
+        result.add_stacks(stacks, resolve_id);
         result
     }
     /// Matches upstream: clamping does not recompute the cached total.
@@ -30,10 +31,10 @@ impl ItemSeq {
     pub fn copy(&self) -> Self {
         self.clone()
     }
-    pub fn each(&self, mut consumer: impl FnMut(ContentId, i32)) {
+    pub fn each(&self, items: &super::ItemStore, mut consumer: impl FnMut(ContentRef, i32)) {
         for (id, &amount) in self.values.iter().enumerate() {
             if amount != 0 {
-                consumer(id as ContentId, amount);
+                consumer(items.current_ref(id as ContentId), amount);
             }
         }
     }
@@ -41,20 +42,22 @@ impl ItemSeq {
         self.total = 0;
         self.values.fill(0);
     }
-    pub fn to_seq(&self) -> Vec<ItemStack> {
-        self.values
-            .iter()
-            .enumerate()
-            .filter(|(_, amount)| **amount != 0)
-            .map(|(id, &amount)| ItemStack::new(id as ContentId, amount))
-            .collect()
+    pub fn to_seq(&self, mut bind: impl FnMut(ContentId) -> ContentRef) -> ItemStackSeqRef {
+        ItemStackSeqRef::from_stacks(self.values.iter().enumerate().filter(|(_, amount)| **amount != 0)
+            .map(|(id, &amount)| ItemStackRef::from_item(bind(id as ContentId), amount)).collect())
     }
-    pub fn to_array(&self) -> Vec<ItemStack> {
-        self.to_seq()
+    pub fn to_array(&self, bind: impl FnMut(ContentId) -> ContentRef) -> ItemStackArrayRef {
+        self.to_seq(bind).to_array()
     }
-    pub fn min(&mut self, number: i32) {
-        for id in 0..self.values.len() {
-            self.set(id as ContentId, self.values[id].min(number));
+    pub fn stack_count(&self) -> usize { self.values.iter().filter(|&&amount| amount != 0).count() }
+    pub fn from_stack_seq(item_count: usize, stacks: &ItemStackSeqRef, mut resolve_id: impl FnMut(&ContentRef) -> ContentId) -> Self {
+        let mut out = Self::new(item_count);
+        for stack in stacks { out.add_stack(&stack, &mut resolve_id); }
+        out
+    }
+    pub fn min(&mut self, number: i32, items: &super::ItemStore) {
+        for item in items {
+            self.set(item.id, self.get(item.id).min(number));
         }
     }
     pub fn has(&self, item: ContentId) -> bool {
@@ -86,19 +89,20 @@ impl ItemSeq {
     pub fn add_one(&mut self, item: ContentId) {
         self.add(item, 1);
     }
-    pub fn add_stack(&mut self, stack: ItemStack) {
-        self.add(stack.item, stack.amount);
+    pub fn add_stack(&mut self, stack: &ItemStackRef, mut resolve_id: impl FnMut(&ContentRef) -> ContentId) {
+        let stack = stack.borrow();
+        self.add(resolve_id(stack.item.as_ref().unwrap()), stack.amount);
     }
-    pub fn add_stacks(&mut self, stacks: &[ItemStack]) {
-        for &stack in stacks {
-            self.add_stack(stack);
+    pub fn add_stacks(&mut self, stacks: &ItemStackArrayRef, mut resolve_id: impl FnMut(&ContentRef) -> ContentId) {
+        for stack in stacks {
+            self.add_stack(&stack, &mut resolve_id);
         }
     }
-    pub fn add_seq(&mut self, seq: &Self) {
-        seq.each(|item, amount| self.add(item, amount));
+    pub fn add_seq(&mut self, seq: &Self, items: &super::ItemStore) {
+        seq.each(items, |item, amount| self.add(items.resolve(&item).id, amount));
     }
-    pub fn add_module(&mut self, module: &crate::world::modules::ItemModule) {
-        module.each(|item, amount| self.add(item, amount));
+    pub fn add_module(&mut self, module: &crate::world::modules::ItemModule, items: &super::ItemStore) {
+        module.each(items, |item, amount| self.add(items.resolve(&item).id, amount));
     }
     pub fn remove(&mut self, item: ContentId, amount: i32) {
         self.add(item, amount.wrapping_neg());
@@ -106,12 +110,15 @@ impl ItemSeq {
     pub fn remove_one(&mut self, item: ContentId) {
         self.add(item, -1);
     }
-    pub fn remove_stack(&mut self, stack: ItemStack) {
-        self.remove(stack.item, stack.amount);
+    pub fn remove_stack(&mut self, stack: &ItemStackRef, mut resolve_id: impl FnMut(&ContentRef) -> ContentId) {
+        let stack = stack.borrow();
+        self.remove(resolve_id(stack.item.as_ref().unwrap()), stack.amount);
     }
-    pub fn to_json(&self, registry: &ContentRegistry) -> serde_json::Value {
+    pub fn to_json(&self, items: &super::ItemStore) -> serde_json::Value {
         let mut map = serde_json::Map::new();
-        for (id, name) in registry.names(ContentType::Item).iter().enumerate() {
+        for item in items {
+            let id = item.id as usize;
+            let name = &item.name;
             if self.values[id] != 0 {
                 map.insert(name.clone(), self.values[id].into());
             }
@@ -121,11 +128,13 @@ impl ItemSeq {
     pub fn read_json(
         &mut self,
         value: &serde_json::Value,
-        registry: &ContentRegistry,
+        items: &super::ItemStore,
     ) -> Result<(), String> {
         let map = value.as_object().ok_or("ItemSeq must be a JSON object")?;
         self.total = 0;
-        for (id, name) in registry.names(ContentType::Item).iter().enumerate() {
+        for item in items {
+            let id = item.id as usize;
+            let name = &item.name;
             self.values[id] = match map.get(name) {
                 Some(value) => i32::try_from(
                     value
@@ -138,12 +147,5 @@ impl ItemSeq {
             self.total = self.total.wrapping_add(self.values[id]);
         }
         Ok(())
-    }
-}
-impl IntoIterator for &ItemSeq {
-    type Item = ItemStack;
-    type IntoIter = std::vec::IntoIter<ItemStack>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.to_seq().into_iter()
     }
 }

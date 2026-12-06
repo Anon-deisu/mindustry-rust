@@ -154,6 +154,8 @@ impl super::Application {
         let player = self.logic.players.player(self.local_player_id).reference.clone();
         self.with_input_simulation(|desktop, _, bindings, _, _, _, logic, services| {
             let mut frame = UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
                 detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
@@ -173,7 +175,7 @@ impl super::Application {
                     if let Some(count) = count {
                         desktop.command_tap(
                             count, button, point, view, &mut logic.world,
-                            &mut logic.units, &mut frame, &player,
+                            &mut logic.units, &mut logic.combat, &mut frame, &player,
                         )?;
                     }
                     Ok(())

@@ -11,7 +11,7 @@ use crate::{
         Layer, Pal,
         draw::{DrawList, FontKind, align},
     },
-    type_::{Item, ItemSeq},
+    type_::{ItemStore, ItemSeq},
     ui::{
         Bundle, Styles, UiInput,
         element::{Bounds, TextMetrics, WHITE},
@@ -68,7 +68,7 @@ pub struct SchematicContext {
 
 pub struct SchematicDetails<'a> {
     pub blocks: &'a BlockStore,
-    pub items: &'a [Item],
+    pub items: &'a ItemStore,
     pub core_items: Option<&'a ItemSeq>,
     pub infinite_resources: bool,
     /// PowerGenerator.getDisplayedPowerProduction; non-generators return zero.
@@ -1615,25 +1615,28 @@ impl SchematicsDialog {
         );
         SchematicImage::default().draw(list, schematic, image, s, false, render_preview);
         let requirements = schematic
-            .requirements(details.blocks, details.items.len())
-            .to_seq();
+            .requirements(details.blocks, details.items)
+            .to_seq(|id| details.items.current_ref(id));
         let row_width = (560.0 * s).min(pane.width);
         let mut y = image.y - 30.0 * s;
         for (index, stack) in requirements.iter().enumerate() {
+            let stack = stack.borrow();
+            let item_ref = stack.item.as_ref().unwrap();
             let x = (self.ui.width - row_width) / 2.0 + (index % 4) as f32 * (row_width / 4.0);
             let row_y = y - (index / 4) as f32 * 32.0 * s;
             list.color = WHITE;
-            let icon = details.items[stack.item as usize].ui_icon.as_ref().unwrap();
+            let item = details.items.resolve(item_ref);
+            let icon = item.ui_icon.as_ref().unwrap();
             list.sprite(&icon.name, x + 12.0 * s, row_y, 24.0 * s, 24.0 * s, 0.0);
             let text = match details.core_items {
                 Some(items)
                     if !context.menu
                         && !details.infinite_resources
-                        && !items.has_amount(stack.item, stack.amount) =>
+                        && !items.has_amount(item.id, stack.amount) =>
                 {
                     format!(
                         "[scarlet]{}[lightgray]/{}",
-                        items.get(stack.item).min(stack.amount),
+                        items.get(item.id).min(stack.amount),
                         stack.amount
                     )
                 }

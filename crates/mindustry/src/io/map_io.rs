@@ -324,26 +324,24 @@ pub fn load_map(
     file: &Path,
     world: &mut World,
     registry: &ContentRegistry,
-    weathers: &[crate::type_::Weather],
     combat: &mut CombatWorld,
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
 ) -> io::Result<Map> {
-    load_map_with(file, world, registry, weathers, None, combat, access, frame)
+    load_map_with(file, world, registry, None, combat, access, frame)
 }
 /// FilterContext supplies its post-load work here; editor loads pass no hook.
 pub fn load_map_with(
     file: &Path,
     world: &mut World,
     registry: &ContentRegistry,
-    weathers: &[crate::type_::Weather],
     before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
     combat: &mut CombatWorld,
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
 ) -> io::Result<Map> {
     load_map_context(
-        file, world, registry, weathers, before_end, true, combat, access, frame,
+        file, world, registry, before_end, true, combat, access, frame,
     )
 }
 
@@ -352,7 +350,6 @@ pub fn load_map_context(
     file: &Path,
     world: &mut World,
     registry: &ContentRegistry,
-    weathers: &[crate::type_::Weather],
     before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
     finish_load: bool,
     combat: &mut CombatWorld,
@@ -364,7 +361,6 @@ pub fn load_map_context(
         file,
         world,
         registry,
-        weathers,
         &document,
         before_end,
         finish_load,
@@ -393,7 +389,7 @@ pub struct MapPatchContext<'a> {
     pub runtime: Option<&'a mut dyn crate::modding::data_manager::DataAssetRuntime>,
     /// Runtime loads dispatch the original synchronous, mutable-asset event here.
     /// Standalone map tools have no event listeners.
-    pub on_load: Option<&'a mut dyn FnMut(&mut Vec<crate::modding::data::Asset>) -> io::Result<()>>,
+    pub on_load: Option<&'a mut dyn FnMut(&crate::modding::data::AssetSeq) -> io::Result<()>>,
 }
 
 /// Decodes and applies the original asset patch region before resolving world content.
@@ -401,7 +397,6 @@ pub fn load_map_patched(
     file: &Path,
     world: &mut World,
     registry: &mut ContentRegistry,
-    weathers: &[crate::type_::Weather],
     context: MapPatchContext<'_>,
     before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
     finish_load: bool,
@@ -410,12 +405,14 @@ pub fn load_map_patched(
     frame: &mut UnitFrameContext<'_, '_>,
 ) -> io::Result<Map> {
     let document = save_io::read_file(file)?;
-    apply_document_patches(world, registry, &document, context)?;
+    let assets = read_document_assets(&document, context.cache, &mut *context.random_uuid)?;
+    let mut event = crate::game::event_type::DataPatchLoadEvent::new(assets.clone());
+    frame.fire_combat_event(world, access, combat, &mut event, None, None, None)?;
+    apply_decoded_patches(world, registry, assets, context)?;
     install_document(
         file,
         world,
         registry,
-        weathers,
         &document,
         before_end,
         finish_load,
@@ -427,21 +424,19 @@ pub fn load_map_patched(
     )
 }
 
-/// Applies the patch phase separately so subsequent filters can borrow the same runtime.
-pub fn apply_document_patches(
-    world: &mut World,
-    registry: &mut ContentRegistry,
+/// Decode the source sequence before borrowing world owners for asset installation.
+pub fn read_document_assets(
     document: &save_io::SaveDocument,
-    context: MapPatchContext<'_>,
-) -> io::Result<()> {
-    use crate::modding::data_patcher::PatchContext;
-    let mut assets = if let Some(bytes) = document.region("patches") {
+    cache: &mut crate::modding::data_asset_cache::DataAssetCache,
+    random_uuid: impl FnMut() -> String,
+) -> io::Result<crate::modding::data::AssetSeq> {
+    if let Some(bytes) = document.region("patches") {
         let mut input = Reads::new(bytes);
         let assets = super::data_patches::read_data_patches(
             &mut input,
             document.version,
-            context.cache,
-            context.random_uuid,
+            cache,
+            random_uuid,
         )?;
         if input.position() as usize != bytes.len() {
             return Err(io::Error::new(
@@ -449,12 +444,34 @@ pub fn apply_document_patches(
                 "patch region read length mismatch",
             ));
         }
-        assets
+        Ok(assets)
     } else {
-        Vec::new()
-    };
+        Ok(crate::modding::data::AssetSeq::new(Vec::new()))
+    }
+}
+
+/// Applies the patch phase separately so subsequent filters can borrow the same runtime.
+pub fn apply_document_patches(
+    world: &mut World,
+    registry: &mut ContentRegistry,
+    document: &save_io::SaveDocument,
+    context: MapPatchContext<'_>,
+) -> io::Result<()> {
+    let assets = read_document_assets(document, context.cache, &mut *context.random_uuid)?;
+    apply_decoded_patches(world, registry, assets, context)
+}
+
+/// The event and this loader retain the same input sequence. DataManager retains
+/// the asset objects in its own collection, leaving this sequence independently editable.
+pub fn apply_decoded_patches(
+    world: &mut World,
+    registry: &mut ContentRegistry,
+    assets: crate::modding::data::AssetSeq,
+    context: MapPatchContext<'_>,
+) -> io::Result<()> {
+    use crate::modding::data_patcher::PatchContext;
     if let Some(on_load) = context.on_load {
-        on_load(&mut assets)?;
+        on_load(&assets)?;
     }
     let mut patch_context = PatchContext {
         world,
@@ -501,8 +518,8 @@ pub fn apply_document_patches(
 
 pub struct MapEntityContext<'a> {
     pub units: &'a mut crate::entities::UnitWorld,
+    pub combat: &'a mut CombatWorld,
     pub lifecycle: &'a mut dyn super::entity_save::EntityReadLifecycle,
-    pub weathers: &'a [crate::type_::Weather],
     pub header: &'a ContentHeader,
     pub time: f32,
     pub read_buildings: Option<&'a mut Vec<crate::world::building_ref::BuildingRef>>,
@@ -520,7 +537,6 @@ pub fn install_document(
     file: &Path,
     world: &mut World,
     registry: &ContentRegistry,
-    weathers: &[crate::type_::Weather],
     document: &save_io::SaveDocument,
     before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
     finish_load: bool,
@@ -538,12 +554,14 @@ pub fn install_document(
     )?;
     let map = info(file, &document, &header, &stored, world, registry)?;
     if entities.is_none() {
-        frame.state.rules = super::json_io::read::<crate::game::Rules>(
+        frame.state.rules = crate::game::RulesRef::new(super::json_io::read::<crate::game::Rules>(
             map.tags.get("rules").map_or("{}", String::as_str),
             registry,
             &crate::io::json_io::JsonReadContext { building: &|position| world.current_build_ref(position), marker_textures: frame.services.marker_textures, unit_internal: &|reference| access.world.resolve_unit_type(reference).internal },
         )
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?);
+        access.world.rules = frame.state.rules.clone();
+        world.processors.rules = frame.state.rules.clone();
     }
     if let Some(bytes) = document.region("patches").filter(|_| !patches_applied) {
         let mut input = Reads::new(bytes);
@@ -570,7 +588,6 @@ pub fn install_document(
         Some(before_end) => install_stored_map(
             world,
             registry,
-            weathers,
             &header,
             &stored,
             document.version,
@@ -584,7 +601,6 @@ pub fn install_document(
         None => install_stored_map(
             world,
             registry,
-            weathers,
             &header,
             &stored,
             document.version,
@@ -604,7 +620,6 @@ pub fn install_document(
 pub fn install_stored_map(
     world: &mut World,
     registry: &ContentRegistry,
-    weathers: &[crate::type_::Weather],
     header: &ContentHeader,
     stored: &StoredMap,
     version: i32,
@@ -669,8 +684,8 @@ pub fn install_stored_map(
                 let mut input = Reads::new(saved.data.as_slice());
                 let mut entity_context = MapEntityContext {
                     units: &mut *access.world,
+                    combat: &mut *combat,
                     lifecycle: &mut *frame,
-                    weathers,
                     header,
                     time: entities.as_ref().map_or(world.time, |context| context.time),
                     read_buildings: None,
@@ -745,7 +760,7 @@ pub(super) fn read_legacy_base<R: Read>(
     building.rotation = (rotation & 15) as i32;
     if let Some(items) = &mut building.items {
         items.read_mapped(input, true, |id| {
-            header.map_id(registry, ContentType::Item, id)
+            header.map_id(registry, ContentType::Item, id).map(|id| registry.item_reference(id))
         })?;
     }
     if let Some(power) = &mut building.power {
@@ -753,7 +768,7 @@ pub(super) fn read_legacy_base<R: Read>(
     }
     if let Some(liquids) = &mut building.liquids {
         liquids.read_mapped(input, true, |id| {
-            header.map_id(registry, ContentType::Liquid, id)
+            header.map_id(registry, ContentType::Liquid, id).map(|id| registry.liquid_reference(id))
         })?;
     }
     input.read_u8()?;

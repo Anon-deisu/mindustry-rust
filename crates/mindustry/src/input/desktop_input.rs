@@ -128,7 +128,7 @@ impl DesktopInput {
         state: &mut crate::game::GameState, settings: &mut crate::arc::settings::Settings,
         renderer_is_cutscene: bool,
     ) -> bool {
-        self.validate_command_buildings(player.team, world, units, &state.rules);
+        self.validate_command_buildings(player.team, world, units, &state.rules.borrow());
         if !self.handler.command_mode {
             self.handler.command_rect = false;
         }
@@ -150,7 +150,7 @@ impl DesktopInput {
         if !scene_has_field && !scene_has_dialog {
             if input.tap(bindings, Binding::DebugHitboxes) { settings.toggle("drawhitboxes"); }
             if input.tap(bindings, Binding::TeleportCursor)
-                && (state.rules.editor || state.rules.infinite_resources) && !units.network_client {
+                && (state.rules.borrow().editor || state.rules.borrow().infinite_resources) && !units.network_client {
                 if player.dead(world, units) { *camera = cursor_world; } else {
                     let unit = player.unit_mut(world, units).unwrap();
                     unit.x = cursor_world.x;
@@ -185,8 +185,8 @@ impl DesktopInput {
                 movement.nor().scl(speed);
                 camera.add(movement);
             } else if (!player.dead(world, units) || self.handler.spectating.is_some()) && !self.panning {
-                let team = if state.won { state.rules.wave_team } else { player.team };
-                let core = if state.game_over && !state.rules.pvp {
+                let team = if state.won { state.rules.borrow().wave_team } else { player.team };
+                let core = if state.game_over && !state.rules.borrow().pvp {
                     state.teams.get_mut(team).last_core.as_ref()
                 } else { None };
                 let target = if let Some(reference) = core {
@@ -306,12 +306,12 @@ impl DesktopInput {
         config: &mut BlockConfigFragment,
         unlocked_event: impl FnMut(ContentValue),
     ) -> io::Result<Vec<DesktopInputEvent>> {
-        if !mouse_captured && !locked && frame.state.rules.possession_allowed
+        if !mouse_captured && !locked && frame.state.rules.borrow().possession_allowed
             && input.down(bindings, Binding::Control) && input.tap(bindings, Binding::Select)
         {
             let player = frame.players.resolve_handle(player_handle);
             let selected = self.handler.selected_unit(
-                cursor_world.x, cursor_world.y, player, world, units, &frame.state.rules,
+                cursor_world.x, cursor_world.y, player, world, units, &frame.state.rules.borrow(),
             )?;
             let building = self.handler.selected_control_build(
                 cursor_world.x, cursor_world.y, player, world, units, frame.state,
@@ -414,7 +414,7 @@ impl DesktopInput {
         if !scene_has_dialog && Self::release(input, bindings, Binding::Select)
             && self.handler.command_rect
         {
-            self.select_units_rect(cursor_world, world, units, frame, player_handle)?;
+            self.select_units_rect(cursor_world, world, units, combat, frame, player_handle)?;
         }
         let player = frame.players.resolve_handle_mut(player_handle);
         // Placement and unlock queries borrow the canonical Frame only until
@@ -924,9 +924,9 @@ impl DesktopInput {
                 let unit = player.unit(world, units).unwrap();
                 let definition = units.resolve_unit_type(unit.type_ref());
                 let can_shoot = self.handler.block.is_none() && !self.handler.dropping_item
-                    && !unit.actively_building(definition, world, &frame.state.rules, frame.state.is_editor())
+                    && !unit.actively_building(definition, world, &frame.state.rules.borrow(), frame.state.is_editor())
                     && !(unit.entity_kind == crate::type_::UnitEntityKind::Mech && unit.is_flying())
-                    && !unit.mining(definition, world, &frame.state.rules, frame.state.is_editor())
+                    && !unit.mining(definition, world, &frame.state.rules.borrow(), frame.state.is_editor())
                     && !self.handler.command_mode;
                 if !can_shoot { player.shooting = false; }
             }
@@ -1029,7 +1029,7 @@ impl DesktopInput {
             unit.actively_building(
                 units.resolve_unit_type(unit.type_ref()),
                 world,
-                &environment.state.rules,
+                &environment.state.rules.borrow(),
                 environment.state.is_editor(),
             )
         });
@@ -1069,7 +1069,7 @@ impl DesktopInput {
             return Ok(false);
         };
         let block = world.resolve_block(&building.block);
-        if environment.state.rules.editor || player.team == crate::game::team::DERELICT
+        if environment.state.rules.borrow().editor || player.team == crate::game::team::DERELICT
             || building.team != crate::game::team::DERELICT
             || !block.unlocked_now_host(unlocks)
             || !Build::valid_place(&environment.context(world, units), &building.block,

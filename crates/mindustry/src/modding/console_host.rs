@@ -1,0 +1,1783 @@
+// Source: core/src/mindustry/ui/fragments/ConsoleFragment.java (injectConsoleVariables)
+// Source: core/src/mindustry/entities/Units.java
+//! Canonical synchronous script receivers. Only reference handles enter the JS heap;
+//! every body lookup uses the application's current World and RuntimeServices.
+use super::script_host::{HostError, HostRuntime, HostValue};
+use crate::{
+    ContentId, TeamId,
+    content::{TechTree, tech_tree::TechNodeRef},
+    core::{Logic, runtime_context::RuntimeServices},
+    ctype::{ContentRef, ContentType, ContentValue},
+    entities::{UnitRef, entity_pool::EntityHandle},
+    game::Team,
+    world::{BuildingRef, TileRef, modules::ItemModule},
+};
+
+#[derive(Clone, Debug)]
+pub enum HostObject {
+    Vars,
+    Core,
+    Input,
+    World,
+    Units,
+    State,
+    Settings,
+    Bundle,
+    Net,
+    Event(super::console_event_objects::ScriptEventObject),
+    EventField(super::console_event_objects::EventFieldObject),
+    Bullet(EntityHandle),
+    CommandPosition(crate::world::command_building::CommandPositionRef),
+    GameStateValue(crate::game::State),
+    Events,
+    TriggerClass,
+    Trigger(crate::game::event_type::Trigger),
+    EventTypeClass,
+    EventClass(&'static str),
+    FloorChange(crate::game::event_type::TileFloorChangeEvent),
+    OverlayChange(crate::game::event_type::TileOverlayChangeEvent),
+    ItemStackClass,
+    ItemStack(crate::type_::ItemStackRef),
+    ItemStackArray(crate::type_::ItemStackArrayRef),
+    ItemStackList(std::rc::Rc<std::cell::RefCell<Vec<Option<crate::type_::ItemStackRef>>>>),
+    Groups,
+    UnitGroup,
+    PlayerGroup,
+    TeamClass,
+    ContentLoader,
+    ContentTypeClass,
+    ContentType(ContentType),
+    ContentConstants(ContentType),
+    ContentSequence(ContentType),
+    TechTree,
+    TechNodes {
+        owner: Option<TechNodeRef>,
+        roots: bool,
+    },
+    Player(EntityHandle),
+    Unit(UnitRef),
+    Team(TeamId),
+    Building(BuildingRef),
+    Tile(TileRef),
+    Items(ItemModule),
+    Content(ContentValue),
+    TechNode(TechNodeRef),
+}
+impl HostObject {
+    pub fn identity_key(&self) -> String {
+        match self {
+            Self::Event(v) => v.identity_key(),
+            Self::EventField(v) => v.identity_key(),
+            Self::Bullet(v) => format!("bullet:{}", v.allocation_id()),
+            Self::CommandPosition(v) => format!("vec2:{}", std::rc::Rc::as_ptr(v) as usize),
+            Self::ItemStack(v) => format!("itemstack:{}", v.allocation_id()),
+            Self::ItemStackArray(v) => format!("itemstackarray:{}", v.allocation_id()),
+            Self::ItemStackList(v) => format!("itemstacklist:{}", std::rc::Rc::as_ptr(v) as usize),
+            Self::FloorChange(v) => format!("floorchange:{}", v.allocation_id()),
+            Self::OverlayChange(v) => format!("overlaychange:{}", v.allocation_id()),
+            Self::Player(v) => format!("player:{}", v.allocation_id()),
+            Self::Unit(v) => format!("unit:{}", v.object_id()),
+            Self::Building(v) => format!("building:{}", v.object_id()),
+            Self::Tile(v) => format!("tile:{}", v.object_id()),
+            Self::Items(v) => format!("items:{}", v.allocation_id()),
+            Self::Content(v) => match v {
+                ContentValue::Block(r)
+                | ContentValue::Unit(r)
+                | ContentValue::Weather(r)
+                | ContentValue::TeamEntry(r)
+                | ContentValue::Item(r)
+                | ContentValue::Liquid(r)
+                | ContentValue::Status(r) => format!("content:{}", r.object_id()),
+                ContentValue::Other(k) => format!("content:{:?}:{}", k.content_type, k.id),
+            },
+            Self::TechNode(v) => format!("technode:{}", v.allocation_id()),
+            Self::TechNodes { owner, roots } => format!(
+                "technodes:{}:{roots}",
+                owner.as_ref().map_or(0, TechNodeRef::allocation_id)
+            ),
+            other => format!("singleton:{other:?}"),
+        }
+    }
+    pub fn class_name(&self) -> &'static str {
+        match self {
+            Self::Event(v) => v.full_name(),
+            Self::EventField(v) => v.class_name(),
+            Self::Bullet(_) => "mindustry.gen.Bullet",
+            Self::CommandPosition(_) => "arc.math.geom.Vec2",
+            Self::GameStateValue(_) => "mindustry.core.GameState.State",
+            Self::Events => "arc.Events",
+            Self::TriggerClass | Self::Trigger(_) => "mindustry.game.EventType.Trigger",
+            Self::EventTypeClass => "mindustry.game.EventType",
+            Self::EventClass("TileFloorChangeEvent") => {
+                "mindustry.game.EventType.TileFloorChangeEvent"
+            }
+            Self::EventClass("TileOverlayChangeEvent") => {
+                "mindustry.game.EventType.TileOverlayChangeEvent"
+            }
+            Self::EventClass(name) => super::console_event_objects::class_full_name(name).unwrap(),
+            Self::FloorChange(_) => "mindustry.game.EventType.TileFloorChangeEvent",
+            Self::OverlayChange(_) => "mindustry.game.EventType.TileOverlayChangeEvent",
+            Self::ItemStackClass | Self::ItemStack(_) => "mindustry.type.ItemStack",
+            Self::ItemStackArray(_) => "mindustry.type.ItemStack[]",
+            Self::ItemStackList(_) => "arc.struct.Seq",
+            Self::Vars => "mindustry.Vars",
+            Self::Core => "arc.Core",
+            Self::Input => "arc.Input",
+            Self::World => "mindustry.core.World",
+            Self::Units => "mindustry.entities.Units",
+            Self::State => "mindustry.core.GameState",
+            Self::Settings => "arc.Settings",
+            Self::Bundle => "arc.util.I18NBundle",
+            Self::Net => "mindustry.net.Net",
+            Self::Groups => "mindustry.gen.Groups",
+            Self::UnitGroup | Self::PlayerGroup => "mindustry.entities.EntityGroup",
+            Self::TeamClass | Self::Team(_) => "mindustry.game.Team",
+            Self::ContentLoader => "mindustry.core.ContentLoader",
+            Self::ContentTypeClass | Self::ContentType(_) => "mindustry.ctype.ContentType",
+            Self::ContentSequence(_) => "arc.struct.Seq",
+            Self::ContentConstants(ContentType::Item) => "mindustry.content.Items",
+            Self::ContentConstants(ContentType::Block) => "mindustry.content.Blocks",
+            Self::ContentConstants(ContentType::Unit) => "mindustry.content.UnitTypes",
+            Self::ContentConstants(ContentType::Liquid) => "mindustry.content.Liquids",
+            Self::ContentConstants(_) => "mindustry.content.StatusEffects",
+            Self::TechNodes { .. } => "arc.struct.Seq",
+            Self::TechTree => "mindustry.content.TechTree",
+            Self::Player(_) => "mindustry.gen.Player",
+            Self::Unit(_) => "mindustry.gen.Unit",
+            Self::Building(_) => "mindustry.gen.Building",
+            Self::Tile(_) => "mindustry.world.Tile",
+            Self::Items(_) => "mindustry.world.modules.ItemModule",
+            Self::Content(ContentValue::Block(_)) => "mindustry.world.Block",
+            Self::Content(ContentValue::Unit(_)) => "mindustry.type.UnitType",
+            Self::Content(_) => "mindustry.ctype.UnlockableContent",
+            Self::TechNode(_) => "mindustry.content.TechTree.TechNode",
+        }
+    }
+    pub fn fields(&self) -> &'static [&'static str] {
+        match self {
+            Self::Event(v) => v.fields(),
+            Self::EventField(v) => v.fields(),
+            Self::Bullet(_) => &[
+                "id", "x", "y", "team", "damage", "time", "lifetime", "hitSize", "absorbed", "hit",
+            ],
+            Self::CommandPosition(_) => &["x", "y"],
+            Self::EventTypeClass => &["Trigger", "TileFloorChangeEvent", "TileOverlayChangeEvent"],
+            Self::FloorChange(_) => &["tile", "previous", "floor"],
+            Self::OverlayChange(_) => &["tile", "previous", "overlay"],
+            Self::ItemStackClass => &["empty"],
+            Self::ItemStack(_) => &["item", "amount"],
+            Self::ItemStackArray(_) => &["length"],
+            Self::ItemStackList(_) => &["size"],
+            Self::Vars => &[
+                "player", "world", "state", "content", "net", "tilesize", "headless",
+            ],
+            Self::Core => &["input", "settings", "bundle"],
+            Self::State => &["wave", "wavetime", "tick", "gameOver", "enemies", "rules"],
+            Self::Groups => &["unit", "player"],
+            Self::TeamClass => &[
+                "derelict",
+                "sharded",
+                "crux",
+                "malis",
+                "green",
+                "blue",
+                "neoplastic",
+                "all",
+            ],
+            Self::Team(_) => &["id", "name"],
+            Self::Player(_) => &[
+                "id", "x", "y", "name", "admin", "typing", "shooting", "boosting", "mouseX",
+                "mouseY",
+            ],
+            Self::Unit(_) => &[
+                "id",
+                "x",
+                "y",
+                "rotation",
+                "health",
+                "maxHealth",
+                "shield",
+                "dead",
+                "team",
+                "type",
+                "ammo",
+                "elevation",
+                "hitSize",
+                "flag",
+            ],
+            Self::Building(_) => &[
+                "id",
+                "x",
+                "y",
+                "health",
+                "maxHealth",
+                "dead",
+                "team",
+                "block",
+                "tile",
+                "items",
+                "enabled",
+                "efficiency",
+                "rotation",
+            ],
+            Self::Tile(_) => &["x", "y", "build", "data"],
+            Self::Content(_) => &[
+                "id",
+                "name",
+                "localizedName",
+                "description",
+                "details",
+                "alwaysUnlocked",
+                "techNode",
+                "hidden",
+                "health",
+                "speed",
+                "hitSize",
+                "targetPriority",
+                "itemCapacity",
+                "size",
+            ],
+            Self::ContentTypeClass => &[
+                "item",
+                "block",
+                "mech_UNUSED",
+                "bullet",
+                "liquid",
+                "status",
+                "unit",
+                "weather",
+                "effect_UNUSED",
+                "sector",
+                "loadout_UNUSED",
+                "typeid_UNUSED",
+                "error",
+                "planet",
+                "ammo_UNUSED",
+                "team",
+                "unitCommand",
+                "unitStance",
+            ],
+            Self::TechTree => &["all", "roots"],
+            Self::TechNodes { .. } | Self::ContentSequence(_) => &["size"],
+            Self::TechNode(_) => &[
+                "depth",
+                "name",
+                "requiresUnlock",
+                "parent",
+                "rootNode",
+                "content",
+                "children",
+                "requirements",
+                "finishedRequirements",
+            ],
+            _ => &[],
+        }
+    }
+    pub fn methods(&self) -> &'static [&'static str] {
+        match self {
+            Self::Event(v) => v.methods(),
+            Self::EventField(v) => v.methods(),
+            Self::EventClass(_) => &["<init>"],
+            Self::GameStateValue(_) => &["name", "ordinal"],
+            Self::CommandPosition(_) => &["set", "add", "sub", "len", "len2"],
+            Self::Bullet(_) => &["rotation", "isAdded"],
+            Self::Events => &["__run", "__on", "__remove", "__clear", "__fire"],
+            Self::Trigger(_) => &["name", "ordinal"],
+            Self::ItemStackClass => &["<init>", "with", "list", "mult", "copy"],
+            Self::ItemStack(_) => &["set", "copy", "equals", "compareTo", "toString"],
+            Self::ItemStackArray(_) => &["get", "set", "__references"],
+            Self::ItemStackList(_) => &[
+                "get",
+                "set",
+                "add",
+                "remove",
+                "clear",
+                "isEmpty",
+                "__references",
+            ],
+            Self::Input => &["mouseWorldX", "mouseWorldY"],
+            Self::World => &[
+                "width",
+                "height",
+                "tile",
+                "tileWorld",
+                "build",
+                "buildWorld",
+                "toTile",
+            ],
+            Self::Units => &["__closestCandidates", "__targetable", "__inFogTo"],
+            Self::State => &["isMenu", "isPlaying", "isPaused", "isCampaign"],
+            Self::Settings => &[
+                "getBool",
+                "getInt",
+                "getFloat",
+                "getString",
+                "put",
+                "remove",
+            ],
+            Self::Bundle => &["get", "has"],
+            Self::Net => &["active", "client", "server"],
+            Self::TeamClass => &["get"],
+            Self::Team(_) => &["core", "cores", "items", "active"],
+            Self::Player(_) => &["unit", "team", "core", "dead", "set", "isLocal", "isAdded"],
+            Self::Unit(_) => &[
+                "set",
+                "heal",
+                "healFract",
+                "damage",
+                "remove",
+                "kill",
+                "isValid",
+                "isAdded",
+                "isFlying",
+                "isGrounded",
+                "isPlayer",
+                "isAI",
+                "within",
+                "dst2",
+            ],
+            Self::Building(_) => &[
+                "heal", "healthf", "damaged", "isValid", "isAdded", "pos", "tileX", "tileY",
+            ],
+            Self::Tile(_) => &[
+                "pos", "worldx", "worldy", "block", "floor", "overlay", "team",
+            ],
+            Self::Items(_) => &[
+                "get", "set", "add", "remove", "clear", "total", "any", "empty", "has", "first",
+                "take",
+            ],
+            Self::UnitGroup | Self::PlayerGroup => &[
+                "size",
+                "getByID",
+                "index",
+                "__references",
+                "__eachBegin",
+                "__eachNext",
+                "__eachCurrent",
+            ],
+            Self::ContentLoader => &[
+                "byName",
+                "getBy",
+                "getByName",
+                "getByID",
+                "items",
+                "item",
+                "blocks",
+                "block",
+                "units",
+                "unit",
+                "liquids",
+                "liquid",
+                "statusEffects",
+                "statusEffect",
+                "weathers",
+                "weather",
+                "sectors",
+                "sector",
+                "planets",
+                "planet",
+                "bullets",
+                "bullet",
+                "unitCommands",
+                "unitCommand",
+                "unitStances",
+                "unitStance",
+            ],
+            Self::Content(_) => &[
+                "getContentType",
+                "unlocked",
+                "unlockedNow",
+                "locked",
+                "isHidden",
+            ],
+            Self::ContentType(_) => &["ordinal", "name"],
+            Self::TechNode(_) => &["save", "reset", "remove"],
+            Self::TechNodes { .. } | Self::ContentSequence(_) => {
+                &["get", "isEmpty", "contains", "__references"]
+            }
+            _ => &[],
+        }
+    }
+}
+
+pub struct ConsoleRuntime<'runtime, 'services> {
+    pub logic: &'runtime mut Logic,
+    pub services: &'runtime mut RuntimeServices<'services>,
+    pub mouse_world: (f32, f32),
+}
+
+/// The same canonical parts, reborrowed either from Logic or from a synchronous
+/// SimulationEventContext. Detached receivers are searched before owning stores.
+pub(super) struct RuntimeParts<'a> {
+    pub combat: &'a mut crate::entities::CombatWorld,
+    pub detached_bullets: Vec<&'a mut crate::entities::comp::Bullet>,
+    pub world: &'a mut crate::core::World,
+    pub units: &'a mut crate::entities::UnitWorld,
+    pub players: &'a mut crate::entities::PlayerWorld,
+    pub state: &'a mut crate::game::GameState,
+    pub fog: &'a mut crate::game::FogControl,
+    pub weather: &'a mut crate::entities::WeatherWorld,
+    pub detached_units: Vec<&'a mut crate::entities::Unit>,
+    pub detached_buildings: Vec<&'a mut crate::world::Building>,
+}
+pub(super) struct ScriptRuntimeServices<'a> {
+    pub registry: &'a crate::content::ContentRegistry,
+    pub planets: &'a mut [crate::type_::Planet],
+    pub presets: &'a [crate::type_::SectorPreset],
+    pub settings: &'a mut crate::arc::settings::Settings,
+    pub net: &'a mut crate::net::Net,
+    pub bundle: &'a crate::ui::bundle::Bundle,
+    pub headless: bool,
+    pub local_player_id: Option<crate::EntityId>,
+}
+pub(super) struct CanonicalRuntime<'a> {
+    pub logic: RuntimeParts<'a>,
+    pub services: ScriptRuntimeServices<'a>,
+    pub mouse_world: (f32, f32),
+    pub tech_tree: &'a mut TechTree,
+}
+impl RuntimeParts<'_> {
+    fn bullet(&self, reference: &EntityHandle) -> &crate::entities::comp::Bullet {
+        if let Some(bullet) = self
+            .detached_bullets
+            .iter()
+            .find(|bullet| bullet.identity.ptr_eq(reference))
+        {
+            return bullet;
+        }
+        self.combat.captured_bullet_ref(reference)
+    }
+    fn bullet_mut(&mut self, reference: &EntityHandle) -> &mut crate::entities::comp::Bullet {
+        if let Some(bullet) = self
+            .detached_bullets
+            .iter_mut()
+            .find(|bullet| bullet.identity.ptr_eq(reference))
+        {
+            return bullet;
+        }
+        self.combat.captured_bullet_mut(reference)
+    }
+    pub fn unit(&self, reference: &UnitRef) -> &crate::entities::Unit {
+        let detached: Vec<_> = self.detached_units.iter().map(|v| &**v).collect();
+        self.units
+            .resolve_ref_with_detached(self.world, reference, &detached)
+    }
+    pub fn unit_mut(&mut self, reference: &UnitRef) -> &mut crate::entities::Unit {
+        for unit in &mut self.detached_units {
+            if let Some(found) = crate::entities::unit_ref::find_in_unit_mut(unit, reference) {
+                return found;
+            }
+        }
+        self.units.resolve_ref_mut(self.world, reference, None)
+    }
+    pub fn building(&self, reference: &BuildingRef) -> &crate::world::Building {
+        let buildings: Vec<_> = self.detached_buildings.iter().map(|v| &**v).collect();
+        let units: Vec<_> = self.detached_units.iter().map(|v| &**v).collect();
+        self.world.resolve_building_ref_with_detached(
+            self.units,
+            reference,
+            &buildings,
+            &units,
+            &[],
+        )
+    }
+    pub fn building_mut(&mut self, reference: &BuildingRef) -> &mut crate::world::Building {
+        for building in &mut self.detached_buildings {
+            if building.reference == *reference {
+                return building;
+            }
+        }
+        self.world
+            .resolve_building_ref_mut(self.units, reference, None)
+    }
+}
+impl ConsoleRuntime<'_, '_> {
+    fn with_canonical<R>(&mut self, action: impl FnOnce(&mut CanonicalRuntime<'_>) -> R) -> R {
+        let mut tree = self.services.script_tech_tree.borrow_mut();
+        let mut runtime = CanonicalRuntime {
+            logic: RuntimeParts {
+                combat: &mut self.logic.combat,
+                detached_bullets: Vec::new(),
+                world: &mut self.logic.world,
+                units: &mut self.logic.units,
+                players: &mut self.logic.players,
+                state: &mut self.logic.state,
+                fog: &mut self.logic.fog,
+                weather: &mut self.logic.weather,
+                detached_units: Vec::new(),
+                detached_buildings: Vec::new(),
+            },
+            services: ScriptRuntimeServices {
+                registry: self.services.registry,
+                planets: self.services.planets,
+                presets: self.services.presets,
+                settings: self.services.settings,
+                net: self.services.net,
+                bundle: self.services.logic_text.bundle,
+                headless: self.services.headless,
+                local_player_id: self.services.local_player_id,
+            },
+            mouse_world: self.mouse_world,
+            tech_tree: &mut tree,
+        };
+        action(&mut runtime)
+    }
+}
+impl HostRuntime for ConsoleRuntime<'_, '_> {
+    fn root(&mut self, name: &str) -> Result<HostValue, HostError> {
+        self.with_canonical(|runtime| runtime.root(name))
+    }
+    fn get(&mut self, object: &HostObject, name: &str) -> Result<HostValue, HostError> {
+        self.with_canonical(|runtime| runtime.get(object, name))
+    }
+    fn set(&mut self, object: &HostObject, name: &str, value: HostValue) -> Result<(), HostError> {
+        self.with_canonical(|runtime| runtime.set(object, name, value))
+    }
+    fn call(
+        &mut self,
+        object: &HostObject,
+        name: &str,
+        args: &[HostValue],
+    ) -> Result<HostValue, HostError> {
+        if matches!((object, name), (HostObject::Events, "__fire"))
+            || matches!((object, name), (HostObject::Player(_), "unit")) && !args.is_empty()
+            || matches!(
+                (object, name),
+                (HostObject::Unit(_), "remove" | "kill" | "damage")
+            )
+        {
+            let logic = &mut *self.logic;
+            let mut frame = crate::core::runtime_context::UnitFrameContext {
+                event_owners: crate::core::simulation_events::EventOwners::default(),
+                state: &mut logic.state,
+                paths: &mut logic.pathfinder,
+                fog: &mut logic.fog,
+                players: &mut logic.players,
+                effects: &mut logic.effects,
+                spawner: &mut logic.spawner,
+                unit_physics: &mut logic.physics,
+                weather: &mut logic.weather,
+                detached_turrets: Vec::new(),
+                services: self.services,
+            };
+            match (object, name) {
+                (HostObject::Events, "__fire") => {
+                    frame.with_script_event_context(
+                        &mut logic.world,
+                        &mut logic.units,
+                        &mut logic.combat,
+                        |bus, context| {
+                            super::console_event_host::EventRuntime { context, bus }
+                                .call(object, name, args)
+                        },
+                    )?;
+                }
+                (HostObject::Player(reference), "unit") => {
+                    let next = match argument(args, 0)? {
+                        HostValue::Null => None,
+                        HostValue::Object(HostObject::Unit(v)) => Some(v.clone()),
+                        _ => return Err(error("Player.unit expects Unit or null")),
+                    };
+                    frame
+                        .set_player_unit(
+                            &mut logic.world,
+                            &mut logic.units,
+                            &mut logic.combat,
+                            reference,
+                            next,
+                        )
+                        .map_err(|e| error(e.to_string()))?;
+                }
+                (HostObject::Unit(reference), "remove") => logic.units.remove_ref(
+                    &mut logic.world,
+                    &mut logic.combat,
+                    frame.services,
+                    reference,
+                    None,
+                ),
+                (HostObject::Unit(reference), "kill") => {
+                    crate::entities::UnitCombatAccess::new(&mut logic.units)
+                        .kill_ref(
+                            &mut logic.world,
+                            &mut logic.combat,
+                            &mut frame,
+                            reference,
+                            None,
+                        )
+                        .map_err(|e| error(e.to_string()))?
+                }
+                (HostObject::Unit(reference), "damage") => {
+                    crate::entities::UnitCombatAccess::new(&mut logic.units)
+                        .damage_ref_with_effect_frame(
+                            &mut logic.world,
+                            &mut logic.combat,
+                            &mut frame,
+                            reference,
+                            num(args, 0)?,
+                            true,
+                            None,
+                        )
+                        .map_err(|e| error(e.to_string()))?
+                }
+                _ => unreachable!(),
+            }
+            return Ok(HostValue::Undefined);
+        }
+        if matches!(object, HostObject::Events) && name != "toString" {
+            return self
+                .services
+                .script_events
+                .call(&self.services.events, name, args);
+        }
+        self.with_canonical(|runtime| runtime.call(object, name, args))
+    }
+}
+
+pub(super) fn error(message: impl Into<String>) -> HostError {
+    HostError::new(message.into())
+}
+pub(super) fn missing(object: &HostObject, name: &str) -> HostError {
+    error(format!(
+        "{} has no bound member '{name}'",
+        object.class_name()
+    ))
+}
+pub(super) fn number(value: &HostValue) -> Result<f64, HostError> {
+    match value {
+        HostValue::Number(v) => Ok(*v),
+        _ => Err(error("Expected a number")),
+    }
+}
+pub(super) fn boolean(value: &HostValue) -> Result<bool, HostError> {
+    match value {
+        HostValue::Bool(v) => Ok(*v),
+        _ => Err(error("Expected a boolean")),
+    }
+}
+pub(super) fn string(value: &HostValue) -> Result<&str, HostError> {
+    match value {
+        HostValue::String(v) => Ok(v),
+        _ => Err(error("Expected a string")),
+    }
+}
+pub(super) fn argument(args: &[HostValue], index: usize) -> Result<&HostValue, HostError> {
+    args.get(index)
+        .ok_or_else(|| error(format!("Missing argument {}", index + 1)))
+}
+pub(super) fn num(args: &[HostValue], index: usize) -> Result<f32, HostError> {
+    Ok(number(argument(args, index)?)? as f32)
+}
+pub(super) fn team(value: &HostValue) -> Result<TeamId, HostError> {
+    match value {
+        HostValue::Object(HostObject::Team(v)) => Ok(*v),
+        _ => Err(error("Expected Team")),
+    }
+}
+pub(super) fn item(value: &HostValue) -> Result<ContentId, HostError> {
+    match value {
+        HostValue::Object(HostObject::Content(v)) if v.key().content_type == ContentType::Item => {
+            Ok(v.key().id)
+        }
+        HostValue::Number(v) => Ok(*v as ContentId),
+        _ => Err(error("Expected Item or item index")),
+    }
+}
+pub(super) fn object(value: HostObject) -> HostValue {
+    HostValue::Object(value)
+}
+pub(super) fn nullable<T>(value: Option<T>, wrap: impl FnOnce(T) -> HostObject) -> HostValue {
+    value.map_or(HostValue::Null, |v| object(wrap(v)))
+}
+fn n(value: impl Into<f64>) -> HostValue {
+    HostValue::Number(value.into())
+}
+fn b(value: bool) -> HostValue {
+    HostValue::Bool(value)
+}
+fn s(value: impl Into<String>) -> HostValue {
+    HostValue::String(value.into())
+}
+
+impl HostRuntime for CanonicalRuntime<'_> {
+    fn root(&mut self, name: &str) -> Result<HostValue, HostError> {
+        Ok(object(match name {
+            "Events" => HostObject::Events,
+            "Trigger" => HostObject::TriggerClass,
+            "EventType" => HostObject::EventTypeClass,
+            "Gamemode" => HostObject::EventField(super::console_event_objects::EventFieldObject::GamemodeClass),
+            "DataAssetType" => HostObject::EventField(
+                super::console_event_objects::EventFieldObject::DataAssetTypeClass,
+            ),
+            "AdminAction" => HostObject::EventField(
+                super::console_event_objects::EventFieldObject::AdminActionClass,
+            ),
+            "MenuResult" => HostObject::EventField(
+                super::console_event_objects::EventFieldObject::MenuResultClass,
+            ),
+            "ItemStack" => HostObject::ItemStackClass,
+            "Vars" => HostObject::Vars,
+            "Core" => HostObject::Core,
+            "Units" => HostObject::Units,
+            "Team" => HostObject::TeamClass,
+            "Groups" => HostObject::Groups,
+            "ContentType" => HostObject::ContentTypeClass,
+            "TechTree" => HostObject::TechTree,
+            "Items" => HostObject::ContentConstants(ContentType::Item),
+            "Blocks" => HostObject::ContentConstants(ContentType::Block),
+            "UnitTypes" => HostObject::ContentConstants(ContentType::Unit),
+            "Liquids" => HostObject::ContentConstants(ContentType::Liquid),
+            "StatusEffects" => HostObject::ContentConstants(ContentType::Status),
+            _ => return Err(error(format!("Unknown host root '{name}'"))),
+        }))
+    }
+    fn get(&mut self, receiver: &HostObject, name: &str) -> Result<HostValue, HostError> {
+        use HostObject::*;
+        Ok(match receiver {
+            EventField(value) => value.get(name)?,
+            CommandPosition(reference) => {
+                let value = reference.borrow();
+                match name {
+                    "x" => n(value.x),
+                    "y" => n(value.y),
+                    _ => return Err(missing(receiver, name)),
+                }
+            }
+            Bullet(reference) => {
+                let value = self.logic.bullet(reference);
+                match name {
+                    "id" => n(value.id),
+                    "x" => n(value.x),
+                    "y" => n(value.y),
+                    "team" => object(Team(value.team)),
+                    "damage" => n(value.damage),
+                    "time" => n(value.time),
+                    "lifetime" => n(value.lifetime),
+                    "hitSize" => n(value.hit_size),
+                    "absorbed" => b(value.absorbed),
+                    "hit" => b(value.hit),
+                    _ => return Err(missing(receiver, name)),
+                }
+            }
+            Events | TriggerClass | Trigger(_) | EventTypeClass | EventClass(_) | Event(_)
+            | FloorChange(_) | OverlayChange(_) => {
+                return super::console_event_host::event_get(receiver, name);
+            }
+            Vars => match name {
+                "player" => nullable(
+                    self.services
+                        .local_player_id
+                        .map(|id| self.logic.players.players[&id].reference.clone()),
+                    Player,
+                ),
+                "world" => object(World),
+                "state" => object(State),
+                "content" => object(ContentLoader),
+                "net" => object(Net),
+                "tilesize" => n(crate::world::TILE_SIZE),
+                "headless" => b(self.services.headless),
+                _ => return Err(missing(receiver, name)),
+            },
+            Core => match name {
+                "input" => object(Input),
+                "settings" => object(Settings),
+                "bundle" => object(Bundle),
+                _ => return Err(missing(receiver, name)),
+            },
+            Groups => match name {
+                "unit" => object(UnitGroup),
+                "player" => object(PlayerGroup),
+                _ => return Err(missing(receiver, name)),
+            },
+            TeamClass => match name {
+                "all" => HostValue::Array((0..256).map(|id| object(Team(id as TeamId))).collect()),
+                _ => object(Team(match name {
+                    "derelict" => 0,
+                    "sharded" => 1,
+                    "crux" => 2,
+                    "malis" => 3,
+                    "green" => 4,
+                    "blue" => 5,
+                    "neoplastic" => 6,
+                    _ => return Err(missing(receiver, name)),
+                })),
+            },
+            Team(id) => match name {
+                "id" => n(*id),
+                "name" => s(crate::game::Team::get(*id as i32).name.clone()),
+                _ => return Err(missing(receiver, name)),
+            },
+            Player(reference) => {
+                let p = self.logic.players.resolve_handle(reference);
+                match name {
+                    "id" => n(p.id),
+                    "x" => n(p.x),
+                    "y" => n(p.y),
+                    "name" => p.name.clone().map_or(HostValue::Null, s),
+                    "admin" => b(p.admin),
+                    "typing" => b(p.typing),
+                    "shooting" => b(p.shooting),
+                    "boosting" => b(p.boosting),
+                    "mouseX" => n(p.mouse_x),
+                    "mouseY" => n(p.mouse_y),
+                    _ => return Err(missing(receiver, name)),
+                }
+            }
+            Unit(reference) => {
+                let u = self.logic.unit(reference);
+                match name {
+                    "id" => n(u.id),
+                    "x" => n(u.x),
+                    "y" => n(u.y),
+                    "rotation" => n(u.rotation),
+                    "health" => n(u.health),
+                    "maxHealth" => n(u.max_health),
+                    "shield" => n(u.shield_comp.shield),
+                    "dead" => b(u.dead),
+                    "team" => object(Team(u.team)),
+                    "type" => object(Content(ContentValue::Unit(u.type_ref().clone()))),
+                    "ammo" => n(u.ammo),
+                    "elevation" => n(u.elevation),
+                    "hitSize" => n(u.hit_size),
+                    "flag" => n(u.flag),
+                    _ => return Err(missing(receiver, name)),
+                }
+            }
+            Building(reference) => {
+                let v = self.logic.building(reference);
+                match name {
+                    "id" => n(v.id),
+                    "x" => n(v.x),
+                    "y" => n(v.y),
+                    "health" => n(v.health),
+                    "maxHealth" => n(v.max_health),
+                    "dead" => b(v.dead),
+                    "team" => object(Team(v.team)),
+                    "block" => object(Content(ContentValue::Block(v.block.clone()))),
+                    "tile" => nullable(v.tile_ref_opt().cloned(), Tile),
+                    "items" => nullable(v.items.clone(), Items),
+                    "enabled" => b(v.enabled),
+                    "efficiency" => n(v.efficiency),
+                    "rotation" => n(v.rotation),
+                    _ => return Err(missing(receiver, name)),
+                }
+            }
+            Tile(reference) => {
+                let v = self.logic.world.resolve_tile(reference);
+                match name {
+                    "x" => n(v.x),
+                    "y" => n(v.y),
+                    "build" => nullable(v.build.clone(), Building),
+                    "data" => n(v.data),
+                    _ => return Err(missing(receiver, name)),
+                }
+            }
+            State => {
+                let v = &self.logic.state;
+                match name {
+                    "wave" => n(v.wave),
+                    "wavetime" => n(v.wavetime),
+                    "tick" => n(v.tick),
+                    "gameOver" => b(v.game_over),
+                    "enemies" => n(v.enemies),
+                    "rules" => object(EventField(
+                        super::console_event_objects::EventFieldObject::Rules(v.rules.clone()),
+                    )),
+                    _ => return Err(missing(receiver, name)),
+                }
+            }
+            Content(_)
+            | ContentLoader
+            | ContentConstants(_)
+            | ContentType(_)
+            | ContentTypeClass
+            | ContentSequence(_)
+            | TechTree
+            | TechNode(_)
+            | TechNodes { .. }
+            | ItemStackClass
+            | ItemStack(_)
+            | ItemStackArray(_)
+            | ItemStackList(_) => return self.content_get(receiver, name),
+            _ => return Err(missing(receiver, name)),
+        })
+    }
+    fn set(
+        &mut self,
+        receiver: &HostObject,
+        name: &str,
+        value: HostValue,
+    ) -> Result<(), HostError> {
+        use HostObject::*;
+        match receiver {
+            EventField(field) => return field.set(name, value),
+            CommandPosition(reference) => {
+                let mut target = reference.borrow_mut();
+                match name {
+                    "x" => target.x = number(&value)? as f32,
+                    "y" => target.y = number(&value)? as f32,
+                    _ => return Err(missing(receiver, name)),
+                }
+            }
+            Bullet(reference) => {
+                let target = self.logic.bullet_mut(reference);
+                match name {
+                    "x" => target.x = number(&value)? as f32,
+                    "y" => target.y = number(&value)? as f32,
+                    "team" => target.team = team(&value)?,
+                    "damage" => target.damage = number(&value)? as f32,
+                    "time" => target.time = number(&value)? as f32,
+                    "lifetime" => target.lifetime = number(&value)? as f32,
+                    "hitSize" => target.hit_size = number(&value)? as f32,
+                    "absorbed" => target.absorbed = boolean(&value)?,
+                    "hit" => target.hit = boolean(&value)?,
+                    _ => return Err(missing(receiver, name)),
+                }
+            }
+            Event(_) | FloorChange(_) | OverlayChange(_) => {
+                return super::console_event_host::event_set(receiver, name, value);
+            }
+            Player(reference) => {
+                let p = self.logic.players.resolve_handle_mut(reference);
+                match name {
+                    "x" => p.x = number(&value)? as f32,
+                    "y" => p.y = number(&value)? as f32,
+                    "name" => {
+                        p.name = match value {
+                            HostValue::Null => None,
+                            v => Some(string(&v)?.into()),
+                        }
+                    }
+                    "admin" => p.admin = boolean(&value)?,
+                    "typing" => p.typing = boolean(&value)?,
+                    "shooting" => p.shooting = boolean(&value)?,
+                    "boosting" => p.boosting = boolean(&value)?,
+                    "mouseX" => p.mouse_x = number(&value)? as f32,
+                    "mouseY" => p.mouse_y = number(&value)? as f32,
+                    _ => return Err(missing(receiver, name)),
+                }
+            }
+            Unit(reference) => {
+                let u = self.logic.unit_mut(reference);
+                match name {
+                    "x" => u.x = number(&value)? as f32,
+                    "y" => u.y = number(&value)? as f32,
+                    "rotation" => u.rotation = number(&value)? as f32,
+                    "health" => u.health = number(&value)? as f32,
+                    "maxHealth" => u.max_health = number(&value)? as f32,
+                    "shield" => u.shield_comp.shield = number(&value)? as f32,
+                    "dead" => u.dead = boolean(&value)?,
+                    "team" => u.team = team(&value)?,
+                    "ammo" => u.ammo = number(&value)? as f32,
+                    "elevation" => u.elevation = number(&value)? as f32,
+                    "hitSize" => u.hit_size = number(&value)? as f32,
+                    "flag" => u.flag = number(&value)?,
+                    _ => return Err(missing(receiver, name)),
+                }
+            }
+            Building(reference) => {
+                let v = self.logic.building_mut(reference);
+                match name {
+                    "health" => v.health = number(&value)? as f32,
+                    "maxHealth" => v.max_health = number(&value)? as f32,
+                    "enabled" => v.enabled = boolean(&value)?,
+                    "efficiency" => v.efficiency = number(&value)? as f32,
+                    "rotation" => v.rotation = number(&value)? as i32,
+                    _ => return Err(missing(receiver, name)),
+                }
+            }
+            Tile(reference) => {
+                let v = self.logic.world.resolve_tile_mut(reference);
+                match name {
+                    "data" => v.data = number(&value)? as i8,
+                    _ => return Err(missing(receiver, name)),
+                }
+            }
+            State => {
+                let v = &mut self.logic.state;
+                match name {
+                    "wave" => v.wave = number(&value)? as i32,
+                    "wavetime" => v.wavetime = number(&value)? as f32,
+                    "tick" => v.tick = number(&value)?,
+                    "gameOver" => v.game_over = boolean(&value)?,
+                    "enemies" => v.enemies = number(&value)? as i32,
+                    _ => return Err(missing(receiver, name)),
+                }
+            }
+            Content(_) | TechNode(_) | ItemStack(_) | ItemStackArray(_) | ItemStackList(_) => {
+                return self.content_set(receiver, name, value);
+            }
+            _ => return Err(missing(receiver, name)),
+        }
+        Ok(())
+    }
+    fn call(
+        &mut self,
+        receiver: &HostObject,
+        name: &str,
+        args: &[HostValue],
+    ) -> Result<HostValue, HostError> {
+        use HostObject::*;
+        if name == "toString" {
+            return self.to_string(receiver).map(s);
+        }
+        match receiver {
+            EventField(value) => value.call(name, args),
+            Event(_) | EventClass(_) | Trigger(_) => {
+                super::console_event_host::event_call(receiver, name, args)
+            }
+            GameStateValue(value) => Ok(match name {
+                "ordinal" => n(*value as u8),
+                "name" => s(match value {
+                    crate::game::State::Paused => "paused",
+                    crate::game::State::Playing => "playing",
+                    crate::game::State::Menu => "menu",
+                }),
+                _ => return Err(missing(receiver, name)),
+            }),
+            Bullet(reference) => {
+                let value = self.logic.bullet(reference);
+                Ok(match name {
+                    "rotation" => n(value.rotation()),
+                    "isAdded" => b(value.added),
+                    _ => return Err(missing(receiver, name)),
+                })
+            }
+            CommandPosition(reference) => {
+                let mut value = reference.borrow_mut();
+                Ok(match name {
+                    "set" => {
+                        value.x = num(args, 0)?;
+                        value.y = num(args, 1)?;
+                        object(receiver.clone())
+                    }
+                    "add" => {
+                        value.x += num(args, 0)?;
+                        value.y += num(args, 1)?;
+                        object(receiver.clone())
+                    }
+                    "sub" => {
+                        value.x -= num(args, 0)?;
+                        value.y -= num(args, 1)?;
+                        object(receiver.clone())
+                    }
+                    "len" => n((value.x * value.x + value.y * value.y).sqrt()),
+                    "len2" => n(value.x * value.x + value.y * value.y),
+                    _ => return Err(missing(receiver, name)),
+                })
+            }
+            Input if self.services.headless => Err(error("NullPointerException: Core.camera")),
+            Input => Ok(match name {
+                "mouseWorldX" => n(self.mouse_world.0),
+                "mouseWorldY" => n(self.mouse_world.1),
+                _ => return Err(missing(receiver, name)),
+            }),
+            World => Ok(match name {
+                "width" => n(self.logic.world.width()),
+                "height" => n(self.logic.world.height()),
+                "toTile" => n(crate::core::World::to_tile(num(args, 0)?)),
+                "tile" => nullable(
+                    self.logic
+                        .world
+                        .tile(num(args, 0)? as i32, num(args, 1)? as i32)
+                        .map(|v| v.object_ref()),
+                    Tile,
+                ),
+                "tileWorld" => nullable(
+                    self.logic
+                        .world
+                        .tile_world(num(args, 0)?, num(args, 1)?)
+                        .map(|v| v.object_ref()),
+                    Tile,
+                ),
+                "build" => nullable(
+                    self.logic
+                        .world
+                        .build(num(args, 0)? as i32, num(args, 1)? as i32)
+                        .map(|v| v.object_ref()),
+                    Building,
+                ),
+                "buildWorld" => nullable(
+                    self.logic
+                        .world
+                        .build_world(num(args, 0)?, num(args, 1)?)
+                        .map(|v| v.object_ref()),
+                    Building,
+                ),
+                _ => return Err(missing(receiver, name)),
+            }),
+            Player(reference) => self.player_call(reference, name, args),
+            Unit(reference) => self.unit_call(reference, name, args),
+            Building(reference) => self.building_call(reference, name, args),
+            Tile(reference) => self.tile_call(reference, name, args),
+            TeamClass => {
+                if name == "get" {
+                    Ok(object(Team(num(args, 0)? as i32 as u8)))
+                } else {
+                    Err(missing(receiver, name))
+                }
+            }
+            Team(id) => self.team_call(*id, name, args),
+            Items(module) => self.items_call(module, name, args),
+            Units => self.units_call(name, args),
+            UnitGroup | PlayerGroup => self.group_call(receiver, name, args),
+            State => Ok(match name {
+                "isMenu" => b(self.logic.state.is_menu()),
+                "isPlaying" => b(self.logic.state.is_playing()),
+                "isPaused" => b(self.logic.state.is_paused()),
+                "isCampaign" => b(self.logic.state.is_campaign()),
+                _ => return Err(missing(receiver, name)),
+            }),
+            Net => Ok(match name {
+                "active" => b(self.services.net.active()),
+                "client" => b(self.services.net.client()),
+                "server" => b(self.services.net.server()),
+                _ => return Err(missing(receiver, name)),
+            }),
+            Settings => self.settings_call(name, args),
+            Bundle => {
+                let key = string(argument(args, 0)?)?;
+                match name {
+                    "get" => self
+                        .services
+                        .bundle
+                        .get(key)
+                        .map(s)
+                        .ok_or_else(|| error(format!("Missing bundle key '{key}'"))),
+                    "has" => Ok(b(self.services.bundle.get(key).is_some())),
+                    _ => Err(missing(receiver, name)),
+                }
+            }
+            Content(_)
+            | ContentLoader
+            | ContentType(_)
+            | ContentSequence(_)
+            | TechNode(_)
+            | TechNodes { .. }
+            | ItemStackClass
+            | ItemStack(_)
+            | ItemStackArray(_)
+            | ItemStackList(_) => self.content_call(receiver, name, args),
+            _ => Err(missing(receiver, name)),
+        }
+    }
+}
+
+impl CanonicalRuntime<'_> {
+    fn to_string(&mut self, receiver: &HostObject) -> Result<String, HostError> {
+        use crate::arc::util::floating_decimal::float_to_java_string;
+        use HostObject::*;
+        Ok(match receiver {
+            Content(_)
+            | ItemStack(_)
+            | ItemStackArray(_)
+            | ItemStackList(_)
+            | ContentSequence(_)
+            | TechNodes { .. } => {
+                let value = self.content_call(receiver, "toString", &[])?;
+                string(&value)?.into()
+            }
+            EventField(value) => value.display_string(
+                self.services.planets,
+                self.services.presets,
+                self.services.bundle,
+            ),
+            Event(event) => format!(
+                "{}@{:x}",
+                event.full_name().replace(".EventType.", ".EventType$"),
+                event.allocation_id() as u32
+            ),
+            Bullet(reference) => format!("Bullet#{}", self.logic.bullet(reference).id),
+            CommandPosition(reference) => {
+                let value = reference.borrow();
+                format!(
+                    "({},{})",
+                    float_to_java_string(value.x),
+                    float_to_java_string(value.y)
+                )
+            }
+            GameStateValue(value) => match value {
+                crate::game::State::Paused => "paused",
+                crate::game::State::Playing => "playing",
+                crate::game::State::Menu => "menu",
+            }
+            .into(),
+            Player(reference) => {
+                format!("Player#{}", self.logic.players.resolve_handle(reference).id)
+            }
+            Unit(reference) => {
+                let u = self.logic.unit(reference);
+                format!(
+                    "Unit#{}:{} ({}, {})",
+                    u.id,
+                    u.type_ref().declared_name(),
+                    float_to_java_string(u.x),
+                    float_to_java_string(u.y)
+                )
+            }
+            Building(reference) => {
+                let v = self.logic.building(reference);
+                format!(
+                    "Building#{}[{},{}]:{}",
+                    v.id,
+                    v.tile_x(),
+                    v.tile_y(),
+                    v.block.declared_name()
+                )
+            }
+            Team(id) => crate::game::Team::get(*id as i32).name.clone(),
+            Tile(reference) => {
+                let tile = self.logic.world.resolve_tile(reference);
+                let (entity, team) = match &tile.build {
+                    Some(build) => {
+                        let build = self.logic.building(build);
+                        (
+                            super::console_build_classes::build_class_name(
+                                self.logic.world.resolve_block(&build.block),
+                            )?,
+                            build.team,
+                        )
+                    }
+                    None => ("null", crate::game::team::DERELICT),
+                };
+                format!(
+                    "{}:{}:{}[{},{}] entity={}:{}",
+                    tile.floor.declared_name(),
+                    tile.block.declared_name(),
+                    tile.overlay.declared_name(),
+                    tile.x,
+                    tile.y,
+                    entity,
+                    crate::game::Team::get(team as i32).name
+                )
+            }
+            Items(module) => {
+                let entries = (0..module.length())
+                    .filter_map(|id| {
+                        let amount = module.get_id(id as ContentId);
+                        (amount != 0)
+                            .then(|| format!("{}:{amount}", self.logic.world.items[id].name))
+                    })
+                    .collect::<Vec<_>>();
+                format!("ItemModule{{{}}}", entries.join(","))
+            }
+            ContentType(kind) => kind.name().into(),
+            Trigger(trigger) => trigger.name().into(),
+            Vars | Core | Units | Groups | TeamClass | ContentTypeClass | ContentConstants(_)
+            | TechTree | Events | TriggerClass | EventTypeClass | EventClass(_)
+            | ItemStackClass => format!("class {}", receiver.class_name()),
+            // Java Object.toString: class name and this object's runtime-specific
+            // identity hash, never a formatted copy of its mutable fields.
+            _ => {
+                let identity = match receiver {
+                    TechNode(node) => node.identity_hash() as u32,
+                    FloorChange(event) => event.allocation_id() as u32,
+                    OverlayChange(event) => event.allocation_id() as u32,
+                    World => self.logic.world as *const crate::core::World as usize as u32,
+                    State => self.logic.state as *const crate::game::GameState as usize as u32,
+                    Settings => {
+                        self.services.settings as *const crate::arc::settings::Settings as usize
+                            as u32
+                    }
+                    Net => self.services.net as *const crate::net::Net as usize as u32,
+                    Bundle => {
+                        self.services.bundle as *const crate::ui::bundle::Bundle as usize as u32
+                    }
+                    ContentLoader => {
+                        self.services.registry as *const crate::content::ContentRegistry as usize
+                            as u32
+                    }
+                    UnitGroup => self.logic.units.unit_group.allocation_id() as u32,
+                    PlayerGroup => self.logic.players.player_group.allocation_id() as u32,
+                    Input => 0x494e5055,
+                    _ => unreachable!(),
+                };
+                format!(
+                    "{}@{identity:x}",
+                    receiver
+                        .class_name()
+                        .replace(".EventType.", ".EventType$")
+                        .replace(".TechTree.", ".TechTree$")
+                )
+            }
+        })
+    }
+    fn player_call(
+        &mut self,
+        reference: &EntityHandle,
+        name: &str,
+        args: &[HostValue],
+    ) -> Result<HostValue, HostError> {
+        let p = self.logic.players.resolve_handle(reference);
+        Ok(match name {
+            "unit" if args.is_empty() => nullable(p.unit.clone(), HostObject::Unit),
+            "team" if args.is_empty() => object(HostObject::Team(p.team)),
+            "team" => {
+                let id = team(argument(args, 0)?)?;
+                let unit = p.unit.clone();
+                self.logic.players.resolve_handle_mut(reference).team = id;
+                if let Some(unit) = unit {
+                    self.logic.unit_mut(&unit).team = id;
+                }
+                HostValue::Undefined
+            }
+            "core" => nullable(
+                p.core(&self.logic.state, &self.logic.world, &self.logic.units)
+                    .map(|v| v.object_ref()),
+                HostObject::Building,
+            ),
+            "dead" => b(p
+                .unit
+                .as_ref()
+                .is_none_or(|reference| !self.logic.unit(reference).is_valid())),
+            "isLocal" => b(p.local),
+            "isAdded" => b(p.added),
+            "set" => {
+                let x = num(args, 0)?;
+                let y = num(args, 1)?;
+                let p = self.logic.players.resolve_handle_mut(reference);
+                p.x = x;
+                p.y = y;
+                HostValue::Undefined
+            }
+            _ => return Err(missing(&HostObject::Player(reference.clone()), name)),
+        })
+    }
+    fn unit_call(
+        &mut self,
+        reference: &UnitRef,
+        name: &str,
+        args: &[HostValue],
+    ) -> Result<HostValue, HostError> {
+        let u = self.logic.unit(reference);
+        Ok(match name {
+            "isValid" => b(u.is_valid()),
+            "isAdded" => b(u.added),
+            "isFlying" => b(u.is_flying()),
+            "isGrounded" => b(u.is_grounded()),
+            "isPlayer" => b(u.is_player()),
+            "isAI" => b(u.is_ai()),
+            "dst2" => {
+                let dx = u.x - num(args, 0)?;
+                let dy = u.y - num(args, 1)?;
+                n(dx * dx + dy * dy)
+            }
+            "within" => {
+                let dx = u.x - num(args, 0)?;
+                let dy = u.y - num(args, 1)?;
+                let r = num(args, 2)?;
+                b(dx * dx + dy * dy < r * r)
+            }
+            "set" => {
+                let x = num(args, 0)?;
+                let y = num(args, 1)?;
+                let u = self.logic.unit_mut(reference);
+                u.x = x;
+                u.y = y;
+                HostValue::Undefined
+            }
+            "heal" => {
+                let amount = if args.is_empty() {
+                    u.max_health
+                } else {
+                    num(args, 0)?
+                };
+                self.logic.unit_mut(reference).heal(amount);
+                HostValue::Undefined
+            }
+            "healFract" => {
+                let amount = u.max_health * num(args, 0)?;
+                self.logic.unit_mut(reference).heal(amount);
+                HostValue::Undefined
+            }
+            _ => return Err(missing(&HostObject::Unit(reference.clone()), name)),
+        })
+    }
+    fn building_call(
+        &mut self,
+        reference: &BuildingRef,
+        name: &str,
+        args: &[HostValue],
+    ) -> Result<HostValue, HostError> {
+        let v = self.logic.building(reference);
+        Ok(match name {
+            "healthf" => n(v.healthf()),
+            "damaged" => b(v.damaged()),
+            "isValid" => b(self.logic.world.building_is_valid(v)),
+            "isAdded" => b(v.added),
+            "pos" => n(v.tile),
+            "tileX" => n(v.tile_x()),
+            "tileY" => n(v.tile_y()),
+            "heal" => {
+                let amount = if args.is_empty() {
+                    v.max_health
+                } else {
+                    num(args, 0)?
+                };
+                self.logic.building_mut(reference).heal(amount);
+                HostValue::Undefined
+            }
+            _ => return Err(missing(&HostObject::Building(reference.clone()), name)),
+        })
+    }
+    fn tile_call(
+        &mut self,
+        reference: &TileRef,
+        name: &str,
+        _args: &[HostValue],
+    ) -> Result<HostValue, HostError> {
+        let v = self.logic.world.resolve_tile(reference);
+        Ok(match name {
+            "pos" => n(reference.pos()),
+            "worldx" => n(reference.x() as f32 * crate::world::TILE_SIZE),
+            "worldy" => n(reference.y() as f32 * crate::world::TILE_SIZE),
+            "block" => object(HostObject::Content(ContentValue::Block(v.block.clone()))),
+            "floor" => object(HostObject::Content(ContentValue::Block(v.floor.clone()))),
+            "overlay" => object(HostObject::Content(ContentValue::Block(v.overlay.clone()))),
+            "team" => object(HostObject::Team(
+                v.build
+                    .as_ref()
+                    .map_or(crate::game::team::DERELICT, |r| self.logic.building(r).team),
+            )),
+            _ => return Err(missing(&HostObject::Tile(reference.clone()), name)),
+        })
+    }
+    fn team_call(
+        &mut self,
+        id: TeamId,
+        name: &str,
+        _args: &[HostValue],
+    ) -> Result<HostValue, HostError> {
+        let t = Team::get(id as i32);
+        Ok(match name {
+            "core" => nullable(
+                t.core(
+                    &self.logic.state.teams,
+                    &self.logic.world,
+                    &self.logic.units,
+                )
+                .map(|v| v.object_ref()),
+                HostObject::Building,
+            ),
+            "cores" => HostValue::Array(
+                t.cores(&self.logic.state.teams)
+                    .iter()
+                    .cloned()
+                    .map(HostObject::Building)
+                    .map(object)
+                    .collect(),
+            ),
+            "items" => {
+                let empty = ItemModule::canonical_empty(self.logic.world.item_count);
+                object(HostObject::Items(
+                    t.items(
+                        &self.logic.state.teams,
+                        &self.logic.world,
+                        &empty,
+                        &self.logic.units,
+                    )
+                    .share(),
+                ))
+            }
+            "active" => b(t.active(&self.logic.state.teams, &self.logic.state.rules.borrow())),
+            _ => return Err(missing(&HostObject::Team(id), name)),
+        })
+    }
+    fn items_call(
+        &mut self,
+        module: &ItemModule,
+        name: &str,
+        args: &[HostValue],
+    ) -> Result<HostValue, HostError> {
+        let mut module = module.share();
+        Ok(match name {
+            "get" => n(module.get(&self.item_reference(argument(args, 0)?, module.length())?)),
+            "set" => {
+                module.set(
+                    &self.item_reference(argument(args, 0)?, module.length())?,
+                    num(args, 1)? as i32,
+                );
+                HostValue::Undefined
+            }
+            "add" => {
+                module.add(
+                    &self.item_reference(argument(args, 0)?, module.length())?,
+                    num(args, 1)? as i32,
+                );
+                HostValue::Undefined
+            }
+            "remove" => {
+                module.remove(
+                    &self.item_reference(argument(args, 0)?, module.length())?,
+                    num(args, 1)? as i32,
+                );
+                HostValue::Undefined
+            }
+            "clear" => {
+                module.clear();
+                HostValue::Undefined
+            }
+            "total" => n(module.total()),
+            "any" => b(module.any()),
+            "empty" => b(module.empty()),
+            "has" => b(if args.len() == 1 {
+                module.has(&self.item_reference(argument(args, 0)?, module.length())?)
+            } else {
+                module.has_amount(
+                    &self.item_reference(argument(args, 0)?, module.length())?,
+                    num(args, 1)? as i32,
+                )
+            }),
+            "first" => self.item_value(module.first(&self.logic.world.items)),
+            "take" => self.item_value(module.take(&self.logic.world.items)),
+            _ => return Err(missing(&HostObject::Items(module), name)),
+        })
+    }
+    fn item_reference(&self, value: &HostValue, length: usize) -> Result<ContentRef, HostError> {
+        let (id, reference) = match value {
+            HostValue::Object(HostObject::Content(ContentValue::Item(reference))) => {
+                (self.logic.world.items.resolve(reference).id as i32, Some(reference))
+            }
+            HostValue::Number(value) => (*value as i32, None),
+            _ => return Err(error("Expected Item or item index")),
+        };
+        if id < 0 || id as usize >= length {
+            return Err(error(format!("ArrayIndexOutOfBoundsException: {id}")));
+        }
+        Ok(match reference {
+            Some(reference) => reference.clone(),
+            None => self.logic.world.items.current_ref(id as ContentId),
+        })
+    }
+    fn item_value(&self, reference: Option<ContentRef>) -> HostValue {
+        nullable(reference.map(ContentValue::Item), HostObject::Content)
+    }
+    fn units_call(&mut self, name: &str, args: &[HostValue]) -> Result<HostValue, HostError> {
+        match name {
+            "__closestCandidates" => {
+                let target = match argument(args, 0)? {
+                    HostValue::Null => None,
+                    v => Some(team(v)?),
+                };
+                let x = num(args, 1)?;
+                let y = num(args, 2)?;
+                let range = num(args, 3)?;
+                if target == Some(crate::game::team::DERELICT) {
+                    return Ok(HostValue::Array(Vec::new()));
+                }
+                let rectangle = crate::arc::math::geom::Rect::new(
+                    x - range,
+                    y - range,
+                    range * 2.0,
+                    range * 2.0,
+                );
+                // Preserve Teams.present and each TeamData QuadTree traversal order.
+                let values = self
+                    .logic
+                    .state
+                    .teams
+                    .present
+                    .iter()
+                    .copied()
+                    .filter(|id| Some(*id) != target)
+                    .flat_map(|id| {
+                        self.logic
+                            .units
+                            .units_in_rect(&self.logic.world, Some(id), rectangle)
+                    })
+                    .map(HostObject::Unit)
+                    .map(object)
+                    .collect();
+                Ok(HostValue::Array(values))
+            }
+            "__targetable" | "__inFogTo" => {
+                let HostValue::Object(HostObject::Unit(reference)) = argument(args, 0)? else {
+                    return Err(error("Expected Unit"));
+                };
+                let target = match argument(args, 1)? {
+                    HostValue::Null => None,
+                    v => Some(team(v)?),
+                };
+                let u = self.logic.unit(reference);
+                if name == "__targetable" {
+                    // UnitType.targetable does not inspect the targeter, including Java null.
+                    return Ok(b(self
+                        .logic
+                        .units
+                        .resolve_unit_type(u.type_ref())
+                        .targetable(u.has_payload())));
+                }
+                if target == Some(u.team) || !self.logic.state.rules.borrow().fog {
+                    return Ok(b(false));
+                }
+                let visible = |x, y| {
+                    self.logic.fog.is_visible(
+                        target,
+                        x,
+                        y,
+                        &self.logic.state.rules.borrow(),
+                        self.logic.state.is_campaign(),
+                    )
+                };
+                if u.hit_size <= 16.0 {
+                    return Ok(b(!visible(u.x, u.y)));
+                }
+                let offset = u.hit_size / 2.0;
+                Ok(b(![
+                    (1, 0),
+                    (1, 1),
+                    (0, 1),
+                    (-1, 1),
+                    (-1, 0),
+                    (-1, -1),
+                    (0, -1),
+                    (1, -1),
+                ]
+                .iter()
+                .any(|&(x, y)| {
+                    visible(u.x + x as f32 * offset, u.y + y as f32 * offset)
+                })))
+            }
+            _ => Err(missing(&HostObject::Units, name)),
+        }
+    }
+    fn group_call(
+        &mut self,
+        receiver: &HostObject,
+        name: &str,
+        args: &[HostValue],
+    ) -> Result<HostValue, HostError> {
+        match receiver {
+            HostObject::UnitGroup => {
+                let group = &self.logic.units.unit_group;
+                Ok(match name {
+                    "size" => n(group.size() as u32),
+                    "index" => object(HostObject::Unit(
+                        group.index(group_index(args, group.size())?),
+                    )),
+                    "getByID" => nullable(
+                        group.get_by_id(num(args, 0)? as crate::EntityId),
+                        HostObject::Unit,
+                    ),
+                    "__references" => HostValue::Array(
+                        group
+                            .copy()
+                            .into_iter()
+                            .map(HostObject::Unit)
+                            .map(object)
+                            .collect(),
+                    ),
+                    "__eachBegin" => {
+                        group.begin_update();
+                        HostValue::Undefined
+                    }
+                    "__eachNext" => nullable(group.next_update(), HostObject::Unit),
+                    "__eachCurrent" => object(HostObject::Unit(
+                        group.current_update().ok_or_else(|| {
+                            error("ArrayIndexOutOfBoundsException: EntityGroup iteration cursor")
+                        })?,
+                    )),
+                    _ => return Err(missing(receiver, name)),
+                })
+            }
+            HostObject::PlayerGroup => {
+                let group = &self.logic.players.player_group;
+                Ok(match name {
+                    "size" => n(group.size() as u32),
+                    "index" => object(HostObject::Player(
+                        group.index(group_index(args, group.size())?),
+                    )),
+                    "getByID" => nullable(
+                        group.get_by_id(num(args, 0)? as crate::EntityId),
+                        HostObject::Player,
+                    ),
+                    "__references" => HostValue::Array(
+                        group
+                            .handles()
+                            .into_iter()
+                            .map(HostObject::Player)
+                            .map(object)
+                            .collect(),
+                    ),
+                    "__eachBegin" => {
+                        group.begin_update();
+                        HostValue::Undefined
+                    }
+                    "__eachNext" => nullable(group.next_update(), HostObject::Player),
+                    "__eachCurrent" => object(HostObject::Player(
+                        group.current_update().ok_or_else(|| {
+                            error("ArrayIndexOutOfBoundsException: EntityGroup iteration cursor")
+                        })?,
+                    )),
+                    _ => return Err(missing(receiver, name)),
+                })
+            }
+            _ => unreachable!(),
+        }
+    }
+    fn settings_call(&mut self, name: &str, args: &[HostValue]) -> Result<HostValue, HostError> {
+        use crate::arc::settings::SettingValue;
+        let key = string(argument(args, 0)?)?;
+        Ok(match name {
+            "getBool" => b(if args.len() > 1 {
+                self.services
+                    .settings
+                    .get_bool_or(key, boolean(argument(args, 1)?)?)
+            } else {
+                self.services.settings.get_bool(key)
+            }),
+            "getInt" => n(if args.len() > 1 {
+                self.services.settings.get_int_or(key, num(args, 1)? as i32)
+            } else {
+                self.services.settings.get_int(key)
+            }),
+            "getFloat" => n(if args.len() > 1 {
+                self.services.settings.get_float_or(key, num(args, 1)?)
+            } else {
+                self.services.settings.get_float(key)
+            }),
+            "getString" => {
+                if args.len() > 1 {
+                    s(self
+                        .services
+                        .settings
+                        .get_string_or(key, string(argument(args, 1)?)?))
+                } else {
+                    self.services
+                        .settings
+                        .get_string(key)
+                        .map_or(HostValue::Null, s)
+                }
+            }
+            "put" => {
+                let value = match argument(args, 1)? {
+                    HostValue::Bool(v) => SettingValue::Bool(*v),
+                    HostValue::String(v) => SettingValue::String(v.clone()),
+                    HostValue::Number(v)
+                        if v.fract() == 0.0 && *v >= i32::MIN as f64 && *v <= i32::MAX as f64 =>
+                    {
+                        SettingValue::Int(*v as i32)
+                    }
+                    HostValue::Number(v) => SettingValue::Float(*v as f32),
+                    _ => return Err(error("Settings.put expects boolean, number or string")),
+                };
+                self.services.settings.put(key, value);
+                HostValue::Undefined
+            }
+            "remove" => {
+                self.services.settings.remove(key);
+                HostValue::Undefined
+            }
+            _ => return Err(missing(&HostObject::Settings, name)),
+        })
+    }
+}
+
+fn group_index(args: &[HostValue], size: usize) -> Result<usize, HostError> {
+    let index = num(args, 0)? as i32;
+    if index < 0 || index as usize >= size {
+        return Err(error(format!(
+            "IndexOutOfBoundsException: {index}, size: {size}"
+        )));
+    }
+    Ok(index as usize)
+}

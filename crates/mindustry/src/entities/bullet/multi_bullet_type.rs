@@ -10,19 +10,19 @@ pub struct MultiBulletType {
     pub repeat: i32,
 }
 
-impl Default for MultiBulletType {
-    fn default() -> Self {
-        Self::new(Vec::new())
+impl MultiBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(Vec::new(), registry)
     }
 }
 
 impl MultiBulletType {
-    pub fn new(bullets: Vec<ContentId>) -> Self {
-        Self::with_repeat(1, bullets)
+    pub fn new(bullets: Vec<ContentId>, registry: &crate::content::ContentRegistry) -> Self {
+        Self::with_repeat(1, bullets, registry)
     }
-    pub fn with_repeat(repeat: i32, bullets: Vec<ContentId>) -> Self {
+    pub fn with_repeat(repeat: i32, bullets: Vec<ContentId>, registry: &crate::content::ContentRegistry) -> Self {
         Self {
-            base: BulletType::default(),
+            base: BulletType::with_defaults(registry),
             bullets,
             repeat,
         }

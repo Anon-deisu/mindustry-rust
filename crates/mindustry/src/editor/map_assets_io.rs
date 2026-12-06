@@ -11,7 +11,7 @@ use crate::{
     graphics::unit_icons::RgbaImage,
     io::json_reader::{ParseError, parse_hjson_document},
     modding::{
-        data::{Asset, BundleAsset, ContentAsset, DataAssetType, ImageAsset, PatchAsset},
+        data::{Asset, AssetRef, BundleAsset, ContentAsset, DataAssetType, ImageAsset, PatchAsset},
         data_asset_cache::DataAssetCache,
         data_manager::DataManager,
         data_patcher::MAX_IMAGE_SIZE,
@@ -34,7 +34,7 @@ pub trait ImageImportCodec {
 
 #[derive(Debug)]
 pub struct AssetImportReport {
-    pub assets: Vec<Asset>,
+    pub assets: Vec<AssetRef>,
     pub errors: Vec<String>,
     /// MapAudioView returns from the entire chooser callback on name conflict.
     /// Already-added assets remain; its sort/reload/rebuild tail must not run.
@@ -203,7 +203,7 @@ fn import_zip_folder(
             Ok(asset)
         })();
         match result {
-            Ok(asset) => report.assets.push(asset),
+            Ok(asset) => report.assets.push(AssetRef::new(asset)),
             Err(error) => report.errors.push(format!(
                 "Error loading {} asset: {}: {}",
                 if content_type.is_some() {
@@ -247,7 +247,7 @@ pub fn import_files(
                         return Ok(None);
                     }
                     if let Some(other) = manager.assets.iter().chain(&report.assets).find(|asset| {
-                        matches!(asset, Asset::Image(image) if !image.is_generated())
+                        matches!(&*asset.borrow(), Asset::Image(image) if !image.is_generated())
                             && (eq_ignore_case(&asset.base().path, &filename)
                                 || eq_ignore_case(&asset.base().name, name))
                     }) {
@@ -265,7 +265,7 @@ pub fn import_files(
                 FileImport::Bundles => {
                     let text = String::from_utf8_lossy(&fs::read(path)?).into_owned();
                     if manager.assets.iter().chain(&report.assets).any(|asset| {
-                        matches!(asset, Asset::Bundle(_)) && asset.base().path == filename
+                        matches!(&*asset.borrow(), Asset::Bundle(_)) && asset.base().path == filename
                     }) {
                         report
                             .errors
@@ -325,7 +325,7 @@ pub fn import_files(
             }
         })();
         match result {
-            Ok(Some(asset)) => report.assets.push(asset),
+            Ok(Some(asset)) => report.assets.push(AssetRef::new(asset)),
             Ok(None) => {}
             Err(error) => report.errors.push(format!("{}: {}", path.display(), error)),
         }
@@ -339,7 +339,7 @@ pub fn import_files(
             FileImport::Images | FileImport::Sound | FileImport::Music
         )
     {
-        report.assets.sort_by(Asset::compare_to);
+        report.assets.sort_by(|left, right| left.borrow().compare_to(&right.borrow()));
     }
     report
 }
@@ -374,7 +374,7 @@ pub fn import_images_zip(
             let target_path = path_without_extension(&path);
             let name = name_without_extension(&path);
             if let Some(other) = manager.assets.iter().chain(&report.assets).find(|asset| {
-                matches!(asset, Asset::Image(image) if !image.is_generated())
+                matches!(&*asset.borrow(), Asset::Image(image) if !image.is_generated())
                     && (eq_ignore_case(&asset.base().path, target_path)
                         || eq_ignore_case(&asset.base().name, name))
             }) {
@@ -392,22 +392,23 @@ pub fn import_images_zip(
             Ok(Some(Asset::Image(ImageAsset::new(target_path, hash))))
         })();
         match result {
-            Ok(Some(asset)) => report.assets.push(asset),
+            Ok(Some(asset)) => report.assets.push(AssetRef::new(asset)),
             Ok(None) => {}
             Err(error) => report
                 .errors
                 .push(format!("[accent]{path}[white]: {error}")),
         }
     }
-    report.assets.sort_by(Asset::compare_to);
+    report.assets.sort_by(|left, right| left.borrow().compare_to(&right.borrow()));
     Ok(report)
 }
 
 pub fn export_zip(path: &Path, manager: &DataManager, cache: &DataAssetCache) -> io::Result<()> {
     let mut archive = ZipWriter::new(File::create(path)?);
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    for asset in manager.get_all_assets() {
-        let bytes = match asset {
+    for reference in manager.get_all_assets() {
+        let asset = reference.borrow();
+        let bytes = match &*asset {
             Asset::Patch(patch) => patch.data().to_vec(),
             Asset::Content(content) => content.data().to_vec(),
             asset => {
@@ -431,7 +432,8 @@ pub fn export_images_zip(
 ) -> io::Result<()> {
     let mut archive = ZipWriter::new(File::create(path)?);
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    for asset in manager.get_assets(DataAssetType::Image) {
+    for reference in manager.get_assets(DataAssetType::Image) {
+        let asset = reference.borrow();
         let Some(file) = asset.base().cache_file(cache) else {
             continue;
         };
@@ -442,16 +444,16 @@ pub fn export_images_zip(
     Ok(())
 }
 
-pub fn export_asset(path: &Path, asset: &Asset, cache: &DataAssetCache) -> io::Result<()> {
-    match asset {
+pub fn export_asset(path: &Path, asset: &AssetRef, cache: &DataAssetCache) -> io::Result<()> {
+    match &*asset.borrow() {
         Asset::Patch(patch) => fs::write(path, patch.data()),
         Asset::Content(content) => fs::write(path, content.data()),
         asset => fs::copy(asset.base().cache_file_required(cache)?, path).map(|_| ()),
     }
 }
 
-pub fn asset_text(asset: &Asset, cache: &DataAssetCache) -> io::Result<String> {
-    match asset {
+pub fn asset_text(asset: &AssetRef, cache: &DataAssetCache) -> io::Result<String> {
+    match &*asset.borrow() {
         Asset::Patch(patch) => Ok(patch.patch.clone()),
         Asset::Content(content) => Ok(content.data.clone()),
         asset => Ok(

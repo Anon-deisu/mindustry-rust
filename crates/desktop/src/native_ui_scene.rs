@@ -59,20 +59,6 @@ struct PreviewSubmission {
 
 /// All renderer capabilities in this synchronous event scope borrow the same
 /// original Renderer. Each method releases its Ref before another listener runs.
-struct NativeUniverseRegions<'scope, 'renderer> {
-    renderer: &'scope std::cell::RefCell<&'renderer mut crate::renderer::Renderer>,
-}
-impl mindustry::graphics::draw::RegionSource for NativeUniverseRegions<'_, '_> {
-    fn region(&self, name: &str) -> TextureRegion {
-        mindustry::graphics::draw::RegionSource::region(&**self.renderer.borrow(), name)
-    }
-    fn has_region(&self, name: &str) -> bool {
-        mindustry::graphics::draw::RegionSource::has_region(&**self.renderer.borrow(), name)
-    }
-    fn is_found(&self, region: &TextureRegion) -> bool {
-        mindustry::graphics::draw::RegionSource::is_found(&**self.renderer.borrow(), region)
-    }
-}
 struct NativeUniverseMinimap<'scope, 'renderer> {
     renderer: &'scope std::cell::RefCell<&'renderer mut crate::renderer::Renderer>,
 }
@@ -385,7 +371,7 @@ impl Application {
             self.ui.wave_info.set_clipboard_available(clipboard.as_deref());
             let was_shown = self.ui.wave_info.shown;
             let commands = self.ui.wave_info.input(
-                event, &mut self.logic.state.rules, &self.logic.units, &self.content,
+                event, &mut self.logic.state.rules.borrow_mut(), &self.logic.units, &self.content,
                 &mut self.logic.world, &mut self.logic.spawner, &mut self.waves,
                 self.native.as_ref().unwrap().renderer.font_metrics(),
             )?;
@@ -532,7 +518,9 @@ impl Application {
             }
             let actions = self.with_editor_simulation(|editor, logic, services| {
                 let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                    event_owners: mindustry::core::simulation_events::EventOwners::default(),
                     detached_turrets: Vec::new(),
+                    weather: &mut logic.weather,
                     state: &mut logic.state,
                     paths: &mut logic.pathfinder,
                     fog: &mut logic.fog,
@@ -674,7 +662,7 @@ impl Application {
             .and_then(|core| core.items.as_ref())
             .map(|items| {
                 let mut result = ItemSeq::new(self.logic.world.item_count);
-                result.add_module(items);
+                result.add_module(items, &self.logic.world.items);
                 result
             });
         let high_score = self.campaign_high_score();
@@ -714,8 +702,8 @@ impl Application {
                 native.renderer.font_metrics(), &native.renderer);
         }
         if self.ui.editor.info_rules.shown {
-            self.ui.editor.info_rules.draw(&mut self.draw_list, &self.logic.state.rules, &self.ui.bundle, &self.ui.styles);
-            self.ui.editor.info_rules.draw_content(&mut self.draw_list, &self.logic.state.rules, &self.logic, &self.ui.bundle, &self.ui.styles);
+            self.ui.editor.info_rules.draw(&mut self.draw_list, &self.logic.state.rules.borrow(), &self.ui.bundle, &self.ui.styles);
+            self.ui.editor.info_rules.draw_content(&mut self.draw_list, &self.logic.state.rules.borrow(), &self.logic, &self.ui.bundle, &self.ui.styles);
         }
         if self.ui.editor.info_generate.shown {
             self.ui.editor.info_generate.draw(&mut self.draw_list, &self.logic.world, &self.ui.bundle, &self.ui.styles);
@@ -753,7 +741,7 @@ impl Application {
             blocks: &self.logic.world.blocks,
             items: &self.logic.world.items,
             core_items: core_items.as_ref(),
-            infinite_resources: self.logic.state.rules.infinite_resources,
+            infinite_resources: self.logic.state.rules.borrow().infinite_resources,
             power_production: &power,
         };
         self.ui.draw_schematics(
@@ -836,10 +824,10 @@ impl Application {
         if self.ui.effects.shown {
             let size = native.window.inner_size();
             let lighting = mindustry::graphics::light_renderer::Lighting {
-                lighting: self.logic.state.is_game() && self.logic.state.rules.lighting,
-                ambient_light: self.logic.state.rules.ambient_light,
+                lighting: self.logic.state.is_game() && self.logic.state.rules.borrow().lighting,
+                ambient_light: self.logic.state.rules.borrow().ambient_light,
                 draw_light: self.ui.settings.settings.get_bool("drawlight"),
-                enable_light: self.logic.state.is_game() && self.logic.state.rules.lighting,
+                enable_light: self.logic.state.is_game() && self.logic.state.rules.borrow().lighting,
                 screen_width: size.width, screen_height: size.height,
             };
             self.ui.effects.localized = self.ui.settings.settings.get_bool("logiclocalization");
@@ -987,6 +975,11 @@ impl Application {
         // User-requested OS process overlay is screen-space in both world and
         // planet presentation paths, with no dependency on simulation updates.
         let performance_size = native.window.inner_size();
+        self.draw_list.z = Layer::MAX + 3.0;
+        self.ui.console.draw(
+            &mut self.draw_list, &self.ui.styles,
+            native.renderer.font_metrics(), &native.renderer,
+        );
         self.ui.fade_in.draw(
             &mut self.draw_list,
             [performance_size.width as f32, performance_size.height as f32],
@@ -1026,28 +1019,74 @@ impl Application {
             let planet_dialog = &mut self.ui.planet_dialog;
             let settings = &mut self.ui.settings.settings;
             let bundle = &self.ui.bundle;
-            let tree = &self.tech_tree;
+            let tree = &mut self.tech_tree;
+            let registry = &self.content;
+            let script_events = self.script_events.clone();
             let net = &mut self.net;
             let service = &mut self.service;
             let username = &self.os_username;
+            let console_shown = self.ui.console.shown();
             let local_player_id = self.local_player_id;
             let pointer = self.input.pointer;
-            let universe = &self.universe;
+            let universe = &mut self.universe;
+            let net_server = &mut self.net_server;
+            let net_client = &mut self.net_client;
+            let fog_renderer = &mut self.fog_renderer;
+            let player_units = &mut self.player_units;
+            let announcements = self.ui.announcements.clone();
+            let placement = self.ui.placement.categories_handle();
+            let command_selection = self.desktop_input.handler.command_units.clone();
+            let cutscene = self.desktop_input.handler.cutscene.clone();
+            let system_language = self.ui.system_locale.split('_').next().unwrap();
+            let mobile = self.ui.menu.platform.mobile;
             let blocks = &mut self.blocks;
             let window_size = native.window.inner_size();
             let tile_viewport = self.camera.view(window_size.width, window_size.height);
+            let script_cursor = self.camera.world_point(pointer, window_size.width, window_size.height);
             native.renderer.render_planet_scene(&mut scene, |phase, renderer, scene| {
                 {
                     let renderer_cell = std::cell::RefCell::new(&mut *renderer);
-                    let regions = NativeUniverseRegions { renderer: &renderer_cell };
+                    let regions = crate::renderer::marker_runtime::RendererView { owner: &renderer_cell };
+                    let mut marker_graphics = crate::renderer::marker_gpu::NativeMarkerGraphics { renderer: &renderer_cell };
                     let mut minimap = NativeUniverseMinimap { renderer: &renderer_cell };
                     let mut draw = NativeUniverseDrawHost {
                         renderer: &renderer_cell,
                         scene: &mut *scene,
                         params: &mut planet_dialog.state,
                     };
+                    let script_tree = std::cell::RefCell::new(&mut *tree);
                     let mut context = SimulationEventContext {
+                        detached_bullets: Vec::new(),
+                        actions: mindustry::core::simulation_events::ScriptEventActions {
+                            effects: &mut logic.effects,
+                            unit_physics: &mut logic.physics,
+                            net_server: &mut *net_server,
+                            net_client: Some(&mut *net_client),
+                            universe: &mut *universe,
+                            logic_text: mindustry::logic::message_runtime::LogicText {
+                                bundle, icons: &regions, system_language, mobile,
+                            },
+                            marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&regions),
+                            marker_graphics: Some(&mut marker_graphics),
+                            announcements: Some(announcements.clone()),
+                            placement: Some(placement.clone()),
+                            announcement_text: Some(mindustry::ui::announcements::AnnouncementText {
+                                bundle, layout: &regions, icons: &regions,
+                            }),
+                            fog_renderer: Some(&mut *fog_renderer),
+                            player_units: &mut *player_units,
+                            command_selection: Some(command_selection.clone()),
+                            cutscene: Some(cutscene.clone()),
+                            regions: Some(&regions),
+                            effect_viewport: Some(tile_viewport),
+                        },
                         detached_turrets: Vec::new(),
+                        weather: &mut logic.weather,
+                        scripts: mindustry::modding::console_event_host::ScriptEventScope {
+                            registry, tech_tree: &script_tree, bundle,
+                            mouse_world: (script_cursor[0], script_cursor[1]),
+                            headless: false, events: script_events.clone(),
+                        },
                         sound: Some(&mut sound),
                         universe_draw: Some(&mut draw),
                         render: Some(TileRenderContext {
@@ -1072,7 +1111,7 @@ impl Application {
                         net: &mut *net,
                         settings: &mut *settings,
                         service: service.as_mut(),
-                        achievement: AchievementContext { console_shown: false, username },
+                        achievement: AchievementContext { console_shown, username },
                         detached_units: Vec::new(),
                         detached_buildings: Vec::new(),
                     };
@@ -1198,7 +1237,7 @@ impl Application {
     fn schematic_ui_context(&self, clipboard_available: bool) -> SchematicContext {
         SchematicContext {
             menu: self.logic.state.is_menu(),
-            schematics_allowed: self.logic.state.rules.schematics_allowed,
+            schematics_allowed: self.logic.state.rules.borrow().schematics_allowed,
             clipboard_available,
             workshop: self.ui.menu.platform.steam,
         }
@@ -1212,7 +1251,7 @@ impl Application {
                 && content.unlocked_now_rules(
                     self.logic.state.is_campaign(),
                     self.logic.network_client,
-                    &self.logic.state.rules.researched,
+                    &self.logic.state.rules.borrow().researched,
                 )
                 && content_icons.has_unicode_str(&content.name)
             {
@@ -1236,13 +1275,13 @@ impl Application {
         for block in self.logic.world.blocks.iter() {
             add(
                 &block.content,
-                block.is_hidden(&self.logic.state.rules, Some(&visibility), advanced),
+                block.is_hidden(&self.logic.state.rules.borrow(), Some(&visibility), advanced),
             );
         }
         for unit in self.logic.units.unit_types.values() {
             add(&unit.unlockable, unit.is_hidden());
         }
-        for status in &self.logic.units.status_effects {
+        for status in self.logic.units.status_effects.active() {
             add(&status.unlockable, status.is_hidden());
         }
         result
@@ -1291,7 +1330,7 @@ impl Application {
         self.desktop_input.handler.plan_config.borrow_mut().update(
             delta_seconds, &self.logic.world, &self.logic.units, &unlock,
             &mindustry::world::plan_configuration::PlanConfigurationContext {
-                rules: &self.logic.state.rules,
+                rules: &self.logic.state.rules.borrow(),
                 visibility: Some(&visibility),
                 advanced_launch_pad_unlocked: advanced,
                 planet: Some(self.logic.state.get_planet()),
@@ -1367,6 +1406,13 @@ impl Application {
                     "Map objective content must name canonical UnlockableContent: {key:?}"
                 ),
             },
+        );
+        self.desktop_input.draw_schematic_controls(
+            &mut self.draw_list, native_size.width as f32,
+            self.native.as_ref().unwrap().window.scale_factor() as f32 * self.ui_scale,
+            self.input.pointer, self.ui.hud.shown(), self.ui.settings.settings.get_bool("hints"),
+            &self.bindings, &self.ui.bundle, &self.ui.styles,
+            self.native.as_ref().unwrap().renderer.font_metrics(),
         );
         self.desktop_input.draw_schematic_controls(
             &mut self.draw_list, native_size.width as f32,
@@ -1452,7 +1498,7 @@ impl Application {
         plan_config.draw(
             &mut self.draw_list, &self.logic.world, &self.logic.units, &unlock,
             &mindustry::world::plan_configuration::PlanConfigurationContext {
-                rules: &self.logic.state.rules,
+                rules: &self.logic.state.rules.borrow(),
                 visibility: Some(&visibility),
                 advanced_launch_pad_unlocked: advanced,
                 planet: Some(self.logic.state.get_planet()),
@@ -1540,7 +1586,7 @@ fn hud_player_display(logic: &Logic, player_id: mindustry::EntityId) -> HudPlaye
         proxy.ammof()
     } else if has_payloads {
         let unit = unit.unwrap();
-        unit.payload_used(&logic.world.blocks)
+        unit.payload_used(&logic.world, &logic.units)
             / logic.units.resolve_unit_type(unit.type_ref()).payload_capacity
     } else {
         health_fraction

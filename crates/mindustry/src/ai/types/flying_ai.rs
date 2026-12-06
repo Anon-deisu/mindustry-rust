@@ -71,8 +71,8 @@ impl FlyingAI {
             }
         }
         if self.base.target.is_none()
-            && context.state.rules.waves
-            && unit.team == context.state.rules.default_team
+            && context.state.rules.borrow().waves
+            && unit.team == context.state.rules.borrow().default_team
         {
             if let Some(spawner) = context.closest_spawner(unit.x, unit.y) {
                 self.base.move_to(
@@ -80,7 +80,7 @@ impl FlyingAI {
                     definition,
                     context,
                     spawner,
-                    context.state.rules.drop_zone_radius + 130.0,
+                    context.state.rules.borrow().drop_zone_radius + 130.0,
                     100.0,
                     unit.is_flying(),
                     None,
@@ -113,9 +113,9 @@ impl AITargeting for FlyingTargeting {
         {
             return core;
         }
-        if context.state.rules.random_wave_ai {
+        if context.state.rules.borrow().random_wave_ai {
             let seed = unit.type_id() as i32
-                + if context.state.rules.waves {
+                + if context.state.rules.borrow().waves {
                     context.state.wave
                 } else {
                     unit.id as i32

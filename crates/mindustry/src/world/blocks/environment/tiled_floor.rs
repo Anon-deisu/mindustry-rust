@@ -13,9 +13,9 @@ pub struct TiledFloor {
     pub max_size: i32,
 }
 impl TiledFloor {
-    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
+    pub fn new(block: &mut Block, air: &ContentRef, registry: &crate::content::ContentRegistry) -> Self {
         Self {
-            floor: Floor::new(block, air),
+            floor: Floor::new(block, air, registry),
             max_size: 3,
         }
     }
@@ -24,8 +24,9 @@ impl TiledFloor {
         air: &ContentRef,
         variants: i32,
         max_size: i32,
+        registry: &crate::content::ContentRegistry,
     ) -> Self {
-        let mut floor = Self::new(block, air);
+        let mut floor = Self::new(block, air, registry);
         block.variants = variants;
         floor.max_size = max_size;
         floor

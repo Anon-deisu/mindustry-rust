@@ -76,16 +76,19 @@ impl BuildingConfigValue {
             Self::Clear => Object::Null,
             Self::Integer(value) => Object::Integer(value),
             Self::Boolean(value) => Object::Boolean(value),
+            Self::Content(ContentValue::Item(reference)) => Object::Item(reference),
+            Self::Content(ContentValue::Liquid(reference)) => Object::Liquid(reference),
+            Self::Content(ContentValue::Status(reference)) => Object::Status(reference),
             Self::Content(ContentValue::Block(reference)) => Object::Block(reference),
             Self::Content(ContentValue::Weather(reference)) => Object::Weather(reference),
             Self::Content(ContentValue::TeamEntry(reference)) => Object::TeamEntry(reference),
             Self::Content(ContentValue::Unit(reference)) => Object::UnitType(reference),
             Self::Content(ContentValue::Other(key)) => Object::Content(key.content_type, key.id),
-            Self::Ints(values) => Object::Ints(values),
-            Self::Point2Array(points) => Object::Point2Array(points),
+            Self::Ints(values) => Object::Ints(values.into()),
+            Self::Point2Array(points) => Object::Point2Array(points.into_iter().map(Into::into).collect()),
             Self::UnitCommand(command) => Object::UnitCommand(command as u16),
             Self::Text(text) => Object::String(text),
-            Self::Bytes(bytes) => Object::Bytes(bytes),
+            Self::Bytes(bytes) => Object::Bytes(bytes.into()),
         }
     }
 }
@@ -332,7 +335,7 @@ impl BlockConfigFragment {
         }
         match block.subclass.as_deref() {
             Some("LogicBlock") => {
-                if same || !LogicBlock::accessible(block, &context.game.rules) {
+                if same || !LogicBlock::accessible(block, &context.game.rules.borrow()) {
                     self.hide_config();
                     return false;
                 }
@@ -341,13 +344,13 @@ impl BlockConfigFragment {
                 else {
                     unreachable!()
                 };
-                if definition.valid_link(building, world, Some(other), &context.game.rules) {
+                if definition.valid_link(building, world, Some(other), &context.game.rules.borrow()) {
                     self.configure(id, BuildingConfigValue::Integer(other.tile));
                     return false;
                 }
             }
             Some("MessageBlock") => {
-                if same || !MessageBlock::accessible(block, &context.game.rules) {
+                if same || !MessageBlock::accessible(block, &context.game.rules.borrow()) {
                     self.hide_config();
                     return false;
                 }
@@ -412,7 +415,7 @@ impl BlockConfigFragment {
             return false;
         }
         if block.subclass.as_deref() == Some("SwitchBlock") {
-            if SwitchBlock::accessible(block, &context.game.rules) {
+            if SwitchBlock::accessible(block, &context.game.rules.borrow()) {
                 self.actions
                     .push(BuildingConfigCommand::ConfigureWithSound {
                         building: build.reference.clone(),
@@ -453,23 +456,23 @@ impl BlockConfigFragment {
                 else {
                     unreachable!()
                 };
-                if !state.can_set_command(definition, build.team, context.units, context.game) {
+                if !state.can_set_command(definition, build.team, world, context.units, context.game) {
                     return false;
                 }
                 Panel::Reconstructor
             }
-            Some("LogicBlock") if LogicBlock::accessible(block, &context.game.rules) => {
+            Some("LogicBlock") if LogicBlock::accessible(block, &context.game.rules.borrow()) => {
                 Panel::Logic
             }
-            Some("MessageBlock") if MessageBlock::accessible(block, &context.game.rules) => {
+            Some("MessageBlock") if MessageBlock::accessible(block, &context.game.rules.borrow()) => {
                 Panel::Message
             }
             Some("CanvasBlock") => Panel::Canvas,
             Some("LightBlock") => Panel::Light,
             Some("TargetDummy") => Panel::Dummy,
             Some("CoreBlock") => {
-                if !context.game.rules.core_build_and_config
-                    || (build.team == context.game.rules.default_team
+                if !context.game.rules.borrow().core_build_and_config
+                    || (build.team == context.game.rules.borrow().default_team
                         && context.game.teams.cores(build.team).len() == 1)
                 {
                     self.hide_config();
@@ -500,7 +503,7 @@ impl BlockConfigFragment {
                 icon: Some("upOpen"),
                 enabled: true,
                 command: CampaignBuildConfigCommand::ChooseLaunchDestination {
-                    source: context.game.rules.sector.unwrap(),
+                    source: context.game.rules.borrow().sector.unwrap(),
                 },
             });
         }
@@ -525,7 +528,7 @@ impl BlockConfigFragment {
                 .iter()
                 .map(|plan| context.units.resolve_unit_type(&plan.unit))
                 .filter(|unit| {
-                    unit.unlocked_now(unlocks) && !context.game.rules.is_unit_banned(&unit.reference())
+                    unit.unlocked_now(unlocks) && !context.game.rules.borrow().is_unit_banned(&unit.reference())
                 })
                 .count();
             self.factory_columns = count.min(block.selection_columns as usize).max(2);
@@ -579,7 +582,7 @@ impl BlockConfigFragment {
         context: &'a BuildingConfigContext<'_>,
     ) -> Vec<SelectableContent<'a>> {
         let building = world.resolve_building_ref(context.units, self.actor_ref.as_ref().unwrap(), None);
-        let rules = &context.game.rules;
+        let rules = &context.game.rules.borrow();
         let visible = |block: &crate::world::Block| {
             block.is_visible(
                 rules,
@@ -703,7 +706,7 @@ impl BlockConfigFragment {
             let CargoState::UnloadPoint(state) = &*body else {
                 unreachable!("cargo unload configuration owns its original item state");
             };
-            return state.item.map(|id| ContentValue::Other(ContentKey { content_type: ContentType::Item, id }));
+            return state.item.clone().map(ContentValue::Item);
         }
         if self.panel == Some(Panel::Factory) {
             let definition = world.payloads.definitions[&world.resolve_building_ref(units, self.actor_ref.as_ref().unwrap(), None).block.object_id()].borrow();
@@ -728,6 +731,9 @@ impl BlockConfigFragment {
             match crate::world::building_configuration::configuration_for_reference(world, units, self.actor_ref.as_ref().unwrap())
                 .expect("registered content configuration provider")
             {
+                Object::Item(reference) => Some(ContentValue::Item(reference)),
+                Object::Liquid(reference) => Some(ContentValue::Liquid(reference)),
+                Object::Status(reference) => Some(ContentValue::Status(reference)),
                 Object::Block(reference) => Some(ContentValue::Block(reference)),
                 Object::Weather(reference) => Some(ContentValue::Weather(reference)),
                 Object::TeamEntry(reference) => Some(ContentValue::TeamEntry(reference)),
@@ -783,7 +789,7 @@ impl BlockConfigFragment {
                     unreachable!()
                 };
                 let unit = state
-                    .output_unit(definition, building.team, context.units, context.game)
+                    .output_unit(definition, building.team, world, context.units, context.game)
                     .map(|reference| context.units.resolve_unit_type(&reference));
                 (
                     unit.map_or_else(
@@ -835,7 +841,7 @@ impl BlockConfigFragment {
         let block = world.resolve_block(&build.block);
         if block.is_air()
             || !world.building_is_valid(build)
-            || (self.panel == Some(Panel::Core) && !context.game.rules.core_build_and_config)
+            || (self.panel == Some(Panel::Core) && !context.game.rules.borrow().core_build_and_config)
         {
             self.hide_config();
             return;

@@ -101,20 +101,15 @@ fn map_owns_heat(world: &World, reference: &BuildingRef, detached: Option<&Build
 
 fn heat_state<'a>(
     world: &'a World,
-    access: &'a UnitCombatAccess<'_>,
+    _access: &'a UnitCombatAccess<'_>,
     reference: &BuildingRef,
-    detached_unit: Option<&'a Unit>,
+    _detached_unit: Option<&'a Unit>,
     detached_building: Option<&Building>,
 ) -> &'a HeatState {
     if map_owns_heat(world, reference, detached_building) {
         return &world.production.heat_states[&reference.id()];
     }
-    use crate::world::building_ref::find_in_unit;
-    let parts = crate::world::blocks::defense::block_unit_world::building_ref_parts(world, access);
-    let payload = detached_unit
-        .and_then(|unit| find_in_unit(unit, reference))
-        .or_else(|| parts.find_payload(reference))
-        .unwrap();
+    let payload = world.building_owned_state(reference).unwrap();
     payload.production.as_ref().unwrap().heat.as_ref().unwrap()
 }
 

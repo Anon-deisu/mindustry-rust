@@ -3,7 +3,7 @@
 //! Synchronous liquid calls retain each receiver across unlock and damage listeners.
 use super::LiquidWorldView;
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     arc::{graphics::Color, math::Mathf},
     core::{World, runtime_context::UnitFrameContext},
     ctype::RuntimeUnlockContext,
@@ -52,7 +52,7 @@ impl LiquidWorldView<RefKey> for TransferView<'_, '_> {
     fn is_liquid_junction(&self, key: RefKey) -> bool {
         matches!(self.state(key), Some(LogisticsState::LiquidJunction))
     }
-    fn accept_liquid(&self, destination: RefKey, source: RefKey, liquid: ContentId) -> bool {
+    fn accept_liquid(&self, destination: RefKey, source: RefKey, liquid: &ContentRef) -> bool {
         let building = ItemWorldView::building(self, destination);
         if let Some(result) = self.world.defense.accept_liquid(building, liquid) {
             return result;
@@ -61,7 +61,7 @@ impl LiquidWorldView<RefKey> for TransferView<'_, '_> {
             if let Some(result) = self.world.production.accept_liquid_state(
                 building,
                 state,
-                &self.world.liquids[liquid as usize],
+                self.world.liquids.resolve(liquid),
             ) {
                 return result;
             }
@@ -121,7 +121,7 @@ impl LiquidWorldView<RefKey> for TransferView<'_, '_> {
             _ => building.accept_liquid(self.world.resolve_block(&building.block), liquid),
         }
     }
-    fn liquid_destination(&self, destination: RefKey, source: RefKey, liquid: ContentId) -> RefKey {
+    fn liquid_destination(&self, destination: RefKey, source: RefKey, liquid: &ContentRef) -> RefKey {
         if self.is_liquid_junction(destination) {
             super::LiquidJunctionBuild::liquid_destination(self, destination, source, liquid)
         } else {
@@ -135,7 +135,7 @@ pub fn accept_liquid_ref(
     access: &mut UnitCombatAccess<'_>,
     destination: &BuildingRef,
     source: &BuildingRef,
-    liquid: ContentId,
+    liquid: &ContentRef,
     mut detached_unit: Option<&mut Unit>,
     mut detached_building: Option<&mut Building>,
 ) -> bool {
@@ -162,7 +162,7 @@ pub fn liquid_destination_ref(
     access: &mut UnitCombatAccess<'_>,
     destination: &BuildingRef,
     source: &BuildingRef,
-    liquid: ContentId,
+    liquid: &ContentRef,
     mut detached_unit: Option<&mut Unit>,
     mut detached_building: Option<&mut Building>,
 ) -> BuildingRef {
@@ -200,12 +200,12 @@ pub fn liquid_destination_ref(
 }
 pub fn handle_liquid_ref(
     world: &mut World,
-    _combat: &mut CombatWorld,
+    combat: &mut CombatWorld,
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     destination: &BuildingRef,
     _source: &BuildingRef,
-    liquid: ContentId,
+    liquid: &ContentRef,
     amount: f32,
     mut detached_unit: Option<&mut Unit>,
     mut detached_building: Option<&mut Building>,
@@ -243,6 +243,7 @@ pub fn handle_liquid_ref(
         frame.fire_trigger_with_detached(
             world,
             access,
+            combat,
             crate::game::event_type::Trigger::TurretCool,
             detached_unit.as_deref_mut(),
             detached_building.as_deref_mut(),
@@ -260,7 +261,7 @@ pub fn transfer_liquid_ref(
     frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
     destination: &BuildingRef,
-    liquid: ContentId,
+    liquid: &ContentRef,
     amount: f32,
     mut detached_unit: Option<&mut Unit>,
     mut detached_building: Option<&mut Building>,
@@ -319,7 +320,7 @@ pub fn dump_liquid_ref(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
-    liquid: ContentId,
+    liquid: &ContentRef,
     scaling: f32,
     output_dir: i32,
     mut detached_unit: Option<&mut Unit>,
@@ -338,10 +339,10 @@ pub fn dump_liquid_ref(
     }
     if !frame.services.net.client()
         && frame.state.is_campaign()
-        && building.team == frame.state.rules.default_team
+        && building.team == frame.state.rules.borrow().default_team
     {
         let mut unlocked = None;
-        world.liquids[liquid as usize]
+        world.liquids.resolve(liquid)
             .unlockable
             .unlock(&mut RuntimeUnlockContext {
                 state: frame.state,
@@ -354,7 +355,7 @@ pub fn dump_liquid_ref(
                 world,
                 access,
                 combat,
-                &mut UnlockEvent { content },
+                &mut UnlockEvent::new(content),
                 detached_unit.as_deref_mut(),
                 detached_building.as_deref_mut(),
                 None,
@@ -460,7 +461,7 @@ pub fn move_liquid_ref(
     frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
     destination: &BuildingRef,
-    liquid: ContentId,
+    liquid: &ContentRef,
     delta: f32,
     mut detached_unit: Option<&mut Unit>,
     mut detached_building: Option<&mut Building>,
@@ -547,8 +548,8 @@ pub fn move_liquid_ref(
         && fraction > 0.1
     {
         let (x, y) = ((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
-        let other = &world.liquids[b.liquids.as_ref().unwrap().current() as usize];
-        let current = &world.liquids[liquid as usize];
+        let other = world.liquids.resolve(b.liquids.as_ref().unwrap().current());
+        let current = world.liquids.resolve(liquid);
         let burns = other.block_reactive
             && current.block_reactive
             && ((other.flammability > 0.3 && current.temperature > 0.7)
@@ -610,7 +611,7 @@ pub fn move_liquid_forward_ref(
     frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
     leaks: bool,
-    liquid: ContentId,
+    liquid: &ContentRef,
     delta: f32,
     mut detached_unit: Option<&mut Unit>,
     mut detached_building: Option<&mut Building>,

@@ -11,7 +11,7 @@ use crate::{
     net::{administration::{ActionType, PlayerAction}, arc_net_provider::ConnectionId,
         rpc::RpcPacket, rpc_schema::RpcId, validate_exception::ValidateException},
     type_::UnitEntityKind,
-    world::{BuildingRef, TILE_SIZE, blocks::payloads::Payload, build::Build, meta::BuildVisibility},
+    world::{BuildingRef, TILE_SIZE, build::Build, meta::BuildVisibility},
 };
 use std::io;
 
@@ -57,7 +57,7 @@ pub fn read_call(
             | RpcId::RequestBuildPayload | RpcId::RequestDropPayload)
         {
             match connection {
-                Some(connection) => frame.services.net.connections[&connection].player,
+                Some(connection) => frame.services.net.connections.get(&connection).unwrap().player,
                 None => {
                     let id = input.read_i32()?;
                     frame.players.player_group.contains(id).then_some(id)
@@ -67,24 +67,24 @@ pub fn read_call(
         Ok(match packet.id {
             RpcId::RequestUnitPayload => PayloadCall::RequestUnit { player,
                 target: player_serialization::read_unit_reference(input, world, units,
-                    &frame.state.rules, frame.services.player_units)? },
+                    &frame.state.rules.borrow(), frame.services.player_units)? },
             RpcId::RequestBuildPayload => PayloadCall::RequestBuild { player,
                 build: world.build_at(input.read_i32()?).map(|build| build.object_ref()) },
             RpcId::RequestDropPayload => PayloadCall::RequestDrop {
                 player, x: input.read_f32()?, y: input.read_f32()? },
             RpcId::PickedUnitPayload => PayloadCall::PickedUnit {
                 unit: player_serialization::read_unit_reference(input, world, units,
-                    &frame.state.rules, frame.services.player_units)?,
+                    &frame.state.rules.borrow(), frame.services.player_units)?,
                 target: player_serialization::read_unit_reference(input, world, units,
-                    &frame.state.rules, frame.services.player_units)? },
+                    &frame.state.rules.borrow(), frame.services.player_units)? },
             RpcId::PickedBuildPayload => PayloadCall::PickedBuild {
                 unit: player_serialization::read_unit_reference(input, world, units,
-                    &frame.state.rules, frame.services.player_units)?,
+                    &frame.state.rules.borrow(), frame.services.player_units)?,
                 build: world.build_at(input.read_i32()?).map(|build| build.object_ref()),
                 on_ground: input.read_bool()? },
             RpcId::PayloadDropped => PayloadCall::Dropped {
                 unit: player_serialization::read_unit_reference(input, world, units,
-                    &frame.state.rules, frame.services.player_units)?,
+                    &frame.state.rules.borrow(), frame.services.player_units)?,
                 x: input.read_f32()?, y: input.read_f32()? },
             _ => unreachable!("payload dispatcher accepts its six generated RPCs"),
         })
@@ -208,8 +208,8 @@ fn apply(
             let building = world.resolve_building_ref(units, build, None);
             if Teams::can_interact(unit.team, building.team) {
                 let definition = units.resolve_unit_type(unit.type_ref());
-                let on_ground = if world.building_payload(building.id).map_err(io::Error::other)?
-                    .is_some_and(|payload| unit.can_pickup_payload(definition, payload, world))
+                let on_ground = if world.building_payload_ref(units, build, None).map_err(io::Error::other)?
+                    .is_some_and(|payload| unit.can_pickup_payload(&payload, definition, world, units))
                 { Some(false) } else if can_pickup_building(world, units, unit, build)? {
                     Some(true)
                 } else { None };
@@ -261,12 +261,12 @@ fn apply(
                 let pick_up = if *on_ground {
                     can_pickup_building(world, units, original, build)?
                 } else {
-                    world.building_payload(build.id()).map_err(io::Error::other)?
-                        .is_some_and(|payload| original.can_pickup_payload(units.resolve_unit_type(original.type_ref()), payload, world))
+                    world.building_payload_ref(units, build, None).map_err(io::Error::other)?
+                        .is_some_and(|payload| original.can_pickup_payload(&payload, units.resolve_unit_type(original.type_ref()), world, units))
                 };
                 if pick_up {
                     let (mut unit, occupied) = units.take_group_unit(carrier);
-                    let result = units.pickup_build_payload(world, &mut unit, build.id(), *on_ground, combat, frame)
+                    let result = units.pickup_build_payload_ref(world, &mut unit, build, *on_ground, combat, frame)
                         .map_err(io::Error::other);
                     units.restore_updated_unit(unit, occupied);
                     result?;
@@ -296,9 +296,9 @@ fn can_pickup_building(world: &World, units: &UnitWorld, unit: &Unit, reference:
     let building = world.resolve_building_ref(units, reference, None);
     let block = world.resolve_block(&building.block);
     Ok(!matches!(block.build_visibility, BuildVisibility::Hidden)
-        && world.building_can_pickup(building.id).map_err(io::Error::other)?
+        && world.building_can_pickup_ref(units, reference, None).map_err(io::Error::other)?
         && building.team == unit.team
-        && unit.payload_used(&world.blocks) + (block.size * block.size) as f32 * TILE_SIZE * TILE_SIZE
+        && unit.payload_used(world, units) + (block.size * block.size) as f32 * TILE_SIZE * TILE_SIZE
             <= units.resolve_unit_type(unit.type_ref()).payload_capacity + 0.001)
 }
 
@@ -348,8 +348,8 @@ pub fn try_pickup_payload(
     } else if let Some(building) = world.build_world(unit.x, unit.y) {
         let reference = building.object_ref();
         if Teams::can_interact(unit.team, building.team)
-            && (world.building_payload(building.id).map_err(io::Error::other)?
-                .is_some_and(|payload| unit.can_pickup_payload(definition, payload, world))
+            && (world.building_payload_ref(units, &reference, None).map_err(io::Error::other)?
+                .is_some_and(|payload| unit.can_pickup_payload(&payload, definition, world, units))
                 || can_pickup_building(world, units, unit, &reference)?)
         {
             call(frame, world, units, combat, PayloadCall::RequestBuild { player: Some(player), build: Some(reference) })?;
@@ -367,7 +367,7 @@ pub fn try_drop_payload(
     // DesktopInput.updateMovement calls WeaponsComp.aim immediately before
     // cargo input. Its clamped aim vector is the Tmp.v1 read by canDropPayload.
     let aim_offset = Vec2::new(unit.aim_x - unit.x, unit.aim_y - unit.y);
-    let can_drop = can_drop_payload(frame, world, units, &mut unit, aim_offset);
+    let can_drop = can_drop_payload(frame, world, units, combat, &mut unit, aim_offset);
     units.restore_updated_unit(unit, occupied);
     if can_drop? {
         let player_unit = frame.players.player(player);
@@ -378,7 +378,7 @@ pub fn try_drop_payload(
 }
 
 fn can_drop_payload(
-    frame: &mut UnitFrameContext<'_, '_>, world: &mut World, units: &mut UnitWorld, carrier: &mut Unit,
+    frame: &mut UnitFrameContext<'_, '_>, world: &mut World, units: &mut UnitWorld, combat: &mut CombatWorld, carrier: &mut Unit,
     aim_offset: Vec2,
 ) -> io::Result<bool> {
     if carrier.payloads.is_empty() { return Ok(false); }
@@ -386,32 +386,34 @@ fn can_drop_payload(
         .filter(|building| building.team == carrier.team).map(|building| building.object_ref())
     {
         let index = carrier.payloads.len() - 1;
-        if world.accept_carrier_payload_ref(&receiver, &receiver, carrier, index, units, frame)
+        if world.accept_carrier_payload_ref(&receiver, &receiver, carrier, index, units, combat, frame)
             .map_err(io::Error::other)? { return Ok(true); }
     }
-    match carrier.payloads.last().unwrap() {
-        Payload::Build(payload) => {
-            let block = world.resolve_block(&payload.build.block);
-            let (x, y) = (World::to_tile(carrier.x - block.offset), World::to_tile(carrier.y - block.offset));
-            let visibility = crate::core::logic::frame_build_visibility(world, frame);
-            let environment = crate::core::logic::frame_build_environment(world, frame, &visibility);
-            Ok(world.tile(x, y).is_some() && Build::valid_place_with_detached(
-                &environment.context(world, units), &payload.build.block, payload.build.team,
-                x, y, payload.build.rotation, false, true, Some(carrier)))
-        }
-        Payload::Unit(payload) => {
-            let unit = &payload.unit;
-            let definition = units.resolve_unit_type(unit.type_ref());
-            let size = unit.physic_size();
-            let area = Rect::new(carrier.x - size / 2.0, carrier.y - size / 2.0, size, size);
-            let detached = [&*carrier];
-            let count = units.units_in_rect_with_detached(world, None, area, &detached).iter()
-                .filter(|reference| {
-                    let other = units.resolve_ref_with_detached(world, reference, &detached);
-                    other.is_grounded() && other.hit_size > 14.0
-                }).count();
-            Ok(unit.can_pass(World::to_tile(carrier.x + aim_offset.x),
-                World::to_tile(carrier.y + aim_offset.y), definition, world) && count <= 1)
-        }
+    let payload = carrier.payloads.last().unwrap();
+    if let Some(reference) = payload.building_ref() {
+        let building = world.resolve_building_ref_with_detached(
+            units, &reference, &[], &[&*carrier], &[],
+        );
+        let block = world.resolve_block(&building.block);
+        let (x, y) = (World::to_tile(carrier.x - block.offset), World::to_tile(carrier.y - block.offset));
+        let visibility = crate::core::logic::frame_build_visibility(world, frame);
+        let environment = crate::core::logic::frame_build_environment(world, frame, &visibility);
+        Ok(world.tile(x, y).is_some() && Build::valid_place_with_detached(
+            &environment.context(world, units), &building.block, building.team,
+            x, y, building.rotation, false, true, Some(carrier)))
+    } else {
+        let reference = payload.unit_ref().unwrap();
+        let unit = units.resolve_ref(world, &reference, Some(carrier));
+        let definition = units.resolve_unit_type(unit.type_ref());
+        let size = unit.physic_size();
+        let area = Rect::new(carrier.x - size / 2.0, carrier.y - size / 2.0, size, size);
+        let detached = [&*carrier];
+        let count = units.units_in_rect_with_detached(world, None, area, &detached).iter()
+            .filter(|reference| {
+                let other = units.resolve_ref_with_detached(world, reference, &detached);
+                other.is_grounded() && other.hit_size > 14.0
+            }).count();
+        Ok(unit.can_pass(World::to_tile(carrier.x + aim_offset.x),
+            World::to_tile(carrier.y + aim_offset.y), definition, world) && count <= 1)
     }
 }

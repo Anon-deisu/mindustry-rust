@@ -33,15 +33,15 @@ pub struct MassDriverBolt {
     pub basic: BasicBulletType,
 }
 
-impl Default for MassDriverBolt {
-    fn default() -> Self {
-        Self::new()
+impl MassDriverBolt {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(registry)
     }
 }
 
 impl MassDriverBolt {
-    pub fn new() -> Self {
-        let mut basic = BasicBulletType::new(1.0, 75.0);
+    pub fn new(registry: &crate::content::ContentRegistry) -> Self {
+        let mut basic = BasicBulletType::new(1.0, 75.0, registry);
         basic.collides_tiles = false;
         basic.lifetime = 1.0;
         basic.width = 11.0;

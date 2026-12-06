@@ -23,8 +23,8 @@ pub struct VariableReactor {
     pub flash_color2: Color,
     pub lights_region: String,
 }
-impl Default for VariableReactor {
-    fn default() -> Self {
+impl VariableReactor {
+    pub fn new(registry: &crate::content::ContentRegistry) -> Self {
         Self {
             generator: PowerGenerator {
                 power_production: 20.0,
@@ -34,7 +34,7 @@ impl Default for VariableReactor {
                 explode_sound: "explosionReactor2".into(),
                 explosion_puddles: 70,
                 explosion_puddle_range: 48.0,
-                explosion_puddle_liquid: Some(Liquids::SLAG),
+                explosion_puddle_liquid: Some(registry.liquid_builtin_reference(Liquids::SLAG)),
                 explosion_puddle_amount: 100.0,
                 ..PowerGenerator::default()
             },

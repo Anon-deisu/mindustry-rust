@@ -120,12 +120,13 @@ impl SectorPreset {
     }
     pub fn init(&self, planets: &mut [Planet]) {
         for key in &self.shield_sectors {
-            planets[key.planet as usize].sectors[key.id as usize].shield_target = self.sector;
+            planets[key.planet as usize].sectors[key.id as usize].borrow_mut().shield_target = self.sector;
         }
     }
     pub fn remove_content(&self, planets: &mut [Planet]) {
         if let Some(key) = self.sector {
-            let sector = &mut planets[key.planet as usize].sectors[key.id as usize];
+            let mut sector_borrow = planets[key.planet as usize].sectors[key.id as usize].borrow_mut();
+            let sector = &mut *sector_borrow;
             if sector.preset == Some(self.id) {
                 sector.preset = None;
             }

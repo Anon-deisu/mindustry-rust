@@ -78,7 +78,7 @@ pub struct ModContentInfo {
     pub source_file: Option<PathBuf>,
     pub error: Option<String>,
     pub base_error: Option<String>,
-    pub asset: Option<String>,
+    pub asset: Option<crate::modding::data::AssetRef>,
 }
 
 #[derive(Clone, Debug)]

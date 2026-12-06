@@ -44,6 +44,9 @@ pub fn campaign_content<'a>(
     content: &ContentValue,
 ) -> &'a UnlockableContent {
     let key = match content {
+        ContentValue::Item(reference) => return &world.items.resolve(reference).unlockable,
+        ContentValue::Liquid(reference) => return &world.liquids.resolve(reference).unlockable,
+        ContentValue::Status(reference) => return &units.status_effects.resolve(reference).unlockable,
         ContentValue::Block(reference) => return &world.resolve_block(reference).content,
         ContentValue::Weather(reference) => return &crate::type_::Weather::resolve(weathers, reference).unlockable,
         ContentValue::TeamEntry(reference) => return &world.team_entries.resolve(reference).unlockable,
@@ -71,14 +74,14 @@ impl CampaignView<'_> {
             content,
         )
     }
-    pub fn sector(&self, key: SectorId) -> &Sector {
-        &self.planets.all[key.planet as usize].sectors[key.id as usize]
+    pub fn sector(&self, key: SectorId) -> std::cell::Ref<'_, Sector> {
+        self.planets.all[key.planet as usize].sectors[key.id as usize].borrow()
     }
     pub fn unlocked(&self, content: &ContentValue) -> bool {
         self.content(content).unlocked_now_host_rules(
             true,
             self.logic.network_client,
-            &self.logic.state.rules.researched,
+            &self.logic.state.rules.borrow().researched,
         )
     }
     pub fn live_core(&self) -> Option<&crate::world::modules::ItemModule> {
@@ -98,7 +101,7 @@ impl CampaignView<'_> {
         sector.items(
             &self.logic.state,
             self.logic.network_client,
-            self.logic.world.items.len(),
+            &self.logic.world.items,
             self.live_core(),
         )
     }
@@ -116,18 +119,18 @@ impl CampaignView<'_> {
         }
         roots
             .into_iter()
-            .flat_map(|planet| planet.sectors.iter())
+            .flat_map(|planet| planet.sectors.iter().map(crate::type_::SectorRef::borrow))
             .filter(|sector| {
                 sector.has_base(&self.logic.state)
                     && !sector.is_frozen(&self.logic.state, self.logic.network_client)
             })
-            .map(|sector| (sector.key, self.sector_items(sector)))
+            .map(|sector| (sector.key, self.sector_items(&sector)))
             .collect()
     }
     pub fn research_items(&self, root: TechNodeId) -> ItemSeq {
         let mut result = ItemSeq::new(self.logic.world.items.len());
         for (_, inventory) in self.research_inventory(root) {
-            inventory.each(|item, amount| result.add(item, amount.max(0)));
+            inventory.each(&self.logic.world.items, |item, amount| result.add(self.logic.world.items.resolve(&item).id, amount.max(0)));
         }
         result
     }
@@ -178,7 +181,7 @@ impl ObjectiveContext for CampaignView<'_> {
     fn planet_has_base(&self, planet: ContentId) -> bool {
         self.planets.all[planet as usize]
             .sectors
-            .iter()
+            .iter().map(crate::type_::SectorRef::borrow)
             .any(|sector| sector.has_base(&self.logic.state))
     }
     fn sector_localized_name(&self, preset: ContentId) -> &str {
@@ -245,7 +248,7 @@ pub fn spend(
     let current = logic
         .state
         .is_campaign()
-        .then_some(logic.state.rules.sector)
+        .then_some(logic.state.rules.borrow().sector)
         .flatten();
     let core_reference = logic
         .state
@@ -277,14 +280,16 @@ pub fn spend(
     let mut used_items = vec![false; logic.world.items.len()];
     let requirements = tree.get(node_id).requirements.clone();
     for (index, requirement) in requirements.iter().enumerate() {
-        let used = (requirement.amount - tree.get(node_id).finished_requirements[index].amount)
-            .min(total.get(requirement.item))
+        let item_reference = requirement.borrow().item.as_ref().unwrap().clone();
+        let item_id = logic.world.items.resolve(&item_reference).id;
+        let used = (requirement.amount() - tree.get(node_id).finished_requirements.get(index).unwrap().amount())
+            .min(total.get(item_id))
             .max(0);
         let current_amount = cache
             .iter()
             .find(|(key, _)| Some(*key) == current)
-            .map_or(0, |(_, items)| items.get(requirement.item));
-        let percentage = used as f64 / (total.get(requirement.item) - current_amount).max(1) as f64;
+            .map_or(0, |(_, items)| items.get(item_id));
+        let percentage = used as f64 / (total.get(item_id) - current_amount).max(1) as f64;
         let mut remaining = used;
         // Source visits inactive sectors first and the active sector last.
         for active in [false, true] {
@@ -292,7 +297,7 @@ pub fn spend(
                 if remaining == 0 || (Some(*key) == current) != active {
                     continue;
                 }
-                let available = inventory.get(requirement.item);
+                let available = inventory.get(item_id);
                 if available <= 0 {
                     continue;
                 }
@@ -302,7 +307,8 @@ pub fn spend(
                     (percentage * available as f64).ceil() as i32
                 });
                 let planet = &mut planets.all[key.planet as usize];
-                let sector = &mut planet.sectors[key.id as usize];
+                let mut sector_borrow = planet.sectors[key.id as usize].borrow_mut();
+                let sector = &mut *sector_borrow;
                 let live = core_reference
                     .as_ref()
                     .map(|reference| {
@@ -318,7 +324,7 @@ pub fn spend(
                     .and_then(|core| core.items.as_mut())
                     .map(|items| (items, core_capacity.unwrap()));
                 sector.remove_item(
-                    requirement.item,
+                    &item_reference,
                     take,
                     &logic.state,
                     logic.network_client,
@@ -327,14 +333,15 @@ pub fn spend(
                     settings,
                     registry,
                     &logic.world.blocks,
+                    &logic.world.items,
                 )?;
-                inventory.remove(requirement.item, take);
+                inventory.remove(item_id, take);
                 remaining -= take;
-                tree.get_mut(node_id).finished_requirements[index].amount += take;
+                tree.get(node_id).finished_requirements.get(index).unwrap().borrow_mut().amount += take;
             }
         }
-        total.remove(requirement.item, used);
-        used_items[requirement.item as usize] = used > 0;
+        total.remove(item_id, used);
+        used_items[item_id as usize] = used > 0;
     }
     let content_value = tree.get(node_id).content.clone();
     let content_name = campaign_content(
@@ -349,13 +356,13 @@ pub fn spend(
     .clone();
     let count = tree.get(node_id).finished_requirements.len();
     for index in 0..count {
-        let stack = tree.get(node_id).finished_requirements[index];
+        let stack = tree.get(node_id).finished_requirements.get(index).unwrap();
         let key = format!(
             "req-{content_name}-{}",
-            logic.world.items[stack.item as usize].name
+            stack.item_name()
         );
-        if settings.get_int_or(&key, 0) != stack.amount {
-            settings.put(&key, SettingValue::Int(stack.amount));
+        if settings.get_int_or(&key, 0) != stack.amount() {
+            settings.put(&key, SettingValue::Int(stack.amount()));
         }
     }
     let complete = tree
@@ -363,7 +370,7 @@ pub fn spend(
         .requirements
         .iter()
         .zip(&tree.get(node_id).finished_requirements)
-        .all(|(required, finished)| finished.amount >= required.amount);
+        .all(|(required, finished)| finished.amount() >= required.amount());
     let mut unlocks = Vec::new();
     if complete {
         let mut node = Some(node_id);
@@ -380,16 +387,14 @@ pub fn spend(
                 state: &logic.state,
                 network_client: logic.network_client,
                 settings,
-                unlocked_event: |content| unlocks.push(UnlockEvent { content }),
+                unlocked_event: |content| unlocks.push(UnlockEvent::new(content)),
             });
             node = tree.get(id).parent;
         }
     }
     Ok(ResearchOutcome {
         unlocks,
-        research: complete.then_some(ResearchEvent {
-            content: content_value,
-        }),
+        research: complete.then_some(ResearchEvent::new(content_value)),
         used_items,
     })
 }
@@ -503,7 +508,7 @@ impl ResearchDialog {
     }
     pub fn show(&mut self, view: &CampaignView<'_>, preferred_planet: Option<ContentId>) {
         let preferred = preferred_planet
-            .or_else(|| view.logic.state.rules.sector.map(|sector| sector.planet))
+            .or_else(|| view.logic.state.rules.borrow().sector.map(|sector| sector.planet))
             .and_then(|planet| view.planets.all[planet as usize].tech_tree);
         let root = preferred.or(self.last_node).unwrap_or(view.tree.roots[0]);
         self.shown = true;
@@ -671,9 +676,9 @@ impl ResearchDialog {
             tech.requirements
                 .iter()
                 .zip(&tech.finished_requirements)
-                .filter(|(required, finished)| required.amount > finished.amount)
+                .filter(|(required, finished)| required.amount() > finished.amount())
                 .count()
-                + usize::from(tech.finished_requirements.iter().any(|stack| stack.amount > 0))
+                + usize::from(tech.finished_requirements.iter().any(|stack| stack.amount() > 0))
         } else {
             let count = view.tree.get(id).objectives.len();
             (0..count)
@@ -918,12 +923,12 @@ impl ResearchDialog {
             } else if selectable {
                 let progress = {
                     let node = view.tree.get(id);
-                    node.finished_requirements.iter().any(|stack| stack.amount > 0).then(|| {
+                    node.finished_requirements.iter().any(|stack| stack.amount() > 0).then(|| {
                         let mut sum = 0.0_f32;
                         let mut used = 0.0_f32;
                         for (required, finished) in node.requirements.iter().zip(&node.finished_requirements) {
-                            sum += view.logic.world.items[required.item as usize].cost * required.amount as f32;
-                            used += view.logic.world.items[finished.item as usize].cost * finished.amount as f32;
+                            sum += view.logic.world.items.resolve(required.borrow().item.as_ref().unwrap()).cost * required.amount() as f32;
+                            used += view.logic.world.items.resolve(finished.borrow().item.as_ref().unwrap()).cost * finished.amount() as f32;
                         }
                         ((used / sum * 100.0) as i32).min(99)
                     })
@@ -938,14 +943,15 @@ impl ResearchDialog {
                 for index in 0..count {
                     let (required, finished) = {
                         let node = view.tree.get(id);
-                        (node.requirements[index], node.finished_requirements[index])
+                        (node.requirements.get(index).unwrap(), node.finished_requirements.get(index).unwrap())
                     };
-                    if required.amount <= finished.amount {
+                    if required.amount() <= finished.amount() {
                         continue;
                     }
-                    let amount = required.amount - finished.amount;
-                    let available = items.get(required.item).min(amount);
-                    let item = &view.logic.world.items[required.item as usize];
+                    let amount = required.amount() - finished.amount();
+                    let item_ref = required.borrow().item.as_ref().unwrap().clone();
+                    let item = view.logic.world.items.resolve(&item_ref);
+                    let available = items.get(item.id).min(amount);
                     body_width = body_width.max(27.0 * scale + width(&format!("{} {} / {}",
                         item.localized_name,
                         crate::ui::format::format_amount(available as i64, view.bundle),
@@ -1178,12 +1184,12 @@ impl ResearchDialog {
             } else if selectable {
                 let progress = {
                     let node = view.tree.get(id);
-                    node.finished_requirements.iter().any(|stack| stack.amount > 0).then(|| {
+                    node.finished_requirements.iter().any(|stack| stack.amount() > 0).then(|| {
                         let mut sum = 0.0_f32;
                         let mut used = 0.0_f32;
                         for (required, finished) in node.requirements.iter().zip(&node.finished_requirements) {
-                            sum += view.logic.world.items[required.item as usize].cost * required.amount as f32;
-                            used += view.logic.world.items[finished.item as usize].cost * finished.amount as f32;
+                            sum += view.logic.world.items.resolve(required.borrow().item.as_ref().unwrap()).cost * required.amount() as f32;
+                            used += view.logic.world.items.resolve(finished.borrow().item.as_ref().unwrap()).cost * finished.amount() as f32;
                         }
                         ((used / sum * 100.0) as i32).min(99)
                     })
@@ -1203,23 +1209,24 @@ impl ResearchDialog {
                 for index in 0..count {
                     let (required, finished) = {
                         let node = view.tree.get(id);
-                        (node.requirements[index], node.finished_requirements[index])
+                        (node.requirements.get(index).unwrap(), node.finished_requirements.get(index).unwrap())
                     };
-                    if required.amount <= finished.amount {
+                    if required.amount() <= finished.amount() {
                         continue;
                     }
-                    let amount = required.amount - finished.amount;
-                    let item = &view.logic.world.items[required.item as usize];
+                    let amount = required.amount() - finished.amount();
+                    let item_ref = required.borrow().item.as_ref().unwrap().clone();
+                    let item = view.logic.world.items.resolve(&item_ref);
                     let icon = item.ui_icon.as_ref().unwrap();
                     list.color = WHITE;
                     list.sprite(&icon.name, text_x + 12.0 * scale, y, 24.0 * scale, 24.0 * scale, 0.0);
                     list.color = rgba(0xbfbfbfff);
                     list.text(&item.localized_name, [text_x + 27.0 * scale, y], scale,
                         0.0, align::LEFT, FontKind::Default);
-                    list.color = if items.has(required.item) { rgba(0xbfbfbfff) } else { rgba(0xff341cff) };
+                    list.color = if items.has(item.id) { rgba(0xbfbfbfff) } else { rgba(0xff341cff) };
                     list.text(
                         format!(" {} / {}",
-                            crate::ui::format::format_amount(items.get(required.item).min(amount) as i64, view.bundle),
+                            crate::ui::format::format_amount(items.get(item.id).min(amount) as i64, view.bundle),
                             crate::ui::format::format_amount(amount as i64, view.bundle)),
                         [text_x + 27.0 * scale + metrics.width(&item.localized_name, FontKind::Default, scale), y],
                         scale, 0.0, align::LEFT, FontKind::Default,

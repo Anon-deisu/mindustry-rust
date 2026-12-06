@@ -8,7 +8,7 @@ use crate::{
     ctype::ContentRef,
     entities::unit_world::UnitWorld,
     game::Rules,
-    type_::ItemStack,
+    type_::ItemStackArrayRef,
     world::{
         Block, Building, BuildingCreateContext,
         consumers::{ConsumeItems, ConsumeMultiplier, Consumer},
@@ -21,11 +21,11 @@ use std::{
 #[derive(Clone, Debug)]
 pub struct UnitPlan {
     pub unit: ContentRef,
-    pub requirements: crate::world::consumers::RequirementArray<ItemStack>,
+    pub requirements: ItemStackArrayRef,
     pub time: f32,
 }
 impl UnitPlan {
-    pub fn new(unit: ContentRef, time: f32, requirements: Vec<ItemStack>) -> Self {
+    pub fn new(unit: ContentRef, time: f32, requirements: ItemStackArrayRef) -> Self {
         Self {
             unit,
             requirements: requirements.into(),
@@ -67,14 +67,14 @@ impl UnitFactory {
             create_sound_volume: 1.0,
         }
     }
-    pub fn init_capacities(&mut self, block: &mut Block, item_count: usize) {
-        self.capacities = vec![0; item_count];
+    pub fn init_capacities(&mut self, block: &mut Block, item_store: &crate::type_::ItemStore) {
+        self.capacities = vec![0; item_store.len()];
         block.item_capacity = 10;
         for plan in &self.plans {
-            for stack in plan.requirements.borrow().iter() {
+            for stack in plan.requirements.iter() {
                 let stack = stack.borrow();
-                self.capacities[stack.item as usize] =
-                    self.capacities[stack.item as usize].max(stack.amount * 2);
+                self.capacities[item_store.resolve(stack.item.as_ref().unwrap()).id as usize] =
+                    self.capacities[item_store.resolve(stack.item.as_ref().unwrap()).id as usize].max(stack.amount * 2);
                 block.item_capacity = block.item_capacity.max(stack.amount * 2);
             }
         }
@@ -92,8 +92,8 @@ impl UnitFactory {
             .map(|plan| plan.unit.clone())
     }
 
-    pub fn maximum_accepted(&self, item: ContentId, team: TeamId, rules: &Rules) -> i32 {
-        (self.capacities[item as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
+    pub fn maximum_accepted(&self, item: &ContentRef, team: TeamId, rules: &Rules, item_store: &crate::type_::ItemStore) -> i32 {
+        (self.capacities[item_store.resolve(item).id as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
     }
 }
 
@@ -144,7 +144,7 @@ impl UnitFactoryBuild {
                         .unlocked_now_rules(
                             context.state.is_campaign(),
                             context.network_client,
-                            &context.state.rules.researched,
+                            &context.state.rules.borrow().researched,
                         )
                 })
                 .map_or(-1, |index| index as i32);
@@ -226,17 +226,17 @@ impl UnitFactoryBuild {
         &self,
         factory: &UnitFactory,
         building: &Building,
-        item: ContentId,
+        item: &ContentRef,
         rules: &Rules,
+        item_store: &crate::type_::ItemStore,
     ) -> bool {
         self.current_plan != -1
             && building.items.as_ref().unwrap().get(item)
-                < factory.maximum_accepted(item, building.team, rules)
+                < factory.maximum_accepted(item, building.team, rules, item_store)
             && factory.plans[self.current_plan as usize]
                 .requirements
-                .borrow()
                 .iter()
-                .any(|stack| stack.borrow().item == item)
+                .any(|stack| stack.borrow().item.as_ref() == Some(item))
     }
     /// First half of updateTile, before the shared moveOutPayload operation.
     pub fn advance(

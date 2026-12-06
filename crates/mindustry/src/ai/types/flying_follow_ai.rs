@@ -28,7 +28,7 @@ impl FlyingFollowAI {
         }
     }
     pub fn use_fallback(unit: &Unit, state: &GameState) -> bool {
-        state.rules.pvp || state.rules.wave_team != unit.team
+        state.rules.borrow().pvp || state.rules.borrow().wave_team != unit.team
     }
     pub fn prepare_fallback(
         &mut self,

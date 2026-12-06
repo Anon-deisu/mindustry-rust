@@ -19,8 +19,8 @@ pub struct ColoredFloor {
 impl ColoredFloor {
     pub const FLAG_IGNORE_DIFFERENT_COLOR: i32 = 1;
     pub const FLAG_SMOOTH_BLEND: i32 = 2;
-    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
-        let floor = Floor::new(block, air);
+    pub fn new(block: &mut Block, air: &ContentRef, registry: &crate::content::ContentRegistry) -> Self {
+        let floor = Floor::new(block, air, registry);
         block.save_data = true;
         block.editor_configurable = true;
         block.save_config = true;

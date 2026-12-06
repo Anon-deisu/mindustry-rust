@@ -60,36 +60,10 @@ pub fn draw_entities(
         }
         match entity {
             DrawEntity::Unit(reference) => {
-                let rules = &logic.state.rules;
-                let game = &logic.state;
-                let result = logic
-                    .units
-                    .with_unit_ref_mut_access(&mut logic.world, &reference, |unit, world, units| {
-                        let definition = units.resolve_unit_type(unit.type_ref());
-                        let context = UnitDrawContext {
-                            world,
-                            rules,
-                            units,
-                            lod,
-                            editor,
-                            time,
-                            delta,
-                            linear: settings.get_bool("linear"),
-                            pixelate,
-                            ui_scale,
-                            unit_laser_opacity: settings.get_int("unitlaseropacity") as f32 / 100.0,
-                            animate_shields,
-                        };
-                        let result = crate::native_payload_draw::draw_unit_body(
-                            unit, definition, context, game, renderer, random, settings,
-                            bundle, screen_size, draw,
-                        );
-                        UnitRenderer::draw_components(unit, definition, &context, draw);
-                        result
-                    });
-                let result = result.and_then(|()| renderer
-                    .flush_logic_payloads(&mut logic.world, &mut logic.units, draw, screen_size)
-                    .map_err(|error| error.to_string()));
+                let result = crate::native_payload_draw::draw_unit_reference(
+                    logic, &reference, renderer, lod, random, settings, bundle,
+                    ui_scale, screen_size, draw,
+                );
                 if render_result.is_ok() { render_result = result; }
             }
             DrawEntity::Weather(reference) => {
@@ -117,7 +91,7 @@ pub fn draw_entities(
                 let context = PlayerDrawContext {
                     world: &logic.world,
                     units: &logic.units,
-                    rules: &logic.state.rules,
+                    rules: &logic.state.rules.borrow(),
                     fog: &logic.fog,
                     campaign: logic.state.is_campaign(),
                     player_team: logic.player_team,
@@ -193,7 +167,7 @@ fn entity_clip(logic: &Logic, entity: &DrawEntity, editor: bool) -> (f32, f32, f
             (
                 unit.x,
                 unit.y,
-                unit.clip_size(definition, &logic.world, &logic.state.rules, editor),
+                unit.clip_size(definition, &logic.world, &logic.state.rules.borrow(), editor),
             )
         }
         DrawEntity::Weather(reference) => {

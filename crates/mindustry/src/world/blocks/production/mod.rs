@@ -38,13 +38,13 @@ use crate::{ContentId, world::Building};
 /// Operations supplied by the world update loop; storage remains in `Building`.
 pub trait ProductionContext {
     fn block(&self, content: &crate::ctype::ContentRef) -> &crate::world::Block;
-    fn wall_drop(&self, tile: &crate::world::TileRef) -> Option<ContentId>;
+    fn wall_drop(&self, tile: &crate::world::TileRef) -> Option<crate::type_::ItemRef>;
     fn environment_attribute(&self, attribute: usize) -> f32;
     fn consume(&mut self, building: &mut Building);
     fn produced(
         &mut self,
         building: &mut Building,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         amount: i32,
     ) -> std::io::Result<()>;
     fn burst_drill_effect(
@@ -54,7 +54,7 @@ pub trait ProductionContext {
         pitch_range: f32,
         volume: f32,
         spread: f32,
-        item: ContentId,
+        item: &crate::type_::ItemRef,
     );
     fn wall_drill_effect(
         &mut self,
@@ -65,16 +65,16 @@ pub trait ProductionContext {
         spread: f32,
     );
     fn timer(&mut self, building: &mut Building, index: usize, interval: f32) -> bool;
-    fn offload(&mut self, building: &mut BuildingLease, item: ContentId) -> std::io::Result<()>;
+    fn offload(&mut self, building: &mut BuildingLease, item: &crate::ctype::ContentRef) -> std::io::Result<()>;
     fn dump(
         &mut self,
         building: &mut BuildingLease,
-        item: Option<ContentId>,
+        item: Option<&crate::ctype::ContentRef>,
     ) -> std::io::Result<bool>;
     fn dump_liquid(
         &mut self,
         building: &mut BuildingLease,
-        liquid: ContentId,
+        liquid: crate::ctype::ContentRef,
         scaling: f32,
         direction: i32,
     ) -> std::io::Result<()>;
@@ -87,7 +87,7 @@ pub trait ProductionContext {
         building: &Building,
         effect: ProductionEffect,
         spread: f32,
-        item: Option<ContentId>,
+        item: Option<&crate::type_::ItemRef>,
     );
 }
 

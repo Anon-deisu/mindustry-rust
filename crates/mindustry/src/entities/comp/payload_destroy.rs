@@ -5,7 +5,7 @@ use crate::{
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, Unit, UnitCombatAccess, UnitRef},
     type_::UnitEntityKind,
-    world::blocks::{defense::block_unit_world, payloads::Payload},
+    world::blocks::defense::block_unit_world,
 };
 use std::io;
 
@@ -22,18 +22,16 @@ pub(crate) fn destroy(
     if !matches!(
         unit.entity_kind,
         UnitEntityKind::Payload | UnitEntityKind::BuildingTetherPayload
-    ) || !frame.state.rules.unit_payloads_explode
+    ) || !frame.state.rules.borrow().unit_payloads_explode
     {
         return Ok(());
     }
 
-    let mut index = 0;
-    while index < access.resolve_ref(world, carrier, detached.as_deref()).payloads.len() {
-        let child = match &access.resolve_ref(world, carrier, detached.as_deref()).payloads[index] {
-            Payload::Build(payload) => Some(payload.build.object_ref()),
-            // UnitPayload inherits the empty Payload.destroyed body.
-            Payload::Unit(_) => None,
-        };
+    let payloads = unit.payloads.clone();
+    for payload in payloads.iter() {
+        // Captured Seq and wrapper identities survive mutations of Unit.payloads.
+        // UnitPayload inherits the empty Payload.destroyed body.
+        let child = payload.building_ref();
         if let Some(child) = child {
             block_unit_world::resolve_building_mut(
                 world,
@@ -52,6 +50,7 @@ pub(crate) fn destroy(
                 detached.as_deref_mut(),
                 None,
             )?;
+            let child = payload.building_ref().unwrap();
             block_unit_world::after_destroyed(
                 world,
                 combat,
@@ -62,7 +61,6 @@ pub(crate) fn destroy(
                 None,
             )?;
         }
-        index += 1;
     }
     Ok(())
 }

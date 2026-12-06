@@ -25,6 +25,7 @@ pub(crate) fn scan_weapon_ref(g: &mut Graph, owner: Node, weapon: &WeaponRef) {
     let node = Node::Shared(WEAPON, weapon.allocation_id());
     if !g.shared(owner, node, weapon.reference_count()) { return; }
     let weapon = weapon.borrow();
+    for status in &weapon.shoot_status { g.status(node, status); }
     scan_pattern(g, node, &weapon.shoot);
     scan_parts(g, node, &weapon.parts);
     scan_color(g, node, &weapon.heat_color);

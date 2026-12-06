@@ -32,8 +32,8 @@ impl SteamVent {
         (-1, -2),
         (0, -2),
     ];
-    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
-        let floor = Floor::new(block, air);
+    pub fn new(block: &mut Block, air: &ContentRef, registry: &crate::content::ContentRegistry) -> Self {
+        let floor = Floor::new(block, air, registry);
         block.variants = 2;
         block.flags = vec![BlockFlag::SteamVent];
         Self {

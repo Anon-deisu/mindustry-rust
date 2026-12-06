@@ -7,9 +7,9 @@ pub struct ExplosionBulletType {
     pub base: BulletType,
 }
 
-impl Default for ExplosionBulletType {
-    fn default() -> Self {
-        let mut base = BulletType::default();
+impl ExplosionBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        let mut base = BulletType::with_defaults(registry);
         base.hittable = false;
         base.lifetime = 1.0;
         base.speed = 0.0;
@@ -25,8 +25,8 @@ impl Default for ExplosionBulletType {
 }
 
 impl ExplosionBulletType {
-    pub fn new(splash_damage: f32, splash_damage_radius: f32) -> Self {
-        let mut result = Self::default();
+    pub fn new(splash_damage: f32, splash_damage_radius: f32, registry: &crate::content::ContentRegistry) -> Self {
+        let mut result = Self::with_defaults(registry);
         result.splash_damage = splash_damage;
         result.splash_damage_radius = splash_damage_radius;
         result.range_override = result.range_override.max(splash_damage_radius * 2.0 / 3.0);

@@ -37,12 +37,12 @@ pub(crate) fn draw_channel_parts(
         mindustry::logic::marker_control::marker_content_icon(value,world,units,weathers,&planets.all,&presets.all)
     };
     let scale=4.0/context.label.camera_scale;
-    let membership = state.rules.objectives.membership();
+    let membership = state.rules.borrow().objectives.membership();
     let mut objective_index = 0;
     while objective_index < membership.len() {
         let index = objective_index;
         objective_index += 1;
-        if !state.rules.objectives.qualified(index) { continue; }
+        if !state.rules.borrow_mut().objectives.qualified(index) { continue; }
         let reference=membership.get_ref(index as i32).unwrap();
         let mut objective=reference.borrow_mut();
         for marker in &mut objective.markers {

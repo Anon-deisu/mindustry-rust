@@ -31,8 +31,8 @@ pub(super) fn vela(registry: &ContentRegistry, combat: &mut CombatWorld) -> Unit
     unit.step_sound_pitch = 0.9;
     unit.step_sound_volume = 0.25;
     unit.immunities
-        .insert(registry.id(ContentType::Status, "burning").unwrap());
-    let mut weapon = Weapon::new("vela-weapon");
+        .insert(registry.status_builtin_reference(crate::content::StatusEffects::BURNING));
+    let mut weapon = Weapon::new("vela-weapon", registry);
     weapon.mirror = false;
     weapon.top = false;
     weapon.shake = 4.0;
@@ -51,7 +51,7 @@ pub(super) fn vela(registry: &ContentRegistry, combat: &mut CombatWorld) -> Unit
         first_shot_delay: 39.0,
         ..ShootPattern::default()
     }).into();
-    let mut bullet = ContinuousLaserBulletType::default();
+    let mut bullet = ContinuousLaserBulletType::with_defaults(registry);
     bullet.damage = 35.0;
     bullet.length = 180.0;
     bullet.hit_effect = "hitMeltHeal".into();
@@ -81,7 +81,7 @@ pub(super) fn vela(registry: &ContentRegistry, combat: &mut CombatWorld) -> Unit
         Color::WHITE,
     ];
     weapon.shoot_status_duration = bullet.lifetime + weapon.shoot.base().first_shot_delay;
-    weapon.shoot_status = registry.id(ContentType::Status, "slow").unwrap();
+    weapon.shoot_status = Some(registry.status_builtin_reference(crate::content::StatusEffects::SLOW));
     weapon.bullet = combat.allocate_definition(bullet.into());
     unit.weapons.push(weapon);
     let repair = RepairBeamWeapon {
@@ -89,11 +89,11 @@ pub(super) fn vela(registry: &ContentRegistry, combat: &mut CombatWorld) -> Unit
         repair_speed: 1.4,
         ..RepairBeamWeapon::default()
     };
-    let mut weapon = Weapon::repair_beam("repair-beam-weapon-center-large", repair);
+    let mut weapon = Weapon::repair_beam("repair-beam-weapon-center-large", repair, registry);
     weapon.x = 44.0 / 4.0;
     weapon.y = -30.0 / 4.0;
     weapon.shoot_y = 6.0;
-    let mut bullet = BulletType::default();
+    let mut bullet = BulletType::with_defaults(registry);
     bullet.max_range = 120.0;
     weapon.bullet = combat.allocate_definition(bullet.into());
     unit.weapons.push(weapon);
@@ -121,7 +121,7 @@ pub(super) fn corvus(registry: &ContentRegistry, combat: &mut CombatWorld) -> Un
     unit.ground_layer = Layer::LEG_UNIT;
     unit.speed = 0.3;
     unit.draw_shields = false;
-    let mut weapon = Weapon::new("corvus-weapon");
+    let mut weapon = Weapon::new("corvus-weapon", registry);
     weapon.shoot_sound = "shootCorvus".into();
     weapon.charge_sound = "chargeCorvus".into();
     weapon.sound_pitch_min = 1.0;
@@ -135,13 +135,13 @@ pub(super) fn corvus(registry: &ContentRegistry, combat: &mut CombatWorld) -> Un
     weapon.recoil = 0.0;
     weapon.cooldown_time = 350.0;
     weapon.shoot_status_duration = 60.0 * 2.0;
-    weapon.shoot_status = registry.id(ContentType::Status, "unmoving").unwrap();
+    weapon.shoot_status = Some(registry.status_builtin_reference(crate::content::StatusEffects::UNMOVING));
     weapon.parentize_effects = true;
     weapon.shoot = Pattern::Single(ShootPattern {
         first_shot_delay: 80.0,
         ..ShootPattern::default()
     }).into();
-    let mut bullet = LaserBulletType::default();
+    let mut bullet = LaserBulletType::with_defaults(registry);
     bullet.length = 460.0;
     bullet.damage = 560.0;
     bullet.width = 75.0;
@@ -173,7 +173,7 @@ pub(super) fn corvus(registry: &ContentRegistry, combat: &mut CombatWorld) -> Un
     unit.weapons.push(weapon);
     unit
 }
-pub(super) fn omura(combat: &mut CombatWorld) -> UnitType {
+pub(super) fn omura(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
     let mut unit = UnitType::new(UnitTypes::OMURA, "omura");
     unit.constructor = UnitEntityKind::WaterMove;
     unit.health = 22000.0;
@@ -192,7 +192,7 @@ pub(super) fn omura(combat: &mut CombatWorld) -> UnitType {
     unit.wave_trail_x = 23.0;
     unit.wave_trail_y = -32.0;
     unit.trail_scl = 3.5;
-    let mut weapon = Weapon::new("omura-cannon");
+    let mut weapon = Weapon::new("omura-cannon", registry);
     weapon.reload = 110.0;
     weapon.cooldown_time = 90.0;
     weapon.mirror = false;
@@ -206,7 +206,7 @@ pub(super) fn omura(combat: &mut CombatWorld) -> UnitType {
     weapon.shadow = 50.0;
     weapon.shoot_sound = "shootOmura".into();
     weapon.eject_effect = "none".into();
-    let mut bullet = RailBulletType::default();
+    let mut bullet = RailBulletType::with_defaults(registry);
     bullet.shoot_effect = "railShoot".into();
     bullet.length = 500.0;
     bullet.point_effect_space = 60.0;

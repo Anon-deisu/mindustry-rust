@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/consumers/ConsumeItemExplode.java
 use super::{Consume, Consumer, ConsumerRef, consume_item_filter::get_consumed};
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     arc::math::Mathf,
     type_::Item,
     world::{Block, Building, TILE_SIZE, meta::Stats},
@@ -11,7 +11,7 @@ use std::io;
 /// The context resolves its canonical BuildingRef on every access, including after damage callbacks.
 pub trait ConsumeItemExplodeContext {
     fn building(&self) -> &Building;
-    fn items(&self) -> &[Item];
+    fn items(&self) -> &crate::type_::ItemStore;
     fn delta(&self) -> f32;
     fn block_size(&self) -> i32;
     fn reactor_explosions(&self) -> bool;
@@ -51,7 +51,7 @@ impl ConsumeItemExplode {
         item.explosiveness >= self.threshold
     }
 
-    pub fn get_consumed(&self, building: &Building, items: &[Item]) -> Option<ContentId> {
+    pub fn get_consumed(&self, building: &Building, items: &crate::type_::ItemStore) -> Option<ContentRef> {
         get_consumed(building, items, |item| self.consumes(item))
     }
 
@@ -69,7 +69,7 @@ impl ConsumeItemExplode {
     }
 
     /// Inherited ConsumeItemFilter.efficiencyMultiplier, not the overridden efficiency method.
-    pub fn efficiency_multiplier(&self, building: &Building, items: &[Item]) -> f32 {
+    pub fn efficiency_multiplier(&self, building: &Building, items: &crate::type_::ItemStore) -> f32 {
         if self.get_consumed(building, items).is_some() {
             1.0
         } else {
@@ -95,7 +95,7 @@ impl ConsumerRef {
             if context.reactor_explosions() {
                 let chance = context.delta()
                     * self.read_item_explode(|consumer| consumer.base_chance)
-                    * Mathf::clamp(context.items()[item as usize].explosiveness
+                    * Mathf::clamp(context.items().resolve(&item).explosiveness
                         - self.read_item_explode(|consumer| consumer.threshold));
                 // Mathf.chance uses nextFloat, unlike Rand.chance's nextDouble.
                 if chance as f64 >= 1.0 || (context.next_float() as f64) < chance as f64 {

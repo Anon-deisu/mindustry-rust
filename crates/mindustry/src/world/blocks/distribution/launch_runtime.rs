@@ -195,12 +195,12 @@ impl World {
         if !frame.state.is_campaign() || frame.services.net.client() {
             return Ok(());
         }
-        let source = frame.state.rules.sector.unwrap();
+        let source = frame.state.rules.borrow().sector.unwrap();
         let destination = frame.services.planets[source.planet as usize].sectors
-            [source.id as usize]
+            [source.id as usize].borrow()
             .info
             .destination;
-        if self.launch_payload_ref(reference).team != frame.state.rules.default_team
+        if self.launch_payload_ref(reference).team != frame.state.rules.borrow().default_team
             || destination.is_none()
             || destination == Some(source)
         {
@@ -211,18 +211,14 @@ impl World {
         let destination = destination.unwrap();
         let mut cargo = ItemSeq::new(frame.services.registry.count(ContentType::Item));
         let mut index = 0;
-        while let Some(stack) = self
-            .launch_payload_ref(reference)
-            .stacks
-            .get(index)
-            .copied()
-        {
+        while index < self.launch_payload_ref(reference).stacks.len() {
+            let stack = self.launch_payload_ref(reference).stacks.get(index).unwrap();
             index += 1;
-            cargo.add_stack(stack);
-            let source = frame.state.rules.sector.unwrap();
-            frame.services.planets[source.planet as usize].sectors[source.id as usize]
+            cargo.add_stack(&stack, |item| self.items.resolve(item).id);
+            let source = frame.state.rules.borrow().sector.unwrap();
+            frame.services.planets[source.planet as usize].sectors[source.id as usize].borrow_mut()
                 .info
-                .handle_stack_export(stack);
+                .handle_stack_export(&stack, &self.items);
             frame.fire_combat_event(
                 self,
                 access,
@@ -239,13 +235,13 @@ impl World {
         {
             let client = frame.services.net.client();
             let live_core = if frame.services.planets[destination.planet as usize].sectors
-                [destination.id as usize]
+                [destination.id as usize].borrow()
                 .is_being_played(frame.state, client)
             {
                 frame
                     .state
                     .teams
-                    .cores(frame.state.rules.default_team)
+                    .cores(frame.state.rules.borrow().default_team)
                     .first()
                     .cloned()
             } else {
@@ -274,7 +270,7 @@ impl World {
             };
             let planet = &mut frame.services.planets[destination.planet as usize];
             let name = &planet.unlockable.name;
-            planet.sectors[destination.id as usize].add_items(
+            planet.sectors[destination.id as usize].borrow_mut().add_items(
                 &cargo,
                 frame.state,
                 client,
@@ -283,6 +279,7 @@ impl World {
                 frame.services.settings,
                 frame.services.registry,
                 &self.blocks,
+                &self.items,
             )?;
         }
         Ok(())

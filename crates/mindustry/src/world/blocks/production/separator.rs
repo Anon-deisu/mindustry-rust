@@ -1,17 +1,17 @@
 // Source: core/src/mindustry/world/blocks/production/Separator.java
 use super::{BuildingLease, ProductionBlock, ProductionContext, lerp_delta, read_f32};
 use crate::{
-    ContentId, TilePosition,
+    TilePosition,
     arc::math::Mathf,
-    type_::ItemStack,
-    world::{Block, Building, Definition, consumers::RequirementArray},
+    type_::ItemStackArrayRef,
+    world::{Block, Building, Definition},
 };
 use std::io::{Read, Write};
 
 pub struct Separator {
     pub drawer: crate::world::draw::Drawer,
-    pub results: Vec<ItemStack>,
-    pub consumed_items: Option<RequirementArray<ItemStack>>,
+    pub results: ItemStackArrayRef,
+    pub consumed_items: Option<crate::world::consumers::ConsumerRef>,
     pub craft_time: f32,
 }
 impl Separator {
@@ -23,24 +23,28 @@ impl Separator {
         block.sync = true;
         Self {
             drawer: crate::world::draw::Drawer::default(),
-            results: Vec::new(),
+            results: ItemStackArrayRef::empty(),
             consumed_items: None,
             craft_time: 0.0,
         }
     }
-    pub fn consumes_item(&self, item: ContentId) -> bool {
-        self.consumed_items.as_ref().is_some_and(|items| {
-            items.borrow().iter().any(|stack| stack.borrow().item == item)
+    /// Separator.init retains its original ConsumeItems object. The consumer's
+    /// public items field can later point at a different original array.
+    pub fn input_stacks(&self) -> Option<ItemStackArrayRef> {
+        self.consumed_items.as_ref().map(|consumer| {
+            let consumer = consumer.borrow();
+            let crate::world::consumers::Consumer::Items(consumer) = &*consumer else { unreachable!() };
+            consumer.items.clone()
         })
     }
-    pub fn output_percentages(&self) -> Vec<(ContentId, i32)> {
-        let sum: i32 = self.results.iter().map(|stack| stack.amount).sum();
+    pub fn output_percentages(&self) -> Vec<(crate::ctype::ContentRef, i32)> {
+        let sum: i32 = self.results.iter().map(|stack| stack.amount()).sum();
         self.results
             .iter()
             .map(|stack| {
                 (
-                    stack.item,
-                    (stack.amount as f32 / sum as f32 * 100.0) as i32,
+                    stack.borrow().item.as_ref().unwrap().clone(),
+                    (stack.amount() as f32 / sum as f32 * 100.0) as i32,
                 )
             })
             .collect()
@@ -67,14 +71,14 @@ impl SeparatorBuild {
     pub fn should_consume(&self, block: &Separator, definition: &Block) -> bool {
         let items = self.base.items.as_ref().unwrap();
         let mut total = items.total();
-        if let Some(consumed) = &block.consumed_items {
-            for stack in consumed.borrow().iter() {
-                total -= items.get(stack.borrow().item);
+        if let Some(consumed) = block.input_stacks() {
+            for stack in consumed.iter() {
+                total -= items.get(stack.borrow().item.as_ref().unwrap());
             }
         }
         total < definition.item_capacity && self.base.enabled
     }
-    pub fn can_dump(&self, block: &Separator, item: ContentId) -> bool {
+    pub fn can_dump(&self, block: &Block, item: &crate::ctype::ContentRef) -> bool {
         !block.consumes_item(item)
     }
     pub fn should_ambient_sound(&self) -> bool {
@@ -103,25 +107,25 @@ impl SeparatorBuild {
             let item = {
                 let config = definition.borrow();
                 let ProductionBlock::Separator(block) = &*config else { unreachable!() };
-                let sum: i32 = block.results.iter().map(|stack| stack.amount).sum();
+                let sum: i32 = block.results.iter().map(|stack| stack.amount()).sum();
                 let random = Mathf::random_seed_i32(self.seed as i64, 0, sum - 1);
                 self.seed = self.seed.wrapping_add(1);
                 let mut count = 0;
                 let mut item = None;
                 for stack in &block.results {
-                    if random >= count && random < count + stack.amount {
-                        item = Some(stack.item);
+                    if random >= count && random < count + stack.amount() {
+                        item = Some(stack.borrow().item.as_ref().unwrap().clone());
                         break;
                     }
-                    count += stack.amount;
+                    count += stack.amount();
                 }
                 item
             };
             context.consume(&mut self.base);
             if let Some(item) = item {
                 let capacity = context.block(definition.content_ref()).item_capacity;
-                if self.base.items.as_ref().unwrap().get(item) < capacity {
-                    context.offload(&mut self.base, item)?;
+                if self.base.items.as_ref().unwrap().get(&item) < capacity {
+                    context.offload(&mut self.base, &item)?;
                 }
             }
         }

@@ -451,7 +451,7 @@ impl CommandAI {
             target.team,
             unit_check_target,
             unit.team,
-            &context.state.rules,
+            &context.state.rules.borrow(),
             context.state.is_campaign(),
             context.time,
         );
@@ -834,7 +834,7 @@ impl CommandAI {
                 );
                 final_point &= offset_destination.epsilon_equals(move_target, 4.1);
                 let ai = context.ai();
-                if Team::get(unit.team.into()).is_ai(&ai.state.rules, ai.state.is_campaign())
+                if Team::get(unit.team.into()).is_ai(&ai.state.rules.borrow(), ai.state.is_campaign())
                     && (unreachable
                         || context.is_path_impassable(
                             unit,

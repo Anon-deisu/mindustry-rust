@@ -113,7 +113,7 @@ impl CoreBlock {
         {
             *controlled_type.unwrap() = None;
         }
-        frame.set_player_unit(world, units, &player, None)?;
+        frame.set_player_unit(world, units, combat, &player, None)?;
         frame.players.resolve_handle_mut(&player).death_timer =
             crate::entities::comp::Player::DEATH_DELAY + 1.0;
         Self::request_spawn(world, units, combat, frame, core, &player)
@@ -136,7 +136,7 @@ impl CoreBlock {
             else {
                 unreachable!("CoreBuild.requestSpawn requires its CoreBlock definition")
             };
-            if !units.resolve_unit_type(&config.unit_type).supports_env(frame.state.rules.env)
+            if !units.resolve_unit_type(&config.unit_type).supports_env(frame.state.rules.borrow().env)
                 || !config.allow_spawn
             {
                 return Ok(());
@@ -194,7 +194,7 @@ impl CoreBlock {
         player_body.y = y;
         if !frame.services.net.client() {
             let mut detached = units.create_detached_ref(
-                &spawn_type, team, &frame.state.rules, world,
+                &spawn_type, team, &frame.state.rules.borrow(), world,
             )?;
             for reference in &detached.unit.mounts {
                 let weapon = reference.borrow().weapon.clone();
@@ -211,7 +211,7 @@ impl CoreBlock {
             let reference = detached.unit.unit_ref();
             drop(detached.controller);
             units.retain_removed_with_controller(detached.unit, None);
-            frame.set_player_unit(world, units, player, Some(reference.clone()))?;
+            frame.set_player_unit(world, units, combat, player, Some(reference.clone()))?;
             units.add_retained(
                 &reference,
                 &mut crate::entities::unit_creation::UnitCreateContext { world, frame },

@@ -135,8 +135,8 @@ impl BulletDefinition {
             _ => base,
         }
     }
-    pub fn initialize(&mut self) {
-        self.deref_mut().init();
+    pub fn initialize(&mut self, registry: &crate::content::ContentRegistry) {
+        self.deref_mut().init(registry);
         match self {
             Self::Base(_)
             | Self::Fire(_)
@@ -173,7 +173,7 @@ impl BulletDefinition {
         bullet: &Bullet,
         draw: &mut DrawList,
         region_exists: &impl Fn(&str) -> bool,
-        liquids: &[crate::type_::Liquid],
+        liquids: &crate::type_::LiquidStore,
         environment_heat: f32,
         time: f32,
         query: &mut impl crate::entities::damage_laser::LineQueryContext,
@@ -192,14 +192,14 @@ impl BulletDefinition {
             Self::SpaceLiquid(b) => b.draw(
                 bullet,
                 draw,
-                bullet.data_liquid.map(|id| &liquids[id as usize]),
+                bullet.data_liquid.as_ref().map(|liquid| liquids.resolve(liquid)),
             ),
             Self::Lightning(b) => b.base.draw_trail(bullet, draw),
             Self::Laser(b) => b.draw(bullet, draw),
             Self::Liquid(b) => b.draw(
                 bullet,
                 draw,
-                &liquids[b.liquid.unwrap() as usize],
+                liquids.resolve(b.liquid.as_ref().unwrap()),
                 environment_heat,
             ),
             Self::Flak(b) => b.basic.draw(bullet, draw, region_exists),

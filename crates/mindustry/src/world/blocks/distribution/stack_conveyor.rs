@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/distribution/StackConveyor.java
 use super::runtime::{LogisticsBlock, LogisticsState};
 use crate::{
-    ContentId, TilePosition,
+    TilePosition,
     arc::{
         graphics::Color,
         math::{
@@ -490,7 +490,7 @@ pub struct StackConveyorBuild {
     pub blend_proximity: i32,
     pub link: TilePosition,
     pub cooldown: f32,
-    pub last_item: Option<ContentId>,
+    pub last_item: Option<crate::ctype::ContentRef>,
     pub proximity_updating: bool,
 }
 impl Default for StackConveyorBuild {
@@ -506,6 +506,10 @@ impl Default for StackConveyorBuild {
     }
 }
 impl StackConveyorBuild {
+    pub fn visit_resource_refs(&self, visit: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        if let Some(reference) = &self.last_item { visit(reference); }
+    }
+
     pub const VERSION: u8 = 0;
     pub fn can_unload(&self) -> bool {
         self.state != StackConveyorState::Load
@@ -529,7 +533,7 @@ impl StackConveyorBuild {
         world: &impl super::ItemWorldView<K>,
         position: K,
         source: K,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         _item_context: ItemContext<'_>,
     ) -> bool {
         let building = world.building(position);
@@ -550,14 +554,14 @@ impl StackConveyorBuild {
                 building.rotation,
             ) != Some(source)
     }
-    pub fn accepts_stack_item(&self, building: &Building, item: ContentId) -> bool {
+    pub fn accepts_stack_item(&self, building: &Building, item: &crate::ctype::ContentRef) -> bool {
         let items = building.items.as_ref().unwrap();
         !items.any() || items.has(item)
     }
     pub fn handle_item(
         &mut self,
         building: &mut Building,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         effect: impl FnOnce(&Building),
     ) {
         let poof = building.items.as_ref().unwrap().empty();
@@ -566,12 +570,12 @@ impl StackConveyorBuild {
             effect(building);
         }
         building.items.as_mut().unwrap().add(item, 1);
-        self.last_item = Some(item);
+        self.last_item = Some(item.clone());
     }
     pub fn handle_stack(
         &mut self,
         building: &mut Building,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         amount: i32,
         effect: impl FnOnce(&Building),
     ) {
@@ -584,7 +588,7 @@ impl StackConveyorBuild {
             effect(building);
         }
         building.handle_stack(item, amount);
-        self.last_item = Some(item);
+        self.last_item = Some(item.clone());
     }
     pub fn item_taken(&mut self, building: &Building, effect: impl FnOnce(&Building)) {
         if building.items.as_ref().unwrap().empty() {
@@ -595,7 +599,7 @@ impl StackConveyorBuild {
     pub fn remove_stack(
         &mut self,
         building: &mut Building,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         amount: i32,
         effect: impl FnOnce(&Building),
     ) -> i32 {
@@ -615,8 +619,8 @@ impl StackConveyorBuild {
         self.cooldown = f32::from_be_bytes(bytes);
         Ok(())
     }
-    pub fn after_read(&mut self, building: &Building) {
-        self.last_item = building.items.as_ref().unwrap().first();
+    pub fn after_read(&mut self, building: &Building, items: &crate::type_::ItemStore) {
+        self.last_item = building.items.as_ref().unwrap().first(items);
     }
     pub fn draw_cached(
         &self,
@@ -772,7 +776,7 @@ impl StackConveyorBuild {
                 1.0,
                 0.4,
             );
-        let icon = super::render::item_icon(world, self.last_item.unwrap(), regions);
+        let icon = super::render::item_icon(world, self.last_item.as_ref().unwrap(), regions);
         draw.sprite(&icon.name, x, y, size, size, 0.0);
     }
 }

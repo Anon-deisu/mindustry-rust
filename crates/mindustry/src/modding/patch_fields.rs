@@ -9,12 +9,12 @@ use crate::{
     ctype::{ContentKey, ContentRef, ContentType, UnlockableContent},
     io::json_reader::Jval,
     type_::{
-        ControllerFactory, ControllerSelection, ItemStack, LiquidStack, UnitEngine, UnitEntityKind,
+        ControllerFactory, ControllerSelection, ItemStack, ItemStackRef, ItemStackArrayRef, LiquidStack, UnitEngine, UnitEntityKind,
         Weapon, weapon_array::WeaponArray, weapon_ref::{WeaponRef, WeaponColorRef},
     },
     world::{blocks::{Attributes, payloads::PayloadContent}, consumers::{RequirementArray, RequirementRef}},
 };
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::entities::pattern::{PatternRef, PatternArray, BarrelArray};
 use super::patch_weapons::{SharedField, SharedFieldIdentity};
 
@@ -51,12 +51,18 @@ pub(crate) enum Field<'a> {
     OptionalBlock(&'a mut Option<ContentRef>),
     Unit(&'a mut ContentRef),
     OptionalUnit(&'a mut Option<ContentRef>),
+    RequiredContentRef(&'a mut ContentRef, ContentType),
+    OptionalContentRef(&'a mut Option<ContentRef>, ContentType),
+    ContentRefSet(&'a mut HashSet<ContentRef>, ContentType),
+    ContentRefVec(&'a mut Vec<ContentRef>, ContentType),
     Content(&'a mut ContentId, ContentType),
     MassDriverBoltRef(&'a mut ContentId),
     OptionalContent(&'a mut Option<ContentId>, ContentType),
     ContentSet(&'a mut HashSet<ContentId>, ContentType),
     ContentVec(&'a mut Vec<ContentId>, ContentType),
     OptionalContentVec(&'a mut Option<Vec<ContentId>>, ContentType),
+    ResourceBulletMap(&'a mut Vec<(ContentRef, ContentId)>, ContentType),
+    ResourceBulletEntry(&'a mut Vec<(ContentRef, ContentId)>, ContentRef),
     ContentMap(
         &'a mut Vec<(ContentId, ContentId)>,
         ContentType,
@@ -65,11 +71,18 @@ pub(crate) enum Field<'a> {
     ContentMapEntry(&'a mut Vec<(ContentId, ContentId)>, ContentId, ContentType),
     UnlockableBulletMap(&'a mut Vec<(PayloadContent, ContentId)>),
     UnlockableBulletEntry(&'a mut Vec<(PayloadContent, ContentId)>, PayloadContent),
+    ItemMultiplierMap(&'a mut crate::type_::item::ItemMultiplierMap),
+    ItemMultiplierEntry(crate::type_::item::ItemMultiplierMap, ContentRef),
+    ItemFloatMap(&'a mut HashMap<ContentRef, f32>),
+    ItemFloatEntry(&'a mut HashMap<ContentRef, f32>, ContentRef),
     ContentFloatMap(&'a mut BTreeMap<ContentId, f32>, ContentType),
     ContentFloatEntry(&'a mut BTreeMap<ContentId, f32>, ContentId),
     F32Vec(&'a mut Vec<f32>),
     I32Vec(&'a mut Vec<i32>),
     BoolVec(&'a mut Vec<bool>),
+    ItemStackArray(&'a mut ItemStackArrayRef),
+    ItemStackObject(&'a mut Option<ItemStackRef>),
+    StackItem(&'a mut Option<ContentRef>),
     ItemStacks(&'a mut Vec<ItemStack>),
     OptionalItemStacks(&'a mut Option<Vec<ItemStack>>),
     OptionalLiquidStack(&'a mut Option<LiquidStack>),
@@ -123,18 +136,30 @@ pub(crate) enum Stored {
     OptionalBlock(Option<ContentRef>),
     Unit(ContentRef),
     OptionalUnit(Option<ContentRef>),
+    ContentRef(ContentRef),
+    OptionalContentRef(Option<ContentRef>),
+    ContentRefSet(HashSet<ContentRef>),
+    ContentRefVec(Vec<ContentRef>),
     Content(ContentId),
     OptionalContent(Option<ContentId>),
     ContentSet(HashSet<ContentId>),
     ContentVec(Vec<ContentId>),
     OptionalContentVec(Option<Vec<ContentId>>),
+    ResourceBulletMap(Vec<(ContentRef, ContentId)>),
     ContentMap(Vec<(ContentId, ContentId)>),
     UnlockableBulletMap(Vec<(PayloadContent, ContentId)>),
+    ItemMultiplierMap(crate::type_::item::ItemMultiplierMap),
+    ItemMultiplierEntry(crate::type_::item::ItemMultiplierMap, ContentRef, Option<f32>),
+    ItemFloatMap(HashMap<ContentRef, f32>),
+    ItemFloatEntry(Option<f32>),
     ContentFloatMap(BTreeMap<ContentId, f32>),
     ContentFloatEntry(Option<f32>),
     F32Vec(Vec<f32>),
     I32Vec(Vec<i32>),
     BoolVec(Vec<bool>),
+    ItemStackArray(ItemStackArrayRef),
+    ItemStackObject(Option<ItemStackRef>),
+    StackItem(Option<ContentRef>),
     ItemStacks(Vec<ItemStack>),
     OptionalItemStacks(Option<Vec<ItemStack>>),
     OptionalLiquidStack(Option<LiquidStack>),
@@ -146,7 +171,7 @@ pub(crate) enum Stored {
     RequiredLiquidEntry(RequirementArray<LiquidStack>, usize, RequirementRef<LiquidStack>),
     RequiredItemContent(RequirementRef<ItemStack>, ContentId),
     RequiredItemAmount(RequirementRef<ItemStack>, i32),
-    RequiredLiquidContent(RequirementRef<LiquidStack>, ContentId),
+    RequiredLiquidContent(RequirementRef<LiquidStack>, ContentRef),
     RequiredLiquidAmount(RequirementRef<LiquidStack>, f32),
     Patterns(Vec<crate::entities::pattern::Pattern>),
     Pattern(crate::entities::pattern::Pattern),
@@ -179,6 +204,13 @@ pub(crate) struct RequirementFieldIdentity {
 
 impl Stored {
     pub(crate) fn restore_shared_receiver(&self, registry: &ContentRegistry) -> Result<bool, String> {
+        if let Self::ItemMultiplierEntry(receiver, key, previous) = self {
+            match previous {
+                Some(value) => { receiver.borrow_mut().insert(key.clone(), *value); }
+                None => { receiver.borrow_mut().remove(key); }
+            }
+            return Ok(true);
+        }
         if let Self::Shared(receiver, previous) = self {
             receiver.with_field(|field| field.restore((**previous).clone(), registry))?;
             return Ok(true);
@@ -194,7 +226,7 @@ impl Stored {
             Self::RequiredLiquidEntry(array, index, previous) => array.borrow_mut()[*index] = previous.clone(),
             Self::RequiredItemContent(stack, previous) => stack.borrow_mut().item = *previous,
             Self::RequiredItemAmount(stack, previous) => stack.borrow_mut().amount = *previous,
-            Self::RequiredLiquidContent(stack, previous) => stack.borrow_mut().liquid = *previous,
+            Self::RequiredLiquidContent(stack, previous) => stack.borrow_mut().liquid = previous.clone(),
             Self::RequiredLiquidAmount(stack, previous) => stack.borrow_mut().amount = *previous,
             _ => return false,
         }
@@ -228,6 +260,7 @@ impl<'a> Field<'a> {
             Self::Shared(field) => field.with_field(|member| Ok(member.requirement_parent_snapshot()
                 .map(|previous| Stored::Shared(field.clone(), Box::new(previous)))))
                 .expect("Resolved reflected member retains its class"),
+            Self::ItemStackArray(array) => Some(Stored::ItemStackArray(array.shallow_copy())),
             Self::RequiredItems(array) => Some(Stored::RequiredItems(RequirementArray::from_refs(array.borrow().iter().cloned().collect()))),
             Self::RequiredLiquids(array) => Some(Stored::RequiredLiquids(RequirementArray::from_refs(array.borrow().iter().cloned().collect()))),
             _ => None,
@@ -306,6 +339,20 @@ impl<'a> Field<'a> {
                     .map(|value| builtin_bullet(value, bullets))
                     .collect::<Result<_, _>>()?;
             }
+            Self::ResourceBulletEntry(target, key) => {
+                if matches!(value, Jval::String(value) if value == "-") {
+                    if let Some(index) = target.iter().position(|entry| entry.0 == key) {
+                        target.remove(index);
+                    }
+                } else {
+                    let bullet = builtin_bullet(value, bullets)?;
+                    if let Some(entry) = target.iter_mut().find(|entry| entry.0 == key) {
+                        entry.1 = bullet;
+                    } else {
+                        target.push((key, bullet));
+                    }
+                }
+            }
             Self::ContentMapEntry(target, key, ContentType::Bullet) => {
                 if matches!(value, Jval::String(value) if value == "-") {
                     if let Some(index) = target.iter().position(|entry| entry.0 == key) {
@@ -380,9 +427,14 @@ impl<'a> Field<'a> {
         if let Self::OptionalUnit(Some(reference)) = self {
             return Some(PatchTarget::Unit(reference.clone()));
         }
+        if let Self::RequiredContentRef(reference, _) = self { return Some(resource_value((**reference).clone())); }
+        if let Self::OptionalContentRef(Some(reference), _) = self { return Some(resource_value(reference.clone())); }
+        if let Self::RequiredLiquidField(stack, RequirementMember::Content) = self { return Some(PatchTarget::Liquid(stack.borrow().liquid.clone())); }
+        if let Self::StackItem(Some(reference)) = self {
+            return Some(PatchTarget::Item(reference.clone()));
+        }
         let key = match self {
             Self::RequiredItemField(stack, RequirementMember::Content) => Some(ContentKey { content_type: ContentType::Item, id: stack.borrow().item }),
-            Self::RequiredLiquidField(stack, RequirementMember::Content) => Some(ContentKey { content_type: ContentType::Liquid, id: stack.borrow().liquid }),
             Self::Content(id, kind) => Some(crate::ctype::ContentKey {
                 content_type: *kind,
                 id: **id,
@@ -395,6 +447,7 @@ impl<'a> Field<'a> {
                 content_type: *kind,
                 id: *id,
             }),
+            Self::ResourceBulletEntry(values, key) => values.iter().find(|entry| entry.0 == *key).map(|entry| ContentKey { content_type: ContentType::Bullet, id: entry.1 }),
             Self::ContentMapEntry(values, key, kind) => values
                 .iter()
                 .find(|entry| entry.0 == *key)
@@ -429,7 +482,7 @@ impl<'a> Field<'a> {
                 let index = index(name, values.len())?;
                 Ok(Self::Shared(SharedField::WeaponEntry(values.clone(), index)))
             }
-            field @ (Self::WeaponRef(_) | Self::PatternRef(_) | Self::OptionalPatternRef(_)
+            field @ (Self::ItemStackArray(_) | Self::ItemStackObject(_) | Self::WeaponRef(_) | Self::PatternRef(_) | Self::OptionalPatternRef(_)
                 | Self::PatternArray(_) | Self::BarrelArray(_) | Self::WeaponColor(_)) => {
                 let member = super::patch_weapons::capture_child(field, name, registry)?;
                 member.with_field(|_| Ok(()))?;
@@ -497,6 +550,10 @@ impl<'a> Field<'a> {
                 };
                 Ok(Self::RequiredLiquidField(stack, field))
             }
+            Self::ContentRefVec(values, kind) => {
+                let index = index(name, values.len())?;
+                Ok(Self::RequiredContentRef(&mut values[index], kind))
+            }
             Self::ContentVec(values, kind) => {
                 let index = index(name, values.len())?;
                 Ok(Self::Content(&mut values[index], kind))
@@ -508,6 +565,10 @@ impl<'a> Field<'a> {
                 let index = index(name, values.len())?;
                 Ok(Self::Content(&mut values[index], kind))
             }
+            Self::ResourceBulletMap(values, kind) => {
+                let key = resource_ref(&Jval::String(name.to_owned()), kind, registry)?;
+                Ok(Self::ResourceBulletEntry(values, key))
+            }
             Self::ContentMap(values, key_kind, value_kind) => {
                 let key = content(&Jval::String(name.to_owned()), key_kind, registry)?;
                 Ok(Self::ContentMapEntry(values, key, value_kind))
@@ -516,6 +577,14 @@ impl<'a> Field<'a> {
                 values,
                 payload_content(name, registry)?,
             )),
+            Self::ItemMultiplierMap(values) => {
+                let key = resource_ref(&Jval::String(name.to_owned()), ContentType::Item, registry)?;
+                Ok(Self::ItemMultiplierEntry(values.clone(), key))
+            }
+            Self::ItemFloatMap(values) => {
+                let key = registry.item_reference(content(&Jval::String(name.to_owned()), ContentType::Item, registry)?);
+                Ok(Self::ItemFloatEntry(values, key))
+            }
             Self::ContentFloatMap(values, kind) => {
                 let key = content(&Jval::String(name.to_owned()), kind, registry)?;
                 Ok(Self::ContentFloatEntry(values, key))
@@ -562,6 +631,8 @@ impl<'a> Field<'a> {
                 | Self::Patterns(_)
                 | Self::Pattern(_)
                 | Self::Engines(_)
+                | Self::ItemStackArray(_)
+                | Self::ItemStackObject(Some(_))
                 | Self::ItemStacks(_)
                 | Self::OptionalItemStacks(Some(_))
                 | Self::OptionalLiquidStack(Some(_))
@@ -571,10 +642,14 @@ impl<'a> Field<'a> {
                 | Self::RequiredLiquids(_)
                 | Self::RequiredItemEntry(..)
                 | Self::RequiredLiquidEntry(..)
+                | Self::ContentRefVec(_, _)
                 | Self::ContentVec(_, _)
                 | Self::OptionalContentVec(Some(_), _)
+                | Self::ResourceBulletMap(_, _)
                 | Self::ContentMap(_, _, _)
                 | Self::UnlockableBulletMap(_)
+                | Self::ItemMultiplierMap(_)
+                | Self::ItemFloatMap(_)
                 | Self::ContentFloatMap(_, _)
                 | Self::F32Vec(_)
                 | Self::I32Vec(_)
@@ -611,26 +686,38 @@ impl<'a> Field<'a> {
             Self::OptionalBlock(v) => Stored::OptionalBlock((**v).clone()),
             Self::Unit(v) => Stored::Unit((**v).clone()),
             Self::OptionalUnit(v) => Stored::OptionalUnit((**v).clone()),
+            Self::RequiredContentRef(v, _) => Stored::ContentRef((**v).clone()),
+            Self::OptionalContentRef(v, _) => Stored::OptionalContentRef((**v).clone()),
+            Self::ContentRefSet(v, _) => Stored::ContentRefSet((**v).clone()),
+            Self::ContentRefVec(v, _) => Stored::ContentRefVec((**v).clone()),
             Self::Content(v, _) => Stored::Content(**v),
             Self::MassDriverBoltRef(v) => Stored::Content(**v),
             Self::OptionalContent(v, _) => Stored::OptionalContent(**v),
             Self::ContentSet(v, _) => Stored::ContentSet((**v).clone()),
             Self::ContentVec(v, _) => Stored::ContentVec((**v).clone()),
             Self::OptionalContentVec(v, _) => Stored::OptionalContentVec((**v).clone()),
+            Self::ResourceBulletMap(v, _) | Self::ResourceBulletEntry(v, _) => Stored::ResourceBulletMap((**v).clone()),
             Self::ContentMap(v, _, _) | Self::ContentMapEntry(v, _, _) => {
                 Stored::ContentMap((**v).clone())
             }
             Self::UnlockableBulletMap(v) | Self::UnlockableBulletEntry(v, _) => {
                 Stored::UnlockableBulletMap((**v).clone())
             }
+            Self::ItemMultiplierMap(v) => Stored::ItemMultiplierMap((**v).clone()),
+            Self::ItemMultiplierEntry(v, key) => Stored::ItemMultiplierEntry(v.clone(), key.clone(), v.borrow().get(key).copied()),
+            Self::ItemFloatMap(v) => Stored::ItemFloatMap((**v).clone()),
+            Self::ItemFloatEntry(v, key) => Stored::ItemFloatEntry(v.get(key).copied()),
             Self::ContentFloatMap(v, _) => Stored::ContentFloatMap((**v).clone()),
             Self::ContentFloatEntry(v, key) => Stored::ContentFloatEntry(v.get(key).copied()),
             Self::F32Vec(v) => Stored::F32Vec((**v).clone()),
             Self::I32Vec(v) => Stored::I32Vec((**v).clone()),
             Self::BoolVec(v) => Stored::BoolVec((**v).clone()),
+            Self::ItemStackArray(v) => Stored::ItemStackArray((**v).clone()),
+            Self::ItemStackObject(v) => Stored::ItemStackObject((**v).clone()),
+            Self::StackItem(v) => Stored::StackItem((**v).clone()),
             Self::ItemStacks(v) => Stored::ItemStacks((**v).clone()),
             Self::OptionalItemStacks(v) => Stored::OptionalItemStacks((**v).clone()),
-            Self::OptionalLiquidStack(v) => Stored::OptionalLiquidStack(**v),
+            Self::OptionalLiquidStack(v) => Stored::OptionalLiquidStack((**v).clone()),
             Self::OptionalLiquidStacks(v) => Stored::OptionalLiquidStacks((**v).clone()),
             Self::LiquidStacks(v) => Stored::LiquidStacks((**v).clone()),
             Self::RequiredItems(v) => Stored::RequiredItems((**v).clone()),
@@ -639,7 +726,7 @@ impl<'a> Field<'a> {
             Self::RequiredLiquidEntry(v, index) => Stored::RequiredLiquidEntry((**v).clone(), *index, v.borrow()[*index].clone()),
             Self::RequiredItemField(stack, RequirementMember::Content) => Stored::RequiredItemContent(stack.clone(), stack.borrow().item),
             Self::RequiredItemField(stack, RequirementMember::Amount) => Stored::RequiredItemAmount(stack.clone(), stack.borrow().amount),
-            Self::RequiredLiquidField(stack, RequirementMember::Content) => Stored::RequiredLiquidContent(stack.clone(), stack.borrow().liquid),
+            Self::RequiredLiquidField(stack, RequirementMember::Content) => Stored::RequiredLiquidContent(stack.clone(), stack.borrow().liquid.clone()),
             Self::RequiredLiquidField(stack, RequirementMember::Amount) => Stored::RequiredLiquidAmount(stack.clone(), stack.borrow().amount),
             Self::Weapons(v) => Stored::Weapons((**v).clone()),
             Self::WeaponRef(v) => Stored::WeaponRef((**v).clone()),
@@ -698,12 +785,17 @@ impl<'a> Field<'a> {
             (Self::OptionalBlock(v), Stored::OptionalBlock(p)) => *v = p,
             (Self::Unit(v), Stored::Unit(p)) => *v = p,
             (Self::OptionalUnit(v), Stored::OptionalUnit(p)) => *v = p,
+            (Self::RequiredContentRef(v, _), Stored::ContentRef(p)) => *v = p,
+            (Self::OptionalContentRef(v, _), Stored::OptionalContentRef(p)) => *v = p,
+            (Self::ContentRefSet(v, _), Stored::ContentRefSet(p)) => *v = p,
+            (Self::ContentRefVec(v, _), Stored::ContentRefVec(p)) => *v = p,
             (Self::Content(v, _), Stored::Content(p)) => *v = p,
             (Self::MassDriverBoltRef(v), Stored::Content(p)) => *v = p,
             (Self::OptionalContent(v, _), Stored::OptionalContent(p)) => *v = p,
             (Self::ContentSet(v, _), Stored::ContentSet(p)) => *v = p,
             (Self::ContentVec(v, _), Stored::ContentVec(p)) => *v = p,
             (Self::OptionalContentVec(v, _), Stored::OptionalContentVec(p)) => *v = p,
+            (Self::ResourceBulletMap(v, _) | Self::ResourceBulletEntry(v, _), Stored::ResourceBulletMap(p)) => *v = p,
             (Self::ContentMap(v, _, _) | Self::ContentMapEntry(v, _, _), Stored::ContentMap(p)) => {
                 *v = p
             }
@@ -711,6 +803,14 @@ impl<'a> Field<'a> {
                 Self::UnlockableBulletMap(v) | Self::UnlockableBulletEntry(v, _),
                 Stored::UnlockableBulletMap(p),
             ) => *v = p,
+            (Self::ItemMultiplierMap(v), Stored::ItemMultiplierMap(p)) => *v = p,
+            (Self::ItemMultiplierEntry(_, _), Stored::ItemMultiplierEntry(receiver, key, previous)) => {
+                match previous { Some(value) => { receiver.borrow_mut().insert(key, value); }, None => { receiver.borrow_mut().remove(&key); } }
+            }
+            (Self::ItemFloatMap(v), Stored::ItemFloatMap(p)) => *v = p,
+            (Self::ItemFloatEntry(v, key), Stored::ItemFloatEntry(p)) => {
+                if let Some(p) = p { v.insert(key, p); } else { v.remove(&key); }
+            }
             (Self::ContentFloatMap(v, _), Stored::ContentFloatMap(p)) => *v = p,
             (Self::ContentFloatEntry(v, key), Stored::ContentFloatEntry(p)) => {
                 if let Some(value) = p {
@@ -722,6 +822,9 @@ impl<'a> Field<'a> {
             (Self::F32Vec(v), Stored::F32Vec(p)) => *v = p,
             (Self::I32Vec(v), Stored::I32Vec(p)) => *v = p,
             (Self::BoolVec(v), Stored::BoolVec(p)) => *v = p,
+            (Self::ItemStackArray(v), Stored::ItemStackArray(p)) => *v = p,
+            (Self::ItemStackObject(v), Stored::ItemStackObject(p)) => *v = p,
+            (Self::StackItem(v), Stored::StackItem(p)) => *v = p,
             (Self::ItemStacks(v), Stored::ItemStacks(p)) => *v = p,
             (Self::OptionalItemStacks(v), Stored::OptionalItemStacks(p)) => *v = p,
             (Self::OptionalLiquidStack(v), Stored::OptionalLiquidStack(p)) => *v = p,
@@ -855,6 +958,9 @@ impl<'a> Field<'a> {
                     Some(registry.unit_reference(content(value, ContentType::Unit, registry)?))
                 };
             }
+            Self::RequiredContentRef(v, kind) => *v = resource_ref(value, kind, registry)?,
+            Self::OptionalContentRef(v, kind) => *v = if matches!(value, Jval::Null) { None } else { Some(resource_ref(value, kind, registry)?) },
+            Self::ContentRefSet(v, kind) => *v = array(value)?.iter().map(|value| resource_ref(value, kind, registry)).collect::<Result<_, _>>()?,
             Self::Content(v, kind) => *v = content(value, kind, registry)?,
             Self::MassDriverBoltRef(_) => return Err("MassDriverBolt replacement constructor is not implemented; existing bullet fields can be patched".into()),
             Self::OptionalContent(v, kind) => {
@@ -870,6 +976,12 @@ impl<'a> Field<'a> {
                     .map(|value| content(value, kind, registry))
                     .collect::<Result<_, _>>()?
             }
+            Self::ContentRefVec(v, kind) => {
+                *v = array(value)?
+                    .iter()
+                    .map(|value| resource_ref(value, kind, registry))
+                    .collect::<Result<_, _>>()?;
+            }
             Self::ContentVec(v, kind) => {
                 *v = array(value)?
                     .iter()
@@ -877,11 +989,30 @@ impl<'a> Field<'a> {
                     .collect::<Result<_, _>>()?
             }
             Self::OptionalContentVec(v,kind) => *v=if matches!(value,Jval::Null) {None} else {Some(array(value)?.iter().map(|value|content(value,kind,registry)).collect::<Result<_,_>>()?)},
-            Self::ContentMap(_, _, _) | Self::ContentMapEntry(_, _, _) => {
+            Self::ResourceBulletMap(_, _) | Self::ResourceBulletEntry(_, _) | Self::ContentMap(_, _, _) | Self::ContentMapEntry(_, _, _) => {
                 return Err("Content map replacement requires the live typed content owner".into());
             }
             Self::UnlockableBulletMap(_) | Self::UnlockableBulletEntry(_, _) => {
                 return Err("UnlockableContent bullet map replacement requires the live typed content owner".into());
+            }
+            Self::ItemMultiplierMap(v) => {
+                let Jval::Object(fields) = value else { return Err("Expected map object".into()); };
+                let entries = fields.iter().map(|(key, value)| Ok((resource_ref(&Jval::String(key.clone()), ContentType::Item, registry)?, number(value)? as f32))).collect::<Result<_, String>>()?;
+                *v = std::rc::Rc::new(std::cell::RefCell::new(entries));
+            }
+            Self::ItemMultiplierEntry(v, key) => {
+                if matches!(value, Jval::String(value) if value == "-") { v.borrow_mut().remove(&key); }
+                else { v.borrow_mut().insert(key, number(value)? as f32); }
+            }
+            Self::ItemFloatMap(v) => {
+                let Jval::Object(fields) = value else { return Err("Expected map object".into()); };
+                *v = fields.iter().map(|(key, value)| {
+                    Ok((registry.item_reference(content(&Jval::String(key.clone()), ContentType::Item, registry)?), number(value)? as f32))
+                }).collect::<Result<_, String>>()?;
+            }
+            Self::ItemFloatEntry(v, key) => {
+                if matches!(value,Jval::String(value) if value=="-") { v.remove(&key); }
+                else { v.insert(key, number(value)? as f32); }
             }
             Self::ContentFloatMap(v, kind) => {
                 let Jval::Object(fields) = value else {
@@ -922,6 +1053,15 @@ impl<'a> Field<'a> {
                     .map(boolean)
                     .collect::<Result<_, _>>()?
             }
+            Self::ItemStackArray(v) => {
+                *v = if matches!(value, Jval::Null) { ItemStackArrayRef::null() } else {
+                    ItemStackArrayRef::new(array(value)?.iter().map(|value| item_stack_object(value, registry)).collect::<Result<_, _>>()?)
+                };
+            }
+            Self::ItemStackObject(v) => *v = item_stack_object(value, registry)?,
+            Self::StackItem(v) => *v = if matches!(value, Jval::Null) { None } else {
+                Some(registry.item_reference(content(value, ContentType::Item, registry)?))
+            },
             Self::ItemStacks(v) => {
                 *v = array(value)?
                     .iter()
@@ -971,7 +1111,7 @@ impl<'a> Field<'a> {
             Self::RequiredLiquidEntry(v, index) => v.borrow_mut()[index] = RequirementRef::new(liquid_stack(value, registry)?),
             Self::RequiredItemField(stack, RequirementMember::Content) => stack.borrow_mut().item = content(value, ContentType::Item, registry)?,
             Self::RequiredItemField(stack, RequirementMember::Amount) => stack.borrow_mut().amount = integer(value)?,
-            Self::RequiredLiquidField(stack, RequirementMember::Content) => stack.borrow_mut().liquid = content(value, ContentType::Liquid, registry)?,
+            Self::RequiredLiquidField(stack, RequirementMember::Content) => stack.borrow_mut().liquid = resource_ref(value, ContentType::Liquid, registry)?,
             Self::RequiredLiquidField(stack, RequirementMember::Amount) => stack.borrow_mut().amount = number(value)? as f32,
             Self::Weapons(v) => {
                 *v = array(value)?
@@ -1024,6 +1164,7 @@ impl<'a> Field<'a> {
             value => std::slice::from_ref(value),
         };
         match self {
+            Self::ContentRefSet(target, kind) => target.extend(values.iter().map(|value| resource_ref(value, kind, registry)).collect::<Result<Vec<_>, _>>()?),
             Self::ContentSet(target, kind) => target.extend(
                 values
                     .iter()
@@ -1033,6 +1174,12 @@ impl<'a> Field<'a> {
             Self::Colors(target) => {
                 target.extend(values.iter().map(color).collect::<Result<Vec<_>, _>>()?)
             }
+            Self::ContentRefVec(target, kind) => target.extend(
+                values
+                    .iter()
+                    .map(|value| resource_ref(value, kind, registry))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
             Self::ContentVec(target, kind) => target.extend(
                 values
                     .iter()
@@ -1059,6 +1206,11 @@ impl<'a> Field<'a> {
             }
             Self::BoolVec(target) => {
                 target.extend(values.iter().map(boolean).collect::<Result<Vec<_>, _>>()?)
+            }
+            Self::ItemStackArray(target) => {
+                let mut entries = target.borrow().to_vec();
+                entries.extend(values.iter().map(|value| item_stack_object(value, registry)).collect::<Result<Vec<_>, _>>()?);
+                *target = ItemStackArrayRef::new(entries);
             }
             Self::ItemStacks(target) => target.extend(
                 values
@@ -1346,7 +1498,7 @@ fn liquid_stack(value: &Jval, registry: &ContentRegistry) -> Result<LiquidStack,
             .split_once('/')
             .ok_or("LiquidStack string requires liquid/amount")?;
         return Ok(LiquidStack::new(
-            content(
+            resource_ref(
                 &Jval::String(name.to_owned()),
                 ContentType::Liquid,
                 registry,
@@ -1354,7 +1506,7 @@ fn liquid_stack(value: &Jval, registry: &ContentRegistry) -> Result<LiquidStack,
             amount.parse().map_err(|_| "Invalid liquid amount")?,
         ));
     }
-    let mut stack = LiquidStack::default();
+    let mut stack = LiquidStack::new(registry.liquid_builtin_reference(crate::content::Liquids::WATER), 0.0);
     assign_inline(&mut stack, value, registry)?;
     Ok(stack)
 }
@@ -1389,13 +1541,13 @@ fn weapon_with(
         }
     };
     let mut weapon = match class.as_str() {
-        "" | "Weapon" | "mindustry.type.Weapon" => Weapon::default(),
+        "" | "Weapon" | "mindustry.type.Weapon" => Weapon::with_defaults(registry),
         "RepairBeamWeapon" | "mindustry.type.weapons.RepairBeamWeapon" =>
-            Weapon::repair_beam("", RepairBeamWeapon::default()),
+            Weapon::repair_beam("", RepairBeamWeapon::default(), registry),
         "PointDefenseWeapon" | "mindustry.type.weapons.PointDefenseWeapon" =>
-            Weapon::point_defense("", PointDefenseWeapon::default()),
+            Weapon::point_defense("", PointDefenseWeapon::default(), registry),
         "PointDefenseBulletWeapon" | "mindustry.type.weapons.PointDefenseBulletWeapon" =>
-            Weapon::point_defense_bullet("", PointDefenseBulletWeapon::default()),
+            Weapon::point_defense_bullet("", PointDefenseBulletWeapon::default(), registry),
         "BuildWeapon" | "MineWeapon" | "mindustry.type.weapons.BuildWeapon" |
         "mindustry.type.weapons.MineWeapon" => return Err(format!(
             "Weapon class {class} requires its constructor-owned BulletType registration context"
@@ -1494,7 +1646,7 @@ impl PatchObject for ItemStack {
 impl PatchObject for LiquidStack {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
-            "liquid" => Field::Content(&mut self.liquid, ContentType::Liquid),
+            "liquid" => Field::RequiredContentRef(&mut self.liquid, ContentType::Liquid),
             "amount" => Field::F32(&mut self.amount),
             _ => return Err(format!("Unknown LiquidStack field '{name}'")),
         })
@@ -1679,4 +1831,36 @@ pub(crate) fn parse_team(value: &Jval) -> Result<crate::TeamId, String> {
         }
         value => return Err(format!("Unknown team: {}. Team must either be a string or a number.", value.to_plain())),
     })
+}
+
+fn resource_ref(value: &Jval, kind: ContentType, registry: &ContentRegistry) -> Result<ContentRef, String> {
+    let id = content(value, kind, registry)?;
+    Ok(match kind {
+        ContentType::Item => registry.item_reference(id),
+        ContentType::Liquid => registry.liquid_reference(id),
+        ContentType::Status => registry.status_reference(id),
+        _ => unreachable!(),
+    })
+}
+fn resource_value(reference: ContentRef) -> crate::ctype::ContentValue {
+    match reference.key().content_type {
+        ContentType::Item => crate::ctype::ContentValue::Item(reference),
+        ContentType::Liquid => crate::ctype::ContentValue::Liquid(reference),
+        ContentType::Status => crate::ctype::ContentValue::Status(reference),
+        _ => unreachable!(),
+    }
+}
+fn item_stack_object(value: &Jval, registry: &ContentRegistry) -> Result<Option<ItemStackRef>, String> {
+    if matches!(value, Jval::Null) { return Ok(None); }
+    if let Jval::String(_) = value {
+        let stack = item_stack(value, registry)?;
+        return Ok(Some(ItemStackRef::from_value(stack, registry.item_reference(stack.item))));
+    }
+    // ContentParser uses the serialization-only constructor, then assigns fields.
+    let stack = ItemStackRef::serialization_default(&registry.item_builtin_reference(crate::content::Items::COPPER));
+    let Jval::Object(fields) = value else { return Err("ItemStack must be an object or item/amount string".into()); };
+    for (name, value) in fields {
+        SharedField::Stack(stack.clone(), name.clone()).with_field(|field| field.assign(value, registry))?;
+    }
+    Ok(Some(stack))
 }

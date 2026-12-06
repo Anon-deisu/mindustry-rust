@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/payloads/BuildPayload.java
 // Source: core/src/mindustry/entities/comp/PayloadComp.java
 // Source: core/src/mindustry/world/blocks/payloads/PayloadBlock.java
-use super::Payload;
+use super::{Payload, PayloadRef};
 use crate::{
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, Unit, UnitCombatAccess},
@@ -18,19 +18,20 @@ use std::io;
 
 /// These updates invoke synchronous lifecycle callbacks. Keep the full payload
 /// in its original holder rather than taking its Building away from its state.
-pub(crate) fn needs_reference_update(payload: &Payload, world: &World) -> Option<BuildingRef> {
-    let Payload::Build(payload) = payload else {
-        return None;
+pub(crate) fn needs_reference_update(
+    payload: &PayloadRef, world: &World, units: &crate::entities::UnitWorld,
+    detached: Option<&Unit>,
+) -> Option<BuildingRef> {
+    let reference = match &*payload.borrow() {
+        Payload::Build(payload) => payload.build.clone(),
+        Payload::Unit(_) => return None,
     };
-    world.logistics.definitions.get(&payload.build.block.object_id())
-    .is_some_and(|definition| matches!(
-        &*definition.borrow(),
-        LogisticsBlock::VariableReactor(_)
-            | LogisticsBlock::ConsumeGenerator(_)
-            | LogisticsBlock::HeaterGenerator(_)
-            | LogisticsBlock::ThermalGenerator(_)
-    ))
-    .then(|| payload.build.object_ref())
+    let building = world.resolve_building_ref_with_detached(units, &reference, &[], detached.as_slice(), &[]);
+    world.logistics.definitions.get(&building.block.object_id())
+        .is_some_and(|definition| matches!(&*definition.borrow(),
+            LogisticsBlock::VariableReactor(_) | LogisticsBlock::ConsumeGenerator(_)
+            | LogisticsBlock::HeaterGenerator(_) | LogisticsBlock::ThermalGenerator(_)))
+        .then_some(reference)
 }
 
 pub(crate) fn update_power_payload_ref(
@@ -48,7 +49,7 @@ pub(crate) fn update_power_payload_ref(
     let block = world.resolve_block(&building.block);
     if unit_holder
         && (!block.update_in_units
-            || (!frame.state.rules.unit_payload_update && !block.always_update_in_units))
+            || (!frame.state.rules.borrow().unit_payload_update && !block.always_update_in_units))
     {
         return Ok(());
     }

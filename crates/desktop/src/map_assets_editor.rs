@@ -12,7 +12,7 @@ use mindustry::{
     },
     graphics::{draw::RegionSource, unit_icons::RgbaImage},
     modding::{
-        data::{Asset, ContentAsset, DataAsset, DataAssetType, PatchAsset},
+        data::{Asset, AssetRef, AssetSeq, ContentAsset, DataAsset, DataAssetType},
         data_patcher::PatchReport,
     },
     ui::file_chooser::FileChooser,
@@ -51,20 +51,22 @@ impl ImageImportCodec for NativeImageImportCodec {
         Ok(bytes)
     }
 }
-fn matches(asset: &Asset, key: &MapAssetKey) -> bool {
+fn matches(reference: &AssetRef, key: &MapAssetKey) -> bool {
+    let asset = reference.borrow();
     asset.base().asset_type == key.kind
         && asset.base().path == key.path
-        && match asset {
+        && match &*asset {
             Asset::Content(content) => Some(content.content_type) == key.content_type,
             _ => key.content_type.is_none(),
         }
 }
-fn take_patches(data: &mut mindustry::modding::data_manager::DataManager) -> Vec<PatchAsset> {
+fn take_patches(data: &mut mindustry::modding::data_manager::DataManager) -> Vec<AssetRef> {
     let mut patches = Vec::new();
     for asset in std::mem::take(&mut data.assets) {
-        match asset {
-            Asset::Patch(patch) => patches.push(patch),
-            asset => data.assets.push(asset),
+        if asset.base().asset_type == DataAssetType::Patch {
+            patches.push(asset);
+        } else {
+            data.assets.push(asset);
         }
     }
     patches
@@ -99,7 +101,7 @@ impl super::Application {
         };
         let data = self.logic.state.data.borrow();
         for asset in &data.assets {
-            if let Asset::Content(asset) = asset {
+            if let Asset::Content(asset) = &*asset.borrow() {
                 if let Some(target) = &asset.content {
                     let key = target.key();
                     let content = context.content_value(target);
@@ -259,7 +261,7 @@ impl super::Application {
                         .data
                         .borrow_mut()
                         .assets
-                        .retain(|asset| !matches!(asset, Asset::Image(_)));
+                        .retain(|asset| !matches!(&*asset.borrow(), Asset::Image(_)));
                     self.reload_editor_images()?;
                 } else {
                     self.unload_editor_assets()?;
@@ -285,13 +287,13 @@ impl super::Application {
     ) -> io::Result<()> {
         match request.kind {
             DataAssetType::Patch => {
-                let patch = map_assets_io::parse_patch(text).map_err(io::Error::other)?;
+                let patch = AssetRef::new(Asset::Patch(map_assets_io::parse_patch(text).map_err(io::Error::other)?));
                 let mut patches = take_patches(&mut self.logic.state.data.borrow_mut());
-                let new_path = patch.base.path.clone();
+                let new_path = patch.base().path.clone();
                 let previous = if let Some(key) = &request.replace {
                     let index = patches
                         .iter()
-                        .position(|patch| patch.base.path == key.path)
+                        .position(|patch| patch.base().path == key.path)
                         .unwrap();
                     Some(std::mem::replace(&mut patches[index], patch))
                 } else {
@@ -307,14 +309,14 @@ impl super::Application {
                         let mut patches = take_patches(&mut data);
                         let index = patches
                             .iter()
-                            .position(|patch| patch.base.path == new_path)
+                            .position(|patch| patch.base().path == new_path)
                             .unwrap();
                         if let Some(previous) = previous {
                             patches[index] = previous;
                         } else {
                             patches.remove(index);
                         }
-                        data.assets.extend(patches.into_iter().map(Asset::Patch));
+                        data.assets.extend(patches);
                         data.rebuild_ordered_assets();
                         return Err(error);
                     }
@@ -324,21 +326,14 @@ impl super::Application {
                 {
                     let mut data = self.logic.state.data.borrow_mut();
                     if let Some(key) = &request.replace {
-                        let Asset::Content(asset) = data
-                            .assets
-                            .iter_mut()
-                            .find(|asset| matches(asset, key))
-                            .unwrap()
-                        else {
-                            unreachable!()
-                        };
-                        asset.data = text;
+                        data.assets.iter().find(|asset| matches(asset, key))
+                            .unwrap().content_mut().data = text;
                     } else {
-                        data.assets.push(Asset::Content(ContentAsset::new(
+                        data.assets.push(AssetRef::new(Asset::Content(ContentAsset::new(
                             &format!("{}.json", request.content_name.as_ref().unwrap()),
                             request.content_type.unwrap(),
                             text,
-                        )));
+                        ))));
                     }
                 }
                 let report = self.reload_editor_content()?;
@@ -348,12 +343,9 @@ impl super::Application {
             DataAssetType::Bundle => {
                 let key = request.replace.as_ref().unwrap();
                 let mut data = self.logic.state.data.borrow_mut();
-                let Asset::Bundle(asset) = data
-                    .assets
-                    .iter_mut()
-                    .find(|asset| matches(asset, key))
-                    .unwrap()
-                else {
+                let mut body = data.assets.iter().find(|asset| matches(asset, key))
+                    .unwrap().borrow_mut();
+                let Asset::Bundle(asset) = &mut *body else {
                     unreachable!()
                 };
                 asset.update_data(text.as_bytes(), &mut self.asset_cache)?;
@@ -368,7 +360,7 @@ impl super::Application {
             patches.remove(
                 patches
                     .iter()
-                    .position(|patch| patch.base.path == key.path)
+                    .position(|patch| patch.base().path == key.path)
                     .unwrap(),
             );
             let report = self.reload_editor_data_patches(patches)?;
@@ -383,23 +375,23 @@ impl super::Application {
                     .unwrap();
                 data.assets.remove(index)
             };
-            match asset {
-                Asset::Content(_) => {
+            match key.kind {
+                DataAssetType::Content => {
                     let report = self.reload_editor_content()?;
                     self.report_editor_patch(report);
                 }
-                Asset::Image(image) => self
+                DataAssetType::Image => self
                     .native
                     .as_mut()
                     .unwrap()
                     .renderer
-                    .map_asset_remove_region(&format!("dp-{}", image.base.name)),
-                Asset::Sound(_) | Asset::Music(_) => {
+                    .map_asset_remove_region(&format!("dp-{}", asset.base().name)),
+                DataAssetType::Sound | DataAssetType::Music => {
                     self.stop_editor_audio();
                     self.reload_editor_audio()?;
                 }
-                Asset::Bundle(_) => (),
-                Asset::Patch(_) => unreachable!(),
+                DataAssetType::Bundle => (),
+                DataAssetType::Patch => unreachable!(),
             }
         }
         self.editor_assets_changed()
@@ -428,7 +420,7 @@ impl super::Application {
             .filter(|(i, _)| *i != index)
             .map(|(_, a)| a)
             .find(|asset| {
-                matches!(asset,Asset::Image(image) if !image.is_generated())
+                matches!(&*asset.borrow(), Asset::Image(image) if !image.is_generated())
                     && (asset.base().path.eq_ignore_ascii_case(no_extension)
                         || asset.base().name.eq_ignore_ascii_case(&renamed.name))
             })
@@ -441,7 +433,7 @@ impl super::Application {
             self.ui.show_error_message(text);
             return Ok(());
         }
-        let image = data.assets[index].base_mut();
+        let mut image = data.assets[index].base_mut();
         self.native
             .as_mut()
             .unwrap()
@@ -451,6 +443,7 @@ impl super::Application {
                 &format!("dp-{}", renamed.name),
             );
         image.set_path(&renamed.path);
+        drop(image);
         drop(data);
         self.editor_assets_changed()
     }
@@ -573,7 +566,7 @@ impl super::Application {
             data.assets.extend(report.assets);
             if completed {
                 match kind {
-                    None => data.assets.sort_by(Asset::compare_to),
+                    None => data.assets.sort_by(AssetRef::compare_to),
                     Some(DataAssetType::Image | DataAssetType::Sound | DataAssetType::Music) => {
                         let kind = kind.unwrap();
                         let mut selected = Vec::new();
@@ -588,7 +581,7 @@ impl super::Application {
                                 }
                             })
                             .collect();
-                        selected.sort_by(Asset::compare_to);
+                        selected.sort_by(AssetRef::compare_to);
                         let mut selected = selected.into_iter();
                         data.assets = slots
                             .into_iter()
@@ -619,7 +612,7 @@ impl super::Application {
                 None if imported > 0 => {
                     self.stop_editor_audio();
                     let assets = std::mem::take(&mut self.logic.state.data.borrow_mut().assets);
-                    let report = self.load_editor_assets(assets)?;
+                    let report = self.load_editor_assets(AssetSeq::new(assets))?;
                     self.report_editor_patch(report);
                     if self
                         .logic
@@ -628,7 +621,7 @@ impl super::Application {
                         .borrow()
                         .assets
                         .iter()
-                        .any(|a| matches!(a, Asset::Content(_)))
+                        .any(|a| matches!(&*a.borrow(), Asset::Content(_)))
                     {
                         self.regenerate_editor_content_sprites(false)?;
                     }
@@ -689,7 +682,7 @@ impl super::Application {
             .iter()
             .find(|asset| matches(asset, &key))
             .unwrap();
-        if let Asset::Image(image) = asset {
+        if let Asset::Image(image) = &*asset.borrow() {
             let renderer = &self.native.as_ref().unwrap().renderer;
             let name = format!("dp-{}", image.base.name);
             let found = renderer.has_region(&name);
@@ -729,17 +722,14 @@ impl super::Application {
             self.ui.editor.assets.show_image_info(key, lines.join("\n"));
         } else {
             let text = map_assets_io::asset_text(asset, &self.asset_cache)?;
+            let base = asset.base();
             let title = if key.kind == DataAssetType::Patch {
                 self.ui.bundle.format(
                     "patch.set",
-                    &[if asset.base().name.is_empty() {
-                        "<unnamed>"
-                    } else {
-                        &asset.base().name
-                    }],
+                    &[if base.name.is_empty() { "<unnamed>" } else { &base.name }],
                 )
             } else {
-                asset.base().name.clone()
+                base.name.clone()
             };
             self.ui.editor.assets.show_text(title, text);
         }

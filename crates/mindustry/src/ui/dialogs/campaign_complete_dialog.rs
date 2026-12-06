@@ -43,7 +43,7 @@ impl CampaignCompleteDialog {
         // Preserve the source's sumf conversion and UI.formatTime input units.
         let playtime = planet
             .sectors
-            .iter()
+            .iter().map(crate::type_::SectorRef::borrow)
             .filter_map(|sector| sector.save)
             .map(|slot| saves.slot(slot).meta.as_ref().unwrap().time_played as f32)
             .sum::<f32>()

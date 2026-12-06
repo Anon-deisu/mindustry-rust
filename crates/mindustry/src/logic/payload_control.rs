@@ -91,24 +91,24 @@ pub(super) fn take_building(
     else {
         return Ok(());
     };
-    let current = world.building_payload(building.id)?;
+    let target = building.object_ref();
+    let current = world.building_payload_ref(units, &target, None)?;
     let whole_building =
-        if current.is_some_and(|payload| carrier.can_pickup_payload(definition, payload, world)) {
+        if current.is_some_and(|payload| carrier.can_pickup_payload(&payload, definition, world, units)) {
             false
         } else {
             let block = world.resolve_block(&building.block);
             if matches!(block.build_visibility, BuildVisibility::Hidden)
-                || !world.building_can_pickup(building.id)?
-                || carrier.payload_used(&world.blocks) + (block.size * block.size * 64) as f32
+                || !world.building_can_pickup_ref(units, &target, None)?
+                || carrier.payload_used(world, units) + (block.size * block.size * 64) as f32
                     > definition.payload_capacity + 0.001
             {
                 return Ok(());
             }
             true
         };
-    let target = building.id;
     let mut carrier = units.units.remove(&id).unwrap();
-    let result = units.pickup_build_payload(world, &mut carrier, target, whole_building, combat, frame);
+    let result = units.pickup_build_payload_ref(world, &mut carrier, &target, whole_building, combat, frame);
     units.restore_updated_unit(carrier, true);
     result.map_err(Into::into)
 }

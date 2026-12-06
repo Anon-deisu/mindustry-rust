@@ -15,7 +15,7 @@ pub fn register(events: &SimulationEventBus) {
             context.sound.as_deref_mut().unwrap().music_control().unwrap().reload_music();
             // reload publishes its completed lists and UI bus bindings before
             // listeners see MusicRegisterEvent; no native borrow spans fire.
-            events.fire(context, &mut MusicRegisterEvent)
+            events.fire(context, &mut MusicRegisterEvent::new())
         },
     ));
     events.on(&EventListener::<SimulationEvents, WaveEvent>::new(

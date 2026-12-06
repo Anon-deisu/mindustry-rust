@@ -8,7 +8,7 @@ use super::{pal::Pal, unit_icons::RgbaImage};
 use crate::{
     arc::graphics::Color,
     game::{Team, team::DERELICT},
-    type_::{Item, Liquid, StatusEffect},
+    type_::StatusEffectStore,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,9 +26,9 @@ impl std::error::Error for MissingContentIconRegion {}
 /// liquids retain their source dimensions; statuses add a three-pixel border.
 /// Team output replaces its source name, with an outline inside the same size.
 pub fn generate(
-    items: &[Item],
-    liquids: &[Liquid],
-    statuses: &[StatusEffect],
+    items: &crate::type_::ItemStore,
+    liquids: &crate::type_::LiquidStore,
+    statuses: &StatusEffectStore,
     teams: &[Team],
     read: impl Fn(&str) -> Option<RgbaImage>,
 ) -> Result<Vec<(String, RgbaImage)>, MissingContentIconRegion> {

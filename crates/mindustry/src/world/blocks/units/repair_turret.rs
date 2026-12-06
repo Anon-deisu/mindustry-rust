@@ -129,7 +129,7 @@ impl RepairPointBuild {
         let repair_speed = config.repair_speed;
         let timer_target = config.timer_target;
         let multiplier = if config.accept_coolant {
-            1.0 + world.liquids[building.liquids.as_ref().unwrap().current() as usize].heat_capacity
+            1.0 + world.liquids.resolve(building.liquids.as_ref().unwrap().current()).heat_capacity
                 * config.coolant_multiplier
                 * building.optional_efficiency
         } else {

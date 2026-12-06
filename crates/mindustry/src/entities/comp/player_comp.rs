@@ -210,7 +210,7 @@ impl Player {
                 if cores.len() != 1
                     && !units
                         .resolve_unit_type(&core.unit_type)
-                        .supports_env(state.rules.env)
+                        .supports_env(state.rules.borrow().env)
                 {
                     return None;
                 }
@@ -233,7 +233,7 @@ impl Player {
     ) -> std::io::Result<()> {
         let player = frame.players.resolve_handle(handle);
         if player.unit.is_some() && player.dead(world, units) {
-            frame.set_player_unit(world, units, handle, None)?;
+            frame.set_player_unit(world, units, combat, handle, None)?;
         }
         let player = frame.players.resolve_handle_mut(handle);
         if !player.dead(world, units) {

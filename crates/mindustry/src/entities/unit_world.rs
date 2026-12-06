@@ -19,7 +19,7 @@ use crate::{
         },
         units::weapon_mount::WeaponEvent,
     },
-    game::Rules,
+    game::{Rules, RulesRef},
     type_::{StatusEffect, UnitEntityKind, UnitType},
 };
 use std::collections::BTreeMap;
@@ -89,9 +89,10 @@ pub struct UnitWorld {
     pub builder_events: Vec<super::comp::builder_comp::BuilderEvent>,
     pub mining: super::comp::miner_comp::MiningRuntime,
     pub unit_types: super::unit_type_store::UnitTypeStore,
-    pub status_effects: Vec<StatusEffect>,
-    pub boss_status: ContentId,
-    pub rules: Rules,
+    pub status_effects: crate::type_::StatusEffectStore,
+    pub boss_status: crate::type_::StatusEffectRef,
+    pub none_status: crate::type_::StatusEffectRef,
+    pub rules: RulesRef,
     pub headless: bool,
     pub network_client: bool,
     pub environment_heat: f32,
@@ -108,6 +109,7 @@ impl UnitWorld {
         draw_entities: super::draw_group::DrawGroup,
         unit_counts: crate::game::team_unit_count::TeamUnitCounts,
         content_unit_count: usize,
+        registry: &crate::content::ContentRegistry,
     ) -> Self {
         Self {
             units: BTreeMap::new(),
@@ -123,9 +125,10 @@ impl UnitWorld {
             builder_events: Vec::new(),
             mining: super::comp::miner_comp::MiningRuntime::default(),
             unit_types: super::unit_type_store::UnitTypeStore::new(),
-            status_effects: Vec::new(),
-            boss_status: crate::content::StatusEffects::BOSS,
-            rules: Rules::default(),
+            status_effects: crate::type_::StatusEffectStore::default(),
+            boss_status: registry.status_builtin_reference(crate::content::StatusEffects::BOSS),
+            none_status: registry.status_builtin_reference(crate::content::StatusEffects::NONE),
+            rules: RulesRef::new(Rules::default()),
             headless: false,
             network_client: false,
             environment_heat: 0.0,
@@ -139,6 +142,7 @@ impl UnitWorld {
     }
 }
 impl UnitWorld {
+    pub fn status_none(&self) -> &crate::type_::StatusEffectRef { &self.none_status }
     /// Groups.unit.getByID reads the group's independent source IntMap.
     pub fn unit_ref(&self, id: EntityId) -> Option<super::unit_ref::UnitRef> {
         self.unit_group.get_by_id(id)
@@ -208,7 +212,7 @@ impl UnitWorld {
         world: &mut World,
         combat: &mut CombatWorld,
         reference: &super::unit_ref::UnitRef,
-        effect: ContentId,
+        effect: &crate::type_::StatusEffectRef,
         duration: f32,
         wave_team: TeamId,
         detached: Option<&mut Unit>,
@@ -301,19 +305,6 @@ impl UnitWorld {
             self.retired_controllers.insert(unit.object_id, controller);
         }
         self.retired_units.insert(unit.object_id, unit);
-    }
-    pub fn retire_payload(
-        &mut self,
-        world: &mut World,
-        payload: crate::world::blocks::payloads::Payload,
-    ) {
-        use crate::world::blocks::payloads::Payload;
-        match payload {
-            Payload::Unit(payload) => {
-                self.retain_removed_with_controller(*payload.unit, payload.controller_state)
-            }
-            Payload::Build(payload) => world.retain_removed_building(payload),
-        }
     }
     /// Unit updates borrow AiRuntime outside UnitWorld; restore removed controllers
     /// to the same retired object before AiRuntime's source frame cleanup.
@@ -503,7 +494,7 @@ impl UnitWorld {
         count
     }
     pub fn is_boss(&self, id: EntityId) -> bool {
-        self.units[&id].is_boss(self.boss_status)
+        self.units[&id].is_boss(&self.boss_status)
     }
     pub fn unloaded(&mut self, id: EntityId, random: &mut Rand) {
         let unit = self.units.get_mut(&id).unwrap();
@@ -511,7 +502,7 @@ impl UnitWorld {
     }
     pub fn apply_status(
         &mut self, world: &mut World, combat: &mut CombatWorld,
-        id: EntityId, effect: ContentId, duration: f32,
+        id: EntityId, effect: &crate::type_::StatusEffectRef, duration: f32,
         wave_team: TeamId, frame: &mut UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
         let reference = self.units[&id].unit_ref();
@@ -790,7 +781,7 @@ impl UnitWorld {
         }
         if definition.leg_splash_damage > 0.0 && !unit.disarmed {
             let radius = definition.leg_splash_range;
-            let damage = definition.leg_splash_damage * frame.state.rules.unit_damage(unit.team);
+            let damage = definition.leg_splash_damage * frame.state.rules.borrow().unit_damage(unit.team);
             combat.damage_area_with(
                 world,
                 &mut super::unit_combat_access::UnitCombatAccess::new(self),
@@ -861,14 +852,14 @@ impl UnitWorld {
         group.begin_update();
         while let Some(reference) = group.next_update() {
             let (mut unit, occupied_lookup) = self.take_group_unit(&reference);
-            if frame.state.rules.editor && !unit.is_player() && !unit.spawned_by_core {
+            if frame.state.rules.borrow().editor && !unit.is_player() && !unit.spawned_by_core {
                 self.restore_updated_unit(unit, occupied_lookup);
                 continue;
             }
             let def = self.unit_types.resolve(unit.type_ref());
             unit.local = matches!(&unit.controller, crate::entities::units::unit_controller::UnitControllerKind::Player(player)
                 if frame.services.local_player_id.is_some_and(|id| frame.players.player(id).reference.ptr_eq(player)));
-            unit.rule_health_multiplier = frame.state.rules.unit_health(unit.team);
+            unit.rule_health_multiplier = frame.state.rules.borrow().unit_health(unit.team);
             if !self.network_client || unit.local {
                 unit.update_velocity(def, world, delta);
             }
@@ -903,7 +894,7 @@ impl UnitWorld {
             }
             let def = self.unit_types.resolve(unit.type_ref());
             unit.health_comp.update(delta);
-            unit.stack.amount = unit.stack.amount.clamp(0, def.item_capacity);
+            { let mut stack = unit.stack.borrow_mut(); stack.amount = stack.amount.clamp(0, def.item_capacity); }
             unit.item_time = Mathf::lerp_delta(
                 unit.item_time,
                 if unit.has_item() { 1.0 } else { 0.0 },
@@ -947,16 +938,9 @@ impl UnitWorld {
                 self.restore_updated_unit(unit, occupied_lookup);
                 return Err(error);
             }
-            match unit.update_carried_payloads(world, self, combat, frame, delta) {
-                Ok(removed) => {
-                    for payload in removed {
-                        self.retire_payload(world, payload);
-                    }
-                }
-                Err(error) => {
-                    self.restore_updated_unit(unit, occupied_lookup);
-                    return Err(io::Error::other(error));
-                }
+            if let Err(error) = unit.update_carried_payloads(world, self, combat, frame, delta) {
+                self.restore_updated_unit(unit, occupied_lookup);
+                return Err(io::Error::other(error));
             }
             let def = self.unit_types.resolve(unit.type_ref());
             unit.shield_comp.update(delta);
@@ -968,12 +952,13 @@ impl UnitWorld {
             if unit.is_grounded() && !def.hovering {
                 let (effect, duration) = {
                     let floor = world.floor(&status_floor).unwrap();
-                    (floor.status, floor.status_duration)
+                    (floor.status.clone(), floor.status_duration)
                 };
                 if let Some(effect) = effect {
+                    let wave_team = frame.state.rules.borrow().wave_team;
                     let result = self.apply_status_ref(
-                        world, combat, &reference, effect, duration,
-                        frame.state.rules.wave_team, Some(&mut unit), frame,
+                        world, combat, &reference, &effect, duration,
+                        wave_team, Some(&mut unit), frame,
                     );
                     if let Err(error) = result {
                         self.restore_updated_unit(unit, occupied_lookup);
@@ -1033,7 +1018,7 @@ impl UnitWorld {
                 && update_bounds(
                     &mut unit,
                     world,
-                    &frame.state.rules,
+                    &frame.state.rules.borrow(),
                     frame.services.net.client(),
                     delta,
                 )
@@ -1160,6 +1145,7 @@ impl UnitWorld {
                 if let Err(error) = frame.fire_event(
                     world,
                     self,
+                    combat,
                     &mut crate::game::event_type::UnitDrownEvent::new(reference),
                     Some(&mut unit),
                     None,
@@ -1174,12 +1160,12 @@ impl UnitWorld {
             }
             unit.heal_time -= delta / 20.0;
             unit.was_healed = false;
-            if crate::game::Team::get(unit.team.into()).is_ai(&frame.state.rules, frame.state.is_campaign())
+            if crate::game::Team::get(unit.team.into()).is_ai(&frame.state.rules.borrow(), frame.state.is_campaign())
                 && frame.state.teams.get_mut(unit.team).players.is_empty()
                 && frame.state.is_campaign()
             {
                 let sector = frame.state.get_sector().unwrap();
-                if frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
+                if frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow()
                     .is_captured(frame.state, frame.services.net.client())
                 {
                     let reference = unit.unit_ref();
@@ -1203,7 +1189,7 @@ impl UnitWorld {
                 }
             }
             let def = self.unit_types.resolve(unit.type_ref());
-            if !def.supports_env(frame.state.rules.env) && !unit.dead {
+            if !def.supports_env(frame.state.rules.borrow().env) && !unit.dead {
                 let reference = unit.unit_ref();
                 if let Err(error) =
                     self.call_unit_env_death(world, frame, &reference, Some(&mut unit))
@@ -1251,13 +1237,13 @@ impl UnitWorld {
             unit.drag = def.drag
                 * floor_drag
                 * unit.drag_multiplier
-                * frame.state.rules.drag_multiplier;
-            if unit.team != frame.state.rules.wave_team
+                * frame.state.rules.borrow().drag_multiplier;
+            if unit.team != frame.state.rules.borrow().wave_team
                 && frame.state.has_spawns()
                 && (!frame.services.net.client() || unit.local)
                 && unit.hittable(def)
             {
-                let relative_size = frame.state.rules.drop_zone_radius + unit.hit_size / 2.0 + 1.0;
+                let relative_size = frame.state.rules.borrow().drop_zone_radius + unit.hit_size / 2.0 + 1.0;
                 for reference in frame.spawner.get_spawns() {
                     let spawn = world.resolve_tile(reference);
                     let (x, y) = (spawn.worldx(), spawn.worldy());
@@ -1625,12 +1611,15 @@ impl UnitWorld {
         if !unit.added || !def.killable {
             return Ok(());
         }
-        let item = &world.items[unit.stack.item as usize];
-        let explosiveness = 2.0 + item.explosiveness * unit.stack.amount as f32 * 1.53;
-        let flammability = item.flammability * unit.stack.amount as f32 / 1.9;
-        let power = item.charge * (unit.stack.amount as f32).powf(1.11) * 160.0;
+        let item_ref = unit.stack.borrow().item.as_ref().unwrap().clone();
+        let item = world.items.resolve(&item_ref);
+        let explosiveness = 2.0 + item.explosiveness * unit.stack.borrow().amount as f32 * 1.53;
+        let flammability = item.flammability * unit.stack.borrow().amount as f32 / 1.9;
+        let power = item.charge * (unit.stack.borrow().amount as f32).powf(1.11) * 160.0;
         let fire = item.flammability > 1.0;
         if !unit.spawned_by_core {
+            let damage_explosions = frame.state.rules.borrow().damage_explosions
+                && frame.state.rules.borrow().unit_crash_damage(unit.team) > 0.0;
             combat.dynamic_explosion(
                 world,
                 unit.x,
@@ -1639,8 +1628,7 @@ impl UnitWorld {
                 explosiveness,
                 power,
                 (unit.bounds() + def.leg_length / 1.7) / 2.0,
-                frame.state.rules.damage_explosions
-                    && frame.state.rules.unit_crash_damage(unit.team) > 0.0,
+                damage_explosions,
                 fire,
                 Some(unit.team),
                 &def.death_explosion_effect,
@@ -1736,18 +1724,18 @@ impl UnitWorld {
         if def.flying
             && !unit.spawned_by_core
             && def.create_wreck
-            && frame.state.rules.unit_crash_damage(unit.team) > 0.0
+            && frame.state.rules.borrow().unit_crash_damage(unit.team) > 0.0
         {
             let radius = unit.hit_size.powf(0.94) * 1.25;
             let damage = unit.hit_size.powf(0.75)
                 * def.crash_damage_multiplier
                 * 2.5
-                * frame.state.rules.unit_crash_damage(unit.team);
+                * frame.state.rules.borrow().unit_crash_damage(unit.team);
             let shields = world.block_indexer.enemy_flagged_parts(
                 unit.team,
                 crate::world::meta::BlockFlag::Shield,
                 &self.unit_index.present,
-                frame.state.rules.core_capture,
+                frame.state.rules.borrow().core_capture,
             );
             let absorbed =
                 crate::world::blocks::defense::runtime::DefenseRuntime::absorb_explosion_candidates(

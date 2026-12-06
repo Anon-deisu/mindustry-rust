@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/liquid/ArmoredConduit.java
 
 use super::ConduitBuild;
-use crate::ContentId;
+use crate::ctype::ContentRef;
 
 pub fn defaults() -> super::Conduit {
     super::Conduit {
@@ -16,7 +16,7 @@ pub fn accept_liquid<K: Copy + Eq>(
     world: &impl super::LiquidWorldView<K>,
     position: K,
     source: K,
-    liquid: ContentId,
+    liquid: &ContentRef,
 ) -> bool {
     let from = world.building(source);
     let to = world.building(position);

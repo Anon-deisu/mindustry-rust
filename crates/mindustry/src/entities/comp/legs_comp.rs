@@ -307,9 +307,10 @@ pub(crate) fn destroy(
             let unit = units.resolve_ref(world, reference, detached);
             let team = unit.team;
             let effect = units.resolve_unit_type(unit.type_ref()).death_explosion_effect.clone();
+            let damage_explosions = frame.state.rules.borrow().damage_explosions;
             combat.dynamic_explosion(
                 world, position.x, position.y, 0.0, 0.0, 0.0, radius,
-                frame.state.rules.damage_explosions, false, Some(team), &effect, 3.0, frame,
+                damage_explosions, false, Some(team), &effect, 3.0, frame,
             );
         }
 

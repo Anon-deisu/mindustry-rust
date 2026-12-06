@@ -18,7 +18,7 @@ pub enum TeamCleanupAppTask {
 
 pub fn register(events: &SimulationEventBus) {
     events.on(&EventListener::<SimulationEvents, BlockDestroyEvent>::new(|_, context, event| {
-        let Some(reference) = event.tile.building_ref(context.world) else { return Ok(()); };
+        let Some(reference) = event.tile().building_ref(context.world) else { return Ok(()); };
         let is_core = matches!(
             state_refs::state(context.world, &context.units, reference,
                 context.detached_units.first().map(|unit| &**unit), None),
@@ -26,8 +26,8 @@ pub fn register(events: &SimulationEventBus) {
         );
         let core = context.building(reference);
         if is_core
-            && Team::get(core.team as i32).is_ai(&context.state.rules, context.state.is_campaign())
-            && context.state.rules.core_destroy_clear
+            && Team::get(core.team as i32).is_ai(&context.state.rules.borrow(), context.state.is_campaign())
+            && context.state.rules.borrow().core_destroy_clear
         {
             context.world.app_tasks.post(ApplicationTask::TeamCleanup(
                 TeamCleanupAppTask::CoreDestroyed(reference.clone()),
@@ -37,7 +37,7 @@ pub fn register(events: &SimulationEventBus) {
     }));
     events.on(&EventListener::<SimulationEvents, CoreChangeEvent>::new(|_, context, event| {
         context.world.app_tasks.post(ApplicationTask::TeamCleanup(
-            TeamCleanupAppTask::CoreChanged(event.core.clone()),
+            TeamCleanupAppTask::CoreChanged(event.core().clone()),
         ));
         Ok(())
     }));
@@ -57,8 +57,8 @@ pub fn run_task(
         TeamCleanupAppTask::CoreChanged(core) => {
             let core = world.resolve_building_ref(access.world, &core, None);
             let team = core.team;
-            if frame.state.rules.cleanup_dead_teams
-                && frame.state.rules.pvp
+            if frame.state.rules.borrow().cleanup_dead_teams
+                && frame.state.rules.borrow().pvp
                 && !core.added
                 && team != DERELICT
                 && frame.state.teams.cores(team).is_empty()

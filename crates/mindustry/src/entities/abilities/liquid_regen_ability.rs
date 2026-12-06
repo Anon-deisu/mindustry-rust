@@ -1,14 +1,14 @@
 // Source: core/src/mindustry/entities/abilities/LiquidRegenAbility.java
 use super::{AbilityData, AbilityUnit, AbilityWorld};
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     arc::math::{Mathf, Vec2},
 };
 
 #[derive(Clone, Debug)]
 pub struct LiquidRegenAbility {
     pub base: AbilityData,
-    pub liquid: Option<ContentId>,
+    pub liquid: Option<ContentRef>,
     pub slurp_speed: f32,
     pub regen_per_slurp: f32,
     pub slurp_effect_chance: f32,
@@ -37,7 +37,7 @@ impl LiquidRegenAbility {
                     if x * x + y * y <= rad * rad {
                         if let Some(tile) = world.tile(tx + x, ty + y) {
                             if let Some((liquid, amount)) = world.puddle(tile) {
-                                if Some(liquid) == self.liquid {
+                                if Some(&liquid) == self.liquid.as_ref() {
                                     let taken = amount.min(self.slurp_speed * delta);
                                     world.remove_puddle_liquid(tile, taken);
                                     unit.heal(taken * self.regen_per_slurp);

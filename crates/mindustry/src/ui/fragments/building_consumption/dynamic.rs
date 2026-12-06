@@ -3,11 +3,10 @@
 // ItemTurret/PayloadAmmoTurret's anonymous Consume.build overrides.
 use super::{ConsumptionGroup, Requirement};
 use crate::{
-    ContentId,
     content::{Planets, SectorPresets},
     core::Logic,
-    ctype::{ContentValue, UnlockableContent},
-    type_::{ItemStack, LiquidStack, PayloadStack},
+    ctype::{ContentRef, UnlockableContent},
+    type_::{ItemStackArrayRef, ItemStackRef, LiquidStack, PayloadStack},
     world::{
         Building, BuildingRef,
         blocks::{
@@ -25,8 +24,13 @@ struct CapturedArray<T> {
     stacks: Vec<RequirementRef<T>>,
 }
 
+struct CapturedItems {
+    array: ItemStackArrayRef,
+    stacks: Vec<ItemStackRef>,
+}
+
 enum CapturedRequirements {
-    Items(Option<CapturedArray<ItemStack>>),
+    Items(Option<CapturedItems>),
     Liquids(Option<CapturedArray<LiquidStack>>),
     Payloads {
         array: Option<CapturedArray<PayloadStack>>,
@@ -47,7 +51,7 @@ pub(super) struct DynamicConsumption {
     pub after: Vec<ConsumptionGroup>,
     actors: Vec<DynamicActor>,
     dynamic_after: bool,
-    item_ammo: Vec<ContentId>,
+    item_ammo: Vec<ContentRef>,
     payload_ammo: Vec<PayloadContent>,
 }
 
@@ -93,8 +97,8 @@ impl DynamicConsumption {
                     if rebuild {
                         let mut requirements = Vec::new();
                         for item in &world.items {
-                            if config.bullet(item.id).is_some() && unlocked(logic, item) {
-                                self.item_ammo.push(item.id);
+                            if config.bullet(&item.reference()).is_some() && unlocked(logic, item) {
+                                self.item_ammo.push(item.reference());
                                 let mut requirement =
                                     Requirement::new(item.ui_icon.as_ref().unwrap(), None, false);
                                 requirement.stretch = true;
@@ -103,8 +107,8 @@ impl DynamicConsumption {
                         }
                         self.after.push(ConsumptionGroup::cycle(requirements));
                     }
-                    let current = state.ammo.last().map(|entry| entry.item);
-                    for (&item, requirement) in
+                    let current = state.ammo.last().map(|entry| &entry.item);
+                    for (item, requirement) in
                         self.item_ammo.iter().zip(self.after[0].requirements_mut())
                     {
                         requirement.image.valid = current == Some(item);
@@ -189,16 +193,16 @@ impl DynamicConsumption {
                 for (stack, requirement) in captured.as_ref().unwrap().stacks.iter().zip(group.requirements_mut()) {
                     requirement.image.valid = if let Some(inventory) = &building.items {
                         let inventory = inventory.share();
-                        let (item, count) = { let stack = stack.borrow(); (stack.item, stack.amount) };
+                        let (item, count) = { let stack = stack.borrow(); (stack.item.clone(), stack.amount) };
                         let required = amount(count, predicate_multiplier(&actor.consumer, logic, building));
-                        inventory.has_amount(item, required)
+                        inventory.has_amount(item.as_ref().unwrap(), required)
                     } else { false };
                 }
             }
             CapturedRequirements::Liquids(captured) => {
                 for (stack, requirement) in captured.as_ref().unwrap().stacks.iter().zip(group.requirements_mut()) {
                     requirement.image.valid = building.liquids.as_ref()
-                        .is_some_and(|inventory| inventory.get(stack.borrow().liquid) > 0.0);
+                        .is_some_and(|inventory| inventory.get(&stack.borrow().liquid) > 0.0);
                 }
             }
             CapturedRequirements::Payloads { array, inventory } => {
@@ -292,7 +296,7 @@ pub(super) fn consumer_multiplier(logic: &Logic, reference: &BuildingRef) -> Opt
             UnitDefinition::Factory(_)
             | UnitDefinition::Reconstructor(_)
             | UnitDefinition::Assembler(_),
-        ) => Some(logic.state.rules.unit_cost(building.team)),
+        ) => Some(logic.state.rules.borrow().unit_cost(building.team)),
         _ => None,
     }
 }
@@ -301,7 +305,7 @@ fn unlocked(logic: &Logic, content: &UnlockableContent) -> bool {
     content.unlocked_now_rules(
         logic.state.is_campaign(),
         logic.units.network_client,
-        &logic.state.rules.researched,
+        &logic.state.rules.borrow().researched,
     )
 }
 
@@ -380,7 +384,7 @@ fn multiplier(consumer: &ConsumerRef, building: &Building, inputs: &ConsumptionI
     })
 }
 
-fn item_requirements(consumer: &ConsumerRef, building: &Building, inputs: &ConsumptionInputs<'_>) -> RequirementArray<ItemStack> {
+fn item_requirements(consumer: &ConsumerRef, building: &Building, inputs: &ConsumptionInputs<'_>) -> ItemStackArrayRef {
     let callback = {
         let consumer = consumer.borrow();
         let Consumer::ItemDynamic(consumer) = &*consumer else { unreachable!("ConsumeItemDynamic actor") };
@@ -425,7 +429,7 @@ fn update_capture<T>(
 }
 
 fn prepare_items(
-    captured: &mut Option<CapturedArray<ItemStack>>,
+    captured: &mut Option<CapturedItems>,
     groups: &mut Vec<ConsumptionGroup>,
     index: usize,
     consumer: &ConsumerRef,
@@ -434,23 +438,34 @@ fn prepare_items(
     building: &Building,
     refresh: bool,
 ) {
-    update_capture(captured, refresh, || item_requirements(consumer, building, inputs), || {
+    let mut rebuild = || {
         let array = item_requirements(consumer, building, inputs);
         let mut stacks = Vec::new();
         let mut requirements = Vec::new();
         let length = array.len();
         for index in 0..length {
-            let reference = array.borrow()[index].clone();
-            let (item, count) = { let stack = reference.borrow(); (stack.item, stack.amount) };
+            let reference = array.get(index).unwrap();
+            let (item, count) = { let stack = reference.borrow(); (stack.item.clone(), stack.amount) };
             let required = amount(count, multiplier(consumer, building, inputs));
-            let item = &logic.world.items[item as usize];
+            let item = logic.world.items.resolve(item.as_ref().unwrap());
             requirements.push(Requirement::new(item.ui_icon.as_ref().unwrap(), Some(required), false)
-                .with_content(ContentValue::Other(item.key()), &item.localized_name));
+                .with_content(item.content_value(), &item.localized_name));
             stacks.push(reference);
         }
         set_group(groups, index, ConsumptionGroup::grid_left(requirements));
         stacks
-    });
+    };
+    // ConsumeItemDynamic compares the original array before rebuilding, then
+    // calls the provider again to store the array used for the next comparison.
+    if captured.is_none() {
+        let array = item_requirements(consumer, building, inputs);
+        let stacks = rebuild();
+        *captured = Some(CapturedItems { array, stacks });
+    } else if refresh && !captured.as_ref().unwrap().array.ptr_eq(&item_requirements(consumer, building, inputs)) {
+        let stacks = rebuild();
+        let array = item_requirements(consumer, building, inputs);
+        *captured = Some(CapturedItems { array, stacks });
+    }
 }
 
 fn prepare_liquids(
@@ -470,7 +485,7 @@ fn prepare_liquids(
         let length = array.len();
         for index in 0..length {
             let reference = array.borrow()[index].clone();
-            let liquid = &logic.world.liquids[reference.borrow().liquid as usize];
+            let liquid = logic.world.liquids.resolve(&reference.borrow().liquid);
             requirements.push(Requirement::new(liquid.ui_icon.as_ref().unwrap(), None, false));
             stacks.push(reference);
         }

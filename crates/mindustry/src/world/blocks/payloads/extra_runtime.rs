@@ -2,13 +2,13 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadMassDriver.java
 // Source: core/src/mindustry/world/blocks/payloads/PayloadSource.java
 //! Subclass dispatch for the additional payload blocks. Entity ownership stays
-//! in PayloadState's real slots and all synchronous calls resolve BuildingRef.
+//! in canonical World/UnitWorld stores; slots retain wrappers and calls resolve BuildingRef.
 use super::{
-    BuildPayload, Payload, PayloadBlock, PayloadBlockState, PayloadContent, PayloadDefinition, PayloadRuntime, PayloadRuntimeError,
+    BuildPayload, BuildingOwnedState, UnitPayload, Payload, PayloadRef, PayloadBlock, PayloadBlockState, PayloadContent, PayloadDefinition, PayloadRuntime, PayloadRuntimeError,
     PayloadState,
     payload_deconstructor::{PayloadDeconstructor, PayloadDeconstructorState},
     payload_mass_driver::{
-        PayloadDriverEvent, PayloadDriverReference, PayloadDriverState, PayloadDriverStateData,
+        PayloadDriverEvent, PayloadDriverState, PayloadDriverStateData,
         PayloadMassDriver, PayloadMassDriverData,
     },
     payload_source::{PayloadSource, PayloadSourceSelection, PayloadSourceState},
@@ -116,24 +116,25 @@ impl PayloadExtraDefinition {
         state: &PayloadExtraState,
         building: &Building,
         source: &BuildingRef,
-        payload: &Payload,
+        payload: &PayloadRef,
         world: &World,
         units: &UnitWorld,
         rules: &Rules,
+        detached: Option<&Unit>,
     ) -> (bool, Option<f32>) {
         match (self, state) {
             (Self::Deconstructor(block), PayloadExtraState::Deconstructor(state)) => {
-                let requirement_source = RuntimeUnitRequirements { world, units };
-                let requirements = payload.requirements(world, &requirement_source);
+                let requirements = payload_requirements(payload, world, units, detached);
                 let mut full = false;
                 if *source != building.object_ref() {
                     for requirement in requirements.iter() {
-                        let multiplier = match payload {
+                        let requirement = requirement.borrow();
+                        let multiplier = match &*payload.borrow() {
                             Payload::Build(_) => rules.build_cost_multiplier,
                             Payload::Unit(_) => rules.unit_cost(building.team),
                         };
                         let amount = requirement.amount as f32 * multiplier;
-                        if building.items.as_ref().unwrap().get(requirement.item) as f32 + amount
+                        if building.items.as_ref().unwrap().get(requirement.item.as_ref().unwrap()) as f32 + amount
                             >= world.resolve_block(&building.block).item_capacity as f32
                         {
                             full = true;
@@ -149,40 +150,42 @@ impl PayloadExtraDefinition {
                         && state.deconstructing.is_none()
                         && state.base.accept_payload()
                         && !requirements.is_empty()
-                        && payload.fits(block.max_payload_size, &world.blocks),
+                        && payload.size_with_detached(world, units, detached, None) / TILE_SIZE <= block.max_payload_size,
                     (full && state.deconstructing.is_none() && *source != building.object_ref())
                         .then_some(2.5),
                 )
             }
             (Self::MassDriver(block), PayloadExtraState::MassDriver(state)) => {
-                (state.accept_payload(block, payload, world), None)
+                (state.accept_payload(block, payload, world, units, detached), None)
             }
             (Self::Source(_), PayloadExtraState::Source(_)) => (false, None),
             _ => unreachable!("payload definition owns its concrete subclass state"),
         }
     }
-    pub fn handle_payload(
+    pub fn handle_payload_fields(
         &self,
         state: &mut PayloadExtraState,
         building: &Building,
         base: &Block,
         source_position: (f32, f32),
-        payload: Payload,
+        payload: PayloadRef,
+        payload_position: (f32, f32),
+        payload_rotation: f32,
+        unit_hit_size: Option<f32>,
     ) {
         match (self, state) {
             (Self::Deconstructor(block), PayloadExtraState::Deconstructor(state)) => {
-                state.handle_payload(block, building, base, source_position, payload)
+                state.handle_payload_fields(block, building, base, source_position, payload, payload_position, payload_rotation, unit_hit_size)
             }
             (Self::MassDriver(block), PayloadExtraState::MassDriver(state)) => {
                 state
                     .base
-                    .handle_payload(building, base, &block.payload, source_position, payload);
-                state.update_payload(building);
+                    .handle_payload_fields(building, base, &block.payload, source_position, payload, payload_position, payload_rotation, unit_hit_size);
             }
             (Self::Source(block), PayloadExtraState::Source(state)) => {
                 state
                     .base
-                    .handle_payload(building, base, &block.payload, source_position, payload)
+                    .handle_payload_fields(building, base, &block.payload, source_position, payload, payload_position, payload_rotation, unit_hit_size)
             }
             _ => unreachable!("payload definition owns its concrete subclass state"),
         }
@@ -210,8 +213,9 @@ impl PayloadExtraDefinition {
                 let mut full = false;
                 if *source != building.object_ref() {
                     for requirement in requirements.iter() {
+                        let requirement = requirement.borrow();
                         let amount = requirement.amount as f32 * rules.unit_cost(building.team);
-                        if building.items.as_ref().unwrap().get(requirement.item) as f32 + amount
+                        if building.items.as_ref().unwrap().get(requirement.item.as_ref().unwrap()) as f32 + amount
                             >= world.resolve_block(&building.block).item_capacity as f32
                         {
                             full = true;
@@ -373,7 +377,7 @@ fn update_driver(
         .base
         .payload
         .as_ref()
-        .map(|payload| payload.size(&world.blocks));
+        .map(|payload| payload.size_with_detached(world, units, detached.as_deref(), None));
     let receive_from = with_driver(
         world,
         units,
@@ -553,11 +557,11 @@ fn update_driver(
                 .base
                 .payload
                 .as_ref()
-                .map(|payload| payload.size(&world.blocks));
+                .map(|payload| payload.size_with_detached(world, units, detached.as_deref(), None));
             let size = if size.is_some() {
                 match &driver(world, units, receiver, detached.as_deref()).rec_payload {
                     Some(reference) => {
-                        Some(reference_size(reference, world, units, detached.as_deref()))
+                        Some(reference.size_with_detached(world, units, detached.as_deref(), None))
                     }
                     None => size,
                 }
@@ -598,34 +602,41 @@ fn update_driver(
             let link = link.unwrap();
             let target = resolve_payload_build(world, units, &link, detached.as_deref());
             let target_rotation = Angles::angle_between(x, y, target.x, target.y);
-            let moved_out = with_driver_base(
-                world,
-                units,
-                receiver,
-                detached.as_deref_mut(),
-                |base, building, state| {
+            let loaded_move = with_driver(
+                world, units, receiver, detached.as_deref_mut(), |_, state| {
                     state.base.pay_rotation = Angles::move_toward(
-                        state.base.pay_rotation,
-                        state.turret_rotation,
+                        state.base.pay_rotation, state.turret_rotation,
                         driver_config(definition).payload.payload_rotate_speed * scaled_delta,
                     );
                     if state.loaded {
-                        let length = driver_config(definition).length - state.reload_counter * driver_config(definition).knockback;
+                        let length = driver_config(definition).length
+                            - state.reload_counter * driver_config(definition).knockback;
                         state.pay_length += driver_config(definition).payload.payload_speed * scaled_delta;
                         if state.pay_length >= length {
                             state.pay_length = length;
-                            return true;
+                            Some(true)
+                        } else {
+                            Some(false)
                         }
-                    } else if state
-                        .base
-                        .move_in_payload(building, base, &driver_config(definition).payload, delta, true)
-                    {
-                        state.pay_length = 0.0;
-                        state.loaded = true;
+                    } else {
+                        None
                     }
-                    false
                 },
             );
+            let moved_out = match loaded_move {
+                Some(moved_out) => moved_out,
+                None => {
+                    if PayloadRuntime::move_in_payload_ref(
+                        world, units, receiver, definition, delta, true, detached.as_deref_mut(),
+                    ) {
+                        with_driver(world, units, receiver, detached.as_deref_mut(), |_, state| {
+                            state.pay_length = 0.0;
+                            state.loaded = true;
+                        });
+                    }
+                    false
+                }
+            };
             if moved_out
                 && driver(world, units, receiver, detached.as_deref())
                     .base
@@ -694,31 +705,6 @@ fn update_driver(
     Ok(events)
 }
 
-fn reference_size(
-    reference: &PayloadDriverReference,
-    world: &World,
-    units: &UnitWorld,
-    detached: Option<&Unit>,
-) -> f32 {
-    match reference {
-        PayloadDriverReference::Build(reference) => {
-            let build = resolve_payload_build(world, units, reference, detached);
-            world.resolve_block(&build.block).size as f32 * TILE_SIZE
-        }
-        PayloadDriverReference::Unit(reference) => {
-            crate::entities::unit_ref::resolve_parts(
-                &units.units,
-                &units.block_units,
-                &units.retired_units,
-                &world.payloads.states,
-                &world.retired_buildings,
-                reference,
-                detached,
-            )
-            .hit_size
-        }
-    }
-}
 fn fire_driver(
     definition: &Definition<PayloadDefinition>,
     world: &mut World,
@@ -752,29 +738,15 @@ fn fire_driver(
     let pitch = world.rng.random(0.9, 1.1);
     let volume = driver_config(definition).shoot_sound_volume;
     frame.services.sound_at(&mut world.rng, &sound, x, y, pitch, volume);
-    let (reference, unit_overlay) = match driver(world, units, receiver, detached.as_deref())
-        .base
-        .payload
-        .as_ref()
-        .unwrap()
-    {
-        Payload::Unit(payload) => (
-            PayloadDriverReference::Unit(payload.unit.unit_ref()),
-            Some(payload.overlay.clone()),
-        ),
-        Payload::Build(payload) => (
-            PayloadDriverReference::Build(payload.build.object_ref()),
-            None,
-        ),
-    };
+    let payload = driver(world, units, receiver, detached.as_deref())
+        .base.payload.as_ref().unwrap().clone();
     let other = resolve_payload_build(world, units, target, detached.as_deref());
     let data = std::rc::Rc::new(PayloadMassDriverData {
         x: x + cx,
         y: y + cy,
         ox: other.x - cx,
         oy: other.y - cy,
-        payload: reference.clone(),
-        unit_overlay,
+        payload: payload.clone(),
     });
     let effect = driver_config(definition).transfer_effect.clone();
     frame.emit_effect_data(
@@ -790,16 +762,9 @@ fn fire_driver(
     );
     let transfer_lifetime = frame.effects.find(&effect).unwrap().lifetime;
     with_driver(world, units, target, detached.as_deref_mut(), |_, state| {
-        state.rec_payload = Some(reference);
+        state.rec_payload = Some(payload.clone());
         state.effect_delay_timer = transfer_lifetime;
     });
-    let payload = with_driver(
-        world,
-        units,
-        receiver,
-        detached.as_deref_mut(),
-        |_, state| state.base.payload.take().unwrap(),
-    );
     world.handle_payload_ref(target, receiver, payload, units, detached.as_deref_mut())?;
     with_driver(
         world,
@@ -812,7 +777,11 @@ fn fire_driver(
             state.base.pay_rotation = rotation;
             state.pay_length = driver_config(definition).length;
             state.loaded = true;
-            state.update_payload(building);
+        },
+    );
+    PayloadRuntime::update_payload_ref(world, units, target, detached.as_deref_mut());
+    with_driver(
+        world, units, target, detached.as_deref_mut(), |_, state| {
             state.rec_payload = None;
             if state.current_shooter() == Some(receiver) {
                 state.waiting_shooters.pop_front();
@@ -821,6 +790,7 @@ fn fire_driver(
         },
     );
     with_driver(world, units, receiver, detached, |_, state| {
+        state.base.payload = None;
         state.pay_length = 0.0;
         state.loaded = false;
         state.state = PayloadDriverState::Idle;
@@ -844,7 +814,7 @@ impl PayloadExtraState {
             Self::Source(state) => &mut state.base,
         }
     }
-    pub fn payload_in_slot(&self, slot: PayloadSlot) -> Option<&Payload> {
+    pub fn payload_in_slot(&self, slot: PayloadSlot) -> Option<&PayloadRef> {
         match slot {
             PayloadSlot::Main => self.base().payload.as_ref(),
             PayloadSlot::Deconstructing => match self {
@@ -853,7 +823,7 @@ impl PayloadExtraState {
             },
         }
     }
-    pub fn payload_in_slot_mut(&mut self, slot: PayloadSlot) -> Option<&mut Payload> {
+    pub fn payload_in_slot_mut(&mut self, slot: PayloadSlot) -> Option<&mut PayloadRef> {
         match slot {
             PayloadSlot::Main => self.base_mut().payload.as_mut(),
             PayloadSlot::Deconstructing => match self {
@@ -862,7 +832,7 @@ impl PayloadExtraState {
             },
         }
     }
-    pub fn take_slot(&mut self, slot: PayloadSlot) -> Option<Payload> {
+    pub fn take_slot(&mut self, slot: PayloadSlot) -> Option<PayloadRef> {
         match slot {
             PayloadSlot::Main => self.base_mut().payload.take(),
             PayloadSlot::Deconstructing => match self {
@@ -871,7 +841,7 @@ impl PayloadExtraState {
             },
         }
     }
-    pub fn put_slot(&mut self, slot: PayloadSlot, payload: Payload) {
+    pub fn put_slot(&mut self, slot: PayloadSlot, payload: PayloadRef) {
         match slot {
             PayloadSlot::Main => self.base_mut().payload = Some(payload),
             PayloadSlot::Deconstructing => {
@@ -885,7 +855,7 @@ impl PayloadExtraState {
     pub fn write_extra(
         &self,
         output: &mut dyn Write,
-        write_payload: &mut dyn FnMut(&mut dyn Write, Option<&Payload>) -> io::Result<()>,
+        write_payload: &mut dyn FnMut(&mut dyn Write, Option<&PayloadRef>) -> io::Result<()>,
     ) -> io::Result<()> {
         match self {
             Self::Deconstructor(state) => state.write_extra(output, write_payload),
@@ -1024,9 +994,9 @@ impl PayloadExtraState {
             Self::Deconstructor(_) => None,
         }
     }
-    pub fn sense_content(&self, content: &PayloadContent) -> Option<f64> {
+    pub fn sense_content(&self, content: &PayloadContent, world: &World, units: &UnitWorld) -> Option<f64> {
         match self {
-            Self::Deconstructor(state) => state.sense_content(content),
+            Self::Deconstructor(state) => state.sense_content(content, world, units),
             _ => None,
         }
     }
@@ -1090,15 +1060,6 @@ fn with_extra_base<R>(
         action(base, building, state)
     })
 }
-fn with_driver_base<R>(
-    world: &mut World, units: &mut UnitWorld, receiver: &BuildingRef, detached: Option<&mut Unit>,
-    action: impl FnOnce(&Block, &mut Building, &mut PayloadDriverStateData) -> R,
-) -> R {
-    with_extra_base(world, units, receiver, detached, |base, building, state| {
-        let PayloadExtraState::MassDriver(state) = state else { unreachable!() };
-        action(base, building, state)
-    })
-}
 fn driver<'a>(
     world: &'a World,
     units: &'a UnitWorld,
@@ -1128,6 +1089,22 @@ fn runtime_error(block: ContentId, error: impl std::fmt::Display) -> PayloadRunt
     PayloadRuntimeError::Event {
         block,
         error: error.to_string(),
+    }
+}
+
+/// Read the wrapped body's current type while its original owner may be borrowed.
+fn payload_requirements(
+    payload: &PayloadRef,
+    world: &World,
+    units: &UnitWorld,
+    detached: Option<&Unit>,
+) -> crate::type_::ItemStackArrayRef {
+    let content = payload.content_ref_with_detached(world, units, detached, None);
+    match &*payload.borrow() {
+        Payload::Build(_) => world.resolve_block(&content).requirements.clone(),
+        Payload::Unit(_) => units.resolve_unit_type(&content).get_total_requirements(
+            &RuntimeUnitRequirements { world, units },
+        ),
     }
 }
 
@@ -1187,29 +1164,13 @@ fn update_deconstructor(
         },
     );
     if !deconstructing {
-        let arrived = with_extra_base(
-            world,
-            units,
-            receiver,
-            detached.as_deref_mut(),
-            |base, building, state| {
-                let PayloadExtraState::Deconstructor(state) = state else {
-                    unreachable!()
-                };
-                state
-                    .base
-                    .move_in_payload(building, base, &deconstructor_config(definition).payload, delta, false)
-                    && state.base.payload.is_some()
-            },
-        );
+        let arrived = PayloadRuntime::move_in_payload_ref(
+            world, units, receiver, definition, delta, false, detached.as_deref_mut(),
+        ) && extra(world, units, receiver, detached.as_deref()).base().payload.is_some();
         if arrived {
-            let requirements = extra(world, units, receiver, detached.as_deref())
-                .base()
-                .payload
-                .as_ref()
-                .unwrap()
-                .requirements(world, &RuntimeUnitRequirements { world, units })
-                .len();
+            let payload = extra(world, units, receiver, detached.as_deref())
+                .base().payload.as_ref().unwrap();
+            let requirements = payload_requirements(payload, world, units, detached.as_deref()).len();
             with_extra_base(world, units, receiver, detached, |_, _, state| {
                 let PayloadExtraState::Deconstructor(state) = state else {
                     unreachable!()
@@ -1227,9 +1188,14 @@ fn update_deconstructor(
         unreachable!()
     };
     let payload = state.deconstructing.as_ref().unwrap();
-    let source = RuntimeUnitRequirements { world, units };
-    let requirements = payload.requirements(world, &source).to_vec();
-    let build_time = payload.build_time(world, &source);
+    let requirements = payload_requirements(payload, world, units, detached.as_deref());
+    let content = payload.content_ref_with_detached(world, units, detached.as_deref(), None);
+    let build_time = match &*payload.borrow() {
+        Payload::Build(_) => world.resolve_block(&content).build_time,
+        Payload::Unit(_) => units.resolve_unit_type(&content).get_build_time(
+            &RuntimeUnitRequirements { world, units },
+        ),
+    };
     let can_progress = with_extra_base(
         world,
         units,
@@ -1246,8 +1212,9 @@ fn update_deconstructor(
             {
                 state.accum = Some(vec![0.0; requirements.len()]);
             }
-            requirements.iter().all(|item| {
-                building.items.as_ref().unwrap().get(item.item) < base.item_capacity
+            requirements.iter().all(|stack| {
+                let stack = stack.borrow();
+                building.items.as_ref().unwrap().get(stack.item.as_ref().unwrap()) < base.item_capacity
             })
         },
     );
@@ -1262,15 +1229,16 @@ fn update_deconstructor(
         let shift = building.edelta(delta) * deconstructor_config(definition).deconstruct_speed / build_time;
         let real_shift = shift.min(1.0 - state.progress);
         let deposit = if state.progress == 0.0 && shift > 0.0 {
-            match state.deconstructing.as_ref().unwrap() {
-                Payload::Build(payload) => payload
-                    .build
+            match &*state.deconstructing.as_ref().unwrap().borrow() {
+                Payload::Build(payload) => world.resolve_building_ref_with_detached(
+                    units, &payload.build, &[], detached.as_deref().as_slice(), &[],
+                )
                     .liquids
                     .as_ref()
                     .filter(|liquids| liquids.current_amount() > 0.0)
                     .map(|liquids| {
                         (
-                            liquids.current(),
+                            payload.build.clone(),
                             liquids.current_amount()
                                 / (base.size * base.size) as f32
                                 * 2.0,
@@ -1283,7 +1251,7 @@ fn update_deconstructor(
         } else {
             None
         };
-        if let Some((liquid, amount, tx, ty)) = deposit {
+        if let Some((payload_build, amount, tx, ty)) = deposit {
             for dx in 0..world.resolve_block(definition.content_ref()).size {
                 for dy in 0..world.resolve_block(definition.content_ref()).size {
                     if let Some(position) = world
@@ -1299,14 +1267,18 @@ fn update_deconstructor(
                             frame.services.net.client(),
                             frame.services.headless,
                         );
-                        Puddles::deposit(
+                        // The linked-tile lambda captures the original BuildPayload.build,
+                        // then reads its current liquid for each synchronous deposit call.
+                        let liquid = resolve_payload_build(world, units, &payload_build, detached.as_deref())
+                            .liquids.as_ref().unwrap().current().clone();
+                        Puddles::deposit_ref(
                             world,
                             combat,
                             &mut UnitCombatAccess::new(units),
                             frame,
                             position,
                             position,
-                            liquid,
+                            &liquid,
                             amount,
                             true,
                             false,
@@ -1324,9 +1296,9 @@ fn update_deconstructor(
         else {
             unreachable!()
         };
-        let multiplier = match state.deconstructing.as_ref().unwrap() {
-            Payload::Build(_) => frame.state.rules.build_cost_multiplier,
-            Payload::Unit(_) => frame.state.rules.unit_cost(building.team),
+        let multiplier = match &*state.deconstructing.as_ref().unwrap().borrow() {
+            Payload::Build(_) => frame.state.rules.borrow().build_cost_multiplier,
+            Payload::Unit(_) => frame.state.rules.borrow().unit_cost(building.team),
         };
         with_extra_base(
             world,
@@ -1342,7 +1314,7 @@ fn update_deconstructor(
                 for (value, requirement) in
                     state.accum.as_mut().unwrap().iter_mut().zip(&requirements)
                 {
-                    *value += requirement.amount as f32 * multiplier * real_shift;
+                    *value += requirement.amount() as f32 * multiplier * real_shift;
                 }
             },
         );
@@ -1365,10 +1337,11 @@ fn update_deconstructor(
             let items = building.items.as_mut().unwrap();
             for (value, requirement) in state.accum.as_mut().unwrap().iter_mut().zip(&requirements)
             {
+                let requirement = requirement.borrow();
                 let taken = (*value as i32)
-                    .min(base.item_capacity - items.get(requirement.item));
+                    .min(base.item_capacity - items.get(requirement.item.as_ref().unwrap()));
                 if taken > 0 {
-                    items.add(requirement.item, taken);
+                    items.add(requirement.item.as_ref().unwrap(), taken);
                     *value -= taken as f32;
                 }
             }
@@ -1376,9 +1349,10 @@ fn update_deconstructor(
                 for (value, requirement) in
                     state.accum.as_mut().unwrap().iter_mut().zip(&requirements)
                 {
+                    let requirement = requirement.borrow();
                     if (*value - 1.0).abs() <= 0.0001 {
                         if items.total() < base.item_capacity {
-                            items.add(requirement.item, 1);
+                            items.add(requirement.item.as_ref().unwrap(), 1);
                             *value = 0.0;
                         } else {
                             return false;
@@ -1403,17 +1377,16 @@ fn update_deconstructor(
             "breakBlock",
             building.x,
             building.y,
-            state.deconstructing.as_ref().unwrap().size(&world.blocks) / TILE_SIZE,
+            state.deconstructing.as_ref().unwrap().size_with_detached(world, units, detached.as_deref(), None) / TILE_SIZE,
             Color::WHITE,
         );
-        let payload = with_extra_base(world, units, receiver, detached, |_, _, state| {
+        with_extra_base(world, units, receiver, detached, |_, _, state| {
             let PayloadExtraState::Deconstructor(state) = state else {
                 unreachable!()
             };
             state.accum = None;
-            state.deconstructing.take().unwrap()
+            state.deconstructing = None;
         });
-        units.retire_payload(world, payload);
         Ok(Vec::new())
     } else {
         Ok(Vec::new())
@@ -1451,43 +1424,28 @@ fn update_source(
         let building = resolve_payload_build(world, units, receiver, detached.as_deref());
         let team = building.team;
         if let Some(unit_type) = unit_type {
-            let mut payload = crate::world::blocks::units::runtime::create_unit_payload_base(
-                world,
-                units,
-                &frame.state.rules,
-                definition.content_ref().id(),
-                &unit_type,
-                team,
+            let reference = crate::world::blocks::units::runtime::create_unit_payload_base(
+                world, units, &frame.state.rules.borrow(), definition.content_ref().id(), &unit_type, team,
             )?;
-            // PayloadSource reads its current commandPos after UnitType.create.
-            // The handle remains the same object shared with other commanded buildings.
-            let command_position = extra(world, units, receiver, detached.as_deref())
-                .command_position();
-            if let (Some(position), Some(controller)) =
-                (command_position, payload.controller_state.as_mut())
-            {
+            let payload = PayloadRef::new(Payload::Unit(UnitPayload::new(reference.clone())));
+            with_extra(world, units, receiver, detached.as_deref_mut(), |_, state| {
+                state.base_mut().payload = Some(payload);
+            });
+            // The source stores its wrapper before commandPosition and UnitCreateEvent.
+            if let Some(position) = extra(world, units, receiver, detached.as_deref()).command_position() {
+                let mut controller = units.take_controller_ref(world, &reference).unwrap();
                 if let ControllerState::Command(ai) = controller.as_mut() {
-                    // CommandAI.commandPosition makes its own Vec2 copy here.
                     let position = *position.borrow();
                     ai.command_position_forwarded_world(
-                        position,
-                        &payload.unit,
-                        world,
-                        &world.unit_commands,
+                        position, units.resolve_ref(world, &reference, detached.as_deref()),
+                        world, &world.unit_commands,
                     );
                 }
+                units.put_controller_ref(world, &reference, controller);
             }
-            let reference = payload.unit.unit_ref();
-            with_extra(
-                world,
-                units,
-                receiver,
-                detached.as_deref_mut(),
-                |_, state| state.base_mut().payload = Some(Payload::Unit(payload)),
-            );
             let mut event = UnitCreateEvent::new(reference, Some(receiver.clone()), None);
             frame
-                .fire_event(world, units, &mut event, detached.as_deref_mut(), None)
+                .fire_event(world, units, combat, &mut event, detached.as_deref_mut(), None)
                 .map_err(|error| runtime_error(definition.content_ref().id(), error))?;
         } else if let Some(content) = config_block {
             let graph_id = if world.resolve_block(&content).has_power {
@@ -1498,20 +1456,24 @@ fn update_source(
             } else {
                 0
             };
-            let mut payload = BuildPayload::new(
+            let mut owned = BuildingOwnedState::new(
                 world.resolve_block(&content),
                 team,
                 (world.item_count, world.liquid_count),
                 graph_id,
                 world.empty_tile_ref(),
+                &world.liquids,
             );
-            payload.initialize_state(world, units);
+            owned.initialize_state(world, units);
+            let reference = owned.build.object_ref();
+            world.retain_removed_building(owned);
+            let payload = PayloadRef::new(Payload::Build(BuildPayload::new(reference)));
             with_extra(
                 world,
                 units,
                 receiver,
                 detached.as_deref_mut(),
-                |_, state| state.base_mut().payload = Some(Payload::Build(payload)),
+                |_, state| state.base_mut().payload = Some(payload),
             );
         }
         // The synchronous event may have moved the source into a carried owner.
@@ -1581,7 +1543,7 @@ impl PayloadExtraDefinition {
                 if !accepted {
                     return false;
                 }
-                let discarded = with_extra(
+                with_extra(
                     world,
                     units,
                     receiver,
@@ -1593,14 +1555,14 @@ impl PayloadExtraDefinition {
                         match config {
                             PayloadExtraConfig::Content(Some(PayloadContent::Block(reference))) => {
                                 if state.config_block.as_ref() == Some(&reference) {
-                                    return None;
+                                    return;
                                 }
                                 state.config_block = Some(reference);
                                 state.unit = None;
                             }
                             PayloadExtraConfig::Content(Some(PayloadContent::Unit(id))) => {
                                 if state.unit.as_ref() == Some(&id) {
-                                    return None;
+                                    return;
                                 }
                                 state.unit = Some(id);
                                 state.config_block = None;
@@ -1611,12 +1573,9 @@ impl PayloadExtraDefinition {
                             }
                         }
                         state.scale = 0.0;
-                        state.base.payload.take()
+                        state.base.payload = None;
                     },
                 );
-                if let Some(payload) = discarded {
-                    units.retire_payload(world, payload);
-                }
                 true
             }
             1 => {

@@ -1,15 +1,33 @@
 // Source: core/src/mindustry/content/Items.java
 use super::{ContentRegistry, DuplicateContentName};
-use crate::{ContentId, arc::graphics::Color, ctype::ContentType, type_::Item};
+use crate::{ContentId, arc::graphics::Color, ctype::ContentType, type_::{Item, ItemRef, ItemStore}};
 
-#[derive(Clone, Debug)]
+// Original Items static fields, assigned to the canonical loaded objects.
+static ITEM_REFERENCES: std::sync::RwLock<[Option<ItemRef>; 22]> =
+    std::sync::RwLock::new([const { None }; 22]);
+
+#[derive(Debug)]
 pub struct Items {
-    pub all: Vec<Item>,
-    pub serpulo_items: Vec<ContentId>,
-    pub erekir_items: Vec<ContentId>,
-    pub erekir_only_items: Vec<ContentId>,
+    pub all: ItemStore,
+    pub serpulo_items: Vec<ItemRef>,
+    pub erekir_items: Vec<ItemRef>,
+    pub erekir_only_items: Vec<ItemRef>,
 }
 impl Items {
+    pub fn copper_reference() -> ItemRef {
+        ITEM_REFERENCES.read().unwrap()[0].as_ref().unwrap().clone()
+    }
+
+    pub fn lead_reference() -> ItemRef {
+        ITEM_REFERENCES.read().unwrap()[1].as_ref().unwrap().clone()
+    }
+    pub fn titanium_reference() -> ItemRef {
+        ITEM_REFERENCES.read().unwrap()[6].as_ref().unwrap().clone()
+    }
+    pub fn thorium_reference() -> ItemRef {
+        ITEM_REFERENCES.read().unwrap()[7].as_ref().unwrap().clone()
+    }
+
     pub const COPPER: ContentId = 0;
     pub const LEAD: ContentId = 1;
     pub const METAGLASS: ContentId = 2;
@@ -58,73 +76,127 @@ impl Items {
             ("fissile-matter", 0x5e988dff),
             ("dormant-cyst", 0xdf824dff),
         ];
-        let mut all = Vec::with_capacity(definitions.len());
-        for (name, rgba) in definitions {
+        let mut all = ItemStore::new();
+        for (index, (name, rgba)) in definitions.into_iter().enumerate() {
             let id = registry.register(ContentType::Item, name)?;
-            all.push(Item::new(id, name, Color::rgba8888(rgba)));
+            let reference = all.declare(Item::new(id, name, Color::rgba8888(rgba)));
+            registry.bind_item(reference.clone());
+            // The superclass constructor publishes the object before the initializer.
+            let item = all.resolve_mut(&reference);
+            match index {
+                0 => {
+                    item.hardness = 1;
+                    item.cost = 0.5;
+                    item.always_unlocked = true;
+                }
+                1 => {
+                    item.hardness = 1;
+                    item.cost = 0.7;
+                }
+                2 => {
+                    item.cost = 1.5;
+                }
+                3 => {
+                    item.cost = 1.0;
+                }
+                4 => {
+                    item.low_priority = true;
+                    item.buildable = false;
+                    item.always_unlocked = true;
+                }
+                5 => {
+                    item.explosiveness = 0.2;
+                    item.flammability = 1.0;
+                    item.hardness = 2;
+                    item.buildable = false;
+                }
+                6 => {
+                    item.hardness = 3;
+                    item.cost = 1.0;
+                }
+                7 => {
+                    item.explosiveness = 0.2;
+                    item.hardness = 4;
+                    item.radioactivity = 1.0;
+                    item.cost = 1.1;
+                    item.health_scaling = 0.2;
+                }
+                8 => {
+                    item.cost = 0.5;
+                }
+                9 => {
+                    item.cost = 0.8;
+                }
+                10 => {
+                    item.flammability = 0.1;
+                    item.explosiveness = 0.2;
+                    item.cost = 1.3;
+                    item.health_scaling = 0.1;
+                }
+                11 => {
+                    item.cost = 1.3;
+                    item.radioactivity = 0.6;
+                    item.health_scaling = 0.25;
+                }
+                12 => {
+                    item.cost = 1.2;
+                    item.charge = 0.75;
+                    item.health_scaling = 0.25;
+                }
+                13 => {
+                    item.flammability = 1.15;
+                    item.buildable = false;
+                }
+                14 => {
+                    item.flammability = 0.4;
+                    item.explosiveness = 1.2;
+                    item.buildable = false;
+                }
+                15 => {
+                    item.flammability = 1.4;
+                    item.explosiveness = 0.4;
+                    item.buildable = false;
+                }
+                16 => {
+                    item.hardness = 3;
+                    item.cost = 1.2;
+                    item.health_scaling = 0.6;
+                }
+                17 => {
+                    item.hardness = 5;
+                    item.cost = 1.5;
+                    item.health_scaling = 0.8;
+                }
+                18 => {
+                    item.cost = 1.2;
+                    item.health_scaling = 0.5;
+                }
+                19 => {
+                    item.cost = 1.4;
+                    item.health_scaling = 1.1;
+                }
+                20 => {
+                    item.radioactivity = 1.5;
+                    item.hidden = true;
+                }
+                21 => {
+                    item.flammability = 0.1;
+                    item.hidden = true;
+                }
+                _ => unreachable!(),
+            }
+            // Assignment to the Items static field follows this object's initializer.
+            ITEM_REFERENCES.write().unwrap()[index] = Some(reference.clone());
+            registry.bind_builtin_item(reference);
         }
-        // Explicit source-order assignments preserve every built-in item field.
-        all[0].hardness = 1;
-        all[0].cost = 0.5;
-        all[0].always_unlocked = true;
-        all[1].hardness = 1;
-        all[1].cost = 0.7;
-        all[2].cost = 1.5;
-        all[3].cost = 1.0;
-        all[4].low_priority = true;
-        all[4].buildable = false;
-        all[4].always_unlocked = true;
-        all[5].explosiveness = 0.2;
-        all[5].flammability = 1.0;
-        all[5].hardness = 2;
-        all[5].buildable = false;
-        all[6].hardness = 3;
-        all[6].cost = 1.0;
-        all[7].explosiveness = 0.2;
-        all[7].hardness = 4;
-        all[7].radioactivity = 1.0;
-        all[7].cost = 1.1;
-        all[7].health_scaling = 0.2;
-        all[8].cost = 0.5;
-        all[9].cost = 0.8;
-        all[10].flammability = 0.1;
-        all[10].explosiveness = 0.2;
-        all[10].cost = 1.3;
-        all[10].health_scaling = 0.1;
-        all[11].cost = 1.3;
-        all[11].radioactivity = 0.6;
-        all[11].health_scaling = 0.25;
-        all[12].cost = 1.2;
-        all[12].charge = 0.75;
-        all[12].health_scaling = 0.25;
-        all[13].flammability = 1.15;
-        all[13].buildable = false;
-        all[14].flammability = 0.4;
-        all[14].explosiveness = 1.2;
-        all[14].buildable = false;
-        all[15].flammability = 1.4;
-        all[15].explosiveness = 0.4;
-        all[15].buildable = false;
-        all[16].hardness = 3;
-        all[16].cost = 1.2;
-        all[16].health_scaling = 0.6;
-        all[17].hardness = 5;
-        all[17].cost = 1.5;
-        all[17].health_scaling = 0.8;
-        all[18].cost = 1.2;
-        all[18].health_scaling = 0.5;
-        all[19].cost = 1.4;
-        all[19].health_scaling = 1.1;
-        all[20].radioactivity = 1.5;
-        all[20].hidden = true;
-        all[21].flammability = 0.1;
-        all[21].hidden = true;
-        let serpulo_items = vec![8, 0, 1, 3, 5, 6, 7, 9, 10, 11, 12, 13, 4, 14, 15, 2];
-        let erekir_items = vec![3, 7, 9, 11, 12, 4, 16, 17, 18, 19, 20, 21];
+        let serpulo_items: Vec<ItemRef> = [8, 0, 1, 3, 5, 6, 7, 9, 10, 11, 12, 13, 4, 14, 15, 2]
+            .into_iter().map(|id| all.current_ref(id)).collect();
+        let erekir_items: Vec<ItemRef> = [3, 7, 9, 11, 12, 4, 16, 17, 18, 19, 20, 21]
+            .into_iter().map(|id| all.current_ref(id)).collect();
         let erekir_only_items = erekir_items
             .iter()
-            .copied()
-            .filter(|id| !serpulo_items.contains(id))
+            .filter(|item| !serpulo_items.contains(item))
+            .cloned()
             .collect();
         Ok(Self {
             all,

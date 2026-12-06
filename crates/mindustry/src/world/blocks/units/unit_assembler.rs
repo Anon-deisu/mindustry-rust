@@ -7,10 +7,10 @@ use crate::{
     entities::unit_world::UnitWorld,
     game::{GameState, Rules},
     io::data::{Reads, Writes},
-    type_::{ItemStack, LiquidStack, PayloadSeq, PayloadStack},
+    type_::{ItemStackArrayRef, LiquidStack, PayloadSeq, PayloadStack},
     world::{
         Block, Building, TILE_SIZE, Tile,
-        blocks::payloads::{Payload, PayloadBlock, PayloadBlockState, PayloadContent, PayloadDefinition},
+        blocks::payloads::{Payload, PayloadRef, PayloadBlock, PayloadBlockState, PayloadContent, PayloadDefinition},
         consumers::{ConsumeItems, ConsumeLiquids, ConsumeMultiplier, Consumer},
         meta::{BlockFlag, BlockGroup},
     },
@@ -21,7 +21,7 @@ use std::io::{self, Read, Write};
 pub struct AssemblerUnitPlan {
     pub unit: ContentRef,
     pub requirements: crate::world::consumers::RequirementArray<PayloadStack>,
-    pub item_req: crate::world::consumers::RequirementArray<ItemStack>,
+    pub item_req: ItemStackArrayRef,
     pub liquid_req: crate::world::consumers::RequirementArray<LiquidStack>,
     pub time: f32,
 }
@@ -31,7 +31,7 @@ impl AssemblerUnitPlan {
             unit,
             time,
             requirements: requirements.into(),
-            item_req: crate::world::consumers::empty_item_requirements(),
+            item_req: ItemStackArrayRef::empty(),
             liquid_req: crate::world::consumers::empty_liquid_requirements(),
         }
     }
@@ -172,27 +172,27 @@ impl UnitAssembler {
     pub fn check_content_array_capacity(&mut self, items: usize) {
         self.capacities.resize(items, 0);
     }
-    pub fn init_capacities(&mut self, block: &mut Block, item_count: usize) {
-        self.capacities = vec![0; item_count];
+    pub fn init_capacities(&mut self, block: &mut Block, item_store: &crate::type_::ItemStore) {
+        self.capacities = vec![0; item_store.len()];
         block.item_capacity = 10;
         for plan in &self.plans {
-            for stack in plan.item_req.borrow().iter() {
+            for stack in plan.item_req.iter() {
                 let stack = stack.borrow();
-                self.capacities[stack.item as usize] =
-                    self.capacities[stack.item as usize].max(stack.amount * 2);
+                self.capacities[item_store.resolve(stack.item.as_ref().unwrap()).id as usize] =
+                    self.capacities[item_store.resolve(stack.item.as_ref().unwrap()).id as usize].max(stack.amount * 2);
                 block.item_capacity =
                     block.item_capacity.max(stack.amount * 2);
             }
             for stack in plan.liquid_req.borrow().iter() {
                 let stack = stack.borrow();
-                if (stack.liquid as usize) < block.liquid_filter.len() {
-                    block.liquid_filter[stack.liquid as usize] = true;
+                if (stack.liquid.id() as usize) < block.liquid_filter.len() {
+                    block.liquid_filter[stack.liquid.id() as usize] = true;
                 }
             }
         }
     }
-    pub fn maximum_accepted(&self, item: ContentId, team: TeamId, rules: &Rules) -> i32 {
-        (self.capacities[item as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
+    pub fn maximum_accepted(&self, item: &ContentRef, team: TeamId, rules: &Rules, item_store: &crate::type_::ItemStore) -> i32 {
+        (self.capacities[item_store.resolve(item).id as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
     }
 
 
@@ -288,7 +288,7 @@ impl UnitAssemblerBuild {
             config.cons_item.as_ref().unwrap().clone()
         };
         items.requirement_efficiency(building, &inputs) > 0.0
-            && game.tick >= f64::from(game.rules.unit_activation_delay(building.team))
+            && game.tick >= f64::from(game.rules.borrow().unit_activation_delay(building.team))
     }
     pub fn accept_content(
         &self,
@@ -297,6 +297,8 @@ impl UnitAssemblerBuild {
         content: &PayloadContent,
         from_module: bool,
         rules: &Rules,
+        world: &World,
+        units: &UnitWorld,
     ) -> bool {
         (self.payload.payload.is_none() || from_module)
             && self.plan(config).requirements.borrow().iter().any(|stack| {
@@ -310,7 +312,7 @@ impl UnitAssemblerBuild {
                                     .payload
                                     .payload
                                     .as_ref()
-                                    .is_some_and(|payload| &payload_key(payload) == content)
+                                    .is_some_and(|payload| &payload_key(payload, world, units) == content)
                             {
                                 1
                             } else {
@@ -322,17 +324,17 @@ impl UnitAssemblerBuild {
         &self,
         config: &UnitAssembler,
         building: &Building,
-        item: ContentId,
+        item: &ContentRef,
         rules: &Rules,
+        item_store: &crate::type_::ItemStore,
     ) -> bool {
         building.items.as_ref().unwrap().get(item)
-            < config.maximum_accepted(item, building.team, rules)
+            < config.maximum_accepted(item, building.team, rules, item_store)
             && self
                 .plan(config)
                 .item_req
-                .borrow()
                 .iter()
-                .any(|stack| stack.borrow().item == item)
+                .any(|stack| stack.borrow().item.as_ref() == Some(item))
     }
     pub fn ready(&self, building: &Building) -> bool {
         building.efficiency > 0.0 && !self.was_occupied
@@ -422,9 +424,13 @@ impl UnitAssemblerBuild {
         Ok(())
     }
 }
-pub fn payload_key(payload: &Payload) -> PayloadContent {
-    match payload {
-        Payload::Unit(unit) => PayloadContent::Unit(unit.unit.type_ref().clone()),
-        Payload::Build(building) => PayloadContent::Block(building.build.block.clone()),
+pub fn payload_key(payload: &PayloadRef, world: &World, units: &UnitWorld) -> PayloadContent {
+    match &*payload.borrow() {
+        Payload::Unit(payload) => PayloadContent::Unit(
+            units.resolve_ref(world, &payload.unit, None).type_ref().clone(),
+        ),
+        Payload::Build(payload) => PayloadContent::Block(
+            world.resolve_building_ref(units, &payload.build, None).block.clone(),
+        ),
     }
 }

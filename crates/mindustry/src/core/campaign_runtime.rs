@@ -7,7 +7,7 @@ use std::io;
 use crate::{
     TeamId,
     core::{Logic, World, runtime_context::RuntimeServices,
-        simulation_events::{CombatEventScope, SimulationEventContext}},
+        simulation_events::{CombatEventScope, ScriptEventActions, SimulationEventContext}},
     entities::{UnitCombatAccess, UnitWorld},
     game::{GameState, event_type::{SectorInvasionEvent, TurnEvent},
         universe::{UniverseEvent, UniverseEventScope}},
@@ -26,7 +26,7 @@ pub fn reset_team_controllers(
     while let Some(reference) = group.next_update() {
         let unit = units.resolve_ref(world, &reference, None);
         if unit.team == team && !unit.is_player() {
-            units.reset_controller_ref(world, &reference, &state.rules)
+            units.reset_controller_ref(world, &reference, &state.rules.borrow())
                 .map_err(io::Error::other)?;
         }
     }
@@ -41,11 +41,11 @@ pub fn apply_campaign_rules(
 ) -> io::Result<()> {
     let is_game = state.is_game();
     if let Some(team) = planet.campaign_rules.apply_before_controller_reset(
-        planet.show_rts_ai_rule, &mut state.rules, is_game,
+        planet.show_rts_ai_rule, &mut state.rules.borrow_mut(), is_game,
     ) {
         reset_team_controllers(world, units, state, team)?;
     }
-    planet.campaign_rules.apply_after_controller_reset(&mut state.rules);
+    planet.campaign_rules.apply_after_controller_reset(&mut state.rules.borrow_mut());
     Ok(())
 }
 
@@ -54,10 +54,14 @@ pub fn update(
     services: &mut RuntimeServices<'_>,
     delta: f32,
 ) -> io::Result<()> {
-    let Logic { state, world, units, combat, pathfinder, fog, players, spawner, .. } = logic;
+    let Logic { state, world, units, combat, pathfinder, fog, players, spawner, weather,
+        effects, physics, .. } = logic;
     let RuntimeServices {
         universe, planets, presets, settings, registry, net, events,
-        local_player_id, service, achievement, headless, blocks, minimap, regions, effect_viewport, sound, ..
+        script_events, script_tech_tree, script_mouse_world, logic_text,
+        local_player_id, service, achievement, headless, blocks, minimap, regions, effect_viewport, sound,
+        net_server, net_client, marker_textures, marker_graphics, announcements, placement,
+        announcement_text, fog_renderer, player_units, command_selection, cutscene,
     } = services;
     let network_client = net.client();
     let network_server = net.server();
@@ -65,8 +69,37 @@ pub fn update(
         delta, planets, presets, state, world, units, settings, registry,
         network_client, network_server,
         |event, scope| {
-            let UniverseEventScope { state, world, units, planets, settings, .. } = scope;
+            let UniverseEventScope { universe, state, world, units, planets, settings } = scope;
             let mut context = SimulationEventContext {
+                detached_bullets: Vec::new(),
+                actions: ScriptEventActions {
+                    effects,
+                    unit_physics: physics,
+                    net_server,
+                    net_client: net_client.as_deref_mut(),
+                    universe,
+                    logic_text: *logic_text,
+                    marker_textures: *marker_textures,
+                    marker_graphics: marker_graphics.as_mut().map(|graphics| &mut **graphics as &mut dyn crate::graphics::objective_marker_renderer::MarkerGraphics),
+                    announcements: announcements.clone(),
+                    placement: placement.clone(),
+                    announcement_text: *announcement_text,
+                    fog_renderer: fog_renderer.as_deref_mut(),
+                    player_units: &mut **player_units,
+                    command_selection: command_selection.clone(),
+                    cutscene: cutscene.clone(),
+                    regions: *regions,
+                    effect_viewport: *effect_viewport,
+                },
+                weather,
+                scripts: crate::modding::console_event_host::ScriptEventScope {
+                    registry,
+                    tech_tree: *script_tech_tree,
+                    bundle: logic_text.bundle,
+                    mouse_world: *script_mouse_world,
+                    headless: *headless,
+                    events: script_events.clone(),
+                },
                 detached_turrets: Vec::new(),
                 sound: sound.as_mut().map(|host| &mut **host as &mut dyn crate::audio::playback::SoundPlayback),
                 universe_draw: None,
@@ -114,14 +147,14 @@ pub fn update(
                         .iter().map(|unit| &**unit).collect();
                     let parts = context.world.building_ref_parts(context.units.world);
                     crate::net::call::set_rules(
-                        context.net, &context.state.rules, registry, &context.world.blocks,
+                        context.net, &context.state.rules.borrow(), registry, &context.world.blocks,
                         &|reference| parts.resolve(reference, &detached_buildings, &detached_units, &[]).tile,
                     )
                 }
                 UniverseEvent::SectorInvasion(sector) => {
-                    events.fire(&mut context, &mut SectorInvasionEvent { sector })
+                    events.fire(&mut context, &mut SectorInvasionEvent::new(sector))
                 }
-                UniverseEvent::Turn => events.fire(&mut context, &mut TurnEvent),
+                UniverseEvent::Turn => events.fire(&mut context, &mut TurnEvent::new()),
             }
         },
     )

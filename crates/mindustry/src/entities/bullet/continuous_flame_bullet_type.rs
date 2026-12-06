@@ -31,14 +31,14 @@ pub struct ContinuousFlameBulletType {
     pub colors: Vec<Color>,
 }
 
-impl Default for ContinuousFlameBulletType {
-    fn default() -> Self {
-        Self::new(1.0)
+impl ContinuousFlameBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(1.0, registry)
     }
 }
 
 impl ContinuousFlameBulletType {
-    pub fn new(damage: f32) -> Self {
+    pub fn new(damage: f32, registry: &crate::content::ContentRegistry) -> Self {
         let colors = vec![
             Color {
                 a: 0.55,
@@ -55,7 +55,7 @@ impl ContinuousFlameBulletType {
             Color::rgba8888(0x91a4ffff),
             Color::WHITE,
         ];
-        let mut continuous = ContinuousBulletType::new();
+        let mut continuous = ContinuousBulletType::new(registry);
         continuous.optimal_life_fract = 0.5;
         continuous.length = 120.0;
         continuous.hit_effect = "hitFlameBeam".into();

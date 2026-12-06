@@ -64,7 +64,7 @@ impl BasicGenerator {
                 overlay: tile.overlay.clone(),
             };
             action(world, random, x, y, &mut output, combat, access, frame)?;
-            world.set_floor_on_tile(&original_tile, output.floor, access, frame, None)?;
+            world.set_floor_on_tile(&original_tile, output.floor, access, combat, frame, None)?;
             if output.block != world.resolve_tile(&original_tile).block {
                 world.set_block_on_tile(
                     &original_tile,
@@ -77,7 +77,7 @@ impl BasicGenerator {
                     None,
                 )?;
             }
-            world.set_overlay_on_tile(&original_tile, output.overlay, access, frame, None)?;
+            world.set_overlay_on_tile(&original_tile, output.overlay, access, combat, frame, None)?;
         }
         Ok(())
     }
@@ -136,7 +136,7 @@ impl BasicGenerator {
             // Bind the selected content at its original pass boundary.
             let block = world.block_ref(blocks[index]);
             let floor = world.block_ref(floors[index]);
-            world.set_floor_on_tile(&original_tile, floor, access, frame, None)?;
+            world.set_floor_on_tile(&original_tile, floor, access, combat, frame, None)?;
             if world.resolve_tile(&original_tile).block != block {
                 world.set_block_on_tile(
                     &original_tile,
@@ -149,7 +149,7 @@ impl BasicGenerator {
                     None,
                 )?;
             }
-            world.set_overlay_on_tile(&original_tile, overlay, access, frame, None)?;
+            world.set_overlay_on_tile(&original_tile, overlay, access, combat, frame, None)?;
         }
         Ok(())
     }
@@ -157,6 +157,7 @@ impl BasicGenerator {
     pub fn ores(
         world: &mut World,
         access: &mut UnitCombatAccess<'_>,
+        combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         ores: &[ContentRef],
         noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32,
@@ -197,7 +198,7 @@ impl BasicGenerator {
                     .abs()
                         > 0.37
                 {
-                    world.set_overlay_ref(x, y, ore.clone(), access, frame)?;
+                    world.set_overlay_ref(x, y, ore.clone(), access, combat, frame)?;
                     break;
                 }
             }
@@ -208,6 +209,7 @@ impl BasicGenerator {
     pub fn ore(
         world: &mut World,
         access: &mut UnitCombatAccess<'_>,
+        combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         destination: &ContentRef,
         source: &ContentRef,
@@ -244,7 +246,7 @@ impl BasicGenerator {
                 .abs()
                     > 0.37 * threshold
             {
-                world.set_overlay_ref(x, y, destination.clone(), access, frame)?;
+                world.set_overlay_ref(x, y, destination.clone(), access, combat, frame)?;
             }
         }
         Ok(())
@@ -253,6 +255,7 @@ impl BasicGenerator {
     pub fn ore_around(
         world: &mut World,
         access: &mut UnitCombatAccess<'_>,
+        combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         ore: &ContentRef,
         wall: &ContentRef,
@@ -297,7 +300,7 @@ impl BasicGenerator {
                 }
             }
             if found {
-                world.set_overlay_ref(x, y, ore.clone(), access, frame)?;
+                world.set_overlay_ref(x, y, ore.clone(), access, combat, frame)?;
             }
         }
         Ok(())
@@ -338,7 +341,7 @@ impl BasicGenerator {
                 && &tile.block == source
             {
                 if overlay {
-                    world.set_overlay_ref(x, y, destination.clone(), access, frame)?;
+                    world.set_overlay_ref(x, y, destination.clone(), access, combat, frame)?;
                 } else {
                     let original_tile = tile.object_ref();
                     let original_overlay = tile.overlay.clone();
@@ -349,7 +352,7 @@ impl BasicGenerator {
                         )?;
                     }
                     world.set_overlay_on_tile(
-                        &original_tile, original_overlay, access, frame, None,
+                        &original_tile, original_overlay, access, combat, frame, None,
                     )?;
                 }
             }
@@ -445,7 +448,7 @@ impl BasicGenerator {
                     )?;
                 }
                 world.set_overlay_on_tile(
-                    &original_tile, original_overlay, access, frame, None,
+                    &original_tile, original_overlay, access, combat, frame, None,
                 )?;
             }
         }
@@ -485,7 +488,7 @@ impl BasicGenerator {
                 } else {
                     tile.block.clone()
                 };
-                world.set_floor_on_tile(&original_tile, floor.clone(), access, frame, None)?;
+                world.set_floor_on_tile(&original_tile, floor.clone(), access, combat, frame, None)?;
                 if world.resolve_tile(&original_tile).block != target_block {
                     world.set_block_on_tile(
                         &original_tile, target_block, crate::game::team::DERELICT,
@@ -493,7 +496,7 @@ impl BasicGenerator {
                     )?;
                 }
                 world.set_overlay_on_tile(
-                    &original_tile, original_overlay, access, frame, None,
+                    &original_tile, original_overlay, access, combat, frame, None,
                 )?;
             }
         }
@@ -503,6 +506,7 @@ impl BasicGenerator {
     pub fn overlay(
         world: &mut World,
         access: &mut UnitCombatAccess<'_>,
+        combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         random: &mut Rand,
         floor: &ContentRef,
@@ -528,7 +532,7 @@ impl BasicGenerator {
                 && random.chance(chance as f64)
                 && &tile.floor == floor
             {
-                world.set_overlay_ref(x, y, block.clone(), access, frame)?;
+                world.set_overlay_ref(x, y, block.clone(), access, combat, frame)?;
             }
         }
         Ok(())
@@ -626,7 +630,7 @@ impl BasicGenerator {
         }
         for index in 0..blocks.len() {
             let original_tile = world.tiles.geti(index).object_ref();
-            world.set_floor_on_tile(&original_tile, world.block_ref(floors[index]), access, frame, None)?;
+            world.set_floor_on_tile(&original_tile, world.block_ref(floors[index]), access, combat, frame, None)?;
             world.set_block_on_tile(
                 &original_tile,
                 world.block_ref(blocks[index]),
@@ -828,6 +832,7 @@ impl BasicGenerator {
     pub fn blend(
         world: &mut World,
         access: &mut UnitCombatAccess<'_>,
+        combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         floor: &ContentRef,
         around: &ContentRef,
@@ -848,7 +853,7 @@ impl BasicGenerator {
                             .tile(x + cx, y + cy)
                             .is_some_and(|other| &other.floor != floor)
                     {
-                        world.set_floor_ref(x + cx, y + cy, around.clone(), access, frame)?;
+                        world.set_floor_ref(x + cx, y + cy, around.clone(), access, combat, frame)?;
                     }
                 }
             }

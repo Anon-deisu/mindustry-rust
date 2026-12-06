@@ -46,6 +46,10 @@ impl LogisticsStateStore {
     pub fn get_ref_mut(&mut self, reference: &BuildingRef) -> Option<&mut LogisticsState> {
         self.objects.get_mut(&reference.object_id())
     }
+    /// Borrow the original state by value without changing any live tile aliases.
+    pub(crate) fn take_object(&mut self, reference: &BuildingRef) -> Option<LogisticsState> {
+        self.objects.remove(&reference.object_id())
+    }
     pub fn remove_ref(&mut self, reference: &BuildingRef) -> Option<LogisticsState> {
         let id = reference.object_id();
         self.tiles.retain(|_, owner| *owner != id);

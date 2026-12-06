@@ -59,7 +59,7 @@ pub(super) fn obviate(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     blade.children.push(side);
     unit.parts.push(blade.into());
 
-    let mut weapon = Weapon::new("");
+    let mut weapon = Weapon::new("", registry);
     weapon.shoot_sound = "explosionObviate".into();
     weapon.x = 0.0;
     weapon.y = -2.0;
@@ -72,7 +72,7 @@ pub(super) fn obviate(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     // The anonymous BasicBulletType initializer's `shoot` is the enclosing Weapon field.
     weapon.shoot = Pattern::Helix(ShootHelix::new(5.0, 1.0)).into();
 
-    let mut bullet = BasicBulletType::default();
+    let mut bullet = BasicBulletType::with_defaults(registry);
     bullet.shoot_effect = OBVIATE_SHOOT.into();
     bullet.smoke_effect = "shootSmokeTitan".into();
     bullet.hit_color = Pal::SAP_BULLET;
@@ -96,7 +96,7 @@ pub(super) fn obviate(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     bullet.despawn_effect = OBVIATE_EXPLOSION.into();
     bullet.hit_effect = OBVIATE_EXPLOSION.into();
 
-    let mut interval = LightningBulletType::new();
+    let mut interval = LightningBulletType::new(registry);
     interval.damage = 16.0;
     interval.collides_air = false;
     interval.ammo_multiplier = 1.0;
@@ -104,12 +104,12 @@ pub(super) fn obviate(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     interval.lightning_length = 3;
     interval.lightning_length_rand = 6;
     interval.building_damage_multiplier = 0.25;
-    let mut lightning = BulletType::new(0.0001, 0.0);
+    let mut lightning = BulletType::new(0.0001, 0.0, registry);
     // Fx.lightning is constructed with lifetime 10 in the source Fx table.
     lightning.lifetime = 10.0;
     lightning.hit_effect = "hitLancer".into();
     lightning.despawn_effect = "none".into();
-    lightning.status = registry.id(ContentType::Status, "shocked").unwrap();
+    lightning.status = Some(registry.status_builtin_reference(crate::content::StatusEffects::SHOCKED));
     lightning.status_duration = 10.0;
     lightning.hittable = false;
     lightning.light_color = Color::WHITE;
@@ -133,7 +133,7 @@ pub(super) fn obviate(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     unit
 }
 
-pub(super) fn quell(_registry: &ContentRegistry, combat: &mut CombatWorld) -> (UnitType, UnitType) {
+pub(super) fn quell(registry: &ContentRegistry, combat: &mut CombatWorld) -> (UnitType, UnitType) {
     let mut unit = ErekirUnitType::new(UnitTypes::QUELL, "quell");
     unit.constructor = UnitEntityKind::Payload;
     unit.ai_controller = Some(ControllerFactory::FlyingFollow);
@@ -163,7 +163,7 @@ pub(super) fn quell(_registry: &ContentRegistry, combat: &mut CombatWorld) -> (U
             ..SuppressionFieldAbility::default()
         }));
 
-    let mut weapon = Weapon::new("quell-weapon");
+    let mut weapon = Weapon::new("quell-weapon", registry);
     weapon.shoot_sound = "shootMissileSmall".into();
     weapon.x = 51.0 / 4.0;
     weapon.y = 5.0 / 4.0;
@@ -176,7 +176,7 @@ pub(super) fn quell(_registry: &ContentRegistry, combat: &mut CombatWorld) -> (U
     // `shake` inside the anonymous bullet initializer resolves to Weapon.shake.
     weapon.shake = 1.0;
 
-    let mut bullet = BasicBulletType::with_sprite(4.3, 70.0, "missile-large");
+    let mut bullet = BasicBulletType::with_sprite(4.3, 70.0, "missile-large", registry);
     bullet.shoot_effect = "shootBig".into();
     bullet.smoke_effect = "shootBigSmoke2".into();
     bullet.lifetime = 60.0 * 0.496;
@@ -199,7 +199,7 @@ pub(super) fn quell(_registry: &ContentRegistry, combat: &mut CombatWorld) -> (U
     bullet.frag_bullets = 1;
     bullet.frag_velocity_min = 1.0;
     bullet.frag_offset_max = 1.0;
-    let mut fragment = BulletType::default();
+    let mut fragment = BulletType::with_defaults(registry);
     fragment.speed = 0.0;
     fragment.keep_velocity = false;
     fragment.collides_air = false;
@@ -216,14 +216,14 @@ pub(super) fn quell(_registry: &ContentRegistry, combat: &mut CombatWorld) -> (U
     missile.engine_layer = Layer::EFFECT;
     missile.health = 45.0;
     missile.loop_sound_volume = 0.1;
-    let mut death = Weapon::new("");
+    let mut death = Weapon::new("", registry);
     death.shoot_sound = "none".into();
     death.shoot_cone = 360.0;
     death.mirror = false;
     death.reload = 1.0;
     death.shoot_on_death = true;
     death.shoot_on_death_effect = Some("massiveExplosion".into());
-    let mut explosion = ExplosionBulletType::new(110.0, 25.0);
+    let mut explosion = ExplosionBulletType::new(110.0, 25.0, registry);
     explosion.shoot_effect = QUELL_PULSE.into();
     explosion.collides_air = false;
 
@@ -246,7 +246,7 @@ pub(super) fn quell(_registry: &ContentRegistry, combat: &mut CombatWorld) -> (U
 }
 
 pub(super) fn disrupt(
-    _registry: &ContentRegistry,
+    registry: &ContentRegistry,
     combat: &mut CombatWorld,
 ) -> (UnitType, UnitType) {
     let mut unit = ErekirUnitType::new(UnitTypes::DISRUPT, "disrupt");
@@ -290,7 +290,7 @@ pub(super) fn disrupt(
             }));
     }
 
-    let mut weapon = Weapon::new("disrupt-weapon");
+    let mut weapon = Weapon::new("disrupt-weapon", registry);
     weapon.shoot_sound = "shootMissileLarge".into();
     weapon.shoot_sound_volume = 0.6;
     weapon.x = 78.0 / 4.0;
@@ -328,7 +328,7 @@ pub(super) fn disrupt(
     // This assignment is lexically inside BulletType in Java but belongs to Weapon.
     weapon.shake = 1.0;
 
-    let mut bullet = BulletType::default();
+    let mut bullet = BulletType::with_defaults(registry);
     bullet.shoot_effect = "sparkShoot".into();
     bullet.smoke_effect = "shootSmokeTitan".into();
     bullet.hit_color = Pal::SUPPRESS;
@@ -373,13 +373,13 @@ pub(super) fn disrupt(
     fin.y = -6.0 / 4.0;
     missile.parts.push(fin.into());
 
-    let mut death = Weapon::new("");
+    let mut death = Weapon::new("", registry);
     death.shoot_cone = 360.0;
     death.mirror = false;
     death.reload = 1.0;
     death.shoot_on_death = true;
     death.shoot_on_death_effect = Some("massiveExplosion".into());
-    let mut explosion = ExplosionBulletType::new(140.0, 25.0);
+    let mut explosion = ExplosionBulletType::new(140.0, 25.0, registry);
     explosion.collides_air = false;
     explosion.suppression_range = 140.0;
     explosion.shoot_effect = DISRUPT_EXPLOSION.into();

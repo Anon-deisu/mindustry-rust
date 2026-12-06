@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/production/Pump.java
 use super::{BuildingLease, ProductionBlock, ProductionContext, approach};
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     world::{Block, Building, Definition},
 };
 
@@ -33,11 +33,11 @@ impl Pump {
     }
 
     /// The argument contains the liquid drops of the block's linked floor tiles.
-    pub fn can_place_on(&self, floor_liquids: impl IntoIterator<Item = Option<ContentId>>) -> bool {
+    pub fn can_place_on(&self, floor_liquids: impl IntoIterator<Item = Option<ContentRef>>) -> bool {
         let mut last = None;
         for liquid in floor_liquids.into_iter().flatten() {
-            if let Some(previous) = last {
-                if previous != liquid {
+            if let Some(previous) = &last {
+                if previous != &liquid {
                     return false;
                 }
             }
@@ -53,7 +53,7 @@ pub struct PumpBuild {
     pub total_progress: f32,
     pub cons_timer: f32,
     pub amount: f32,
-    pub liquid_drop: Option<ContentId>,
+    pub liquid_drop: Option<ContentRef>,
 }
 
 impl PumpBuild {
@@ -72,7 +72,7 @@ impl PumpBuild {
     }
     pub fn on_proximity_update(
         &mut self,
-        floors: impl IntoIterator<Item = (Option<ContentId>, f32)>,
+        floors: impl IntoIterator<Item = (Option<ContentRef>, f32)>,
     ) {
         self.amount = 0.0;
         self.liquid_drop = None;
@@ -84,7 +84,7 @@ impl PumpBuild {
         }
     }
     pub fn should_consume(&self, definition: &Block) -> bool {
-        self.liquid_drop.is_some_and(|liquid| {
+        self.liquid_drop.as_ref().is_some_and(|liquid| {
             self.base.liquids.as_ref().unwrap().get(liquid) < definition.liquid_capacity - 0.01
                 && self.base.enabled
         })
@@ -96,18 +96,18 @@ impl PumpBuild {
         context: &mut impl ProductionContext,
     ) -> std::io::Result<()> {
         if self.base.efficiency > 0.0 && self.liquid_drop.is_some() {
-            let liquid = self.liquid_drop.unwrap();
+            let liquid = self.liquid_drop.as_ref().unwrap().clone();
             let (maximum, consume_time) = {
                 let config = definition.borrow();
                 let ProductionBlock::Pump(block) = &*config else { unreachable!() };
                 let capacity = context.block(definition.content_ref()).liquid_capacity;
                 (
-                    (capacity - self.base.liquids.as_ref().unwrap().get(liquid))
+                    (capacity - self.base.liquids.as_ref().unwrap().get(&liquid))
                         .min(self.amount * block.pump_amount * self.base.edelta(delta)),
                     block.consume_time,
                 )
             };
-            self.base.liquids.as_mut().unwrap().add(liquid, maximum);
+            self.base.liquids.as_mut().unwrap().add(&liquid, maximum);
             self.cons_timer += self.base.delta(delta);
             if self.cons_timer >= consume_time {
                 context.consume(&mut self.base);
@@ -132,7 +132,7 @@ impl PumpBuild {
             self.warmup = approach(self.warmup, 0.0, speed * delta);
         }
         self.total_progress += self.warmup * delta;
-        if let Some(liquid) = self.liquid_drop {
+        if let Some(liquid) = self.liquid_drop.clone() {
             context.dump_liquid(&mut self.base, liquid, 2.0, -1)?;
         }
         Ok(())
@@ -148,7 +148,7 @@ impl PumpBuild {
         }
     }
     pub fn sensed_total_liquids(&self) -> f64 {
-        match self.liquid_drop {
+        match &self.liquid_drop {
             Some(liquid) => self.base.liquids.as_ref().unwrap().get(liquid) as f64,
             None => 0.0,
         }

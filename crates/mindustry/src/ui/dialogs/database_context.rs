@@ -62,6 +62,9 @@ impl DatabaseContext<'_> {
     /// Current catalog entries bind once, before a row or callback retains them.
     pub fn bind(&self, key: ContentKey) -> ContentValue {
         match key.content_type {
+            ContentType::Item => ContentValue::Item(self.logic.world.items.current_ref(key.id)),
+            ContentType::Liquid => ContentValue::Liquid(self.logic.world.liquids.current_ref(key.id)),
+            ContentType::Status => ContentValue::Status(self.logic.units.status_effects.current_ref(key.id)),
             ContentType::Block => ContentValue::Block(self.logic.world.block_ref(key.id)),
             ContentType::Unit => ContentValue::Unit(self.logic.units.unit_type_ref(key.id)),
             ContentType::Weather => ContentValue::Weather(self.logic.weather.definitions[key.id as usize].reference()),
@@ -72,6 +75,9 @@ impl DatabaseContext<'_> {
 
     pub fn content_value(&self, value: &ContentValue) -> &UnlockableContent {
         match value {
+            ContentValue::Item(reference) => &self.logic.world.items.resolve(reference).unlockable,
+            ContentValue::Liquid(reference) => &self.logic.world.liquids.resolve(reference).unlockable,
+            ContentValue::Status(reference) => &self.logic.units.status_effects.resolve(reference).unlockable,
             ContentValue::Block(reference) => &self.logic.world.resolve_block(reference).content,
             ContentValue::Unit(reference) => &self.logic.units.resolve_unit_type(reference).unlockable,
             ContentValue::Weather(reference) => &crate::type_::Weather::resolve(&self.logic.weather.definitions, reference).unlockable,
@@ -85,7 +91,7 @@ impl DatabaseContext<'_> {
         match key.content_type {
             ContentType::Item => self.logic.world.items[id].is_hidden(),
             ContentType::Block => self.logic.world.blocks[id].is_hidden(
-                &self.logic.state.rules,
+                &self.logic.state.rules.borrow(),
                 Some(self.visibility),
                 self.advanced_launch_pad_unlocked,
             ),
@@ -103,10 +109,10 @@ impl DatabaseContext<'_> {
     pub fn banned(&self, key: ContentKey) -> bool {
         match key.content_type {
             ContentType::Block => {
-                self.logic.world.blocks[key.id as usize].is_banned(&self.logic.state.rules)
+                self.logic.world.blocks[key.id as usize].is_banned(&self.logic.state.rules.borrow())
             }
             // UnitType.isBanned delegates to Rules.isBanned(UnitType).
-            ContentType::Unit => self.logic.state.rules.is_unit_banned(&self.logic.units.unit_type_ref(key.id)),
+            ContentType::Unit => self.logic.state.rules.borrow().is_unit_banned(&self.logic.units.unit_type_ref(key.id)),
             _ => false,
         }
     }
@@ -115,7 +121,7 @@ impl DatabaseContext<'_> {
         (!self.logic.state.is_campaign() && !self.logic.state.is_menu())
             || self.content(key).unlocked_rules(
                 self.logic.network_client,
-                &self.logic.state.rules.researched,
+                &self.logic.state.rules.borrow().researched,
             )
     }
 
@@ -126,8 +132,11 @@ impl DatabaseContext<'_> {
 
     pub fn hidden_value(&self, value: &ContentValue) -> bool {
         match value {
+            ContentValue::Item(reference) => self.logic.world.items.resolve(reference).is_hidden(),
+            ContentValue::Liquid(reference) => self.logic.world.liquids.resolve(reference).is_hidden(),
+            ContentValue::Status(reference) => self.logic.units.status_effects.resolve(reference).is_hidden(),
             ContentValue::Block(reference) => self.logic.world.resolve_block(reference).is_hidden(
-                &self.logic.state.rules,
+                &self.logic.state.rules.borrow(),
                 Some(self.visibility),
                 self.advanced_launch_pad_unlocked,
             ),
@@ -140,10 +149,11 @@ impl DatabaseContext<'_> {
 
     pub fn banned_value(&self, value: &ContentValue) -> bool {
         match value {
-            ContentValue::Block(reference) => self.logic.world.resolve_block(reference).is_banned(&self.logic.state.rules),
+            ContentValue::Block(reference) => self.logic.world.resolve_block(reference).is_banned(&self.logic.state.rules.borrow()),
+            ContentValue::Item(_) | ContentValue::Liquid(_) | ContentValue::Status(_) => false,
             ContentValue::Weather(_) => false,
             ContentValue::TeamEntry(_) => false,
-            ContentValue::Unit(reference) => self.logic.state.rules.is_unit_banned(reference),
+            ContentValue::Unit(reference) => self.logic.state.rules.borrow().is_unit_banned(reference),
             ContentValue::Other(key) => self.banned(*key),
         }
     }
@@ -152,7 +162,7 @@ impl DatabaseContext<'_> {
         (!self.logic.state.is_campaign() && !self.logic.state.is_menu())
             || self.content_value(value).unlocked_rules(
                 self.logic.network_client,
-                &self.logic.state.rules.researched,
+                &self.logic.state.rules.borrow().researched,
             )
     }
 
@@ -176,7 +186,7 @@ impl DatabaseContext<'_> {
         } else if self.logic.state.is_game() {
             Some(ContentKey {
                 content_type: ContentType::Planet,
-                id: self.logic.state.rules.planet,
+                id: self.logic.state.rules.borrow().planet,
             })
         } else {
             None

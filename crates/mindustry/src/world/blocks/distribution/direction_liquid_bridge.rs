@@ -40,7 +40,7 @@ impl DirectionLiquidBridge {
         world: &World,
         position: TilePosition,
         source: TilePosition,
-        liquid: ContentId,
+        liquid: &crate::ctype::ContentRef,
     ) -> bool {
         self.accept_liquid_buildings(
             state,
@@ -58,7 +58,7 @@ impl DirectionLiquidBridge {
         b: &crate::world::Building,
         source: &crate::world::Building,
         source_config: Option<&DirectionBridge>,
-        liquid: ContentId,
+        liquid: &crate::ctype::ContentRef,
     ) -> bool {
         let link = self.bridge.find_link_building(world, b);
         if link.is_none()

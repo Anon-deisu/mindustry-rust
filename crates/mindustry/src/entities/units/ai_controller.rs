@@ -131,10 +131,8 @@ impl AIController {
         definition: &UnitType,
         context: &AiContext<'_>,
     ) -> bool {
-        matches!(
-            unit.payloads.last(),
-            Some(crate::world::blocks::payloads::Payload::Unit(_))
-        ) && matches!(&self.target, Some(WeaponTargetRef::Building(_)))
+        unit.payloads.last().is_some_and(|payload| payload.unit_ref().is_some())
+            && matches!(&self.target, Some(WeaponTargetRef::Building(_)))
             && self
                 .target
                 .as_ref()
@@ -423,7 +421,7 @@ impl AIController {
             return;
         };
         let cost = crate::ai::types::path_cost(definition.flowfield_path_type);
-        let status_damage = |id: crate::ContentId| context.units.status_effects[id as usize].damage;
+        let status_damage = |reference: &crate::type_::StatusEffectRef| context.units.status_effects.resolve(reference).damage;
         let building_solid =
             |building: &crate::world::Building| context.world.resolve_block(&building.block).solid;
         let adapter = crate::ai::WorldPathAdapter {

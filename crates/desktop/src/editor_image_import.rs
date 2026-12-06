@@ -13,6 +13,8 @@ impl super::Application {
         }
         self.with_editor_simulation(|editor, logic, services| {
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
                 detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,

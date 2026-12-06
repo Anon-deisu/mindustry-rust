@@ -142,10 +142,12 @@ impl TantrosPlanetGenerator {
             &mut UnitFrameContext<'_, '_>,
         ) -> io::Result<()>,
     ) -> io::Result<()> {
-        let sector = &frame.services.planets[key.planet as usize].sectors[key.id as usize];
+        let sector_borrow = frame.services.planets[key.planet as usize].sectors[key.id as usize].borrow();
+        let sector = &*sector_borrow;
         self.base.prepare(sector, params);
         let (width, height) = (world.width(), world.height());
         let mut rect = sector.rect.clone();
+        drop(sector_borrow);
         let mut generated = TileGen::new(&world.blocks);
         for y in 0..height {
             for x in 0..width {

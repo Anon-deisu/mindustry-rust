@@ -61,7 +61,7 @@ pub fn prepare_launch(
         },
     );
     let mut resources = ItemSeq::new(world.item_count);
-    resources.add_module(building.items.as_ref().unwrap());
+    resources.add_module(building.items.as_ref().unwrap(), &world.items);
     building.items.as_mut().unwrap().clear();
     let graph_id = building.power.as_ref().unwrap().graph;
     let mut graph = world.logistics.graphs.remove(&graph_id).unwrap();
@@ -87,7 +87,6 @@ pub fn prepare_transition(
     combat: &mut CombatWorld,
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
-    weathers: &[Weather],
     task: AcceleratorTransition,
 ) -> io::Result<SectorId> {
     with_build(world, access.world, &task.source, |_, build| {
@@ -103,15 +102,15 @@ pub fn prepare_transition(
         let mut event = None;
         {
             let content = match &target {
+                ContentValue::Item(reference) => &world.items.resolve(reference).unlockable,
+                ContentValue::Liquid(reference) => &world.liquids.resolve(reference).unlockable,
+                ContentValue::Status(reference) => &access.status_effects.resolve(reference).unlockable,
                 ContentValue::Block(reference) => &world.resolve_block(reference).content,
                 ContentValue::Unit(reference) => &access.resolve_unit_type(reference).unlockable,
-                ContentValue::Weather(reference) => &Weather::resolve(weathers, reference).unlockable,
+                ContentValue::Weather(reference) => &Weather::resolve(&frame.weather.definitions, reference).unlockable,
                 ContentValue::TeamEntry(reference) => &world.team_entries.resolve(reference).unlockable,
                 ContentValue::Other(key) => match key.content_type {
-                    ContentType::Item => &world.items[key.id as usize].unlockable,
-                    ContentType::Liquid => &world.liquids[key.id as usize].unlockable,
-                    ContentType::Status => &access.status_effects[key.id as usize].unlockable,
-                    ContentType::Weather => &weathers[key.id as usize].unlockable,
+                    ContentType::Weather => &frame.weather.definitions[key.id as usize].unlockable,
                     ContentType::Planet => &frame.services.planets[key.id as usize].unlockable,
                     ContentType::Sector => &frame.services.presets[key.id as usize].unlockable,
                     kind => panic!("{kind} has no non-Block UnlockableContent value"),
@@ -136,7 +135,7 @@ pub fn prepare_transition(
     frame.services.universe.update_launch_resources(
         task.resources,
         frame.services.settings,
-        frame.services.registry,
+        &world.items,
     )?;
     let config = definition(world, access.world, &task.source);
     let core = world.resolve_block(&config.launch_block);

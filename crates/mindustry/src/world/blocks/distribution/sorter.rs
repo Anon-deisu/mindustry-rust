@@ -6,7 +6,7 @@ use super::ItemWorld;
 
 impl crate::core::World {
     /// Canonical configure entry shared by scene UI and logic control.
-    pub fn configure_sorter(&mut self, position: TilePosition, item: Option<ContentId>) -> bool {
+    pub fn configure_sorter(&mut self, position: TilePosition, item: Option<crate::ctype::ContentRef>) -> bool {
         match self.logistics.states.get_mut(&position) {
             Some(super::runtime::LogisticsState::Sorter(state)) => state.configure(item),
             Some(super::runtime::LogisticsState::DuctRouter(state)) => state.configure(item),
@@ -35,13 +35,17 @@ pub struct Sorter {
 
 #[derive(Debug, Clone, Default)]
 pub struct SorterBuild {
-    pub sort_item: Option<ContentId>,
+    pub sort_item: Option<crate::ctype::ContentRef>,
 }
 
 impl SorterBuild {
+    pub fn visit_resource_refs(&self, visit: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        if let Some(reference) = &self.sort_item { visit(reference); }
+    }
+
     pub const VERSION: u8 = 2;
 
-    pub fn configure(&mut self, item: Option<ContentId>) {
+    pub fn configure(&mut self, item: Option<crate::ctype::ContentRef>) {
         self.sort_item = item;
     }
 
@@ -51,7 +55,7 @@ impl SorterBuild {
         world: &impl ItemWorldView<K>,
         position: K,
         source: K,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         rotation: &mut i32,
         flip: bool,
         item_context: ItemContext<'_>,
@@ -61,7 +65,7 @@ impl SorterBuild {
             return None;
         }
         let instant = |id: K| world.block(&world.building(id).block).instant_transfer;
-        if ((Some(item) == self.sort_item) != block.invert) == world.building(position).enabled {
+        if ((Some(item) == self.sort_item.as_ref()) != block.invert) == world.building(position).enabled {
             let target = world.nearby(position, direction);
             if instant(source) && target.is_some_and(instant) {
                 None
@@ -102,7 +106,7 @@ impl SorterBuild {
         world: &impl ItemWorldView<K>,
         position: K,
         source: K,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         item_context: ItemContext<'_>,
     ) -> bool {
         let mut rotation = world.building(position).rotation;
@@ -128,7 +132,7 @@ impl SorterBuild {
         world: &mut impl ItemWorld<K>,
         position: K,
         source: K,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         item_context: ItemContext<'_>,
     ) {
         let mut rotation = world.building(position).rotation;
@@ -149,15 +153,15 @@ impl SorterBuild {
     }
 
     pub fn write(&self, output: &mut impl Write) -> io::Result<()> {
-        output.write_all(&self.sort_item.unwrap_or(-1).to_be_bytes())
+        output.write_all(&self.sort_item.as_ref().map_or(-1, crate::ctype::ContentRef::id).to_be_bytes())
     }
 
     /// Reads the current (revision 2) subclass payload after Building data.
-    pub fn read_current(&mut self, input: &mut impl Read) -> io::Result<()> {
+    pub fn read_current(&mut self, input: &mut impl Read, map_item: &mut dyn FnMut(ContentId) -> Option<crate::ctype::ContentRef>) -> io::Result<()> {
         let mut bytes = [0; 2];
         input.read_exact(&mut bytes)?;
         let id = i16::from_be_bytes(bytes);
-        self.sort_item = if id == -1 { None } else { Some(id) };
+        self.sort_item = if id == -1 { None } else { map_item(id) };
         Ok(())
     }
 }

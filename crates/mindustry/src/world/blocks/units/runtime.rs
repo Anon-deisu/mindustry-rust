@@ -20,8 +20,8 @@ use crate::{
     world::{
         Block, Building, BuildingCreateContext, ItemContext,
         blocks::payloads::{
-            Payload, PayloadBlock, PayloadBlockState, PayloadContent, PayloadDefinition,
-            PayloadRuntimeError, PayloadState, UnitPayload,
+            Payload, PayloadRef, PayloadBlock, PayloadBlockState, PayloadContent, PayloadDefinition,
+            PayloadRuntimeError, PayloadState,
         },
     },
 };
@@ -58,67 +58,67 @@ pub struct UnitProductionEvent {
 /// UnitType.create(team) plus the concrete source controller, without adding to Groups.unit.
 pub(crate) fn create_unit_payload_base(
     world: &mut World,
-    units: &UnitWorld,
+    units: &mut UnitWorld,
     rules: &Rules,
     block: ContentId,
     unit_type: &ContentRef,
     team: TeamId,
-) -> Result<UnitPayload, PayloadRuntimeError> {
-    let newborn = units
-        .create_detached_ref(unit_type, team, rules, world)
-        .map_err(|error| PayloadRuntimeError::Event {
-            block,
-            error: error.to_string(),
-        })?;
-    let mut payload = UnitPayload::new(newborn.unit);
-    payload.controller_state = Some(Box::new(newborn.controller));
-    Ok(payload)
+) -> Result<crate::entities::UnitRef, PayloadRuntimeError> {
+    let newborn = units.create_detached_ref(unit_type, team, rules, world)
+        .map_err(|error| PayloadRuntimeError::Event { block, error: error.to_string() })?;
+    let reference = newborn.unit.unit_ref();
+    units.retain_removed_with_controller(newborn.unit, Some(Box::new(newborn.controller)));
+    Ok(reference)
 }
 pub(crate) fn create_unit_payload(
     world: &mut World,
-    units: &UnitWorld,
+    units: &mut UnitWorld,
     rules: &Rules,
     block: ContentId,
     unit_type: &ContentRef,
     team: TeamId,
     command_source: &crate::world::BuildingRef,
     detached: Option<&crate::entities::Unit>,
-) -> Result<UnitPayload, PayloadRuntimeError> {
-    let mut payload = create_unit_payload_base(world, units, rules, block, unit_type, team)?;
-    let definition = units.resolve_unit_type(unit_type);
-    if let ControllerState::Command(ai) = payload.controller_state.as_deref_mut().unwrap() {
-        // UnitType.create runs before the source reads commandPos; keep the
-        // actual receiver available and observe any creation callback changes.
+) -> Result<crate::entities::UnitRef, PayloadRuntimeError> {
+    let reference = create_unit_payload_base(world, units, rules, block, unit_type, team)?;
+    configure_created_unit(world, units, &reference, command_source, detached);
+    Ok(reference)
+}
+pub(crate) fn configure_created_unit(
+    world: &mut World,
+    units: &mut UnitWorld,
+    reference: &crate::entities::UnitRef,
+    command_source: &crate::world::BuildingRef,
+    detached: Option<&crate::entities::Unit>,
+) {
+    let mut controller = units.take_controller_ref(world, &reference).unwrap();
+    if let ControllerState::Command(ai) = controller.as_mut() {
         let PayloadState::Units(state) =
             super::super::payloads::update::payload_state(world, units, command_source, detached)
-        else {
-            unreachable!("unit production receiver retains its original unit state")
-        };
-        let command_position = state.command_position();
-        if let Some(position) = command_position {
+        else { unreachable!("unit production receiver retains its original unit state") };
+        if let Some(position) = state.command_position() {
             let position = *position.borrow();
             ai.command_position_forwarded_world(
-                position,
-                &payload.unit,
-                world,
-                &world.unit_commands,
+                position, units.resolve_ref(world, &reference, detached), world, &world.unit_commands,
             );
         }
         let PayloadState::Units(state) =
             super::super::payloads::update::payload_state(world, units, command_source, detached)
-        else {
-            unreachable!("unit production receiver retains its original unit state")
-        };
+        else { unreachable!("unit production receiver retains its original unit state") };
         let command = match state {
             UnitState::Factory(state) => state.command,
             UnitState::Reconstructor(state) => state.command,
             _ => unreachable!("factory/reconstructor production command dispatch"),
         };
-        if let Some(command) = command.or(definition.default_command) {
-            ai.command(command, &mut payload.unit, definition);
+        let default_command = units.resolve_unit_type(units.resolve_ref(world, reference, None).type_ref()).default_command;
+        if let Some(command) = command.or(default_command) {
+            units.with_unit_ref_mut_access(world, &reference, |unit, _, units| {
+                let definition = units.resolve_unit_type(unit.type_ref());
+                ai.command(command, unit, definition);
+            });
         }
     }
-    Ok(payload)
+    units.put_controller_ref(world, &reference, controller);
 }
 
 impl UnitDefinition {
@@ -142,11 +142,11 @@ impl UnitDefinition {
             Self::AssemblerModule(config) => &config.payload,
         }
     }
-    pub fn after_patch(&mut self, base: &mut Block, item_count: usize) {
+    pub fn after_patch(&mut self, base: &mut Block, item_store: &crate::type_::ItemStore) {
         match self {
-            Self::Factory(config) => config.init_capacities(base, item_count),
-            Self::Reconstructor(config) => config.init_capacities(base, item_count),
-            Self::Assembler(config) => config.init_capacities(base, item_count),
+            Self::Factory(config) => config.init_capacities(base, item_store),
+            Self::Reconstructor(config) => config.init_capacities(base, item_store),
+            Self::Assembler(config) => config.init_capacities(base, item_store),
             Self::AssemblerModule(_) => {}
         }
     }
@@ -207,19 +207,20 @@ impl UnitDefinition {
         base: &Block,
         state: &UnitState,
         building: &Building,
-        item: ContentId,
+        item: &ContentRef,
+        item_store: &crate::type_::ItemStore,
         context: ItemContext<'_>,
     ) -> bool {
         let rules = context.rules;
         match (self, state) {
             (Self::Factory(factory), UnitState::Factory(state)) => {
-                state.accept_item(factory, building, item, rules)
+                state.accept_item(factory, building, item, rules, item_store)
             }
             (Self::Reconstructor(config), UnitState::Reconstructor(_)) => {
-                config.accept_item(base, building, item, rules)
+                config.accept_item(base, building, item, rules, item_store)
             }
             (Self::Assembler(config), UnitState::Assembler(state)) => {
-                state.accept_item(config, building, item, rules)
+                state.accept_item(config, building, item, rules, item_store)
             }
             (Self::AssemblerModule(config), UnitState::AssemblerModule(_)) => {
                 building.accept_item(base, item)
@@ -230,15 +231,16 @@ impl UnitDefinition {
     pub fn maximum_accepted(
         &self,
         base: &Block,
-        item: ContentId,
+        item: &ContentRef,
         team: TeamId,
+        item_store: &crate::type_::ItemStore,
         context: ItemContext<'_>,
     ) -> i32 {
         let rules = context.rules;
         match self {
-            Self::Factory(factory) => factory.maximum_accepted(item, team, rules),
-            Self::Reconstructor(config) => config.maximum_accepted(item, team, rules),
-            Self::Assembler(config) => config.maximum_accepted(item, team, rules),
+            Self::Factory(factory) => factory.maximum_accepted(item, team, rules, item_store),
+            Self::Reconstructor(config) => config.maximum_accepted(item, team, rules, item_store),
+            Self::Assembler(config) => config.maximum_accepted(item, team, rules, item_store),
             Self::AssemblerModule(_) => base.item_capacity,
         }
     }
@@ -293,7 +295,7 @@ impl UnitDefinition {
         world: &World,
         building: &Building,
         source: &Building,
-        payload: &mut Payload,
+        payload: &PayloadRef,
         units: &UnitWorld,
         game: &GameState,
         mut cannot_upgrade: impl FnMut(),
@@ -313,7 +315,8 @@ impl UnitDefinition {
             None,
         );
         if let Some(region) = overlay {
-            let Payload::Unit(payload) = payload else {
+            let payload = payload.borrow();
+            let Payload::Unit(payload) = &*payload else {
                 unreachable!("only unit payload admission has an overlay");
             };
             payload.show_overlay(region);
@@ -329,7 +332,7 @@ impl UnitDefinition {
         world: &World,
         building: &Building,
         source: &Building,
-        payload: &Payload,
+        payload: &PayloadRef,
         units: &UnitWorld,
         game: &GameState,
         show_overlay: impl FnMut(&'static str),
@@ -338,23 +341,20 @@ impl UnitDefinition {
     ) -> bool {
         match (self, state) {
             (Self::Factory(_), UnitState::Factory(_)) => false,
-            (Self::Reconstructor(config), UnitState::Reconstructor(state)) => match payload {
-                Payload::Unit(payload) => state.check_payload_accept(
-                    config,
-                    building,
-                    source,
-                    payload,
-                    units,
-                    game,
-                    show_overlay,
-                    cannot_upgrade,
-                ),
-                Payload::Build(_) => false,
+            (Self::Reconstructor(config), UnitState::Reconstructor(state)) => {
+                let reference = match &*payload.borrow() {
+                    Payload::Unit(payload) => Some(payload.unit.clone()),
+                    Payload::Build(_) => None,
+                };
+                reference.is_some_and(|reference| state.check_payload_accept(
+                    config, building, source, &reference, world, units, game,
+                    show_overlay, cannot_upgrade,
+                ))
             },
             (Self::Assembler(config), UnitState::Assembler(state)) => state.accept_content(
                 config,
                 building,
-                &payload_key(payload),
+                &payload_key(payload, world, units),
                 world
                     .payloads
                     .definitions
@@ -365,7 +365,9 @@ impl UnitDefinition {
                             PayloadDefinition::Units(Self::AssemblerModule(_))
                         )
                     }),
-                &game.rules,
+                &game.rules.borrow(),
+                world,
+                units,
             ),
             (Self::AssemblerModule(_), UnitState::AssemblerModule(state)) => {
                 if state.payload.payload.is_some() {
@@ -381,7 +383,7 @@ impl UnitDefinition {
                 let PayloadDefinition::Units(Self::Assembler(config)) = &*definition else {
                     unreachable!("module link points to assembler");
                 };
-                state.accept_content(config, target, &payload_key(payload), true, &game.rules)
+                state.accept_content(config, target, &payload_key(payload, world, units), true, &game.rules.borrow(), world, units)
             }
             _ => unreachable!("unit block definition matches its state"),
         }
@@ -436,7 +438,9 @@ impl UnitDefinition {
                             PayloadDefinition::Units(Self::AssemblerModule(_))
                         )
                     }),
-                &game.rules,
+                &game.rules.borrow(),
+                world,
+                units,
             ),
             (Self::AssemblerModule(_), UnitState::AssemblerModule(state)) => {
                 if state.payload.payload.is_some() {
@@ -457,7 +461,9 @@ impl UnitDefinition {
                     building,
                     &PayloadContent::Unit(unit.type_ref().clone()),
                     true,
-                    &game.rules,
+                    &game.rules.borrow(),
+                    world,
+                    units,
                 )
             }
             _ => unreachable!("unit block owns its state"),
@@ -482,7 +488,7 @@ impl UnitDefinition {
                     let stack = stack.borrow();
                     stack.item == PayloadContent::Unit(unit.type_ref().clone())
                         && state.blocks.get(&stack.item)
-                            < (stack.amount as f32 * game.rules.unit_cost(building.team) + 0.5)
+                            < (stack.amount as f32 * game.rules.borrow().unit_cost(building.team) + 0.5)
                                 .floor() as i32
                 })
             }

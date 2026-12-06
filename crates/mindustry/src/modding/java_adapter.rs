@@ -18,7 +18,7 @@ impl JavaAdapter {
     ) -> JsResult<Self> {
         let mut values = vec![base.into(), definition.into()];
         values.extend_from_slice(arguments);
-        let value = super::scripts::call_global(scripts.context(), "JavaAdapter", &values)?;
+        let value = super::scripts::call_global(&mut scripts.context(), "JavaAdapter", &values)?;
         Ok(Self {
             object: value.as_object().unwrap().clone(),
         })

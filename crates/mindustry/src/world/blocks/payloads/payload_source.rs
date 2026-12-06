@@ -181,10 +181,8 @@ impl PayloadSourceState {
         self.discard_payload(world, units);
     }
 
-    fn discard_payload(&mut self, world: &mut World, units: &mut UnitWorld) {
-        if let Some(payload) = self.base.payload.take() {
-            units.retire_payload(world, payload);
-        }
+    fn discard_payload(&mut self, _world: &mut World, _units: &mut UnitWorld) {
+        self.base.payload = None;
         self.scale = 0.0;
     }
 
@@ -204,9 +202,14 @@ impl PayloadSourceState {
         draw: &mut DrawList,
         renderer: &mut impl super::render::PayloadDraw,
     ) {
-        source.draw_plan(base, building.x, building.y, building.rotation, regions, draw);
-        draw.scale = [self.scale, self.scale];
-        super::render::draw_block_payload(building, &mut self.base, draw, renderer);
+        if renderer.phase() == 0 {
+            source.draw_plan(base, building.x, building.y, building.rotation, regions, draw);
+            draw.scale = [self.scale, self.scale];
+            renderer.resume_at(1);
+            if super::render::draw_block_payload(building, &mut self.base, draw, renderer) {
+                return;
+            }
+        }
         draw.reset();
     }
 

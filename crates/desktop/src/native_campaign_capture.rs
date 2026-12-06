@@ -17,15 +17,15 @@ impl crate::Application {
         self.simulation_events.on(&EventListener::<SimulationEvents, SectorCaptureEvent>::new(
             |_, context, event| {
                 context.world.app_tasks.post(ApplicationTask::CampaignAutoUnlock);
-                let sector = &context.planets[event.sector.planet as usize]
-                    .sectors[event.sector.id as usize];
+                let sector_reference = event.sector();
+                let sector = sector_reference.borrow();
                 if !context.net.client()
                     && sector.preset.is_some_and(|preset| context.presets[preset as usize].is_last_sector)
-                    && event.initial_capture
+                    && event.initial_capture()
                 {
                     context.world.timers.run(
                         60.0 * 2.0,
-                        SimulationTask::CampaignComplete(event.sector.planet),
+                        SimulationTask::CampaignComplete(event.sector().key().planet),
                     );
                 }
                 Ok(())
@@ -53,7 +53,7 @@ pub(super) fn check_auto_unlocks(
             let view = AutoUnlockView { logic, services, tree: &tree };
             let unlocked = |content: &ContentValue| {
                 view.content(content).unlocked_rules(
-                    services.net.client(), &logic.state.rules.researched,
+                    services.net.client(), &logic.state.rules.borrow().researched,
                 )
             };
             (!unlocked(&content)
@@ -95,6 +95,8 @@ pub(super) fn check_auto_unlocks(
             });
             if let Some(content) = unlocked {
                 UnitFrameContext {
+                    event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                    weather: &mut logic.weather,
                     detached_turrets: Vec::new(),
                     state: &mut logic.state,
                     paths: &mut logic.pathfinder,
@@ -108,7 +110,7 @@ pub(super) fn check_auto_unlocks(
                     &mut logic.world,
                     &mut logic.units,
                     &mut logic.combat,
-                    &mut UnlockEvent { content },
+                    &mut UnlockEvent::new(content),
                     None,
                     None,
                     None,
@@ -134,16 +136,16 @@ impl AutoUnlockView<'_, '_> {
         )
     }
 
-    fn sector(&self, preset: ContentId) -> &Sector {
+    fn sector(&self, preset: ContentId) -> std::cell::Ref<'_, Sector> {
         let sector = self.services.presets[preset as usize].sector.unwrap();
-        &self.services.planets[sector.planet as usize].sectors[sector.id as usize]
+        self.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow()
     }
 }
 
 impl ObjectiveContext for AutoUnlockView<'_, '_> {
     fn unlocked_host(&self, content: &ContentValue) -> bool {
         self.content(content).unlocked_now_host_rules(
-            true, self.services.net.client(), &self.logic.state.rules.researched,
+            true, self.services.net.client(), &self.logic.state.rules.borrow().researched,
         )
     }
     fn research_parent(&self, content: &ContentValue) -> Option<ContentValue> {
@@ -168,7 +170,7 @@ impl ObjectiveContext for AutoUnlockView<'_, '_> {
         self.sector(preset).has_base(&self.logic.state)
     }
     fn planet_has_base(&self, planet: ContentId) -> bool {
-        self.services.planets[planet as usize].sectors.iter()
+        self.services.planets[planet as usize].sectors.iter().map(mindustry::type_::SectorRef::borrow)
             .any(|sector| sector.has_base(&self.logic.state))
     }
     fn sector_localized_name(&self, preset: ContentId) -> &str {

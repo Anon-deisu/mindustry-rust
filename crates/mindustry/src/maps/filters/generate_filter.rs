@@ -179,7 +179,7 @@ fn write_layers(
     frame: &mut UnitFrameContext<'_, '_>,
 ) -> std::io::Result<()> {
     if content_view(world).is_floor(&floor) {
-        world.set_floor_on_tile(tile, floor.clone(), access, frame, None)?;
+        world.set_floor_on_tile(tile, floor.clone(), access, combat, frame, None)?;
         let overlay = {
             let content = content_view(world);
             if !content.has_surface(&floor)
@@ -191,7 +191,7 @@ fn write_layers(
                 overlay
             }
         };
-        world.set_overlay_on_tile(tile, overlay, access, frame, None)?;
+        world.set_overlay_on_tile(tile, overlay, access, combat, frame, None)?;
     }
     let change_block = {
         let content = content_view(world);

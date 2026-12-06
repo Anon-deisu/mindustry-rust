@@ -15,7 +15,7 @@ pub(crate) fn initialize(world: &mut World, reference: &ContentRef) {
         }
         LogisticsBlock::Accelerator(config) => {
             let requirements = world.blocks.resolve(&config.launch_block).requirements.clone();
-            config.init(world.blocks.resolve_mut(reference), &requirements, world.items.len());
+            config.init(world.blocks.resolve_mut(reference), &requirements, &world.items);
             false
         }
         _ => unreachable!("campaign init dispatch requires its actual subtype"),

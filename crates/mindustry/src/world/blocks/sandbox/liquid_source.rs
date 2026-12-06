@@ -32,7 +32,7 @@ impl LiquidSource {
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
         receiver: &BuildingRef,
-        source: Option<ContentId>,
+        source: Option<crate::ctype::ContentRef>,
         mut unit: Option<&mut Unit>,
         mut building: Option<&mut Building>,
     ) -> io::Result<()> {
@@ -59,9 +59,9 @@ impl LiquidSource {
         .as_mut()
         .unwrap();
         if let Some(source) = source {
-            liquids.set(source, capacity);
+            liquids.set(&source, capacity);
             crate::world::blocks::liquid::transfer_refs::dump_liquid_ref(
-                world, combat, access, frame, receiver, source, 2., -1, unit, building,
+                world, combat, access, frame, receiver, &source, 2., -1, unit, building,
             )?;
         } else {
             liquids.clear();
@@ -71,13 +71,13 @@ impl LiquidSource {
 }
 #[derive(Clone, Debug, Default)]
 pub struct LiquidSourceBuild {
-    pub source: Option<ContentId>,
+    pub source: Option<crate::ctype::ContentRef>,
 }
 impl LiquidSourceBuild {
     pub fn write(&self, out: &mut impl Write) -> io::Result<()> {
-        out.write_all(&(self.source.unwrap_or(-1) as i16).to_be_bytes())
+        out.write_all(&(self.source.as_ref().map_or(-1, |liquid| liquid.id()) as i16).to_be_bytes())
     }
-    pub fn read(&mut self, input: &mut impl Read, revision: u8) -> io::Result<()> {
+    pub fn read(&mut self, input: &mut impl Read, revision: u8, map: &mut dyn FnMut(ContentId) -> Option<crate::ctype::ContentRef>) -> io::Result<()> {
         let id = if revision == 1 {
             let mut b = [0; 2];
             input.read_exact(&mut b)?;
@@ -87,7 +87,7 @@ impl LiquidSourceBuild {
             input.read_exact(&mut b)?;
             b[0] as i8 as i16
         };
-        self.source = if id == -1 { None } else { Some(id) };
+        self.source = if id == -1 { None } else { map(id) };
         Ok(())
     }
 }

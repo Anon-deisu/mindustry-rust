@@ -1,6 +1,5 @@
 // Source: core/src/mindustry/world/blocks/environment/ShallowLiquid.java
 use super::Floor;
-use crate::ContentId;
 use crate::{ctype::ContentRef, world::Block};
 
 #[derive(Debug)]
@@ -11,9 +10,9 @@ pub struct ShallowLiquid {
     pub liquid_opacity: f32,
 }
 impl ShallowLiquid {
-    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
+    pub fn new(block: &mut Block, air: &ContentRef, registry: &crate::content::ContentRegistry) -> Self {
         Self {
-            floor: Floor::new(block, air),
+            floor: Floor::new(block, air, registry),
             liquid_base: None,
             floor_base: None,
             liquid_opacity: 0.35,
@@ -27,8 +26,8 @@ impl ShallowLiquid {
         liquid: ContentRef,
         floor: ContentRef,
         variants: i32,
-        status: Option<ContentId>,
-        liquid_drop: Option<ContentId>,
+        status: Option<crate::type_::StatusEffectRef>,
+        liquid_drop: Option<ContentRef>,
         cache_layer: i32,
     ) {
         self.liquid_base = Some(liquid);

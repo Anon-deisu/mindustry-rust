@@ -4,16 +4,15 @@ use super::{
     consume_item_filter::{apply_filter, filter_efficiency, get_consumed, trigger_filter},
 };
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     type_::Item,
     world::{Block, Building},
 };
-use std::collections::BTreeMap;
 #[derive(Clone, Debug)]
 pub struct ConsumeItemCharged {
     pub base: Consume,
     pub min_charge: f32,
-    pub item_duration_multipliers: Option<BTreeMap<ContentId, f32>>,
+    pub item_duration_multipliers: Option<crate::type_::item::ItemMultiplierMap>,
 }
 impl Default for ConsumeItemCharged {
     fn default() -> Self {
@@ -31,24 +30,24 @@ impl ConsumeItemCharged {
     pub fn consumes(&self, item: &Item) -> bool {
         item.charge >= self.min_charge
     }
-    pub fn apply(&self, block: &mut Block, items: &[Item]) {
+    pub fn apply(&self, block: &mut Block, items: &crate::type_::ItemStore) {
         apply_filter(block, items, |item| self.consumes(item));
     }
-    pub fn get_consumed(&self, build: &Building, items: &[Item]) -> Option<ContentId> {
+    pub fn get_consumed(&self, build: &Building, items: &crate::type_::ItemStore) -> Option<ContentRef> {
         get_consumed(build, items, |item| self.consumes(item))
     }
-    pub fn trigger(&self, build: &mut Building, items: &[Item]) {
+    pub fn trigger(&self, build: &mut Building, items: &crate::type_::ItemStore) {
         trigger_filter(build, items, |item| self.consumes(item));
     }
-    pub fn efficiency(&self, build: &Building, items: &[Item], trigger_valid: bool) -> f32 {
+    pub fn efficiency(&self, build: &Building, items: &crate::type_::ItemStore, trigger_valid: bool) -> f32 {
         filter_efficiency(build, items, trigger_valid, |item| self.consumes(item))
     }
     pub fn item_efficiency_multiplier(&self, item: &Item) -> f32 {
         item.charge
     }
-    pub fn efficiency_multiplier(&self, build: &Building, items: &[Item]) -> f32 {
+    pub fn efficiency_multiplier(&self, build: &Building, items: &crate::type_::ItemStore) -> f32 {
         self.get_consumed(build, items).map_or(0.0, |id| {
-            self.item_efficiency_multiplier(&items[id as usize])
+            self.item_efficiency_multiplier(items.resolve(&id))
         })
     }
 }

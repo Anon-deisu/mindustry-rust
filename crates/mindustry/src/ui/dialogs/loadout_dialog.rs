@@ -5,9 +5,8 @@ use crate::ui::{
     fonts::icon_code,
 };
 use crate::{
-    ContentId,
     graphics::draw::{DrawList, FontKind, align},
-    type_::{Item, ItemSeq, ItemStack},
+    type_::{Item, ItemSeq, ItemStackRef, ItemStackSeqRef, ItemStore},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -31,7 +30,7 @@ pub struct LoadoutDialog {
     pub shown: bool,
     pub mobile: bool,
     capacity: i32,
-    stacks: Vec<ItemStack>,
+    stacks: ItemStackSeqRef,
     editing: Option<(usize, String)>,
     width: f32,
     height: f32,
@@ -46,7 +45,7 @@ impl Default for LoadoutDialog {
             shown: false,
             mobile: false,
             capacity: 0,
-            stacks: Vec::new(),
+            stacks: ItemStackSeqRef::new(),
             editing: None,
             width: 0.0,
             height: 0.0,
@@ -61,8 +60,8 @@ impl LoadoutDialog {
     pub fn show(
         &mut self,
         capacity: i32,
-        original: &[ItemStack],
-        items: &[Item],
+        original: &ItemStackSeqRef,
+        items: &ItemStore,
         validator: impl Fn(&Item) -> bool,
     ) {
         self.capacity = capacity;
@@ -72,31 +71,30 @@ impl LoadoutDialog {
     }
     pub fn reseed(
         &mut self,
-        original: &[ItemStack],
-        items: &[Item],
+        original: &ItemStackSeqRef,
+        items: &ItemStore,
         validator: impl Fn(&Item) -> bool,
     ) {
-        self.stacks = original.to_vec();
+        self.stacks = ItemStackSeqRef::from_stacks(original.iter().map(|stack| stack.copy(&crate::content::Items::copper_reference())).collect());
         for item in items {
             if validator(item)
                 && !item.is_hidden()
-                && !self.stacks.iter().any(|stack| stack.item == item.id)
+                && !self.stacks.iter().any(|stack| stack.borrow().item.as_ref() == Some(&item.reference()))
             {
-                self.stacks.push(ItemStack::new(item.id, 0));
+                self.stacks.push(ItemStackRef::from_item(item.reference(), 0));
             }
         }
-        self.stacks.sort_by_key(|stack| stack.item);
+        self.stacks.sort_by_key(|stack| items.resolve(stack.borrow().item.as_ref().unwrap()).id);
     }
-    pub fn hide(&mut self, original: &mut Vec<ItemStack>) {
+    pub fn hide(&mut self, original: &mut ItemStackSeqRef) {
         original.clear();
-        original.extend(self.stacks.iter().copied().filter(|stack| stack.amount > 0));
+        original.extend(self.stacks.iter().filter(|stack| stack.amount() > 0));
         self.shown = false;
     }
-    pub fn max_items(&mut self, total: Option<&ItemSeq>) {
-        for stack in &mut self.stacks {
-            stack.amount = total.map_or(self.capacity, |total| {
-                self.capacity.min(total.get(stack.item)).max(0)
-            });
+    pub fn max_items(&mut self, total: Option<&ItemSeq>, items: &ItemStore) {
+        for stack in &self.stacks {
+            let amount = total.map_or(self.capacity, |total| self.capacity.min(total.get(items.resolve(stack.borrow().item.as_ref().unwrap()).id)).max(0));
+            stack.borrow_mut().amount = amount;
         }
     }
     pub fn step(amount: i32) -> i32 {
@@ -222,7 +220,7 @@ impl LoadoutDialog {
         let amount = crate::arc::util::strings::parse_int(&text, i32::MIN);
         match amount {
             amount if amount >= 0 && amount <= self.capacity => {
-                self.stacks[index].amount = amount;
+                self.stacks.get(index).unwrap().borrow_mut().amount = amount;
                 Some(LoadoutAction::Updated)
             }
             _ => Some(LoadoutAction::InvalidAmount(self.capacity)),
@@ -231,8 +229,9 @@ impl LoadoutDialog {
     pub fn input(
         &mut self,
         event: UiInput,
-        original: &mut Vec<ItemStack>,
+        original: &mut ItemStackSeqRef,
         total: Option<&ItemSeq>,
+        items: &ItemStore,
     ) -> Option<LoadoutAction> {
         match event {
             UiInput::KeyEnter => return self.enter(),
@@ -255,19 +254,21 @@ impl LoadoutDialog {
                             return Some(LoadoutAction::Hidden);
                         }
                         Some(Hit::Max) => {
-                            self.max_items(total);
+                            self.max_items(total, items);
                             return Some(LoadoutAction::Updated);
                         }
                         Some(Hit::Reset) => return Some(LoadoutAction::Reset),
                         Some(Hit::Cancel) => self.editing = None,
                         Some(Hit::Accept) => return self.enter(),
                         Some(Hit::Minus(index)) => {
-                            let stack = &mut self.stacks[index];
+                            let reference = self.stacks.get(index).unwrap();
+                            let mut stack = reference.borrow_mut();
                             stack.amount = (stack.amount - Self::step(stack.amount)).max(0);
                             return Some(LoadoutAction::Updated);
                         }
                         Some(Hit::Plus(index)) => {
-                            let stack = &mut self.stacks[index];
+                            let reference = self.stacks.get(index).unwrap();
+                            let mut stack = reference.borrow_mut();
                             stack.amount = stack
                                 .amount
                                 .wrapping_add(Self::step(stack.amount))
@@ -275,7 +276,7 @@ impl LoadoutDialog {
                             return Some(LoadoutAction::Updated);
                         }
                         Some(Hit::Edit(index)) => {
-                            self.editing = Some((index, self.stacks[index].amount.to_string()))
+                            self.editing = Some((index, self.stacks.get(index).unwrap().amount().to_string()))
                         }
                         None => {}
                     }
@@ -309,12 +310,12 @@ impl LoadoutDialog {
         }
         None
     }
-    pub fn edited_item(&self) -> Option<ContentId> {
+    pub fn edited_item(&self) -> Option<crate::ctype::ContentRef> {
         self.editing
             .as_ref()
-            .map(|(index, _)| self.stacks[*index].item)
+            .map(|(index, _)| self.stacks.get(*index).unwrap().borrow().item.as_ref().unwrap().clone())
     }
-    pub fn draw(&self, list: &mut DrawList, items: &[Item], bundle: &Bundle, styles: &Styles) {
+    pub fn draw(&self, list: &mut DrawList, items: &ItemStore, bundle: &Bundle, styles: &Styles) {
         list.z = crate::graphics::Layer::MAX + 1.0;
         styles
             .get("defaultDialog")
@@ -377,7 +378,8 @@ impl LoadoutDialog {
                     );
                 }
             }
-            let item = &items[stack.item as usize];
+            let item_ref = stack.borrow().item.as_ref().unwrap().clone();
+            let item = items.resolve(&item_ref);
             let icon = item
                 .ui_icon
                 .as_ref()
@@ -392,7 +394,7 @@ impl LoadoutDialog {
                 0.0,
             );
             list.text(
-                stack.amount.to_string(),
+                stack.amount().to_string(),
                 [row.x + 156.0 * self.scale, row.y + 24.0 * self.scale],
                 self.scale,
                 0.0,
@@ -437,7 +439,7 @@ impl LoadoutDialog {
             );
             list.color = WHITE;
             list.text(
-                &items[self.stacks[*index].item as usize].localized_name,
+                &items.resolve(self.stacks.get(*index).unwrap().borrow().item.as_ref().unwrap()).localized_name,
                 [self.width / 2.0, self.height / 2.0 + 55.0 * self.scale],
                 self.scale,
                 0.0,

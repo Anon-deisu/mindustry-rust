@@ -118,8 +118,8 @@ impl BuilderAI {
         definition: &UnitType,
         state: &GameState,
     ) -> BuilderFallbackKind {
-        if Team::get(unit.team.into()).is_ai(&state.rules, state.is_campaign())
-            && state.rules.teams.get(unit.team).prebuild_ai
+        if Team::get(unit.team.into()).is_ai(&state.rules.borrow(), state.is_campaign())
+            && state.rules.borrow().teams.get(unit.team).prebuild_ai
         {
             BuilderFallbackKind::Prebuild
         } else if definition.flying {
@@ -129,11 +129,11 @@ impl BuilderAI {
         }
     }
     pub fn use_fallback(unit: &Unit, state: &GameState) -> bool {
-        (Team::get(unit.team.into()).is_ai(&state.rules, state.is_campaign())
-            && state.rules.teams.get(unit.team).prebuild_ai)
-            || (state.rules.waves
-                && unit.team == state.rules.wave_team
-                && !state.rules.teams.get(unit.team).rts_ai)
+        (Team::get(unit.team.into()).is_ai(&state.rules.borrow(), state.is_campaign())
+            && state.rules.borrow().teams.get(unit.team).prebuild_ai)
+            || (state.rules.borrow().waves
+                && unit.team == state.rules.borrow().wave_team
+                && !state.rules.borrow().teams.get(unit.team).rts_ai)
     }
     pub fn should_shoot(unit: &Unit, definition: &UnitType) -> bool {
         !unit.is_building() && definition.can_attack
@@ -248,8 +248,8 @@ impl BuilderAI {
             other.actively_building(
                 units.resolve_unit_type(other.type_ref()),
                 world,
-                &state.rules,
-                state.rules.editor,
+                &state.rules.borrow(),
+                state.rules.borrow().editor,
             )
         };
         if self.assist_following.as_ref().is_some_and(|reference| {
@@ -391,7 +391,7 @@ impl BuilderAI {
                     plan.draw_x(world),
                     plan.draw_y(world),
                     definition.build_range - 8.0,
-                ) && !state.rules.infinite_resources
+                ) && !state.rules.borrow().infinite_resources
                 {
                     unit.plans.pop_front();
                     self.last_plan = None;
@@ -494,7 +494,7 @@ impl BuilderAI {
                     for index in 0..plans.len() {
                         let handle = plans[index].clone();
                         let block = handle.borrow();
-                        if (state.rules.infinite_resources
+                        if (state.rules.borrow().infinite_resources
                             || unit.within(
                                 block.x as f32 * 8.0,
                                 block.y as f32 * 8.0,

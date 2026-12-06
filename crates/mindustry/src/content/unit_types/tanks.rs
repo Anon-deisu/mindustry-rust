@@ -11,7 +11,7 @@ use crate::{
         light_renderer::{LightRenderer, Lighting},
     },
 };
-pub(super) fn locus(combat: &mut CombatWorld) -> UnitType {
+pub(super) fn locus(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
     let mut unit = TankUnitType::new(UnitTypes::LOCUS, "locus");
     unit.hit_size = 18.0;
     unit.tread_pull_offset = 5;
@@ -26,7 +26,7 @@ pub(super) fn locus(combat: &mut CombatWorld) -> UnitType {
     unit.tank_move_volume *= 0.55;
     unit.tank_move_sound = "tankMove".into();
     unit.tread_rects = vec![Rect::new(17.0 - 96.0 / 2.0, 10.0 - 96.0 / 2.0, 19.0, 76.0)];
-    let mut weapon = Weapon::new("locus-weapon");
+    let mut weapon = Weapon::new("locus-weapon", registry);
     weapon.shoot_sound = "shootLocus".into();
     weapon.layer_offset = 0.0001;
     weapon.reload = 18.0;
@@ -41,7 +41,7 @@ pub(super) fn locus(combat: &mut CombatWorld) -> UnitType {
     weapon.heat_color = Color::rgba8888(0xf9350fff).into();
     weapon.cooldown_time = 30.0;
     weapon.shoot = Pattern::Alternate(ShootAlternate::new(3.5)).into();
-    let mut bullet = RailBulletType::default();
+    let mut bullet = RailBulletType::with_defaults(registry);
     bullet.length = 160.0;
     bullet.damage = 48.0;
     bullet.hit_color = Color::rgba8888(0xfeb380ff);

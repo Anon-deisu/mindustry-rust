@@ -10,7 +10,7 @@ use super::{
     sync_group::SyncEntity,
 };
 use crate::{
-    ContentId, EntityId, TeamId, TilePosition,
+    EntityId, TeamId, TilePosition,
     arc::{
         graphics::Color,
         math::{Mathf, Rand},
@@ -19,6 +19,7 @@ use crate::{
     entities::{Unit, UnitCombatAccess},
     game::{GameState, event_type::Trigger},
     type_::CellLiquidWorld,
+    ctype::ContentRef,
     world::{
         Building,
         meta::{Attribute, env},
@@ -42,11 +43,11 @@ impl PuddleContext {
         Self {
             delta,
             environment_heat: state.env_attrs.get(Attribute::HEAT),
-            env: state.rules.env,
+            env: state.rules.borrow().env,
             network_client,
             headless,
-            fire_enabled: state.rules.fire,
-            wave_team: state.rules.wave_team,
+            fire_enabled: state.rules.borrow().fire,
+            wave_team: state.rules.borrow().wave_team,
         }
     }
 }
@@ -87,7 +88,7 @@ impl Puddles {
             None => Puddle::new(
                 entity_group::next_id(),
                 -1,
-                -1,
+                None,
                 0.0,
                 0.0,
                 0.0,
@@ -117,6 +118,12 @@ impl Puddles {
     /// The owning slot itself holds one handle. All additional handles are
     /// live source references (groups, tiles, a callback or the current stack).
     /// Call after the shared free queue releases its own reference entries.
+    /// Every canonical allocation, including removed and pooled bodies, for content-edge tracing.
+    pub fn objects(&self) -> impl Iterator<Item = &Puddle> {
+        self.by_id.values().chain(self.retired.values())
+            .chain(self.retained.iter()).chain(self.free_puddles.iter())
+    }
+
     pub fn collect_unreferenced(&mut self) {
         self.retained
             .retain(|puddle| puddle.identity.reference_count() > 1);
@@ -188,8 +195,12 @@ impl Puddles {
         Some(world.puddles.resolve_mut(&identity))
     }
 
-    pub fn has_liquid(world: &World, tile: TilePosition, liquid: ContentId) -> bool {
-        Self::get(world, tile).is_some_and(|puddle| puddle.liquid == liquid && puddle.amount >= 0.5)
+    pub fn has_liquid(world: &World, tile: TilePosition, liquid: &ContentRef) -> bool {
+        Self::has_liquid_ref(world, tile, liquid)
+    }
+
+    pub fn has_liquid_ref(world: &World, tile: TilePosition, liquid: &ContentRef) -> bool {
+        Self::get(world, tile).is_some_and(|puddle| puddle.liquid.as_ref() == Some(liquid) && puddle.amount >= 0.5)
     }
 
     pub fn register(world: &mut World, id: EntityId) {
@@ -297,7 +308,7 @@ impl Puddles {
         frame: &mut UnitFrameContext<'_, '_>,
         target: TilePosition,
         source: TilePosition,
-        liquid_id: ContentId,
+        liquid: &ContentRef,
         amount: f32,
         initial: bool,
         cap: bool,
@@ -305,7 +316,7 @@ impl Puddles {
         owner: Option<&mut Unit>,
     ) -> io::Result<()> {
         Self::deposit_with_detached(
-            world, combat, access, frame, target, source, liquid_id, amount, initial, cap, context,
+            world, combat, access, frame, target, source, liquid, amount, initial, cap, context,
             owner, None,
         )
     }
@@ -317,7 +328,44 @@ impl Puddles {
         frame: &mut UnitFrameContext<'_, '_>,
         target: TilePosition,
         source: TilePosition,
-        liquid_id: ContentId,
+        liquid: &ContentRef,
+        amount: f32,
+        initial: bool,
+        cap: bool,
+        context: PuddleContext,
+        owner: Option<&mut Unit>,
+        owner_building: Option<&mut Building>,
+    ) -> io::Result<()> {
+        Self::deposit_with_detached_ref(world, combat, access, frame, target, source, liquid,
+            amount, initial, cap, context, owner, owner_building)
+    }
+
+    pub fn deposit_ref(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        target: TilePosition,
+        source: TilePosition,
+        liquid: &ContentRef,
+        amount: f32,
+        initial: bool,
+        cap: bool,
+        context: PuddleContext,
+        owner: Option<&mut Unit>,
+    ) -> io::Result<()> {
+        Self::deposit_with_detached_ref(world, combat, access, frame, target, source, liquid,
+            amount, initial, cap, context, owner, None)
+    }
+
+    pub fn deposit_with_detached_ref(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        target: TilePosition,
+        source: TilePosition,
+        liquid_ref: &ContentRef,
         amount: f32,
         initial: bool,
         cap: bool,
@@ -338,7 +386,7 @@ impl Puddles {
             (tile_x + source_x) / 2.0,
             (tile_y + source_y) / 2.0,
         );
-        let liquid = &world.liquids[liquid_id as usize];
+        let liquid = world.liquids.resolve(liquid_ref);
         if liquid.will_boil(context.environment_heat) {
             if chance_delta(&mut world.rng, 0.16_f32 as f64, context.delta) {
                 frame.emit_plain_effect(
@@ -366,7 +414,7 @@ impl Puddles {
                 let mut spawn = BulletSpawn::new(special.space_liquid, team, x, y, rotation);
                 spawn.velocity_scale = velocity_scale;
                 spawn.lifetime_scale = lifetime_scale;
-                spawn.data_liquid = Some(liquid_id);
+                spawn.data_liquid = Some(liquid_ref.clone());
                 combat.create_with_detached(
                     world,
                     spawn,
@@ -380,7 +428,7 @@ impl Puddles {
         }
         let floor_liquid = {
             let floor = world.floor(&tile_floor).unwrap();
-            floor.is_liquid.then_some(floor.liquid_drop).flatten()
+            floor.is_liquid.then(|| floor.liquid_drop.clone()).flatten()
         };
         if let Some(floor_liquid) = floor_liquid {
             if !liquid.can_stay_on.contains(&floor_liquid) {
@@ -389,8 +437,8 @@ impl Puddles {
                     combat,
                     access,
                     frame,
-                    floor_liquid,
-                    liquid_id,
+                    Some(&floor_liquid),
+                    liquid_ref,
                     amount,
                     target,
                     x,
@@ -404,9 +452,11 @@ impl Puddles {
                         if puddle.last_ripple <= world.time - 40.0 {
                             let identity = puddle.identity.clone();
                             let current_floor = &world.resolve_tile(&tile_reference).floor;
-                            let current_floor_liquid =
-                                world.floor(current_floor).unwrap().liquid_drop.unwrap();
-                            let color = world.liquids[current_floor_liquid as usize].color;
+                            let color = {
+                                let floor = world.floor(current_floor).unwrap();
+                                let current_floor_liquid = floor.liquid_drop.as_ref().unwrap();
+                                world.liquids.resolve(current_floor_liquid).color
+                            };
                             Self::effect(world, frame, "ripple", x, y, 1.0, color);
                             world.puddles.resolve_mut(&identity).last_ripple = world.time;
                         }
@@ -419,28 +469,27 @@ impl Puddles {
             return Ok(());
         }
         let existing = Self::get(world, target)
-            .filter(|puddle| puddle.liquid >= 0)
-            .map(|puddle| (puddle.identity.clone(), puddle.liquid, puddle.x, puddle.y));
+            .and_then(|puddle| puddle.liquid.clone().map(|liquid| (puddle.identity.clone(), liquid, puddle.x, puddle.y)));
         match existing {
             None => {
                 if !context.network_client {
                     let mut puddle = Self::obtain(world);
                     puddle.tile = target;
-                    puddle.liquid = liquid_id;
+                    puddle.liquid = Some(liquid_ref.clone());
                     puddle.amount = Mathf::min(amount, Self::MAX_LIQUID);
                     puddle.x = x;
                     puddle.y = y;
                     Self::add(world, puddle);
                 }
             }
-            Some((identity, current, _, _)) if current == liquid_id => {
+            Some((identity, current, _, _)) if &current == liquid_ref => {
                 let puddle = world.puddles.resolve_mut(&identity);
                 puddle.accepting = Mathf::max(amount, puddle.accepting);
                 if initial
                     && puddle.last_ripple <= world.time - 40.0
                     && puddle.amount >= Self::MAX_LIQUID / 2.0
                 {
-                    let color = world.liquids[liquid_id as usize].color;
+                    let color = world.liquids.resolve(liquid_ref).color;
                     Self::effect(world, frame, "ripple", x, y, 1.0, color);
                     world.puddles.resolve_mut(&identity).last_ripple = world.time;
                 }
@@ -451,8 +500,8 @@ impl Puddles {
                     combat,
                     access,
                     frame,
-                    current,
-                    liquid_id,
+                    Some(&current),
+                    liquid_ref,
                     amount,
                     target,
                     (puddle_x + source_x) / 2.0,
@@ -478,8 +527,8 @@ impl Puddles {
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
-        destination: ContentId,
-        liquid: ContentId,
+        destination: Option<&ContentRef>,
+        liquid: &ContentRef,
         amount: f32,
         tile: TilePosition,
         x: f32,
@@ -489,11 +538,11 @@ impl Puddles {
         mut owner_building: Option<&mut Building>,
     ) -> io::Result<f32> {
         // The Java reactPuddle entry returns zero for a null destination liquid.
-        if destination < 0 {
+        let Some(destination) = destination else {
             return Ok(0.0);
-        }
-        let dest = &world.liquids[destination as usize];
-        let incoming = &world.liquids[liquid as usize];
+        };
+        let dest = world.liquids.resolve(destination);
+        let incoming = world.liquids.resolve(liquid);
         if (dest.flammability > 0.3 && incoming.temperature > 0.7)
             || (incoming.flammability > 0.3 && dest.temperature > 0.7)
         {
@@ -536,7 +585,7 @@ impl Puddles {
             }
             return Ok(-0.7 * amount);
         }
-        Ok(world.liquids[destination as usize]
+        Ok(world.liquids.resolve(destination)
             .cell
             .as_ref()
             .map_or(0.0, |cell| cell.react(liquid, amount)))
@@ -617,16 +666,19 @@ pub struct CellPuddleWorld<'a, 'units, 'frame, 'services> {
     pub context: PuddleContext,
 }
 impl CellLiquidWorld for CellPuddleWorld<'_, '_, '_, '_> {
+    fn cell(&self, liquid: &ContentRef) -> &crate::type_::CellLiquid {
+        self.world.liquids.resolve(liquid).cell.as_ref().unwrap()
+    }
     fn nearby(&self, tile: TilePosition, dx: i32, dy: i32) -> Option<TilePosition> {
         let tile = self.world.tile_at(tile)?;
         self.world
             .tile(tile.x as i32 + dx, tile.y as i32 + dy)
             .map(|tile| tile.pos())
     }
-    fn building_liquid(&self, tile: TilePosition, liquid: ContentId) -> Option<f32> {
+    fn building_liquid(&self, tile: TilePosition, liquid: &ContentRef) -> Option<f32> {
         Some(self.world.build_at(tile)?.liquids.as_ref()?.get(liquid))
     }
-    fn remove_building_liquid(&mut self, tile: TilePosition, liquid: ContentId, amount: f32) {
+    fn remove_building_liquid(&mut self, tile: TilePosition, liquid: &ContentRef, amount: f32) {
         self.world
             .build_at_mut(tile)
             .unwrap()
@@ -639,10 +691,10 @@ impl CellLiquidWorld for CellPuddleWorld<'_, '_, '_, '_> {
         &mut self,
         source: TilePosition,
         target: TilePosition,
-        liquid: ContentId,
+        liquid: &ContentRef,
         amount: f32,
     ) -> io::Result<()> {
-        Puddles::deposit(
+        Puddles::deposit_ref(
             self.world,
             self.combat,
             self.access,
@@ -670,8 +722,8 @@ impl CellLiquidWorld for CellPuddleWorld<'_, '_, '_, '_> {
             None,
         )
     }
-    fn puddle(&self, tile: TilePosition) -> Option<(ContentId, f32)> {
-        Puddles::get(self.world, tile).map(|puddle| (puddle.liquid, puddle.amount))
+    fn puddle(&self, tile: TilePosition) -> Option<(ContentRef, f32)> {
+        Puddles::get(self.world, tile).and_then(|puddle| puddle.liquid.clone().map(|liquid| (liquid, puddle.amount)))
     }
     fn subtract_puddle(&mut self, tile: TilePosition, amount: f32) {
         Puddles::remove_amount(self.world, tile, amount);
@@ -684,6 +736,6 @@ impl CellLiquidWorld for CellPuddleWorld<'_, '_, '_, '_> {
     }
     fn neoplasm_reacted(&mut self) -> io::Result<()> {
         self.frame
-            .fire_trigger(self.world, self.access, Trigger::NeoplasmReact)
+            .fire_trigger(self.world, self.access, self.combat, Trigger::NeoplasmReact)
     }
 }

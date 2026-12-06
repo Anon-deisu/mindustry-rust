@@ -13,7 +13,7 @@ use crate::{
     },
     io::json_reader::Jval,
     modding::{
-        data::{Asset, ContentAsset, DataAssetType},
+        data::{Asset, AssetRef, ContentAsset, DataAssetType},
         data_asset_cache::DataAssetCache,
         data_manager::DataManagerHandle,
     },
@@ -39,11 +39,12 @@ pub struct MapAssetKey {
     pub content_type: Option<ContentType>,
 }
 impl MapAssetKey {
-    pub fn of(asset: &Asset) -> Self {
+    pub fn of(reference: &AssetRef) -> Self {
+        let asset = reference.borrow();
         Self {
             kind: asset.base().asset_type,
             path: asset.base().path.clone(),
-            content_type: match asset {
+            content_type: match &*asset {
                 Asset::Content(content) => Some(content.content_type),
                 _ => None,
             },
@@ -236,7 +237,9 @@ impl MapAssetsDialog {
     pub fn refresh_cache_views(&mut self, cache: &DataAssetCache) -> io::Result<()> {
         let mut data = self.data.as_ref().unwrap().borrow_mut();
         self.cache_views.clear();
-        for asset in &mut data.assets {
+        for reference in &data.assets {
+            let key = MapAssetKey::of(reference);
+            let mut asset = reference.borrow_mut();
             if asset.base().is_always_embedded() {
                 continue;
             }
@@ -259,7 +262,7 @@ impl MapAssetsDialog {
             };
             let visible_bundle = self.current_type == DataAssetType::Bundle
                 && asset.base().name.to_lowercase().contains(&self.search_text);
-            let bundle_lines = if let Asset::Bundle(bundle) = asset {
+            let bundle_lines = if let Asset::Bundle(bundle) = &mut *asset {
                 if visible_bundle {
                     bundle.try_load_cache(cache)?;
                 }
@@ -268,7 +271,7 @@ impl MapAssetsDialog {
                 None
             };
             self.cache_views.insert(
-                MapAssetKey::of(asset),
+                key,
                 CacheView {
                     present,
                     bytes,
@@ -382,11 +385,13 @@ impl MapAssetsDialog {
         let mut rows = Vec::new();
         let mut y = pane.y + pane.height + self.scroll;
         let mut last_content = None;
-        for asset in &data.assets {
+        for reference in &data.assets {
+            let key = MapAssetKey::of(reference);
+            let asset = reference.borrow();
             if asset.base().asset_type != self.current_type {
                 continue;
             }
-            if matches!(asset, Asset::Image(image) if image.is_generated()) {
+            if matches!(&*asset, Asset::Image(image) if image.is_generated()) {
                 continue;
             }
             let search = if self.current_type == DataAssetType::Image {
@@ -397,7 +402,7 @@ impl MapAssetsDialog {
             if !search.to_lowercase().contains(&self.search_text) {
                 continue;
             }
-            let content = if let Asset::Content(content) = asset {
+            let content = if let Asset::Content(content) = &*asset {
                 Some((content.content_type, content.content.as_ref().map(|target| target.key().id)))
             } else {
                 None
@@ -408,8 +413,7 @@ impl MapAssetsDialog {
                     last_content = Some(kind);
                 }
             }
-            let key = MapAssetKey::of(asset);
-            let warning = match asset {
+            let warning = match &*asset {
                 Asset::Patch(patch) => !patch.warnings.is_empty(),
                 Asset::Content(content) => !content.warnings.is_empty(),
                 Asset::Bundle(_) => !self.cached(&key),
@@ -1153,7 +1157,8 @@ impl MapAssetsDialog {
                         .iter()
                         .find(|a| MapAssetKey::of(a) == key)
                         .unwrap();
-                    match asset {
+                    let asset = asset.borrow();
+                    match &*asset {
                         Asset::Patch(patch) => {
                             ("@patch.errors".into(), patch.warnings.join("\n\n"))
                         }
@@ -1598,6 +1603,7 @@ impl MapAssetsDialog {
                 .iter()
                 .find(|asset| MapAssetKey::of(asset) == row.key)
                 .unwrap();
+            let asset = asset.borrow();
             if row.key.kind == DataAssetType::Image {
                 // BorderImage draws the alpha checker under the original atlas region.
                 list.color = rgba(0x454545ff);
@@ -1738,7 +1744,7 @@ impl MapAssetsDialog {
                 align::LEFT,
                 FontKind::Default,
             );
-            let subtitle = match asset {
+            let subtitle = match &*asset {
                 Asset::Patch(patch) => format!(
                     "[[{}]",
                     bundle.format("patch.fields", &[&count_fields(&patch.json).to_string()])

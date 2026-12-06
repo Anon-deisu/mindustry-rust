@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/world/blocks/sandbox/ItemVoid.java
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     world::{
         Block, Building,
         meta::{BlockGroup, env},
@@ -39,7 +39,7 @@ impl ItemVoidBuild {
         building.enabled
     }
 
-    pub fn handle_item(&mut self, item: ContentId) {
+    pub fn handle_item(&mut self, item: &ContentRef) {
         self.flow_items.handle_flow(item, 1);
     }
 }

@@ -1,0 +1,226 @@
+{
+  "installed_utc": "2026-12-06T08:23:33.961693+00:00",
+  "snapshot": "diagnostic123g",
+  "delivered_executable": "D:\\MDT\\mindustryrust\\dist\\Mindustry-Bundled.exe",
+  "executable_bytes": 74957312,
+  "executable_sha256": "60d9faf995ebb35f308ddb0378763f25bc03469b6906ffc99689b89fa27ece81",
+  "previous_dist_sha256": "7eb3da05f47d29a68fc70cc7aa9bcf4249efd813e592a9358018e7a197a12c3f",
+  "embedded_game_sha256": "ac99ee0ce445f3d6facc41e856bc065fb128b44535d2d003254dff91745a4da4",
+  "source_zip_bytes": 6215348,
+  "source_zip_sha256": "c2bce8dda367c7623f2dca37be7a08f14358adc14479f5becb1b5af1f48a0ac1",
+  "source_manifest_sha256": "1213d34a2685642730f637c4f1fa5d29e5c8bc68b0589f6cf1577bcfa835de4e",
+  "source_files": 1884,
+  "copied_file_count": 45,
+  "all_copied_paths_lengths_hashes_match": true,
+  "copied_files": {
+    "docs/licenses/ARC-LICENSE": {
+      "bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    "docs/licenses/bootstrap/adler2-2.0.1/LICENSE-0BSD": {
+      "bytes": 665,
+      "sha256": "861399f8c21c042b110517e76dc6b63a2b334276c8cf17412fc3c8908ca8dc17"
+    },
+    "docs/licenses/bootstrap/adler2-2.0.1/LICENSE-APACHE": {
+      "bytes": 10860,
+      "sha256": "8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb"
+    },
+    "docs/licenses/bootstrap/adler2-2.0.1/LICENSE-MIT": {
+      "bytes": 1023,
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "docs/licenses/bootstrap/block-buffer-0.10.4/LICENSE-APACHE": {
+      "bytes": 10849,
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+    },
+    "docs/licenses/bootstrap/block-buffer-0.10.4/LICENSE-MIT": {
+      "bytes": 1082,
+      "sha256": "d5c22aa3118d240e877ad41c5d9fa232f9c77d757d4aac0c2f943afc0a95e0ef"
+    },
+    "docs/licenses/bootstrap/cfg-if-1.0.5/LICENSE-APACHE": {
+      "bytes": 10847,
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    "docs/licenses/bootstrap/cfg-if-1.0.5/LICENSE-MIT": {
+      "bytes": 1057,
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    "docs/licenses/bootstrap/cpufeatures-0.2.17/LICENSE-APACHE": {
+      "bytes": 10849,
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+    },
+    "docs/licenses/bootstrap/cpufeatures-0.2.17/LICENSE-MIT": {
+      "bytes": 1082,
+      "sha256": "ae9baa7beea910273c2f384c2a6b721fb7bd02bda3436074a1072e4ee689f985"
+    },
+    "docs/licenses/bootstrap/crc32fast-1.5.0/LICENSE-APACHE": {
+      "bytes": 11358,
+      "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+    },
+    "docs/licenses/bootstrap/crc32fast-1.5.0/LICENSE-MIT": {
+      "bytes": 1097,
+      "sha256": "61d383b05b87d78f94d2937e2580cce47226d17823c0430fbcad09596537efcf"
+    },
+    "docs/licenses/bootstrap/crypto-common-0.1.7/LICENSE-APACHE": {
+      "bytes": 10849,
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+    },
+    "docs/licenses/bootstrap/crypto-common-0.1.7/LICENSE-MIT": {
+      "bytes": 1065,
+      "sha256": "3521672491a3479422d5fe1aca6645dd2984090f85da6e5205abfb18fb7a6897"
+    },
+    "docs/licenses/bootstrap/digest-0.10.7/LICENSE-APACHE": {
+      "bytes": 10849,
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+    },
+    "docs/licenses/bootstrap/digest-0.10.7/LICENSE-MIT": {
+      "bytes": 1057,
+      "sha256": "9e0dfd2dd4173a530e238cb6adb37aa78c34c6bc7444e0e10c1ab5d8881f63ba"
+    },
+    "docs/licenses/bootstrap/flate2-1.1.9/LICENSE-APACHE": {
+      "bytes": 10847,
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    "docs/licenses/bootstrap/flate2-1.1.9/LICENSE-MIT": {
+      "bytes": 1062,
+      "sha256": "025436edff4cfcdde17a5811fdea78892d8482efd1abdec5a17872d07a4f2112"
+    },
+    "docs/licenses/bootstrap/generic-array-0.14.7/LICENSE": {
+      "bytes": 1107,
+      "sha256": "c09aae9d3c77b531f56351a9947bc7446511d6b025b3255312d3e3442a9a7583"
+    },
+    "docs/licenses/bootstrap/libc-0.2.191/LICENSE-APACHE": {
+      "bytes": 9723,
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    "docs/licenses/bootstrap/libc-0.2.191/LICENSE-MIT": {
+      "bytes": 1066,
+      "sha256": "123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e"
+    },
+    "docs/licenses/bootstrap/miniz_oxide-0.8.9/LICENSE": {
+      "bytes": 1213,
+      "sha256": "4108245a1f2df9d4e94df8abed5b4ba0759bb2f9b40a6b939f1be141077ae50b"
+    },
+    "docs/licenses/bootstrap/miniz_oxide-0.8.9/LICENSE-APACHE.md": {
+      "bytes": 10174,
+      "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    "docs/licenses/bootstrap/miniz_oxide-0.8.9/LICENSE-MIT.md": {
+      "bytes": 1212,
+      "sha256": "799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d"
+    },
+    "docs/licenses/bootstrap/miniz_oxide-0.8.9/LICENSE-ZLIB.md": {
+      "bytes": 984,
+      "sha256": "0a54e647fe54104658b5e563c04c6f9edf251710e47bce692e0bd990a4ddaa39"
+    },
+    "docs/licenses/bootstrap/sha2-0.10.9/LICENSE-APACHE": {
+      "bytes": 10849,
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+    },
+    "docs/licenses/bootstrap/sha2-0.10.9/LICENSE-MIT": {
+      "bytes": 1138,
+      "sha256": "b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1"
+    },
+    "docs/licenses/bootstrap/simd-adler32-0.3.10/LICENSE.md": {
+      "bytes": 1078,
+      "sha256": "42a35170233e83e18856792e748de4c1ce4a63b2afce9a370c89ef3fe23f9f2d"
+    },
+    "docs/licenses/bootstrap/typenum-1.20.0/LICENSE": {
+      "bytes": 17,
+      "sha256": "db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a"
+    },
+    "docs/licenses/bootstrap/typenum-1.20.0/LICENSE-APACHE": {
+      "bytes": 10835,
+      "sha256": "516b24e051bf5630880ebbd55c40a25ce9552ebaf8970a53e8976eb70e522406"
+    },
+    "docs/licenses/bootstrap/typenum-1.20.0/LICENSE-MIT": {
+      "bytes": 1083,
+      "sha256": "a825bd853ab71619a4923d7b4311221427848070ff44d990da39b0b274c1683f"
+    },
+    "docs/licenses/bootstrap/version_check-0.9.5/LICENSE-APACHE": {
+      "bytes": 10847,
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    "docs/licenses/bootstrap/version_check-0.9.5/LICENSE-MIT": {
+      "bytes": 1085,
+      "sha256": "b7e650f3fce5c53249d1cdc608b54df156a97edd636cf9d23498d0cfe7aec63e"
+    },
+    "docs/licenses/FREETYPE-LICENSE": {
+      "bytes": 6743,
+      "sha256": "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f"
+    },
+    "docs/licenses/FREETYPE-SYS-SOURCES.json": {
+      "bytes": 1615,
+      "sha256": "9c0d19eb698b49304d2c6a777955524d8ca11844afa3ea77a88b83dab5e1b553"
+    },
+    "docs/licenses/OPENJDK17-LICENSE": {
+      "bytes": 19274,
+      "sha256": "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726"
+    },
+    "docs/licenses/OPENJDK17-SOURCES.json": {
+      "bytes": 3240,
+      "sha256": "6c12d7ad84136430fb12c5c6c074191238f170e2f6567f59d477020e271978f1"
+    },
+    "docs/licenses/SOURCES.json": {
+      "bytes": 2247,
+      "sha256": "a6b8d6d82750dd58d7a94bc6528738083c3d7e62340f9e5620b44328618a463d"
+    },
+    "LICENSE": {
+      "bytes": 32422,
+      "sha256": "963392e038d7bea128e55cc67dd691c204593db3527060667f0c82f0f0a1be64"
+    },
+    "Mindustry-Bundled-manifest.json": {
+      "bytes": 5674,
+      "sha256": "fe14915e645f7a97596822fbba3b7f79a39666cb0a51d83e03015e3ebf8b335b"
+    },
+    "Mindustry-Bundled-README.txt": {
+      "bytes": 1951,
+      "sha256": "ce368acf32efbf890fa2076d1246ab69b810d97ebd84c42a7b874b49d1ed82df"
+    },
+    "Mindustry-Bundled-SHA256.txt": {
+      "bytes": 529,
+      "sha256": "e3cc093234ac58dfe34ef22b1b618df76e9c78bf6404e9546790577d0db87c88"
+    },
+    "Mindustry-Bundled-Source.zip": {
+      "bytes": 6215348,
+      "sha256": "c2bce8dda367c7623f2dca37be7a08f14358adc14479f5becb1b5af1f48a0ac1"
+    },
+    "Mindustry-Bundled.exe": {
+      "bytes": 74957312,
+      "sha256": "60d9faf995ebb35f308ddb0378763f25bc03469b6906ffc99689b89fa27ece81"
+    },
+    "NOTICE": {
+      "bytes": 4929,
+      "sha256": "8a73bdcf1ebd725321ed2dcb732c0f5b6fc27fb11a714a4ef14a7884ddab0c51"
+    }
+  },
+  "composition_record": "target/verification/delivery123g/bundle-staging/composition-verification.json",
+  "composition_record_sha256": "bf8b9629c8ab76359b7619942669876cc1b80d7ccb9c931f2ac2d4454d1ebde0",
+  "root_artifact_record": "target/verification/root-artifact-123g.json",
+  "root_artifact_sha256": "a2a814692ce5ac077a32d4b8fa795cb97d7e0bfc4c90b5ba77db73b5f437166a",
+  "game_native_acceptance": {
+    "record": "target/verification/root-native123g-acceptance.json",
+    "sha256": "0a45336baafd2b3cc3565d57049a148cd2df2dff8ea9dc6578fb4d9b917a866b",
+    "verified": [
+      "123g loads the genuine123f saved four-building scene and configures PayloadSource through real Chinese search and click.",
+      "ActualQuasar units spawn with visible transparent shields and health/shield-capacity hover; priorPayloadRenderer panic does not recur.",
+      "RealSave/Quit clears world toMenu with no entities/buildings,then realLoad restores four buildings andQuasar IDs297..301.",
+      "v13file0.msav actually contains PayloadSource configured toQuasar and all five serialized class32 IDs297..301,matching saved and loaded runtime traces.",
+      "After reload an additionalQuasar308 is generated; saved IDs are distinguished from new production.",
+      "Actualmain-menuJoin page opens with local/remote/community sections and no click crash;220frames normalexit0."
+    ],
+    "scope_limits": [
+      "Console F8/JS was never delivered inconsole123f due foreground check failure. NoConsole read/write/Rules mutation conclusion exists.",
+      "ExactQuasar shield numeric/status/ability fields and conveyor item-module byte values were not decoded; live behavior/identity persistence scope only.",
+      "Join server discovery completion,server-list retrieval and remote connection were not exercised.",
+      "Fullgame parity remains incomplete."
+    ]
+  },
+  "current_wrapper_native_executions": 0,
+  "protected_root_files_unchanged": {
+    "Mindustry.exe": "ac99ee0ce445f3d6facc41e856bc065fb128b44535d2d003254dff91745a4da4",
+    "current-build.json": "a2a814692ce5ac077a32d4b8fa795cb97d7e0bfc4c90b5ba77db73b5f437166a",
+    "Play-Mindustry.cmd": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c"
+  },
+  "user_cache_or_data_touched": false
+}

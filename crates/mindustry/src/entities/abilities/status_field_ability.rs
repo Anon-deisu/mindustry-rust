@@ -2,7 +2,7 @@
 use std::cell::Cell;
 use super::{AbilityData, AbilityUnit, AbilityWorld};
 use crate::{
-    ContentId,
+    type_::StatusEffectRef,
     arc::{graphics::Color, math::Angles},
     entities::UnitRef,
     graphics::pal::Pal,
@@ -17,7 +17,7 @@ pub trait StatusFieldWorld: AbilityWorld {
         &mut self,
         owner: &mut Self::Unit,
         target: &UnitRef,
-        effect: ContentId,
+        effect: &StatusEffectRef,
         duration: f32,
     ) -> std::io::Result<()>;
     fn status_position(&self, owner: &Self::Unit, target: &UnitRef) -> (f32, f32);
@@ -26,7 +26,7 @@ pub trait StatusFieldWorld: AbilityWorld {
 #[derive(Clone, Debug)]
 pub struct StatusFieldAbility {
     pub base: AbilityData,
-    pub effect: Option<ContentId>,
+    pub effect: Option<StatusEffectRef>,
     pub duration: f32,
     pub reload: f32,
     pub range: f32,
@@ -61,9 +61,9 @@ impl Default for StatusFieldAbility {
     }
 }
 impl StatusFieldAbility {
-    pub fn new(effect: ContentId, duration: f32, reload: f32, range: f32) -> Self {
+    pub fn new(effect: &StatusEffectRef, duration: f32, reload: f32, range: f32) -> Self {
         Self {
-            effect: Some(effect),
+            effect: Some(effect.clone()),
             duration,
             reload,
             range,
@@ -83,7 +83,7 @@ impl StatusFieldAbility {
         if self.timer.get() >= self.reload && (!self.on_shoot || unit.is_shooting()) {
             let (x, y) = unit.position();
             for other in world.nearby_allied(unit, unit.team(), x, y, self.range) {
-                if let Some(effect) = self.effect {
+                if let Some(effect) = self.effect.as_ref() {
                     world.apply_status(unit, &other.reference, effect, self.duration)?;
                 }
                 let (other_x, other_y) = world.status_position(unit, &other.reference);

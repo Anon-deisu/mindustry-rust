@@ -56,13 +56,13 @@ impl ContinuousTurret {
         let liquid = block.find_consumer(super::TurretCoolant::is_liquid_base);
         if let Some(liquid) = liquid {
             let liquid = match &*liquid.borrow() {
-                Consumer::Liquid(consumer) => Some(consumer.liquid),
-                Consumer::LandingPadLiquid(consumer) => Some(consumer.liquid.liquid),
+                Consumer::Liquid(consumer) => Some(consumer.liquid.as_ref().unwrap().clone()),
+                Consumer::LandingPadLiquid(consumer) => Some(consumer.liquid.liquid.as_ref().unwrap().clone()),
                 _ => None,
             };
             if let Some(liquid) = liquid {
                 fraction = fraction.min(
-                    building.liquids.as_ref().unwrap().get(liquid) / block.liquid_capacity,
+                    building.liquids.as_ref().unwrap().get(&liquid) / block.liquid_capacity,
                 );
             }
         }

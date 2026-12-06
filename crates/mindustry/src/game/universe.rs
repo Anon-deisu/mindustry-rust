@@ -8,15 +8,15 @@ use crate::{
     },
     content::ContentRegistry,
     ctype::{ContentRef, ContentType},
-    type_::{ItemSeq, Planet, Sector, SectorId, SectorPreset},
+    type_::{ItemSeq, Planet, Sector, SectorId, SectorPreset, SectorRef},
 };
 use std::{cell::RefCell, collections::HashMap, io, rc::Rc};
 
 pub type SchematicHandle = Rc<RefCell<Schematic>>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UniverseEvent {
-    SectorInvasion(SectorId),
+    SectorInvasion(SectorRef),
     Turn,
     RulesChanged,
     ResetTeamControllers(TeamId),
@@ -102,16 +102,16 @@ impl Universe {
     pub fn get_launch_resources(
         &mut self,
         settings: &Settings,
-        registry: &ContentRegistry,
+        item_defs: &crate::type_::ItemStore,
     ) -> Result<&ItemSeq, String> {
         self.last_launch_resources = settings.get_json_with(
             "launch-resources-seq",
             |value| {
-                let mut items = ItemSeq::new(registry.count(ContentType::Item));
-                items.read_json(&value, registry)?;
+                let mut items = ItemSeq::new(item_defs.len());
+                items.read_json(&value, item_defs)?;
                 Ok::<_, String>(items)
             },
-            || ItemSeq::new(registry.count(ContentType::Item)),
+            || ItemSeq::new(item_defs.len()),
         );
         Ok(&self.last_launch_resources)
     }
@@ -119,12 +119,12 @@ impl Universe {
         &mut self,
         items: ItemSeq,
         settings: &mut Settings,
-        registry: &ContentRegistry,
+        item_defs: &crate::type_::ItemStore,
     ) -> io::Result<()> {
         self.last_launch_resources = items;
         settings.put_json(
             "launch-resources-seq",
-            &self.last_launch_resources.to_json(registry),
+            &self.last_launch_resources.to_json(item_defs),
         )
     }
     pub fn update_loadout_core(
@@ -247,9 +247,11 @@ impl Universe {
                 }
             }
         }
-        if let Some(key) = state.rules.sector {
+        let current_sector = state.rules.borrow().sector;
+        if let Some(key) = current_sector {
             let planet = &planets[key.planet as usize];
-            let sector = &planet.sectors[key.id as usize];
+            let sector_borrow = planet.sectors[key.id as usize].borrow();
+            let sector = &*sector_borrow;
             let no_lighting = sector
                 .preset
                 .is_some_and(|id| presets[id as usize].no_lighting);
@@ -264,8 +266,8 @@ impl Universe {
                         * (planet.light_dst_to - planet.light_dst_from)
                         + planet.light_dst_from,
                 );
-                state.rules.ambient_light.a = 1.0 - alpha;
-                state.rules.lighting = !Mathf::equal(alpha, 1.0);
+                state.rules.borrow_mut().ambient_light.a = 1.0 - alpha;
+                state.rules.borrow_mut().lighting = !Mathf::equal(alpha, 1.0);
             }
         }
         Ok(())
@@ -298,12 +300,14 @@ impl Universe {
             let legacy = planets[planet_id].campaign_rules.legacy_launch_pads;
             if legacy {
                 for sector in &mut planets[planet_id].sectors {
+                let sector = &mut *sector.borrow_mut();
                     if sector.has_base(state) && !sector.is_being_played(state, network_client) {
                         sector.info.last_imported.clear();
                     }
                 }
                 for source_id in 0..planets[planet_id].sectors.len() {
-                    let source = &planets[planet_id].sectors[source_id];
+                    let source_borrow = planets[planet_id].sectors[source_id].borrow();
+                    let source = &*source_borrow;
                     if !source.has_base(state)
                         || source.is_being_played(state, network_client)
                         || source.is_attacked(state, network_client)
@@ -314,7 +318,7 @@ impl Universe {
                         continue;
                     };
                     if destination.planet != id
-                        || !planets[planet_id].sectors[destination.id as usize].has_base(state)
+                        || !planets[planet_id].sectors[destination.id as usize].borrow().has_base(state)
                     {
                         continue;
                     }
@@ -322,7 +326,9 @@ impl Universe {
                     for (&item, stat) in &source.info.export {
                         items.add(item, (stat.mean * new_seconds_passed as f32) as i32);
                     }
-                    let destination = &mut planets[planet_id].sectors[destination.id as usize];
+                    drop(source_borrow);
+                    let mut destination_borrow = planets[planet_id].sectors[destination.id as usize].borrow_mut();
+                    let destination = &mut *destination_borrow;
                     add_sector_items(
                         destination,
                         &items,
@@ -333,19 +339,19 @@ impl Universe {
                         settings,
                         registry,
                     )?;
-                    destination.info.last_imported.add_seq(&items);
+                    destination.info.last_imported.add_seq(&items, &world.items);
                 }
             }
             for index in 0..planets[planet_id].sectors.len() {
-                if !planets[planet_id].sectors[index].has_base(state) {
+                if !planets[planet_id].sectors[index].borrow().has_base(state) {
                     continue;
                 }
-                if planets[planet_id].sectors[index]
+                if planets[planet_id].sectors[index].borrow()
                     .info
                     .import_rate_cache
                     .is_some()
                 {
-                    let key = planets[planet_id].sectors[index].key;
+                    let key = planets[planet_id].sectors[index].borrow().key;
                     super::SectorInfo::refresh_sector_import_rates(
                         key,
                         planets,
@@ -353,7 +359,8 @@ impl Universe {
                         registry.count(ContentType::Item),
                     );
                 }
-                let sector = &mut planets[planet_id].sectors[index];
+                let mut sector_borrow = planets[planet_id].sectors[index].borrow_mut();
+                let sector = &mut *sector_borrow;
                 if sector.is_attacked(state, network_client) {
                     sector.info.minutes_captured = 0.0;
                     continue;
@@ -385,19 +392,23 @@ impl Universe {
                         }
                     }
                     sector.info.items.check_negative();
-                    save_info(sector, registry, settings, &world.blocks)?;
+                    save_info(sector, registry, settings, &world.blocks, &world.items)?;
                 }
+                drop(sector_borrow);
                 if planets[planet_id].campaign_rules.sector_invasion
-                    && planets[planet_id].sectors[index].info.minutes_captured
+                    && planets[planet_id].sectors[index].borrow().info.minutes_captured
                         > Self::INVASION_GRACE_PERIOD
-                    && planets[planet_id].sectors[index].info.has_spawns
+                    && planets[planet_id].sectors[index].borrow().info.has_spawns
                 {
-                    let sector = &planets[planet_id].sectors[index];
+                    let sector_reference = planets[planet_id].sectors[index].clone();
+                    let sector_borrow = sector_reference.borrow();
+                    let sector = &*sector_borrow;
                     let count = sector
                         .near()
                         .iter()
                         .filter(|near| {
-                            let near = &planets[near.planet as usize].sectors[near.id as usize];
+                            let near_borrow = planets[near.planet as usize].sectors[near.id as usize].borrow();
+                            let near = &*near_borrow;
                             let preset = near.preset.map(|id| &presets[id as usize]);
                             near.has_enemy_base(state, preset)
                                 && !near.has_base(state)
@@ -410,7 +421,6 @@ impl Universe {
                         )
                     {
                         let playing = sector.is_being_played(state, network_client);
-                        let key = sector.key;
                         let wave_max = sector
                             .info
                             .win_wave
@@ -420,16 +430,17 @@ impl Universe {
                                 sector.info.wave
                             })
                             .wrapping_add(world.rng.random_int(2, 4) * 5);
+                        drop(sector_borrow);
                         if playing {
-                            state.rules.win_wave = wave_max;
-                            state.rules.waves = true;
-                            state.rules.attack_mode = false;
+                            state.rules.borrow_mut().win_wave = wave_max;
+                            state.rules.borrow_mut().waves = true;
+                            state.rules.borrow_mut().attack_mode = false;
                             let is_game = state.is_game();
                             let reset_team = planets[planet_id]
                                 .campaign_rules
                                 .apply_before_controller_reset(
                                     planets[planet_id].show_rts_ai_rule,
-                                    &mut state.rules,
+                                    &mut state.rules.borrow_mut(),
                                     is_game,
                                 );
                             if let Some(team) = reset_team {
@@ -447,7 +458,7 @@ impl Universe {
                             }
                             planets[planet_id]
                                 .campaign_rules
-                                .apply_after_controller_reset(&mut state.rules);
+                                .apply_after_controller_reset(&mut state.rules.borrow_mut());
                             if network_server {
                                 event(
                                     UniverseEvent::RulesChanged,
@@ -462,14 +473,15 @@ impl Universe {
                                 )?;
                             }
                         } else {
-                            let sector = &mut planets[planet_id].sectors[index];
+                            let mut sector_borrow = planets[planet_id].sectors[index].borrow_mut();
+                            let sector = &mut *sector_borrow;
                             sector.info.win_wave = wave_max;
                             sector.info.waves = true;
                             sector.info.attack = false;
-                            save_info(sector, registry, settings, &world.blocks)?;
+                            save_info(sector, registry, settings, &world.blocks, &world.items)?;
                         }
                         event(
-                            UniverseEvent::SectorInvasion(key),
+                            UniverseEvent::SectorInvasion(sector_reference.clone()),
                             UniverseEventScope {
                                 universe: self,
                                 planets,
@@ -522,7 +534,7 @@ fn add_sector_items(
     registry: &ContentRegistry,
 ) -> io::Result<()> {
     let reference = if sector.is_being_played(state, network_client) {
-        state.teams.cores(state.rules.default_team).first()
+        state.teams.cores(state.rules.borrow().default_team).first()
     } else {
         None
     };
@@ -554,6 +566,7 @@ fn add_sector_items(
         settings,
         registry,
         &world.blocks,
+        &world.items,
     )
 }
 fn save_info(
@@ -561,9 +574,10 @@ fn save_info(
     registry: &ContentRegistry,
     settings: &mut Settings,
     blocks: &crate::world::BlockStore,
+    item_defs: &crate::type_::ItemStore,
 ) -> io::Result<()> {
     let planet_name = registry
         .name(ContentType::Planet, sector.key.planet)
         .ok_or_else(|| io::Error::other("Sector planet is not registered"))?;
-    sector.save_info(planet_name, settings, registry, blocks)
+    sector.save_info(planet_name, settings, registry, blocks, item_defs)
 }

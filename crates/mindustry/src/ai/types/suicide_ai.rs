@@ -154,15 +154,15 @@ impl SuicideAI {
         }
         if !move_to_target {
             let do_move = !(core.is_none()
-                && context.state.rules.waves
-                && unit.team == context.state.rules.default_team
+                && context.state.rules.borrow().waves
+                && unit.team == context.state.rules.borrow().default_team
                 && context
                     .closest_spawner(unit.x, unit.y)
                     .is_some_and(|spawn| {
                         unit.within(
                             spawn.x,
                             spawn.y,
-                            context.state.rules.drop_zone_radius + 120.0,
+                            context.state.rules.borrow().drop_zone_radius + 120.0,
                         )
                     }));
             if do_move {

@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/ai/types/CargoAI.java
 use super::AiContext;
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     arc::math::Vec2,
     entities::{comp::unit_comp::Unit, units::ai_controller::AIController},
     world::{Building, BuildingRef, meta::BlockFlag},
@@ -19,21 +19,21 @@ pub trait CargoContext {
     fn ai(&self) -> AiContext<'_>;
     fn tethered_building(&self, unit: &Unit) -> Option<BuildingRef>;
     fn building<'a>(&'a self, reference: &BuildingRef, unit: &'a Unit) -> &'a Building;
-    fn unload_item(&self, building: &BuildingRef) -> Option<ContentId>;
+    fn unload_item(&self, building: &BuildingRef) -> Option<ContentRef>;
     fn unload_stale(&self, building: &BuildingRef) -> bool;
     fn is_payload(&self, building: &BuildingRef, unit: &Unit) -> bool;
     fn accept_stack(&self, building: &BuildingRef, unit: &Unit) -> i32;
     fn take_items(
         &mut self,
         building: &BuildingRef,
-        item: ContentId,
+        item: ContentRef,
         amount: i32,
         unit: &mut Unit,
     ) -> io::Result<()>;
     fn transfer_items(
         &mut self,
         unit: &mut Unit,
-        item: ContentId,
+        item: ContentRef,
         amount: i32,
         building: &BuildingRef,
     ) -> io::Result<()>;
@@ -43,7 +43,7 @@ pub trait CargoContext {
 pub struct CargoAI {
     pub base: AIController,
     pub unload_target: Option<BuildingRef>,
-    pub item_target: Option<ContentId>,
+    pub item_target: Option<ContentRef>,
     pub no_destination_timer: f32,
     pub target_index: usize,
 }
@@ -95,21 +95,22 @@ impl CargoAI {
             {
                 self.find_any_target(unit, &building_id, context);
                 if self.unload_target.is_some() {
-                    let item = self.item_target.unwrap();
+                    let item = self.item_target.as_ref().unwrap().clone();
                     let amount = definition.item_capacity.min(
                         context
                             .building(&building_id, unit)
                             .items
                             .as_ref()
                             .unwrap()
-                            .get(item),
+                            .get(&item),
                     );
                     context.take_items(&building_id, item, amount, unit)?;
                 }
             }
         } else if self.unload_target.is_none() {
             if self.base.retarget(context.ai().time) {
-                self.find_drop_target(unit, unit.stack.item, 0, None, context);
+                let item = unit.stack.borrow().item.as_ref().unwrap().clone();
+                self.find_drop_target(unit, item, 0, None, context);
                 if self.unload_target.is_none() {
                     unit.clear_item();
                 }
@@ -140,7 +141,7 @@ impl CargoAI {
             if unit.within(x, y, TRANSFER_RANGE) && self.base.timer_get(1, ai.time, DROP_SPACING) {
                 let amount = context.accept_stack(&target_id, unit);
                 if amount > 0 {
-                    let item = unit.stack.item;
+                    let item = unit.stack.borrow().item.as_ref().unwrap().clone();
                     context.transfer_items(unit, item, amount, &target_id)?;
                 }
                 let find_new_target = if !unit.has_item() {
@@ -150,9 +151,10 @@ impl CargoAI {
                     self.no_destination_timer >= EMPTY_WAIT_TIME
                 };
                 if find_new_target {
+                    let item = unit.stack.borrow().item.as_ref().unwrap().clone();
                     self.target_index = self.find_drop_target(
                         unit,
-                        unit.stack.item,
+                        item,
                         self.target_index,
                         Some(&target_id),
                         context,
@@ -169,13 +171,13 @@ impl CargoAI {
     pub fn find_drop_target(
         &mut self,
         unit: &Unit,
-        item: ContentId,
+        item: ContentRef,
         offset: usize,
         _ignore: Option<&BuildingRef>,
         context: &impl CargoContext,
     ) -> usize {
         self.unload_target = None;
-        self.item_target = Some(item);
+        self.item_target = Some(item.clone());
         let ai = context.ai();
         let targets: Vec<_> = ai
             .world
@@ -183,7 +185,7 @@ impl CargoAI {
             .flagged(unit.team, BlockFlag::UnitCargoUnloadPoint)
             .iter()
             .map(|id| ai.world.buildings[id].object_ref())
-            .filter(|reference| context.unload_item(reference) == Some(item))
+            .filter(|reference| context.unload_item(reference) == Some(item.clone()))
             .collect();
         if targets.is_empty() {
             return 0;
@@ -223,19 +225,19 @@ impl CargoAI {
             .world
             .items
             .iter()
-            .map(|item| item.id)
-            .filter(|&id| items.get(id) > 0)
+            .map(|item| item.reference())
+            .filter(|item| items.get(item) > 0)
             .collect();
         ordered_items
-            .sort_by(|&a, &b| (-(items.get(a) as f32)).total_cmp(&(-(items.get(b) as f32))));
+            .sort_by(|a, b| (-(items.get(a) as f32)).total_cmp(&(-(items.get(b) as f32))));
         let mut last_stale = None;
         'items: for item in ordered_items {
             let item_targets: Vec<_> = targets
                 .iter()
-                .filter(|reference| context.unload_item(reference) == Some(item))
+                .filter(|reference| context.unload_item(reference) == Some(item.clone()))
                 .collect();
             if !item_targets.is_empty() {
-                self.item_target = Some(item);
+                self.item_target = Some(item.clone());
             }
             for i in 0..item_targets.len() {
                 let target = item_targets[(i + self.target_index) % item_targets.len()];
@@ -300,14 +302,14 @@ impl CargoContext for CargoWorld<'_, '_, '_> {
         self.world
             .resolve_building_ref_with_detached(self.units, reference, &[], &[unit], &[])
     }
-    fn unload_item(&self, building: &BuildingRef) -> Option<ContentId> {
+    fn unload_item(&self, building: &BuildingRef) -> Option<ContentRef> {
         let body = self.world.cargo.state_ref(building);
         let state = body.borrow();
         let crate::world::blocks::units::cargo_runtime::CargoState::UnloadPoint(state) = &*state
         else {
             unreachable!("CargoAI target is UnitCargoUnloadPointBuild");
         };
-        state.item
+        state.item.clone()
     }
     fn unload_stale(&self, building: &BuildingRef) -> bool {
         let body = self.world.cargo.state_ref(building);
@@ -329,12 +331,12 @@ impl CargoContext for CargoWorld<'_, '_, '_> {
         else {
             unreachable!("CargoAI target is UnitCargoUnloadPointBuild");
         };
-        config.accept_stack(self.world.resolve_block(&building.block), building, unit.stack.amount)
+        config.accept_stack(self.world.resolve_block(&building.block), building, unit.stack.borrow().amount)
     }
     fn take_items(
         &mut self,
         building: &BuildingRef,
-        item: ContentId,
+        item: ContentRef,
         amount: i32,
         unit: &mut Unit,
     ) -> io::Result<()> {
@@ -352,7 +354,7 @@ impl CargoContext for CargoWorld<'_, '_, '_> {
     fn transfer_items(
         &mut self,
         unit: &mut Unit,
-        item: ContentId,
+        item: ContentRef,
         amount: i32,
         building: &BuildingRef,
     ) -> io::Result<()> {

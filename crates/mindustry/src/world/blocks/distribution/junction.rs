@@ -4,7 +4,7 @@ use crate::world::ItemContext;
 
 use super::ItemWorld;
 use crate::world::directional_item_buffer::DirectionalItemBuffer;
-use crate::{ContentId, TilePosition};
+use crate::{TilePosition};
 use std::io::{self, Read, Write};
 
 #[derive(Clone, Copy, Debug)]
@@ -59,15 +59,15 @@ impl JunctionBuild {
         world: &impl ItemWorldView<K>,
         position: K,
         source: K,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         time: f32,
     ) {
         let relative = world.relative_direction(source, position);
         self.handle_item_direction(relative, item, time);
     }
 
-    pub fn handle_item_direction(&mut self, relative: i32, item: ContentId, time: f32) {
-        self.buffer.accept(relative as usize, item, time);
+    pub fn handle_item_direction(&mut self, relative: i32, item: &crate::ctype::ContentRef, time: f32) {
+        self.buffer.accept(relative as usize, item.id(), time);
     }
 
     pub fn update(
@@ -88,6 +88,8 @@ impl JunctionBuild {
                     if item == -1 {
                         continue;
                     }
+                    let item = world.items().current_ref(item);
+                    let item = &item;
                     if let Some(destination) = world.nearby(position, direction as i32) {
                         if world.accept_item(destination, position, item, item_context)
                             && world.building(destination).team == world.building(position).team

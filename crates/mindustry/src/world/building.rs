@@ -64,7 +64,7 @@ impl Building {
         true
     }
 
-    pub fn new(block: &Block, team: TeamId, content_counts: (usize, usize), graph_id: i32) -> Self {
+    pub fn new(block: &Block, team: TeamId, content_counts: (usize, usize), graph_id: i32, liquids: &crate::type_::LiquidStore) -> Self {
         let object_id = NEXT_BUILDING_OBJECT.fetch_add(1, Ordering::Relaxed);
         Self {
             id: 0,
@@ -93,7 +93,7 @@ impl Building {
             items: block.has_items.then(|| ItemModule::new(content_counts.0)),
             liquids: block
                 .has_liquids
-                .then(|| LiquidModule::new(content_counts.1)),
+                .then(|| LiquidModule::new(content_counts.1, liquids.current_ref(0))),
             efficiency: 0.0,
             optional_efficiency: 0.0,
             potential_efficiency: 0.0,
@@ -242,14 +242,14 @@ impl Building {
     pub fn timer(&mut self, index: usize, interval: f32, time: f32) -> bool {
         crate::entities::comp::timer_comp::timer(&mut self.timers, index, interval, time)
     }
-    pub fn handle_item(&mut self, item: ContentId) {
+    pub fn handle_item(&mut self, item: &ContentRef) {
         self.items.as_mut().unwrap().add(item, 1);
     }
-    pub fn handle_stack(&mut self, item: ContentId, amount: i32) {
+    pub fn handle_stack(&mut self, item: &ContentRef, amount: i32) {
         self.no_sleep();
         self.items.as_mut().unwrap().add(item, amount);
     }
-    pub fn remove_stack(&mut self, item: ContentId, amount: i32) -> i32 {
+    pub fn remove_stack(&mut self, item: &ContentRef, amount: i32) -> i32 {
         let Some(items) = &self.items else {
             return 0;
         };
@@ -258,13 +258,13 @@ impl Building {
         self.items.as_mut().unwrap().remove(item, amount);
         amount
     }
-    pub fn accept_item(&self, block: &Block, item: ContentId) -> bool {
+    pub fn accept_item(&self, block: &Block, item: &ContentRef) -> bool {
         block.consumes_item(item) && self.items.as_ref().unwrap().get(item) < block.item_capacity
     }
-    pub fn accept_liquid(&self, block: &Block, liquid: ContentId) -> bool {
+    pub fn accept_liquid(&self, block: &Block, liquid: &ContentRef) -> bool {
         block.has_liquids && block.consumes_liquid(liquid)
     }
-    pub fn handle_liquid(&mut self, liquid: ContentId, amount: f32) {
+    pub fn handle_liquid(&mut self, liquid: &ContentRef, amount: f32) {
         self.liquids.as_mut().unwrap().add(liquid, amount);
     }
     pub fn consume(&mut self, block: &Block, content: ConsumerContext<'_>) {
@@ -510,16 +510,26 @@ impl Building {
         input: &mut R,
         block: &Block,
         counts: (usize, usize),
+        items: &crate::type_::ItemStore,
+        liquids: &crate::type_::LiquidStore,
     ) -> io::Result<()> {
-        self.read_base_mapped(input, block, counts, Some, Some)
+        self.read_base_mapped(
+            input,
+            block,
+            counts,
+            liquids,
+            |id| items.get(id as usize).map(|item| item.reference()),
+            |id| liquids.get(id as usize).map(|liquid| liquid.reference()),
+        )
     }
     pub fn read_base_mapped<R: Read>(
         &mut self,
         input: &mut R,
         block: &Block,
         counts: (usize, usize),
-        mut item_map: impl FnMut(ContentId) -> Option<ContentId>,
-        mut liquid_map: impl FnMut(ContentId) -> Option<ContentId>,
+        liquids: &crate::type_::LiquidStore,
+        mut item_map: impl FnMut(ContentId) -> Option<ContentRef>,
+        mut liquid_map: impl FnMut(ContentId) -> Option<ContentRef>,
     ) -> io::Result<()> {
         fn byte<R: Read>(input: &mut R) -> io::Result<u8> {
             let mut b = [0];
@@ -565,7 +575,7 @@ impl Building {
             if let Some(module) = &mut self.liquids {
                 module.read_mapped(input, legacy, &mut liquid_map)?;
             } else {
-                LiquidModule::new(counts.1).read_mapped(input, legacy, &mut liquid_map)?;
+                LiquidModule::new(counts.1, liquids.current_ref(0)).read_mapped(input, legacy, &mut liquid_map)?;
             }
         }
         if bits & 16 != 0 {

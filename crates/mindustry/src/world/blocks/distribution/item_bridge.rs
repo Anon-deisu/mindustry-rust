@@ -233,7 +233,7 @@ impl ItemBridgeBuild {
         world: &impl BridgeWorldView<K>,
         position: K,
         source: K,
-        liquid: ContentId,
+        liquid: &crate::ctype::ContentRef,
     ) -> bool {
         let b = world.building(position);
         let liquids = b.liquids.as_ref().unwrap();

@@ -2,7 +2,7 @@
 use super::ItemWorld;
 use super::ItemWorldView;
 use crate::{
-    ContentId, TilePosition,
+    TilePosition,
     graphics::building_cache_layer::BuildingCacheLayer,
     world::{Block, meta::BlockGroup},
 };
@@ -48,7 +48,7 @@ impl Duct {
 #[derive(Clone, Debug, Default)]
 pub struct DuctBuild {
     pub progress: f32,
-    pub current: Option<ContentId>,
+    pub current: Option<crate::ctype::ContentRef>,
     pub received_direction: i32,
     pub blend_bits: i32,
     pub x_scale: i32,
@@ -60,6 +60,10 @@ pub struct DuctBuild {
     pub back_capped: bool,
 }
 impl DuctBuild {
+    pub fn visit_resource_refs(&self, visit: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        if let Some(reference) = &self.current { visit(reference); }
+    }
+
     pub const VERSION: u8 = 1;
     pub fn accept_item<K: Copy + Eq>(
         &self,
@@ -91,7 +95,7 @@ impl DuctBuild {
         world: &mut impl ItemWorld<K>,
         position: K,
         source: K,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
     ) {
         let facing = world.facing_direction(source, position);
         self.handle_item_building(world.building_mut(position), facing, item);
@@ -100,9 +104,9 @@ impl DuctBuild {
         &mut self,
         building: &mut crate::world::Building,
         facing: i32,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
     ) {
-        self.current = Some(item);
+        self.current = Some(item.clone());
         self.progress = -1.0;
         self.received_direction = (facing + 2) % 4;
         let build = building;
@@ -113,17 +117,17 @@ impl DuctBuild {
         &mut self,
         world: &mut impl ItemWorld,
         position: TilePosition,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         amount: i32,
     ) {
         world.building_mut(position).handle_stack(item, amount);
-        self.current = Some(item);
+        self.current = Some(item.clone());
     }
     pub fn remove_stack(
         &mut self,
         world: &mut impl ItemWorld,
         position: TilePosition,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         amount: i32,
     ) -> i32 {
         self.remove_stack_from_building(world.building_mut(position), item, amount)
@@ -131,11 +135,11 @@ impl DuctBuild {
     pub fn remove_stack_from_building(
         &mut self,
         building: &mut crate::world::Building,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         amount: i32,
     ) -> i32 {
         let removed = building.remove_stack(item, amount);
-        if self.current == Some(item) {
+        if self.current.as_ref() == Some(item) {
             self.current = None;
         }
         removed
@@ -179,7 +183,7 @@ impl DuctBuild {
         &mut self,
         input: &mut impl Read,
         revision: u8,
-        current: Option<ContentId>,
+        current: Option<crate::ctype::ContentRef>,
     ) -> io::Result<()> {
         if revision >= 1 {
             let mut b = [0];

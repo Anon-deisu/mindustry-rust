@@ -250,6 +250,24 @@ impl std::ops::DerefMut for TurretDefinition {
     }
 }
 impl TurretDefinition {
+    pub fn visit_resource_refs(&self, mut visitor: impl FnMut(&crate::ctype::ContentRef)) {
+        self.drawer.visit_resource_refs(&mut visitor);
+        match self {
+            Self::Item(config) => {
+                for (reference, _) in &config.ammo_types { visitor(reference); }
+                for reference in config.ammo_multipliers.keys() { visitor(reference); }
+            }
+            Self::Liquid(config) => {
+                for (reference, _) in &config.ammo_types { visitor(reference); }
+                for reference in config.ammo_multipliers.keys() { visitor(reference); }
+            }
+            Self::ContinuousLiquid(config) => {
+                for (reference, _) in &config.ammo_types { visitor(reference); }
+                for reference in config.ammo_multipliers.keys() { visitor(reference); }
+            }
+            _ => {}
+        }
+    }
     pub fn visit_block_refs(&self, visitor: &mut dyn FnMut(&crate::ctype::ContentRef)) {
         self.drawer.visit_block_refs(visitor);
         if let Self::PayloadAmmo(config) = self {
@@ -417,7 +435,7 @@ impl TurretBuild {
         config: &TurretDefinition,
         input: &mut impl Read,
         revision: i8,
-        resolve_item: impl FnMut(ContentId) -> Option<ContentId>,
+        resolve_item: impl FnMut(ContentId) -> Option<crate::type_::ItemRef>,
         resolve_payload: impl FnMut(
             crate::ctype::ContentType,
             ContentId,
@@ -507,7 +525,7 @@ impl TurretBuild {
     }
     pub fn peek_ammo(&self, config: &TurretDefinition, building: &Building) -> Option<ContentId> {
         match config {
-            TurretDefinition::Item(c) => self.ammo.last().and_then(|entry| c.bullet(entry.item)),
+            TurretDefinition::Item(c) => self.ammo.last().and_then(|entry| c.bullet(&entry.item)),
             TurretDefinition::Power(c) => Some(c.shoot_type),
             TurretDefinition::Liquid(c) => c.bullet(building.liquids.as_ref().unwrap().current()),
             TurretDefinition::Continuous(c) => Some(c.shoot_type),
@@ -592,12 +610,12 @@ impl TurretBuild {
             | TurretDefinition::Continuous(_)
             | TurretDefinition::ContinuousLiquid(_) => {}
             TurretDefinition::Liquid(_) => {
-                let liquid = building.liquids.as_ref().unwrap().current();
+                let liquid = building.liquids.as_ref().unwrap().current().clone();
                 building
                     .liquids
                     .as_mut()
                     .unwrap()
-                    .remove(liquid, 1.0 / bullets[bullet as usize].ammo_multiplier);
+                    .remove(&liquid, 1.0 / bullets[bullet as usize].ammo_multiplier);
             }
             _ => {
                 let entry = self.ammo.last_mut().unwrap();

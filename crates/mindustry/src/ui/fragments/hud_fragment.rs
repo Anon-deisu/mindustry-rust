@@ -192,8 +192,8 @@ impl HudFragment {
         self.delta = delta_seconds * 60.0;
     }
     pub fn can_skip_wave(&self, logic: &Logic) -> bool {
-        logic.state.rules.waves
-            && logic.state.rules.wave_sending
+        logic.state.rules.borrow().waves
+            && logic.state.rules.borrow().wave_sending
             && (self.network_server || self.player_admin || !self.network_active)
             && logic.state.enemies == 0
             && !logic.spawner.is_spawning(logic.network_client)
@@ -206,7 +206,7 @@ impl HudFragment {
         objective_texts: &[String],
     ) -> String {
         let state = &logic.state;
-        if let Some(mission) = &state.rules.mission {
+        if let Some(mission) = &state.rules.borrow().mission {
             if !mission.is_empty() {
                 return mission.clone();
             }
@@ -221,7 +221,7 @@ impl HudFragment {
             return objectives;
         }
         let mut result = String::new();
-        let activation = state.rules.unit_activation_delay(logic.player_team);
+        let activation = state.rules.borrow().unit_activation_delay(logic.player_team);
         if state.tick < f64::from(activation) {
             result.push_str("[lightgray]");
             result.push_str(&bundle.format(
@@ -233,7 +233,7 @@ impl HudFragment {
             ));
             result.push_str("[white]\n");
         }
-        if !state.rules.waves && state.rules.attack_mode {
+        if !state.rules.borrow().waves && state.rules.borrow().attack_mode {
             let count = state
                 .teams
                 .present
@@ -255,17 +255,17 @@ impl HudFragment {
         if state.after_game_over && state.is_campaign() {
             return result;
         }
-        if !state.rules.waves && state.is_campaign() {
+        if !state.rules.borrow().waves && state.is_campaign() {
             result.push_str("[lightgray]");
             result.push_str(bundle.get("sector.curcapture").unwrap());
         }
-        if !state.rules.waves {
+        if !state.rules.borrow().waves {
             return result;
         }
-        if state.rules.win_wave > 1 && state.rules.win_wave >= state.wave {
+        if state.rules.borrow().win_wave > 1 && state.rules.borrow().win_wave >= state.wave {
             result.push_str(&bundle.format(
                 "wave.cap",
-                &[&state.wave.to_string(), &state.rules.win_wave.to_string()],
+                &[&state.wave.to_string(), &state.rules.borrow().win_wave.to_string()],
             ));
         } else {
             result.push_str(&bundle.format("wave", &[&state.wave.to_string()]));
@@ -282,7 +282,7 @@ impl HudFragment {
             ));
             result.push('\n');
         }
-        if state.rules.wave_timer {
+        if state.rules.borrow().wave_timer {
             if logic.is_waiting_wave() {
                 result.push_str(bundle.get("wave.waveInProgress").unwrap());
             } else {

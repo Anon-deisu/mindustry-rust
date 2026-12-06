@@ -84,8 +84,8 @@ impl Default for ParticleWeather {
     }
 }
 impl ParticleWeather {
-    pub fn new(id: ContentId, name: impl Into<String>) -> Weather {
-        let mut weather = Weather::new(id, name);
+    pub fn new(id: ContentId, name: impl Into<String>, registry: &crate::content::ContentRegistry) -> Weather {
+        let mut weather = Weather::new(id, name, registry);
         weather.kind = WeatherKind::Particle(Self::default());
         weather
     }

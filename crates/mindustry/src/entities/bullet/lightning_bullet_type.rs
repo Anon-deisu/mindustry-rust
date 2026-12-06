@@ -3,12 +3,13 @@ use super::BulletType;
 use crate::{content::StatusEffects,graphics::Pal};
 #[derive(Clone,Debug)]
 pub struct LightningBulletType{pub base:BulletType}
-impl Default for LightningBulletType{fn default()->Self{Self::new()}}
+impl LightningBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {Self::new(registry)}}
 impl LightningBulletType{
-    pub fn new()->Self{
-        let mut base=BulletType::new(0.0,1.0);base.lifetime=1.0;base.despawn_effect="none".into();
+    pub fn new(registry: &crate::content::ContentRegistry) -> Self {
+        let mut base=BulletType::new(0.0,1.0, registry);base.lifetime=1.0;base.despawn_effect="none".into();
         base.hit_effect="hitLancer".into();base.keep_velocity=false;base.hittable=false;
-        base.status=StatusEffects::SHOCKED;base.lightning_length=25;base.lightning_length_rand=0;base.lightning_color=Pal::LANCER_LASER;
+        base.status=Some(registry.status_builtin_reference(StatusEffects::SHOCKED));base.lightning_length=25;base.lightning_length_rand=0;base.lightning_color=Pal::LANCER_LASER;
         Self{base}
     }
     pub fn calculate_range(&self)->f32{(self.lightning_length as f32+self.lightning_length_rand as f32/2.0)*6.0}

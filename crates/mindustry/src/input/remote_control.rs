@@ -199,8 +199,9 @@ pub fn building_control_select(
     if frame.players.resolve_handle(&player).dead(world, units) {
         return Ok(());
     }
+    let possession_allowed = frame.state.rules.borrow().possession_allowed;
     if frame.services.net.server()
-        && ((!frame.state.rules.possession_allowed
+        && ((!possession_allowed
             && frame.players.resolve_handle(&player).best_core(frame.state, world, units).as_ref()
                 != Some(building))
             || !allow_action(
@@ -379,8 +380,9 @@ pub fn unit_control(
         return Ok(());
     };
     let player = frame.players.player(player).reference.clone();
+    let possession_allowed = frame.state.rules.borrow().possession_allowed;
     if frame.services.net.server()
-        && (!frame.state.rules.possession_allowed
+        && (!possession_allowed
             || !allow_action(world, frame, &player, ActionType::Control, unit, None)?)
     {
         return Err(ValidateException::io(
@@ -403,7 +405,7 @@ pub fn unit_control(
                     .mark_unit_switch(Some(reference.clone()));
             }
             let before = frame.players.resolve_handle(&player).unit.clone();
-            frame.set_player_unit(world, units, &player, Some(reference.clone()))?;
+            frame.set_player_unit(world, units, combat, &player, Some(reference.clone()))?;
 
             if let Some(before) = before {
                 let previous = units.resolve_ref(world, &before, None);
@@ -461,7 +463,7 @@ pub fn unit_control(
             ));
         }
     } else {
-        frame.set_player_unit(world, units, &player, None)?;
+        frame.set_player_unit(world, units, combat, &player, None)?;
     }
 
     let mut event = UnitControlEvent::new(player, unit.cloned());
@@ -505,7 +507,7 @@ pub fn unit_clear(
             if !frame.services.net.client() {
                 let actor = frame.players.resolve_handle(&player);
                 let mut created =
-                    units.create_detached_ref(&docked, actor.team, &frame.state.rules, world)?;
+                    units.create_detached_ref(&docked, actor.team, &frame.state.rules.borrow(), world)?;
                 let previous = actor.unit(world, units).unwrap();
                 created.unit.x = previous.x;
                 created.unit.y = previous.y;
@@ -522,7 +524,7 @@ pub fn unit_clear(
                 let reference = created.unit.unit_ref();
                 drop(created.controller);
                 units.retain_removed_with_controller(created.unit, None);
-                frame.set_player_unit(world, units, &player, Some(reference.clone()))?;
+                frame.set_player_unit(world, units, combat, &player, Some(reference.clone()))?;
                 units
                     .resolve_ref_mut(world, &reference, None)
                     .spawned_by_core = true;
@@ -535,7 +537,7 @@ pub fn unit_clear(
     let actor = frame.players.resolve_handle(&player);
     let (x, y) = (actor.x, actor.y);
     frame.emit_position_effect(world, "spawn", x, y, 0.0, Color::WHITE);
-    frame.set_player_unit(world, units, &player, None)?;
+    frame.set_player_unit(world, units, combat, &player, None)?;
     frame.check_player_spawn(world, units, combat, &player)?;
     frame.players.resolve_handle_mut(&player).death_timer =
         crate::entities::comp::Player::DEATH_DELAY + 1.0;
@@ -558,8 +560,8 @@ fn allow_action(
         .values()
         .find(|connection| connection.player == Some(actor.id))
         .map(|connection| connection.id);
-    let uuid = connection.map_or("[LOCAL]", |id| {
-        frame.services.net.connections[&id].uuid.as_str()
+    let uuid = connection.map_or_else(|| "[LOCAL]".to_owned(), |id| {
+        frame.services.net.connections.get(&id).unwrap().uuid.clone()
     });
     let action = PlayerAction {
         player: Some(actor.id),
@@ -582,7 +584,7 @@ fn allow_action(
     };
     let now = now_millis();
     match frame.services.net_server.admins.allow_action(
-        uuid,
+        &uuid,
         actor.local,
         &action,
         now,
@@ -603,7 +605,7 @@ fn allow_action(
             }
             if let Some((reason, duration)) = kick {
                 let id = connection.unwrap();
-                let session = &frame.services.net.connections[&id];
+                let session = frame.services.net.connections.get(&id).unwrap();
                 if !session.kicked {
                     if duration > 0 {
                         frame.services.net_server.admins.handle_kicked(
@@ -613,6 +615,7 @@ fn allow_action(
                             now,
                         );
                     }
+                    drop(session);
                     frame.services.net.kick_message(id, &reason)?;
                     frame.services.net_server.admins.save();
                 }

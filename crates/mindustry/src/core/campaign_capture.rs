@@ -5,7 +5,7 @@ use std::io;
 
 use crate::{
     core::{Logic, World, runtime_context::{RuntimeServices, UnitFrameContext},
-        simulation_events::{ActiveGameService, CombatEventScope, SimulationEventBus,
+        simulation_events::{ActiveGameService, CombatEventScope, ScriptEventActions, SimulationEventBus,
             SimulationEventContext, SimulationEvents}},
     ctype::{ContentRef, ContentType},
     entities::{CombatWorld, UnitCombatAccess},
@@ -45,6 +45,10 @@ where
 }
 
 pub struct CaptureEventScope<'a> {
+    pub event_owners: crate::core::simulation_events::EventOwners<'a>,
+    pub actions: ScriptEventActions<'a>,
+    pub weather: &'a mut crate::entities::WeatherWorld,
+    pub scripts: crate::modding::console_event_host::ScriptEventScope<'a>,
     pub render: Option<crate::core::simulation_events::TileRenderContext<'a>>,
     pub sound: Option<&'a mut dyn crate::audio::playback::SoundPlayback>,
     pub events: &'a SimulationEventBus,
@@ -69,13 +73,23 @@ pub struct CaptureEventScope<'a> {
 pub fn register(events: &SimulationEventBus) {
     events.on(&crate::arc::events::EventListener::<SimulationEvents, SectorCaptureEvent>::new(
         |events, context, event| {
+            let CombatEventScope { combat, detached_bullet } = context.combat.as_mut().unwrap();
             context.capture.as_deref_mut().unwrap().handle(CaptureEventScope {
+                actions: context.actions.reborrow(),
+                event_owners: crate::core::simulation_events::EventOwners {
+                    units: context.detached_units.iter_mut().map(|body| &mut **body).collect(),
+                    buildings: context.detached_buildings.iter_mut().map(|body| &mut **body).collect(),
+                    bullets: context.detached_bullets.iter_mut().map(|body| &mut **body)
+                        .chain(detached_bullet.iter_mut().map(|body| &mut **body)).collect(),
+                },
+                weather: context.weather,
+                scripts: context.scripts.reborrow(),
                 render: context.render.as_mut().map(crate::core::simulation_events::TileRenderContext::reborrow),
                 sound: context.sound.as_mut().map(|host| &mut **host as &mut dyn crate::audio::playback::SoundPlayback),
                 events,
                 world: context.world,
                 units: context.units.world,
-                combat: context.combat.as_mut().unwrap().combat,
+                combat,
                 state: context.state,
                 paths: context.paths,
                 spawner: context.spawner,
@@ -107,7 +121,7 @@ pub fn fire(
 ) -> io::Result<()> {
     let Logic {
         world, units, combat, state, pathfinder, fog, players,
-        effects, spawner, physics, ..
+        effects, spawner, physics, weather, ..
     } = logic;
     let RuntimeServices {
         logic_text, marker_textures, marker_graphics,
@@ -115,9 +129,11 @@ pub fn fire(
         planets, presets, universe, registry, settings, service, achievement,
         regions, blocks, fog_renderer, minimap, player_units, local_player_id,
         command_selection, cutscene, headless, effect_viewport, sound,
+        script_events, script_tech_tree, script_mouse_world,
     } = services;
     let mut listener = |mut scope: CaptureEventScope<'_>, event: &SectorCaptureEvent| {
-        // Reborrow for this invocation before combining with captured services.
+        // The event context owns every frame borrow during dispatch. Each
+        // listener receives those same owners for only its own invocation.
         let render = scope.render.as_mut()
             .map(crate::core::simulation_events::TileRenderContext::reborrow);
         let (render_blocks, render_minimap, render_regions, render_viewport) = match render {
@@ -125,44 +141,49 @@ pub fn fire(
             None => (None, None, None, None),
         };
         let mut services = RuntimeServices {
-            logic_text: *logic_text,
-            marker_textures: *marker_textures,
-            marker_graphics: match &mut *marker_graphics { Some(graphics) => Some(&mut **graphics), None => None },
-            announcements: announcements.clone(),
-            placement: placement.clone(),
-            announcement_text: *announcement_text,
+            script_events: scope.scripts.events.clone(),
+            script_tech_tree: scope.scripts.tech_tree,
+            script_mouse_world: scope.scripts.mouse_world,
+            logic_text: scope.actions.logic_text,
+            marker_textures: scope.actions.marker_textures,
+            marker_graphics: scope.actions.marker_graphics.as_mut().map(|graphics| &mut **graphics as &mut dyn crate::graphics::objective_marker_renderer::MarkerGraphics),
+            announcements: scope.actions.announcements.clone(),
+            placement: scope.actions.placement.clone(),
+            announcement_text: scope.actions.announcement_text,
             events: scope.events.clone(),
             net: scope.net,
-            net_server,
-            net_client: net_client.as_deref_mut(),
+            net_server: &mut *scope.actions.net_server,
+            net_client: scope.actions.net_client.as_deref_mut(),
             planets: scope.planets,
             presets: scope.presets,
-            universe,
-            registry,
+            universe: &mut *scope.actions.universe,
+            registry: scope.scripts.registry,
             settings: scope.settings,
             service: scope.service,
             achievement: scope.achievement,
             regions: render_regions,
             blocks: render_blocks,
-            fog_renderer: fog_renderer.as_deref_mut(),
+            fog_renderer: scope.actions.fog_renderer.as_deref_mut(),
             minimap: render_minimap,
-            player_units: &mut **player_units,
+            player_units: &mut *scope.actions.player_units,
             local_player_id: scope.local_player_id,
-            command_selection: command_selection.clone(),
-            cutscene: cutscene.clone(),
-            headless: *headless,
+            command_selection: scope.actions.command_selection.clone(),
+            cutscene: scope.actions.cutscene.clone(),
+            headless: scope.scripts.headless,
             effect_viewport: render_viewport,
             sound: scope.sound.as_mut().map(|host| &mut **host as &mut (dyn crate::audio::playback::SoundPlayback + '_)),
         };
         let mut frame = UnitFrameContext {
+            event_owners: scope.event_owners.reborrow(),
+            weather: scope.weather,
             detached_turrets: scope.detached_turrets.clone(),
             state: scope.state,
             paths: scope.paths,
             fog: scope.fog,
             players: scope.players,
-            effects,
+            effects: &mut *scope.actions.effects,
             spawner: scope.spawner,
-            unit_physics: physics,
+            unit_physics: &mut *scope.actions.unit_physics,
             services: &mut services,
         };
         let mut units = UnitCombatAccess::new(scope.units);
@@ -172,6 +193,35 @@ pub fn fire(
         }
     };
     let mut context = SimulationEventContext {
+        detached_bullets: Vec::new(),
+        actions: ScriptEventActions {
+            effects,
+            unit_physics: physics,
+            net_server,
+            net_client: net_client.as_deref_mut(),
+            universe,
+            logic_text: *logic_text,
+            marker_textures: *marker_textures,
+            marker_graphics: marker_graphics.as_mut().map(|graphics| &mut **graphics as &mut dyn crate::graphics::objective_marker_renderer::MarkerGraphics),
+            announcements: announcements.clone(),
+            placement: placement.clone(),
+            announcement_text: *announcement_text,
+            fog_renderer: fog_renderer.as_deref_mut(),
+            player_units: &mut **player_units,
+            command_selection: command_selection.clone(),
+            cutscene: cutscene.clone(),
+            regions: *regions,
+            effect_viewport: *effect_viewport,
+        },
+        weather,
+        scripts: crate::modding::console_event_host::ScriptEventScope {
+            registry,
+            tech_tree: *script_tech_tree,
+            bundle: logic_text.bundle,
+            mouse_world: *script_mouse_world,
+            headless: *headless,
+            events: script_events.clone(),
+        },
         detached_turrets: Vec::new(),
         universe_draw: None,
         render: if *headless { None } else {
@@ -218,15 +268,17 @@ pub fn captured(
     mut control: Option<&mut dyn CampaignControlHost>,
 ) -> io::Result<()> {
     if !frame.services.net.client()
-        && frame.state.get_sector() == Some(event.sector)
-        && frame.services.planets[event.sector.planet as usize].sectors[event.sector.id as usize]
+        && frame.state.get_sector().is_some_and(|key| {
+            frame.services.planets[key.planet as usize].sector_ref(key.id) == event.sector()
+        })
+        && event.sector().borrow()
             .is_being_played(frame.state, frame.services.net.client())
     {
-        let team = frame.state.rules.wave_team;
+        let team = frame.state.rules.borrow().wave_team;
         team_cleanup::destroy_to_derelict(world, combat, units, frame, team)?;
     }
 
-    let planet = &frame.services.planets[event.sector.planet as usize];
+    let planet = &frame.services.planets[event.sector().key().planet as usize];
     if !planet.sector_capture_replacements.is_empty() {
         let mut replacements: Vec<Option<ContentRef>> =
             vec![None; frame.services.registry.count(ContentType::Block)];
@@ -244,16 +296,18 @@ pub fn captured(
                 let floor_id = world.resolve_block(&tile.floor).id;
                 if let Some(floor) = &replacements[floor_id as usize] {
                     let reference = tile.object_ref();
-                    world.set_floor_on_tile(&reference, floor.clone(), units, frame, None)?;
+                    world.set_floor_on_tile(&reference, floor.clone(), units, combat, frame, None)?;
                 }
             }
         }
     }
 
     if !frame.services.net.client() {
-        let planet = &frame.services.planets[event.sector.planet as usize];
+        let planet = &frame.services.planets[event.sector().key().planet as usize];
         if let Some(kind) = &planet.generator {
-            let sector = &planet.sectors[event.sector.id as usize];
+            let sector_reference = event.sector();
+            let sector_borrow = sector_reference.borrow();
+            let sector = &*sector_borrow;
             let mut result = Ok(());
             PlanetGeneratorRuntime::on_sector_captured_kind(kind, sector, |_| {
                 // Planet.reloadMeshAsync's original headless branch.

@@ -891,7 +891,7 @@ impl CustomRulesDialog {
         self.open_content_child_parts(rules, &logic.world.items);
     }
 
-    pub fn open_content_child_parts(&mut self, rules: &mut Rules, items: &[crate::type_::Item]) {
+    pub fn open_content_child_parts(&mut self, rules: &mut Rules, items: &crate::type_::ItemStore) {
         match self.child_request.take() {
             Some(RulesChild::Loadout) => self.loadout.show(999999, &rules.loadout, items, |_| true),
             Some(RulesChild::BannedBlocks) => self.banned_blocks.show(),
@@ -932,11 +932,11 @@ impl CustomRulesDialog {
         bundle: &Bundle,
     ) -> Option<String> {
         if self.loadout.shown {
-            match self.loadout.input(event, &mut rules.loadout, None) {
+            match self.loadout.input(event, &mut rules.loadout, None, &world.items) {
                 Some(LoadoutAction::Reset) => {
                     rules.loadout.clear();
-                    rules.loadout.push(crate::type_::ItemStack::new(
-                        crate::content::Items::COPPER,
+                    rules.loadout.push(crate::type_::ItemStackRef::from_item(
+                        crate::content::Items::copper_reference(),
                         100,
                     ));
                     self.loadout.reseed(&rules.loadout, &world.items, |_| true);

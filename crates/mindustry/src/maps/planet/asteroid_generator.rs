@@ -96,6 +96,7 @@ impl AsteroidGenerator {
         &mut self,
         world: &mut World,
         access: &mut UnitCombatAccess<'_>,
+        combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         ax: i32,
         ay: i32,
@@ -131,7 +132,7 @@ impl AsteroidGenerator {
                         ) * self.mag
                         < self.thresh
                 {
-                    world.set_floor_ref(x, y, floor.clone(), access, frame)?;
+                    world.set_floor_ref(x, y, floor.clone(), access, combat, frame)?;
                 }
             }
         }
@@ -167,7 +168,7 @@ impl AsteroidGenerator {
 
         self.seed = frame
             .state
-            .rules
+            .rules.borrow()
             .sector
             .expect("Asteroid generation requires a campaign sector")
             .planet as i32;
@@ -176,10 +177,10 @@ impl AsteroidGenerator {
         let (sx, sy) = (width / 2, height / 2);
         for index in 0..world.tiles.array.len() {
             let tile = world.tiles.geti(index);
-            world.set_floor(tile.x as i32, tile.y as i32, Blocks::EMPTY, access, frame)?;
+            world.set_floor(tile.x as i32, tile.y as i32, Blocks::EMPTY, access, combat, frame)?;
         }
         let radius = self.rand.as_mut().unwrap().random_int(30, 50);
-        self.asteroid(world, access, frame, sx, sy, radius)?;
+        self.asteroid(world, access, combat, frame, sx, sy, radius)?;
 
         let amount = self.rand.as_mut().unwrap().random_int(self.min, self.max);
         for _ in 0..amount {
@@ -187,7 +188,7 @@ impl AsteroidGenerator {
             let radius = random.random(self.rad_min, self.rad_max);
             let ax = random.random(radius, width as f32 - radius);
             let ay = random.random(radius, height as f32 - radius);
-            self.asteroid(world, access, frame, ax as i32, ay as i32, radius as i32)?;
+            self.asteroid(world, access, combat, frame, ax as i32, ay as i32, radius as i32)?;
         }
         let smalls = self
             .rand
@@ -201,7 +202,7 @@ impl AsteroidGenerator {
             let radius = random.random_int(1, 8) as f32;
             let ax = random.random(radius, width as f32 - radius);
             let ay = random.random(radius, height as f32 - radius);
-            self.asteroid(world, access, frame, ax as i32, ay as i32, radius as i32)?;
+            self.asteroid(world, access, combat, frame, ax as i32, ay as i32, radius as i32)?;
         }
 
         let (seed, floor_octaves, floor_persistence, floor_scale, floor_magnitude) =
@@ -292,7 +293,7 @@ impl AsteroidGenerator {
         )?;
         BasicGenerator::decoration(world, combat, access, frame, &mut self.base.rand, 0.017)?;
 
-        let rect = frame.services.planets[key.planet as usize].sectors[key.id as usize]
+        let rect = frame.services.planets[key.planet as usize].sectors[key.id as usize].borrow()
             .rect
             .clone();
         let noise = |x, y, octaves, falloff, scale, magnitude| {
@@ -312,6 +313,7 @@ impl AsteroidGenerator {
         BasicGenerator::ore_around(
             world,
             access,
+            combat,
             frame,
             &ore_lead,
             &stone_wall,
@@ -323,6 +325,7 @@ impl AsteroidGenerator {
         BasicGenerator::ore(
             world,
             access,
+            combat,
             frame,
             &ore_copper,
             &ferric_stone,
@@ -333,6 +336,7 @@ impl AsteroidGenerator {
         BasicGenerator::ore(
             world,
             access,
+            combat,
             frame,
             &ore_thorium,
             &beryllic_stone,
@@ -343,6 +347,7 @@ impl AsteroidGenerator {
         BasicGenerator::ore(
             world,
             access,
+            combat,
             frame,
             &ore_thorium,
             &carbon_stone,
@@ -407,21 +412,22 @@ impl AsteroidGenerator {
             size_offset * edge.y + height / 2,
             Blocks::SPAWN,
             access,
+            combat,
             frame,
         )?;
         place_launch_loadout(sx, sy, world, combat, access, frame)?;
 
-        frame.state.rules.planet_background = Some(PlanetParams {
+        frame.state.rules.borrow_mut().planet_background = Some(PlanetParams {
             planet: key.planet,
             zoom: 1.0,
             cam_pos: Vec3::new(1.2388899, 1.6047299, 2.4758825),
             ..PlanetParams::default()
         });
-        frame.state.rules.drag_multiplier = 0.7;
-        frame.state.rules.border_darkness = false;
-        frame.state.rules.waves = true;
-        frame.state.rules.hide_spawns = false;
-        frame.state.rules.spawns = Waves::generate(
+        frame.state.rules.borrow_mut().drag_multiplier = 0.7;
+        frame.state.rules.borrow_mut().border_darkness = false;
+        frame.state.rules.borrow_mut().waves = true;
+        frame.state.rules.borrow_mut().hide_spawns = false;
+        frame.state.rules.borrow_mut().spawns = Waves::generate(
             0.5,
             self.rand.as_mut().unwrap(),
             false,

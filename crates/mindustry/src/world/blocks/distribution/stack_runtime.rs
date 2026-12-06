@@ -3,7 +3,7 @@
 // Source: core/src/mindustry/world/blocks/storage/StorageBlock.java
 use super::stack_refs;
 use crate::{
-    ContentId, TeamId, TilePosition,
+    ctype::ContentRef, TeamId, TilePosition,
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, UnitCombatAccess},
 };
@@ -16,7 +16,7 @@ impl World {
     pub fn logistics_item_taken(
         &mut self,
         position: TilePosition,
-        item: ContentId,
+        item: &ContentRef,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) {
@@ -35,7 +35,7 @@ impl World {
     pub fn maximum_accepted(
         &self,
         position: TilePosition,
-        item: ContentId,
+        item: &ContentRef,
         access: &UnitCombatAccess<'_>,
         frame: &UnitFrameContext<'_, '_>,
     ) -> i32 {
@@ -45,7 +45,7 @@ impl World {
     pub fn accept_stack(
         &self,
         position: TilePosition,
-        item: ContentId,
+        item: &ContentRef,
         amount: i32,
         source_team: Option<TeamId>,
         access: &UnitCombatAccess<'_>,
@@ -67,7 +67,7 @@ impl World {
     pub fn handle_stack(
         &mut self,
         position: TilePosition,
-        item: ContentId,
+        item: &ContentRef,
         amount: i32,
         source_team: Option<TeamId>,
         combat: &mut CombatWorld,
@@ -91,7 +91,7 @@ impl World {
     pub fn remove_stack(
         &mut self,
         position: TilePosition,
-        item: ContentId,
+        item: &ContentRef,
         amount: i32,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,

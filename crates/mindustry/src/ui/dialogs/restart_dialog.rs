@@ -109,15 +109,16 @@ impl RestartDialog {
     }
 
     fn title(&self, view: &RestartView<'_>, bundle: &Bundle) -> String {
-        if view.state.rules.pvp && self.winner.is_some() {
+        if view.state.rules.borrow().pvp && self.winner.is_some() {
             let winner = Team::get(i32::from(self.winner.unwrap()));
             bundle.format(
                 "gameover.pvp",
                 &[&winner.colored_name(winner.localized(bundle))],
             )
-        } else if let Some(key) = view.state.rules.sector {
+        } else if let Some(key) = view.state.rules.borrow().sector {
             let planet = &view.planets.all[key.planet as usize];
-            let sector = &planet.sectors[key.id as usize];
+            let sector_borrow = planet.sectors[key.id as usize].borrow();
+            let sector = &*sector_borrow;
             let preset = sector.preset.map(|id| &view.presets.all[id as usize]);
             bundle.format("sector.lost", &[&sector.name(planet, preset)])
         } else {
@@ -127,7 +128,7 @@ impl RestartDialog {
 
     fn stats(&self, state: &GameState) -> Vec<(&'static str, i32, f32)> {
         let mut rows = Vec::with_capacity(6);
-        if state.rules.waves {
+        if state.rules.borrow().waves {
             rows.push(("@stats.wave", state.stats.waves_lasted, 0.0));
         }
         rows.extend([
@@ -272,7 +273,7 @@ impl RestartDialog {
                 let pressed = self.frame.pressed.take();
                 if pressed == Some(0) && self.frame.hits([(0, self.button(view), true)]) == Some(0)
                 {
-                    let command = match view.state.rules.sector {
+                    let command = match view.state.rules.borrow().sector {
                         Some(_) if view.network_client => RestartCommand::Disconnect,
                         Some(sector) => RestartCommand::ContinueCampaign(sector),
                         None => RestartCommand::Menu,
@@ -450,7 +451,7 @@ impl RestartDialog {
                 FontKind::Default,
             );
         }
-        let text = match view.state.rules.sector {
+        let text = match view.state.rules.borrow().sector {
             Some(_) if view.network_client => "@gameover.disconnect",
             Some(_) => "@continue",
             None => "@menu",

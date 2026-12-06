@@ -52,6 +52,7 @@ impl super::Application {
         let focused = self.native_text_field_id();
         if focused != self.native_text_focused_field {
             if let Some(old) = self.native_text_focused_field {
+                self.ui.console.cancel_native_repeat(old);
                 self.ui.database.cancel_native_repeat(old);
                 self.ui.mod_browser.cancel_native_repeat(old);
                 self.ui.wave_info.cancel_native_repeat(old);
@@ -79,6 +80,7 @@ impl super::Application {
 
     fn native_text_field_id(&self) -> Option<u64> {
         let ui = &self.ui;
+        if let Some(field) = ui.console.focused_text_field_id() { return Some(field); }
         if ui.loading.captures_input() || ui.error_message.text.is_some()
             || ui.menus.shown() || ui.controls.shown || ui.difficulty_guide.shown || ui.effects.shown
         { return None; }

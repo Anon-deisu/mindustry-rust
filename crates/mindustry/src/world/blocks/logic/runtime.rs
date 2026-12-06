@@ -12,7 +12,7 @@ use crate::{
     core::{World, runtime_context::UnitFrameContext},
     ctype::{ContentRef, ContentType},
     entities::unit_world::UnitWorld,
-    game::{GameState, Rules, Team},
+    game::{GameState, Rules, RulesRef, Team},
     logic::{
         AssembleError, GlobalVars, LAccess, LVar, LogicAccess, LogicExecutionError, LogicHost,
         LogicObject, Senseable, VarRef,
@@ -59,7 +59,7 @@ pub struct LogicRuntime {
     pub registry: ContentRegistry,
     pub rendering: LogicRendering,
     pub net_client: bool,
-    pub rules: Rules,
+    pub rules: RulesRef,
     pub delta: f32,
     pub unit_cache: HashMap<(crate::TeamId, ContentId), Vec<crate::entities::unit_ref::UnitRef>>,
     pub unit_timeouts: HashMap<EntityId, f32>,
@@ -81,7 +81,7 @@ impl Default for LogicRuntime {
             registry: ContentRegistry::new(),
             rendering: LogicRendering::Headless,
             net_client: false,
-            rules: Rules::default(),
+            rules: RulesRef::new(Rules::default()),
             delta: 1.0,
             unit_cache: HashMap::new(),
             unit_timeouts: HashMap::new(),
@@ -98,7 +98,6 @@ impl LogicRuntime {
         filter: &crate::maps::filters::logic_filter::LogicFilter,
         world: &mut World,
         units: &mut UnitWorld,
-        weathers: &[crate::type_::Weather],
         combat: &mut crate::entities::CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
@@ -118,7 +117,6 @@ impl LogicRuntime {
             let mut host = WorldLogicHost {
                 world,
                 units,
-                weathers,
                 combat,
                 frame,
                 runtime: &mut runtime,
@@ -144,6 +142,9 @@ impl LogicRuntime {
         let name = match object {
             LogicObject::String(text) => return text.to_vec(),
             LogicObject::Block(reference) => world.resolve_block(reference).name.as_str(),
+            LogicObject::Item(reference) => &world.items.resolve(reference).name,
+            LogicObject::Liquid(reference) => &world.liquids.resolve(reference).name,
+            LogicObject::Status(reference) => &units.status_effects.resolve(reference).name,
             LogicObject::Weather(reference) => reference.declared_name(),
             LogicObject::TeamEntry(reference) => &world.team_entries.resolve(reference).name,
             LogicObject::Access(access) => access.name(),
@@ -259,12 +260,15 @@ impl LogicRuntime {
     pub fn after_read_all(
         &mut self,
         world: &World,
-        rules: &Rules,
+        rules: &RulesRef,
         content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
         unit_exists: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> std::io::Result<()> {
         self.rules = rules.clone();
         let reference = |kind, id| content(kind, id).and_then(|id| match kind {
+            ContentType::Item => Some(self.registry.item_reference(id)),
+            ContentType::Liquid => Some(self.registry.liquid_reference(id)),
+            ContentType::Status => Some(self.registry.status_reference(id)),
             ContentType::Block => Some(world.block_ref(id)),
             ContentType::Weather => Some(self.registry.weather_reference(id)),
             ContentType::Unit => Some(self.registry.unit_reference(id)),
@@ -285,7 +289,7 @@ impl LogicRuntime {
                         unreachable!()
                     };
                     processor
-                        .finish_read(def, base, world, rules, &self.globals, content, &reference, unit_exists)
+                        .finish_read(def, base, world, &rules.borrow(), &self.globals, content, &reference, unit_exists)
                         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
                 }
                 _ => {}
@@ -505,7 +509,6 @@ impl LogicRuntime {
         &mut self,
         world: &mut World,
         units: &mut UnitWorld,
-        weathers: &[crate::type_::Weather],
         combat: &mut crate::entities::CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
@@ -513,7 +516,7 @@ impl LogicRuntime {
         self.begin_update(world, units, frame.state);
         let ids: Vec<_> = self.states.keys().copied().collect();
         for id in ids {
-            self.update_one(world, units, weathers, combat, frame, id, delta)?;
+            self.update_one(world, units, combat, frame, id, delta)?;
         }
         Ok(())
     }
@@ -521,7 +524,6 @@ impl LogicRuntime {
         &mut self,
         world: &mut World,
         units: &mut UnitWorld,
-        weathers: &[crate::type_::Weather],
         combat: &mut crate::entities::CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         id: EntityId,
@@ -555,7 +557,7 @@ impl LogicRuntime {
         let (current, max_instruction_scale) = {
             let definition = definition.borrow();
             let LogicDefinition::Processor(definition) = &*definition else { unreachable!() };
-            processor.refresh_links(definition, base, world, units, &frame.state.rules);
+            processor.refresh_links(definition, base, world, units, &frame.state.rules.borrow());
             (
                 ProcessorView::from_processor(building_reference.clone(), &processor, definition, world.resolve_block(&base.block).privileged),
                 definition.max_instruction_scale,
@@ -564,11 +566,10 @@ impl LogicRuntime {
         processor.executor.team = base.team;
         let enabled = base.enabled;
         let globals = self.globals.clone();
-        let disable_world_processors = frame.state.rules.disable_world_processors;
+        let disable_world_processors = frame.state.rules.borrow().disable_world_processors;
         let mut host = WorldLogicHost {
             world,
             units,
-            weathers,
             combat,
             frame,
             runtime: self,
@@ -685,7 +686,6 @@ impl ProcessorView {
 pub struct WorldLogicHost<'a, 'frame, 'services> {
     pub world: &'a mut World,
     pub units: &'a mut UnitWorld,
-    pub weathers: &'a [crate::type_::Weather],
     pub combat: &'a mut crate::entities::CombatWorld,
     pub frame: &'a mut UnitFrameContext<'frame, 'services>,
     pub runtime: &'a mut LogicRuntime,
@@ -807,7 +807,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 )?;
             } else {
                 crate::ai::WaveSpawner::unloaded_spawn_event_ref(
-                    self.world, self.units, &reference, self.frame,
+                    self.world, self.units, self.combat, &reference, self.frame,
                 )?;
             }
             Ok(reference)
@@ -836,6 +836,8 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 self.units,
                 &self.frame.state.rules,
                 crate::ai::WaveFrame {
+                    event_owners: self.frame.event_owners.reborrow(),
+                    weather: self.frame.weather,
                     detached_turrets: self.frame.detached_turrets.clone(),
                     combat: self.combat,
                     paths: self.frame.paths,
@@ -847,7 +849,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 },
             );
             if let Some((spawn_x, spawn_y, packed)) = point {
-                let groups = self.frame.state.rules.spawns.clone();
+                let groups = self.frame.state.rules.borrow().spawns.clone();
                 for group in groups.iter() {
                     if group.borrow().unit_type_ref().is_none() || !group.borrow().can_spawn(packed) {
                         continue;
@@ -1099,20 +1101,20 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 let config = config.borrow();
                 match &*config {
                     TurretDefinition::Item(turret) => match weapon.borrow().obj() {
-                        Some(LogicObject::Content { kind, id }) if *kind == ContentType::Item as u8 => {
-                            turret.ammo_types.iter().find_map(|&(item, bullet)| (item == *id).then_some(bullet))
+                        Some(LogicObject::Item(reference)) => {
+                            turret.bullet(reference)
                         }
                         _ => None,
                     },
                     TurretDefinition::Liquid(turret) => match weapon.borrow().obj() {
-                        Some(LogicObject::Content { kind, id }) if *kind == ContentType::Liquid as u8 => {
-                            turret.ammo_types.iter().find_map(|&(liquid, bullet)| (liquid == *id).then_some(bullet))
+                        Some(LogicObject::Liquid(reference)) => {
+                            turret.ammo_types.iter().find_map(|(liquid, bullet)| (liquid == reference).then_some(*bullet))
                         }
                         _ => None,
                     },
                     TurretDefinition::ContinuousLiquid(turret) => match weapon.borrow().obj() {
-                        Some(LogicObject::Content { kind, id }) if *kind == ContentType::Liquid as u8 => {
-                            turret.ammo_types.iter().find_map(|&(liquid, bullet)| (liquid == *id).then_some(bullet))
+                        Some(LogicObject::Liquid(reference)) => {
+                            turret.ammo_types.iter().find_map(|(liquid, bullet)| (liquid == reference).then_some(*bullet))
                         }
                         _ => None,
                     },
@@ -1154,7 +1156,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         Ok(())
     }
     fn allow_logic_data(&self) -> bool {
-        self.frame.state.rules.allow_logic_data
+        self.frame.state.rules.borrow().allow_logic_data
     }
     fn sync_variable(
         &mut self,
@@ -1239,8 +1241,9 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         let music = self.frame.services.logic_find_music(&name);
         // Asset resolution may run application code before this value is read.
         let interrupt = interrupt.borrow().bool();
+        let volume = self.frame.state.rules.borrow().music_volume;
         self.frame.services.logic_play_music(
-            &mut self.world.rng, music, interrupt, self.frame.state.rules.music_volume,
+            &mut self.world.rng, music, interrupt, volume,
         );
         Ok(())
     }
@@ -1266,7 +1269,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         let settings = &*self.frame.services.settings;
         let planets = &*self.frame.services.planets;
         let presets = self.frame.services.presets;
-        let weathers = self.weathers;
+        let weathers = &self.frame.weather.definitions;
         let graphics = self.frame.services.marker_graphics.as_mut()
             .map(|graphics| &mut **graphics as &mut dyn crate::graphics::objective_marker_renderer::MarkerGraphics);
         crate::logic::marker_control::set_marker(
@@ -1373,18 +1376,18 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             _ => return Ok(()),
         };
         let effect = match effect.borrow().obj() {
-            Some(LogicObject::Content { kind, id }) if *kind == ContentType::Status as u8 => *id,
+            Some(LogicObject::Status(reference)) => reference.clone(),
             _ => return Ok(()),
         };
         if clear {
-            self.units.resolve_ref_mut(self.world, &reference, None).unapply(effect);
+            self.units.resolve_ref_mut(self.world, &reference, None).unapply(&effect);
         } else {
             let duration = duration.borrow().numf() * 60.0;
-            let wave_team = self.frame.state.rules.wave_team;
+            let wave_team = self.frame.state.rules.borrow().wave_team;
             // Synchronous status damage and listeners use the active processor runtime.
             std::mem::swap(&mut self.world.processors, self.runtime);
             let result = self.units.apply_status_ref(
-                self.world, self.combat, &reference, effect, duration, wave_team, None, self.frame,
+                self.world, self.combat, &reference, &effect, duration, wave_team, None, self.frame,
             );
             std::mem::swap(&mut self.world.processors, self.runtime);
             result?;
@@ -1420,8 +1423,10 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
     fn set_objective_flag(&mut self, name: &[u16], value: bool) -> Result<(), LogicExecutionError> {
         let name = String::from_utf16(name)
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-        let flags = &mut self.frame.state.rules.objective_flags;
+        let rules = self.frame.state.rules.clone();
         crate::net::call::set_flag(self.frame.services.net, &name, value, || {
+            let mut rules = rules.borrow_mut();
+            let flags = &mut rules.objective_flags;
             if value {
                 flags.insert(name.clone());
             } else {
@@ -1449,7 +1454,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
     fn objective_flag(&self, name: &[u16]) -> bool {
         self.frame
             .state
-            .rules
+            .rules.borrow()
             .objective_flags
             .iter()
             .any(|flag| flag.encode_utf16().eq(name.iter().copied()))
@@ -1484,7 +1489,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             self.world,
             self.units,
             self.runtime,
-            &self.frame.state.rules,
+            &self.frame.state.rules.borrow(),
             kind,
             binds,
             output,
@@ -1527,7 +1532,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             let Some(LogicDefinition::Processor(def)) = definition_guard.as_deref() else {
                 return Ok(());
             };
-            if !def.valid_link(processor, self.world, Some(target), &self.frame.state.rules) {
+            if !def.valid_link(processor, self.world, Some(target), &self.frame.state.rules.borrow()) {
                 return Ok(());
             }
         }
@@ -1640,7 +1645,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 return Ok(());
             }
             let item = match params[0].obj() {
-                Some(LogicObject::Content { kind: 0, id }) => Some(Some(*id)),
+                Some(LogicObject::Item(reference)) => Some(Some(reference.clone())),
                 None => Some(None),
                 _ => None,
             };
@@ -1698,6 +1703,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                         y,
                         reference.clone(),
                         &mut crate::entities::UnitCombatAccess::new(self.units),
+                        self.combat,
                         self.frame,
                     );
                     std::mem::swap(&mut self.world.processors, self.runtime);
@@ -1712,6 +1718,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                         y,
                         reference.clone(),
                         &mut crate::entities::UnitCombatAccess::new(self.units),
+                        self.combat,
                         self.frame,
                     );
                     std::mem::swap(&mut self.world.processors, self.runtime);
@@ -1963,7 +1970,10 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                     .and_then(|text| text.icons.unicode(name))
                     .map_or(0, |code| code as u16))
             }
-            LogicObject::Content { kind, id } if matches!(kind, 0 | 4 | 5 | 7 | 9 | 13) => {
+            LogicObject::Item(reference) | LogicObject::Liquid(reference) | LogicObject::Status(reference) => {
+                Some(self.frame.services.logic_text.icons.unicode(reference.declared_name()).map_or(0, |code| code as u16))
+            }
+            LogicObject::Content { kind, id } if matches!(kind, 7 | 9 | 13) => {
                 Some(self.runtime.emoji_codes.get(&(*kind, *id)).copied().unwrap_or(0))
             }
             _ => None,
@@ -1983,14 +1993,16 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             LogicObject::Building(reference) => self.sense_building(reference, property, output, access),
             LogicObject::Block(reference) => {
                 let block = self.world.resolve_block(reference);
-                if let LogicObject::Content { kind: 0, id } = property {
-                    let amount = if self.frame.state.rules.infinite_resources {
+                if let LogicObject::Item(reference) = property {
+                    let amount = if self.frame.state.rules.borrow().infinite_resources {
                         0
                     } else {
-                        block.requirements.iter().find(|stack| stack.item == *id)
-                            .map_or(0, |stack| crate::arc::math::Mathf::round(
-                                stack.amount as f32 * self.frame.state.rules.build_cost_multiplier,
+                        block.requirements.iter().find_map(|stack| {
+                                            let stack = stack.borrow();
+                            (stack.item.as_ref() == Some(reference)).then(|| crate::arc::math::Mathf::round(
+                                stack.amount as f32 * self.frame.state.rules.borrow().build_cost_multiplier,
                             ))
+                        }).unwrap_or(0)
                     };
                     output.setnum(amount as f64);
                     return;
@@ -2028,17 +2040,17 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 property,
                 output,
                 self.world,
-                &self.frame.state.rules,
+                &self.frame.state.rules.borrow(),
                 self.globals,
             ),
-            LogicObject::Content { kind: 0, id } => sense_content(
-                &self.world.items[*id as usize],
+            LogicObject::Item(reference) => sense_content(
+                self.world.items.resolve(reference),
                 property,
                 output,
                 self.globals,
             ),
-            LogicObject::Content { kind: 4, id } => sense_content(
-                &self.world.liquids[*id as usize],
+            LogicObject::Liquid(reference) => sense_content(
+                self.world.liquids.resolve(reference),
                 property,
                 output,
                 self.globals,
@@ -2107,15 +2119,15 @@ impl WorldLogicHost<'_, '_, '_> {
             None => turret_state.and_then(TurretRuntime::get_payloads_state),
         };
         if let Some(state @ (PayloadState::Conveyor(_) | PayloadState::Router(_))) = payload_state {
-            let matches = match (state.payload(), property) {
-                (Some(crate::world::blocks::payloads::Payload::Build(payload)), LogicObject::Block(block)) => {
-                    payload.build.block == *block
-                }
-                (Some(crate::world::blocks::payloads::Payload::Unit(payload)), LogicObject::UnitType(reference)) => {
-                    payload.unit.type_ref.as_ref() == Some(reference)
-                }
+            let matches = state.payload().is_some_and(|payload| match property {
+                LogicObject::Block(block) => payload.building_ref().is_some_and(|build| {
+                    self.world.resolve_building_ref(self.units, &build, None).block == *block
+                }),
+                LogicObject::UnitType(reference) => payload.unit_ref().is_some_and(|unit| {
+                    self.units.resolve_ref(self.world, &unit, None).type_ref.as_ref() == Some(reference)
+                }),
                 _ => false,
-            };
+            });
             if matches {
                 output.setnum(1.0);
                 return;
@@ -2133,18 +2145,16 @@ impl WorldLogicHost<'_, '_, '_> {
             }));
             return;
         }
-        if let LogicObject::Content { kind, id } = property {
-            output.setnum(match kind {
-                0 => base
-                    .items
-                    .as_ref()
-                    .map_or(f64::NAN, |items| items.get(*id) as f64),
-                4 => base
-                    .liquids
-                    .as_ref()
-                    .map_or(f64::NAN, |liquids| liquids.get(*id) as f64),
-                _ => f64::NAN,
-            });
+        if let LogicObject::Item(item) = property {
+            output.setnum(base.items.as_ref().map_or(f64::NAN, |items| items.get(item) as f64));
+            return;
+        }
+        if let LogicObject::Liquid(liquid) = property {
+            output.setnum(base.liquids.as_ref().map_or(f64::NAN, |liquids| liquids.get(liquid) as f64));
+            return;
+        }
+        if let LogicObject::Status(_) | LogicObject::Content { .. } = property {
+            output.setnum(f64::NAN);
             return;
         }
         let LogicObject::Access(access) = property else {
@@ -2157,7 +2167,7 @@ impl WorldLogicHost<'_, '_, '_> {
         }
         if let Some((definition, state)) = unit_payload {
             if let crate::logic::senseable::SensedObject::Object(value) =
-                definition.sense_object(state, base, self.units, self.frame.state, *access)
+                definition.sense_object(state, base, self.world, self.units, self.frame.state, *access)
             {
                 output.setobj(value);
                 return;
@@ -2219,12 +2229,15 @@ impl WorldLogicHost<'_, '_, '_> {
                     return;
                 }
                 LAccess::PayloadType => {
-                    output.setobj(state.payload().and_then(|payload| match payload {
-                        crate::world::blocks::payloads::Payload::Unit(payload) => {
-                            payload.unit.type_ref.clone().map(LogicObject::UnitType)
-                        }
-                        crate::world::blocks::payloads::Payload::Build(payload) => {
-                            Some(LogicObject::Block(payload.build.block.clone()))
+                    output.setobj(state.payload().and_then(|payload| {
+                        if let Some(unit) = payload.unit_ref() {
+                            self.units.resolve_ref(self.world, &unit, None)
+                                .type_ref.clone().map(LogicObject::UnitType)
+                        } else {
+                            let build = payload.building_ref().unwrap();
+                            Some(LogicObject::Block(
+                                self.world.resolve_building_ref(self.units, &build, None).block.clone(),
+                            ))
                         }
                     }));
                     return;
@@ -2240,7 +2253,7 @@ impl WorldLogicHost<'_, '_, '_> {
             if matches!(access, LAccess::BuildX | LAccess::BuildY | LAccess::Building | LAccess::Breaking) {
                 crate::logic::unit_sense::sense(
                     self.units, &state.unit, property, output, self.world,
-                    &self.frame.state.rules, self.globals,
+                    &self.frame.state.rules.borrow(), self.globals,
                 );
                 return;
             }
@@ -2292,8 +2305,8 @@ impl WorldLogicHost<'_, '_, '_> {
                 output.setobj(
                     base.items
                         .as_ref()
-                        .and_then(|items| items.first())
-                        .map(|id| LogicObject::Content { kind: 0, id }),
+                        .and_then(|items| items.first(&self.world.items))
+                        .map(LogicObject::Item),
                 );
                 return;
             }
@@ -2308,8 +2321,8 @@ impl WorldLogicHost<'_, '_, '_> {
                         Some(crate::world::blocks::distribution::runtime::LogisticsState::Sorter(
                             sorter,
                         )) => sorter
-                            .sort_item
-                            .map(|id| LogicObject::Content { kind: 0, id }),
+                            .sort_item.clone()
+                            .map(LogicObject::Item),
                         _ => None,
                     },
                 };

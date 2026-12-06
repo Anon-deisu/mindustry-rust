@@ -11,6 +11,9 @@ use std::{cell::RefCell, rc::Rc};
 #[path = "payload_renderer_transfer.rs"]
 mod transfer;
 pub use transfer::{PayloadRenderSettings, draw_holder, draw_transfer};
+#[path = "payload_renderer_ref.rs"]
+mod reference;
+pub use reference::{draw_reference, draw_unit_reference, flush_payload_requests};
 
 struct BackendRegions<'r, B>(Rc<RefCell<&'r mut B>>);
 impl<B: RegionSource> RegionSource for BackendRegions<'_, B> {
@@ -46,7 +49,7 @@ use crate::{
             distribution::runtime::LogisticsRuntime,
             logic::runtime::LogicState,
             payloads::{
-                BuildPayload, Payload, PayloadDefinition, PayloadState, UnitPayload,
+                BuildingOwnedState, Payload, PayloadRef, PayloadDefinition, PayloadState, UnitPayload,
                 render::{PayloadDraw, PayloadTransform},
             },
         },
@@ -64,6 +67,14 @@ pub trait PayloadGraphics: RegionSource + TargetDummyDisplay {
         state: &mut LogicState,
         draw: &mut DrawList,
     ) -> Result<(), String>;
+    /// Resolve GPU work in the list that owns its recorded command indices,
+    /// after the original payload body is back in its canonical owner.
+    fn finish_payload_submission(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        draw: &mut DrawList,
+    ) -> Result<(), String>;
 }
 
 /// One frame's adapter over the canonical unit/building payload and the same
@@ -77,6 +88,9 @@ pub struct PayloadRenderer<'w, 'r, B: PayloadGraphics> {
     laser_opacity: f32,
     bridge_opacity: f32,
     error: Option<String>,
+    phase: usize,
+    resume: Option<usize>,
+    yielded: bool,
 }
 impl<'w, 'r, B: PayloadGraphics> PayloadRenderer<'w, 'r, B> {
     pub fn new(
@@ -97,11 +111,21 @@ impl<'w, 'r, B: PayloadGraphics> PayloadRenderer<'w, 'r, B> {
             laser_opacity,
             bridge_opacity,
             error: None,
+            phase: 0,
+            resume: None,
+            yielded: false,
         }
     }
 
     /// PayloadDraw mirrors Java's void draw hook. GPU failure crosses that
     /// hook here and is returned to the caller's ordinary render error path.
+    pub(super) fn at_phase(mut self, phase: usize) -> Self {
+        self.phase = phase;
+        self
+    }
+    pub(super) fn resume_phase(&self) -> Option<usize> {
+        self.yielded.then(|| self.resume.unwrap())
+    }
     pub fn finish(self) -> Result<(), String> {
         match self.error {
             Some(error) => Err(error),
@@ -123,87 +147,7 @@ impl<'w, 'r, B: PayloadGraphics> PayloadRenderer<'w, 'r, B> {
         )
     }
 
-    pub fn draw_unit(&mut self, unit: &mut Unit, definition: &UnitType, draw: &mut DrawList) {
-        let context = self.unit_context;
-        let units = self.units;
-        let game = self.game;
-        let random = Rc::clone(&self.random);
-        let backend = Rc::clone(&self.backend);
-        let mut regions = BackendRegions(Rc::clone(&backend));
-        let laser_opacity = self.laser_opacity;
-        let bridge_opacity = self.bridge_opacity;
-        let error = &mut self.error;
-        UnitRenderer::draw_with_payload(
-            unit,
-            definition,
-            &context,
-            &mut regions,
-            draw,
-            &mut |carrier, _regions, draw| {
-                if !carrier.payloads.is_empty() {
-                    let mut payload = carrier.payloads.remove(0);
-                    let previous_z = draw.z;
-                    draw.z = previous_z - 0.02;
-                    let transform = PayloadTransform {
-                        x: carrier.x,
-                        y: carrier.y,
-                        rotation: carrier.rotation,
-                    };
-                    let mut renderer = PayloadRenderer {
-                        unit_context: context,
-                        units,
-                        game,
-                        backend: Rc::clone(&backend),
-                        random: Rc::clone(&random),
-                        laser_opacity,
-                        bridge_opacity,
-                        error: None,
-                    };
-                    renderer.draw_payload(&mut payload, transform, draw);
-                    let result = renderer.finish();
-                    carrier.payloads.insert(0, payload);
-                    draw.z = previous_z;
-                    if error.is_none() {
-                        *error = result.err();
-                    }
-                }
-            },
-        );
-    }
-
-    fn draw_unit_payload(&mut self, payload: &mut UnitPayload, draw: &mut DrawList) {
-        self.draw_unit_payload_fields(&mut payload.unit, &payload.overlay, draw);
-    }
-    fn draw_unit_payload_fields(
-        &mut self,
-        unit: &mut Unit,
-        overlay: &crate::world::blocks::payloads::unit_payload::PayloadOverlayRef,
-        draw: &mut DrawList,
-    ) {
-        let elevation = unit.elevation;
-        unit.elevation = 0.0;
-        draw.scale = [1.0, 1.0];
-        let definition = self.units.resolve_unit_type(unit.type_ref());
-        self.draw_unit(unit, definition, draw);
-        unit.elevation = elevation;
-        let mut overlay = overlay.borrow_mut();
-        if overlay.time > 0.0 {
-            let previous_z = draw.z;
-            draw.z = Layer::GROUND_UNIT + 1.0;
-            let region = self
-                .backend
-                .borrow()
-                .region(overlay.region.as_deref().unwrap_or("warning"));
-            draw.color = Color::SCARLET;
-            draw.color.a = 0.8 * Interp::EXP5_OUT.apply(overlay.time);
-            draw.sprite(region.name, unit.x, unit.y, 8.0, 8.0, 0.0);
-            draw.reset();
-            overlay.time = (overlay.time - self.unit_context.delta / UnitPayload::OVERLAY_DURATION).max(0.0);
-            draw.z = previous_z;
-        }
-    }
-
-    fn draw_build_payload(&mut self, payload: &mut BuildPayload, draw: &mut DrawList) {
+    fn draw_build_payload(&mut self, payload: &mut BuildingOwnedState, draw: &mut DrawList) {
         let world = self.unit_context.world;
         let previous_z = draw.z;
         draw.z = previous_z - 0.001;
@@ -286,7 +230,7 @@ impl<'w, 'r, B: PayloadGraphics> PayloadRenderer<'w, 'r, B> {
         draw.z = previous_z;
     }
 
-    fn draw_inherited_payload(&self, payload: &BuildPayload, draw: &mut DrawList, z: f32) {
+    fn draw_inherited_payload(&self, payload: &BuildingOwnedState, draw: &mut DrawList, z: f32) {
         let block = self.unit_context.world.resolve_block(&payload.build.block);
         let regions = BackendRegions(Rc::clone(&self.backend));
         if block.draw_cached {
@@ -299,7 +243,7 @@ impl<'w, 'r, B: PayloadGraphics> PayloadRenderer<'w, 'r, B> {
         }
     }
 
-    fn draw_building_body(&mut self, payload: &mut BuildPayload, draw: &mut DrawList) {
+    fn draw_building_body(&mut self, payload: &mut BuildingOwnedState, draw: &mut DrawList) {
         let world = self.unit_context.world;
         let regions = BackendRegions(Rc::clone(&self.backend));
         let handled = if let Some(state) = payload.production.as_ref() {
@@ -351,56 +295,56 @@ impl<'w, 'r, B: PayloadGraphics> PayloadRenderer<'w, 'r, B> {
 }
 
 impl<B: PayloadGraphics> PayloadDraw for PayloadRenderer<'_, '_, B> {
-    fn draw_payload(
-        &mut self,
-        payload: &mut Payload,
-        transform: PayloadTransform,
-        draw: &mut DrawList,
-    ) {
-        payload.set(transform.x, transform.y, transform.rotation);
-        match payload {
-            Payload::Unit(payload) => self.draw_unit_payload(payload, draw),
-            Payload::Build(payload) => self.draw_build_payload(payload, draw),
+    fn draw_payload(&mut self, payload: &PayloadRef, transform: PayloadTransform, draw: &mut DrawList) {
+        draw.defer_payload(payload, transform, true);
+        self.yielded = true;
+    }
+    fn set_payload(&mut self, payload: &PayloadRef, transform: PayloadTransform, draw: &mut DrawList) {
+        draw.defer_payload(payload, transform, false);
+        self.yielded = true;
+    }
+    fn phase(&self) -> usize { self.phase }
+    fn yielded(&self) -> bool { self.yielded }
+    fn resume_at(&mut self, next_phase: usize) { self.resume = Some(next_phase); }
+    fn payload_transform(&self, payload: &PayloadRef) -> PayloadTransform {
+        match &*payload.borrow() {
+            Payload::Unit(payload) => {
+                let unit = self.units.resolve_ref(self.unit_context.world, &payload.unit, None);
+                PayloadTransform { x: unit.x, y: unit.y, rotation: unit.rotation }
+            }
+            Payload::Build(payload) => {
+                let building = self.unit_context.world.resolve_building_ref(self.units, &payload.build, None);
+                PayloadTransform { x: building.x, y: building.y, rotation: building.rotation as f32 * 90.0 }
+            }
         }
     }
-    fn payload_icon(&mut self, payload: &Payload) -> TextureRegion {
-        match payload {
-            Payload::Unit(payload) => self.unit_full_icon(payload.unit.type_ref()),
-            Payload::Build(payload) => self
-                .unit_context
-                .world
-                .resolve_block(&payload.build.block)
-                .full_icon
-                .as_ref()
-                .expect("Block full icons loaded before rendering")
-                .clone(),
+    fn payload_icon(&mut self, payload: &PayloadRef) -> TextureRegion {
+        match &*payload.borrow() {
+            Payload::Unit(payload) => {
+                let unit_type = self.units.resolve_ref(self.unit_context.world, &payload.unit, None).type_ref().clone();
+                self.unit_full_icon(&unit_type)
+            }
+            Payload::Build(payload) => {
+                let building = self.unit_context.world.resolve_building_ref(self.units, &payload.build, None);
+                self.unit_context.world.resolve_block(&building.block).full_icon.as_ref().unwrap().clone()
+            }
         }
     }
-    fn draw_payload_shadow(
-        &mut self,
-        payload: &Payload,
-        transform: PayloadTransform,
-        alpha: f32,
-        draw: &mut DrawList,
-    ) {
-        match payload {
-            Payload::Unit(payload) => UnitRenderer::draw_soft_shadow_at(
-                transform.x,
-                transform.y,
-                transform.rotation,
-                self.units.resolve_unit_type(payload.unit.type_ref()),
-                &BackendRegions(Rc::clone(&self.backend)),
-                draw,
-                self.unit_context.linear,
-                alpha,
-            ),
-            Payload::Build(payload) => Drawf::square_shadow(
-                draw,
-                transform.x,
-                transform.y,
-                self.unit_context.world.resolve_block(&payload.build.block).size as f32 * TILE_SIZE * 1.85,
-                alpha,
-            ),
+    fn draw_payload_shadow(&mut self, payload: &PayloadRef, transform: PayloadTransform, alpha: f32, draw: &mut DrawList) {
+        match &*payload.borrow() {
+            Payload::Unit(payload) => {
+                let unit = self.units.resolve_ref(self.unit_context.world, &payload.unit, None);
+                UnitRenderer::draw_soft_shadow_at(
+                    transform.x, transform.y, transform.rotation,
+                    self.units.resolve_unit_type(unit.type_ref()),
+                    &BackendRegions(Rc::clone(&self.backend)), draw, self.unit_context.linear, alpha,
+                );
+            }
+            Payload::Build(payload) => {
+                let building = self.unit_context.world.resolve_building_ref(self.units, &payload.build, None);
+                Drawf::square_shadow(draw, transform.x, transform.y,
+                    self.unit_context.world.resolve_block(&building.block).size as f32 * TILE_SIZE * 1.85, alpha);
+            }
         }
     }
     fn generated_icons(&mut self, block: &ContentRef) -> Vec<TextureRegion> {

@@ -390,7 +390,7 @@ impl LogisticsRuntime {
                 if let Some(output) = &config.output_liquid {
                     stats.add_liquid(
                         Stat::OUTPUT,
-                        output.liquid,
+                        output.liquid.clone(),
                         output.amount * (block.size * block.size) as f32 * 60.0,
                         true,
                     );
@@ -413,7 +413,7 @@ impl LogisticsRuntime {
                     );
                 }
                 if let Some(output) = &config.output_liquid {
-                    stats.add_liquid(Stat::OUTPUT, output.liquid, output.amount * 60.0, true);
+                    stats.add_liquid(Stat::OUTPUT, output.liquid.clone(), output.amount * 60.0, true);
                 }
                 if let LogisticsBlock::HeaterGenerator(config) = &*definition {
                     stats.add_number(Stat::OUTPUT, config.heat_output, StatUnit::HEAT_UNITS);

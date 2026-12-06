@@ -194,7 +194,7 @@ impl Fire {
                         fire.fireball_timer = 0.0;
                         let (x, y) = (fire.x, fire.y);
                         let rotation = world.rng.random_max(360.0);
-                        let fireball = combat.special_bullets.as_ref().unwrap().fireball;
+                        let fireball = combat.special_bullets.as_ref().unwrap().fireball.clone();
                         combat.create_net(
                             world,
                             BulletSpawn::new(fireball, crate::game::team::DERELICT, x, y, rotation),
@@ -208,7 +208,7 @@ impl Fire {
                 if fire.damage_timer >= Self::DAMAGE_DELAY {
                     fire.damage_timer = 0.0;
                     let puddle_flammability = Puddles::get(world, position).map_or(0.0, |puddle| {
-                        puddle.get_flammability(&world.liquids[puddle.liquid as usize]) / 3.0
+                        puddle.get_flammability(world.liquids.resolve(puddle.liquid.as_ref().unwrap())) / 3.0
                     });
                     world.fires.resolve_mut(&identity).puddle_flammability = puddle_flammability;
                     if let Some(building) = building {
@@ -223,6 +223,7 @@ impl Fire {
                         None,
                     )?;
                     }
+                    let burning = frame.services.registry.status_builtin_reference(StatusEffects::BURNING);
                     let area = Rect::new(x - 8.0, y - 8.0, 16.0, 16.0);
                     // Damage.damageUnits(null, ...) uses Groups.unit.intersect,
                     // whose quadtree visit order also orders status RNG draws.
@@ -231,7 +232,7 @@ impl Fire {
                         let target = units.resolve_ref(world, &unit, None);
                         let definition = units.resolve_unit_type(target.type_ref());
                         if target.is_flying()
-                            || definition.immunities.contains(&StatusEffects::BURNING)
+                            || definition.immunities.contains(&burning)
                             || !target.hittable(definition)
                             || !area.overlaps(target.hitbox.hitbox(target.x, target.y))
                         {
@@ -247,13 +248,14 @@ impl Fire {
                             true,
                             None,
                         )?;
+                        let wave_team = frame.state.rules.borrow().wave_team;
                         units.apply_status_ref(
                             world,
                             combat,
                             &unit,
-                            StatusEffects::BURNING,
+                            &burning,
                             60.0 * 5.0,
-                            frame.state.rules.wave_team,
+                            wave_team,
                             None,
                             frame,
                         )?;

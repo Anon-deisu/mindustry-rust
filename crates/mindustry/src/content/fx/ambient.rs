@@ -90,7 +90,7 @@ fn ballfire(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _:
 }
 
 fn freezing(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
-    d.color = e.world.liquids[Liquids::CRYOFLUID as usize].color;
+    d.color = e.world.liquids.resolve(&e.world.processors.registry.liquid_builtin_reference(Liquids::CRYOFLUID)).color;
     Angles::rand_len_vectors(e.id as i64, 2, 1.0 + e.fin() * 2.0, |x, y| {
         circle(d, e.x + x, e.y + y, e.fout() * 1.2)
     });
@@ -98,7 +98,7 @@ fn freezing(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _:
 
 fn melting(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
     d.color = lerp(
-        e.world.liquids[Liquids::SLAG as usize].color,
+        e.world.liquids.resolve(&e.world.processors.registry.liquid_builtin_reference(Liquids::SLAG)).color,
         Color::WHITE,
         e.fout() / 5.0 + Mathf::random_seed_range(e.id as i64, 0.12),
     );
@@ -108,7 +108,7 @@ fn melting(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: 
 }
 
 fn oily(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
-    d.color = e.world.liquids[Liquids::OIL as usize].color;
+    d.color = e.world.liquids.resolve(&e.world.processors.registry.liquid_builtin_reference(Liquids::OIL)).color;
     Angles::rand_len_vectors(e.id as i64, 2, 1.0 + e.fin() * 2.0, |x, y| {
         circle(d, e.x + x, e.y + y, e.fout())
     });
@@ -129,7 +129,7 @@ fn electrified(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer,
 }
 
 fn wet(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
-    d.color = e.world.liquids[Liquids::WATER as usize].color;
+    d.color = e.world.liquids.resolve(&e.world.processors.registry.liquid_builtin_reference(Liquids::WATER)).color;
     d.color.a = (e.fin() * 2.0).clamp(0.0, 1.0);
     circle(d, e.x, e.y, e.fout());
 }

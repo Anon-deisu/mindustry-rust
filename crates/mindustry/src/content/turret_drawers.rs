@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// Source drawer definitions, independent of ammunition/runtime registration.
-pub fn drawer(block: ContentId) -> Option<Drawer> {
+pub fn drawer(block: ContentId, registry: &crate::content::ContentRegistry) -> Option<Drawer> {
     Some(match block {
         // Blocks.java:3937
         Blocks::FUSE => DrawTurret::default().into(),
@@ -235,10 +235,7 @@ pub fn drawer(block: ContentId) -> Option<Drawer> {
                 part
             });
             draw.ammo_parts.insert(
-                crate::ctype::ContentValue::Other(crate::ctype::ContentKey {
-                    content_type: crate::ctype::ContentType::Item,
-                    id: Items::CARBIDE,
-                }),
+                crate::ctype::ContentValue::Item(registry.item_builtin_reference(Items::CARBIDE)),
                 vec![{
                     let mut part = RegionPart::new("-missile");
                     part.progress =
@@ -257,10 +254,7 @@ pub fn drawer(block: ContentId) -> Option<Drawer> {
                 }],
             );
             draw.ammo_parts.insert(
-                crate::ctype::ContentValue::Other(crate::ctype::ContentKey {
-                    content_type: crate::ctype::ContentType::Item,
-                    id: Items::PHASE_FABRIC,
-                }),
+                crate::ctype::ContentValue::Item(registry.item_builtin_reference(Items::PHASE_FABRIC)),
                 vec![{
                     let mut part = RegionPart::new("-missile-phase");
                     part.progress =
@@ -279,10 +273,7 @@ pub fn drawer(block: ContentId) -> Option<Drawer> {
                 }],
             );
             draw.ammo_parts.insert(
-                crate::ctype::ContentValue::Other(crate::ctype::ContentKey {
-                    content_type: crate::ctype::ContentType::Item,
-                    id: Items::SURGE_ALLOY,
-                }),
+                crate::ctype::ContentValue::Item(registry.item_builtin_reference(Items::SURGE_ALLOY)),
                 vec![{
                     let mut part = RegionPart::new("-missile-surge");
                     part.progress =

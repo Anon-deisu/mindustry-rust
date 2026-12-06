@@ -1,77 +1,83 @@
 {
-  "snapshot": "diagnostic122c",
+  "snapshot": "diagnostic123g",
   "executable": "Mindustry.exe",
-  "sha256": "ffb50027caf10b0e8f7d78deb31652fc4b967766873719b26a5f43d52e326b03",
-  "source_snapshot": "diagnostic122c-src",
-  "source_manifest": "target/verification/diagnostic122c-src.json",
-  "source_manifest_sha256": "95f080a90a6d3860540919685c38bcc8ffa72193e0f05d506823c6203e656589",
-  "source_files": 1859,
-  "previous_snapshot": "diagnostic117e",
-  "previous_sha256": "bcccec9ffa7df5751bc7d962f600cd5832dc8e147e2f5e424ee6964865ed0bcb",
-  "previous_artifact_record": "target/verification/root-artifact-117e.json",
+  "sha256": "ac99ee0ce445f3d6facc41e856bc065fb128b44535d2d003254dff91745a4da4",
+  "source_snapshot": "diagnostic123g-src",
+  "source_manifest": "target/verification/diagnostic123g-src.json",
+  "source_manifest_sha256": "1213d34a2685642730f637c4f1fa5d29e5c8bc68b0589f6cf1577bcfa835de4e",
+  "source_files": 1884,
+  "previous_snapshot": "diagnostic122c",
+  "previous_sha256": "ffb50027caf10b0e8f7d78deb31652fc4b967766873719b26a5f43d52e326b03",
+  "previous_artifact_record": "target/verification/root-artifact-122c.json",
   "launcher": "Play-Mindustry.cmd",
   "assets": "target/assets",
-  "updated_utc": "2026-12-06T05:41:02.642662+00:00",
+  "updated_utc": "2026-12-06T08:21:42.988354+00:00",
   "verification": [
-    "target/verification/check122c-evidence.json",
-    "target/verification/build122c-evidence.json",
-    "target/verification/build122c-server-evidence.json",
-    "target/verification/native122c-ability/run.json",
-    "target/verification/native122c-ability/join/run.json",
-    "target/verification/root-native122c-acceptance.json",
+    "target/verification/check123g-evidence.json",
+    "target/verification/build123g-evidence.json",
+    "target/verification/build123g-server-evidence.json",
+    "target/verification/native123-prep/scene123g/run.json",
+    "target/verification/native123-prep/join123g/run.json",
+    "target/verification/root-native123g-acceptance.json",
     "target/verification/root-visual-supplement122.json",
-    "target/verification/user-turret-fidelity/native122/acceptance.json"
+    "target/verification/user-turret-fidelity/native122/acceptance.json",
+    "target/verification/root-visual-supplement123.json"
   ],
-  "verified_scope": "Real PayloadSource configuration creates Quasar units; live hover displays health and shield capacity. Shield interiors now expose terrain, buildings and units with gold outlines and wave bands instead of opaque polygons;620frames exited0. Actual main-menu Join page opened with unchanged copied user settings and community servers enabled/default;220frames exited0. Workspace check,desktop and server builds completed with zero errors; no test suite added or run.",
+  "verified_scope": "123g loads the genuine123f saved four-building scene and configures PayloadSource through real Chinese search and click. ActualQuasar units spawn with visible transparent shields and health/shield-capacity hover; priorPayloadRenderer panic does not recur. RealSave/Quit clears world toMenu with no entities/buildings,then realLoad restores four buildings andQuasar IDs297..301. v13file0.msav actually contains PayloadSource configured toQuasar and all five serialized class32 IDs297..301,matching saved and loaded runtime traces. After reload an additionalQuasar308 is generated; saved IDs are distinguished from new production. Actualmain-menuJoin page opens with local/remote/community sections and no click crash;220frames normalexit0.",
   "verified": [
-    "Real PayloadSource configuration creates Quasar units; live hover displays health and shield capacity.",
-    "Shield interiors now expose terrain, buildings and units with gold outlines and wave bands instead of opaque polygons;620frames exited0.",
-    "Actual main-menu Join page opened with unchanged copied user settings and community servers enabled/default;220frames exited0.",
-    "Workspace check,desktop and server builds completed with zero errors; no test suite added or run."
+    "123g loads the genuine123f saved four-building scene and configures PayloadSource through real Chinese search and click.",
+    "ActualQuasar units spawn with visible transparent shields and health/shield-capacity hover; priorPayloadRenderer panic does not recur.",
+    "RealSave/Quit clears world toMenu with no entities/buildings,then realLoad restores four buildings andQuasar IDs297..301.",
+    "v13file0.msav actually contains PayloadSource configured toQuasar and all five serialized class32 IDs297..301,matching saved and loaded runtime traces.",
+    "After reload an additionalQuasar308 is generated; saved IDs are distinguished from new production.",
+    "Actualmain-menuJoin page opens with local/remote/community sections and no click crash;220frames normalexit0."
   ],
   "scope_limits": [
-    "Community server HTTP requests were closed by remote endpoints(os10054); server-list retrieval and connecting to servers were not accepted by this run.",
-    "Shield damage absorption/depletion and alternate animation/pixelator settings were not runtime-verified here.",
-    "Host/Menu/Schematic source changes compiled; this run does not verify schematic saving or listener mutation semantics.",
-    "Whole-game feature and turret animation parity remains incomplete."
+    "Console F8/JS was never delivered inconsole123f due foreground check failure. NoConsole read/write/Rules mutation conclusion exists.",
+    "ExactQuasar shield numeric/status/ability fields and conveyor item-module byte values were not decoded; live behavior/identity persistence scope only.",
+    "Join server discovery completion,server-list retrieval and remote connection were not exercised.",
+    "Fullgame parity remains incomplete."
   ],
-  "root_acceptance_record": "target/verification/root-native122c-acceptance.json",
-  "root_acceptance_record_sha256": "b2e35f2886f6458cb6c80307e543179445b7fd08806ecbfab1cceaad9f77ce4c",
+  "root_acceptance_record": "target/verification/root-native123g-acceptance.json",
+  "root_acceptance_record_sha256": "0a45336baafd2b3cc3565d57049a148cd2df2dff8ea9dc6578fb4d9b917a866b",
   "root_visual_approval": true,
-  "root_visual_approval_scope": "Only the explicit verified entries in the linked122c acceptance record; historical visual supplements keep their original runtime versions.",
+  "root_visual_approval_scope": "Only the explicit verified entries in the linked123g acceptance record; historical visual supplements keep their original runtime versions.",
   "native_runs": {
-    "quasar": {
-      "pid": 8632,
+    "scene_save_load": {
+      "pid": 8104,
       "exit_code": 0,
-      "frames": 620,
-      "record": "target/verification/native122c-ability/run.json",
-      "record_sha256": "6c23076858f8800282fdac5d099419e931927a493bdb544aa525169f72dc4c76"
+      "frames": 830,
+      "record": "target/verification/native123-prep/scene123g/run.json",
+      "record_sha256": "c5eadd07bcc55c822dda1bf2cc1e59e60a1b804d574a4df33b0e752e65964f7c"
     },
     "join": {
-      "pid": 41020,
+      "pid": 39212,
       "exit_code": 0,
       "frames": 220,
-      "record": "target/verification/native122c-ability/join/run.json",
-      "record_sha256": "ab289c4f2df4c1face25084164606d42c34eff7937edda5f8b0700f06a729843"
+      "record": "target/verification/native123-prep/join123g/run.json",
+      "record_sha256": "5a2741900d2805f990a61bf8024a49c6d3564f81097a551f29e95326f5c15b6e"
     }
   },
   "user_settings_unchanged": true,
   "conveyor_item_visual_acceptance": "Historical115u/117e ordinary Conveyor copper captures accepted at original5world units/20pixel quad; see root-visual-supplement122.json.",
-  "hover_preview_dimensions_acceptance": "115u conveyor header measured as original32*Scl; other preview actors not accepted.",
+  "hover_preview_dimensions_acceptance": "Historical115u Conveyor and122c PayloadSource build-menu headers match original32*S=48px; other preview actors are outside those measurements.",
   "core_relative_visual_acceptance": "Historical115t two native player-movement sequences show zero relative pixel drift; repair retained. See root-visual-supplement122.json.",
   "turret_fidelity_fixed": false,
   "turret_idle_visual_acceptance": "Historical117e Duo dual barrels and Salvo barrel/side details visible; five atlas regions matched. General turret/heat/recoil/fire scope remains open.",
   "historical_visual_supplements": {
     "root-visual-supplement122.json": "7c9cf681f5ffc9f04aeebb8f1a6143c4c525145b23187ef0caefd0111480ec6b",
-    "user-turret-fidelity/native122/acceptance.json": "4bde4d7efd3e9af16258af1b79411f82b100b573d54cb40c5a642b6ee1a88d51"
+    "user-turret-fidelity/native122/acceptance.json": "4bde4d7efd3e9af16258af1b79411f82b100b573d54cb40c5a642b6ee1a88d51",
+    "root-visual-supplement123.json": "a4599dc7c30205056e608a35272d34bc51faec43eed18fed436e069fe43833e4"
   },
   "turret_heat_origin_fix_included": true,
-  "source_conveyor_save_load_acceptance": "PENDING",
-  "join_acceptance": "Current122c actual main-menu Join regression is recorded in the linked root acceptance and native Join run.",
-  "historical_graphics_wheel_acceptance": "115u actual settings-list down/up framebuffer and OCR acceptance; fix and cumulative adapters retained122c.",
+  "save_load_acceptance": "Current123g actual Save/Quit/Load restores Quasar entity IDs and recorded placed buildings within the root acceptance scope.",
+  "console_native_acceptance": "NOT_SENT; no Console native read or write acceptance.",
+  "join_acceptance": "Current123g actual main-menu Join regression is recorded in the linked root acceptance and native Join run.",
+  "historical_graphics_wheel_acceptance": "115u actual settings-list down/up framebuffer and OCR acceptance; fix and cumulative adapters retained123g.",
   "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
-  "installed_root_sha256": "ffb50027caf10b0e8f7d78deb31652fc4b967766873719b26a5f43d52e326b03",
-  "installed_utc": "2026-12-06T05:42:25.442477+00:00",
-  "prepared_record": "target/verification/delivery122c/root-artifact-122c.prepared.json",
-  "prepared_record_sha256": "fe16870c2b70a3bb03daa72b78943c3a7d2bc516856c27557749099f8ad0e3b5"
+  "turret_additional_visual_acceptance": "Historical122c Salvo manual firing shows independent side parts, recoil, heat and cold recovery; automatic enemy targeting and all-turret parity remain outside that run. See root-visual-supplement123.json.",
+  "installed_root_sha256": "ac99ee0ce445f3d6facc41e856bc065fb128b44535d2d003254dff91745a4da4",
+  "installed_utc": "2026-12-06T08:23:33.381252+00:00",
+  "prepared_record": "target/verification/delivery123g/root-artifact-123g.prepared.json",
+  "prepared_record_sha256": "8fe9a043b0ce4e88c512035cce91c0e3ffe582830864873beca12f50cfd78df0"
 }

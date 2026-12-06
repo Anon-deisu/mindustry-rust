@@ -7,7 +7,7 @@
 // Source: core/src/mindustry/world/blocks/production/Fracker.java (SolidPump inheritance)
 //! Mining and pumping bar callbacks sample the same live or carried subtype.
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     arc::{graphics::Color, util::strings},
     core::World,
     entities::UnitWorld,
@@ -35,7 +35,7 @@ impl MiningBarKind {
     }
 
     /// Pump's liquidDrop bar is dynamic and has no unlockedNow visibility gate.
-    pub(super) fn liquid(self) -> Option<ContentId> {
+    pub(super) fn liquid(self) -> Option<ContentRef> {
         None
     }
 }
@@ -134,12 +134,12 @@ pub(super) fn sample(
             let liquid_drop = match state {
                 ProductionState::Pump { liquid_drop, .. }
                 | ProductionState::SolidPump { liquid_drop, .. }
-                | ProductionState::Fracker { liquid_drop, .. } => *liquid_drop,
+                | ProductionState::Fracker { liquid_drop, .. } => liquid_drop.as_ref(),
                 _ => unreachable!(),
             };
             match liquid_drop {
                 Some(id) => {
-                    let liquid = &world.liquids[id as usize];
+                    let liquid = world.liquids.resolve(id);
                     let amount = building.liquids.as_ref().unwrap().get(id);
                     let name = if amount <= 0.001 {
                         bundle.get("bar.liquid").unwrap()

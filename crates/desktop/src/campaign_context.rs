@@ -19,7 +19,6 @@ use mindustry::{
     },
     game::{
         Rules, Saves, StateChangeEvent, Universe,
-        event_type::{DataPatchLoadEvent, RulesLoadEvent},
     },
     graphics::{
         BlockRenderer, fog_renderer::FogRenderer, g3d::PlanetRenderer,
@@ -30,7 +29,6 @@ use mindustry::{
         save_runtime_meta::MetaWriteHooks,
     },
     maps::generators::PlanetGeneratorRuntime,
-    modding::data::Asset,
     net::Net,
     service::AchievementContext,
     type_::{Planet, SectorId, SectorPreset},
@@ -47,6 +45,9 @@ macro_rules! borrow_services {
             None => (None, None, None),
         };
         RuntimeServices {
+            script_events: $hooks.script_events.clone(),
+            script_tech_tree: $hooks.tech_tree,
+            script_mouse_world: $hooks.script_mouse_world,
             sound: Some($sound),
             logic_text,
             marker_textures,
@@ -93,8 +94,6 @@ pub struct CampaignEvents {
     pub world_load: Vec<Box<dyn FnMut(&mut Logic) -> io::Result<()>>>,
     pub save_write: Vec<Box<dyn FnMut(&mut Logic) -> io::Result<()>>>,
     pub save_load: Vec<Box<dyn FnMut(&mut Logic, bool) -> io::Result<()>>>,
-    pub rules_load: Vec<Box<dyn for<'a> FnMut(&mut RulesLoadEvent<'a>) -> io::Result<()>>>,
-    pub data_patch_load: Vec<Box<dyn for<'a> FnMut(&mut DataPatchLoadEvent<'a>) -> io::Result<()>>>,
 }
 
 /// The same synchronous SaveWriteEvent handlers used by full saves and capture saves.
@@ -105,7 +104,7 @@ pub(super) fn save_write_in_frame(
     events: &mut CampaignEvents,
 ) -> io::Result<()> {
     if !logic.network_client && logic.state.is_campaign() {
-        let planet = &services.planets[logic.state.rules.sector.unwrap().planet as usize];
+        let planet = &services.planets[logic.state.rules.borrow().sector.unwrap().planet as usize];
         planet.save_stats(
             services.planets,
             services.settings,
@@ -130,13 +129,13 @@ pub(super) fn prepare_campaign_save(
     planet_renderer: &mut PlanetRenderer,
 ) -> io::Result<()> {
     runtime_context::prepare_campaign_slices(logic, registry, planets, presets, settings)?;
-    let key = logic.state.rules.sector.unwrap();
+    let key = logic.state.rules.borrow().sector.unwrap();
     let planet = &planets[key.planet as usize];
     if let Some(kind) = &planet.generator {
         let mut result = Ok(());
         PlanetGeneratorRuntime::before_save_write_kind(
             kind,
-            &planet.sectors[key.id as usize],
+            &planet.sectors[key.id as usize].borrow(),
             |_| {
                 result = planet_renderer.reload_mesh_async(
                     planet,
@@ -190,7 +189,9 @@ pub struct DesktopCampaignHooks<'audio, 'a> {
     pub declared_sounds: mindustry::modding::declared_sounds::DeclaredSounds,
     pub planets: &'a mut Planets,
     pub presets: &'a mut SectorPresets,
-    pub tech_tree: &'a TechTree,
+    pub tech_tree: &'a dyn mindustry::modding::console_event_host::ScriptTechTree,
+    pub script_events: mindustry::modding::console_event_host::ScriptEventRegistry,
+    pub script_mouse_world: (f32, f32),
     pub settings: &'a mut Settings,
     pub universe: &'a mut Universe,
     pub saves: &'a mut Saves,
@@ -249,7 +250,7 @@ impl MetaWriteHooks for DesktopCampaignHooks<'_, '_> {
         _registry: &ContentRegistry,
     ) -> io::Result<()> {
         runtime_context::flush_tech_nodes(
-            self.tech_tree,
+            &*self.tech_tree.borrow(),
             &mut RuntimeTechContext {
                 world: &mut logic.world,
                 units: &mut logic.units,
@@ -265,7 +266,7 @@ impl MetaWriteHooks for DesktopCampaignHooks<'_, '_> {
 }
 
 impl SaveRuntimeHooks for DesktopCampaignHooks<'_, '_> {
-    fn block_post_init(&self, block: &mut mindustry::world::Block, items: &[mindustry::type_::Item]) {
+    fn block_post_init(&self, block: &mut mindustry::world::Block, items: &mindustry::type_::ItemStore) {
         block.post_init(items, &self.planets.all, mindustry::content::Planets::SUN);
     }
 
@@ -299,9 +300,9 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_, '_> {
         _registry: &ContentRegistry,
         event: StateChangeEvent,
     ) -> io::Result<()> {
-        self.saves.state_changed(event.to);
+        self.saves.state_changed(event.to());
         for listener in &mut self.events.state_changed {
-            listener(logic, event)?;
+            listener(logic, event.clone())?;
         }
         self.settings.manual_save()
     }
@@ -316,7 +317,7 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_, '_> {
             let player = logic.players.player_mut(client.player_id);
             client.input.reset(player);
             player
-                .reset(&mut logic.world, &mut logic.units, &logic.state.rules)
+                .reset(&mut logic.world, &mut logic.units, &logic.state.rules.borrow())
                 .map_err(io::Error::other)?;
         }
         self.landing_buildings.reset();
@@ -363,6 +364,8 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_, '_> {
             );
             let mut services = borrow_services!(self, registry, resources, &mut sound);
             let mut frame = UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
                 detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
@@ -390,17 +393,34 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_, '_> {
     fn rules_load_event(
         &mut self,
         logic: &mut Logic,
-        _registry: &ContentRegistry,
+        registry: &ContentRegistry,
         from_save: bool,
+        resources: mindustry::io::save_runtime::MapRuntimeResources<'_>,
     ) -> io::Result<()> {
-        let mut event = RulesLoadEvent {
-            rules: &mut logic.state.rules,
-            from_save,
-        };
-        for listener in &mut self.events.rules_load {
-            listener(&mut event)?;
-        }
-        Ok(())
+        logic.units.rules = logic.state.rules.clone();
+        logic.world.processors.rules = logic.state.rules.clone();
+        let mut event = mindustry::game::event_type::RulesLoadEvent::new(
+            logic.state.rules.clone(), from_save,
+        );
+        let result = self.with_runtime_services(logic, registry, resources, &mut |logic, services| {
+            let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
+                detached_turrets: Vec::new(),
+                state: &mut logic.state,
+                paths: &mut logic.pathfinder,
+                fog: &mut logic.fog,
+                players: &mut logic.players,
+                effects: &mut logic.effects,
+                spawner: &mut logic.spawner,
+                unit_physics: &mut logic.physics,
+                services,
+            };
+            frame.fire_event(&mut logic.world, &mut logic.units, &mut logic.combat, &mut event, None, None)
+        });
+        logic.units.rules = logic.state.rules.clone();
+        logic.world.processors.rules = logic.state.rules.clone();
+        result
     }
     fn apply_planet_rules(&mut self, sector: SectorId, rules: &mut Rules) -> io::Result<()> {
         // PendingRules.apply runs after Logic.reset and before entities are read: state is menu.
@@ -410,11 +430,5 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_, '_> {
     fn random_uuid(&mut self) -> String {
         mindustry::service::random_uuid()
     }
-    fn data_patch_load_event(&mut self, assets: &mut Vec<Asset>) -> io::Result<()> {
-        let mut event = DataPatchLoadEvent { assets };
-        for listener in &mut self.events.data_patch_load {
-            listener(&mut event)?;
-        }
-        Ok(())
-    }
+
 }

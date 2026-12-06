@@ -38,6 +38,8 @@ impl LandingBuildings {
         core_delay: f32,
     ) -> io::Result<()> {
         let mut frame = UnitFrameContext {
+            event_owners: crate::core::simulation_events::EventOwners::default(),
+            weather: &mut logic.weather,
             detached_turrets: Vec::new(),
             state: &mut logic.state,
             paths: &mut logic.pathfinder,
@@ -64,37 +66,27 @@ impl LandingBuildings {
         frame: &mut UnitFrameContext<'_, '_>,
         core_delay: f32,
     ) -> io::Result<()> {
-        let Some(sector) = frame.state.rules.sector else {
+        let Some(sector) = frame.state.rules.borrow().sector else {
             return Ok(());
         };
-        if frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
+        if frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow()
             .info
             .import_rate_cache
             .is_some()
         {
-            let sectors = &mut frame.services.planets[sector.planet as usize].sectors;
-            let (before, after) = sectors.split_at_mut(sector.id as usize);
-            let (target, after) = after.split_first_mut().unwrap();
-            let sources = before
-                .iter()
-                .chain(after.iter())
-                .filter(|source| {
-                    source.has_base(&frame.state)
-                        && source.info.destination == Some(sector)
-                        && source.info.any_exports()
-                })
-                .map(|source| &source.info);
-            target.info.refresh_import_rates(world.item_count, sources);
+            crate::game::SectorInfo::refresh_sector_import_rates(
+                sector, frame.services.planets, frame.state, world.item_count,
+            );
         }
         if !frame.services.planets[sector.planet as usize].prebuild_base {
             return Ok(());
         }
         self.0.borrow_mut().buildings.clear();
-        let radius = frame.state.rules.enemy_core_build_radius * 1.5;
+        let radius = frame.state.rules.borrow().enemy_core_build_radius * 1.5;
         let building_index = frame
             .state
             .teams
-            .get(frame.state.rules.default_team)
+            .get(frame.state.rules.borrow().default_team)
             .unwrap()
             .building_index
             .clone();
@@ -115,7 +107,7 @@ impl LandingBuildings {
         let refs: Vec<_> = frame
             .state
             .teams
-            .get(frame.state.rules.default_team)
+            .get(frame.state.rules.borrow().default_team)
             .unwrap()
             .buildings()
             .iter()
@@ -142,7 +134,7 @@ impl LandingBuildings {
             let core = core.object_ref();
             let (id, block, position) = (build.id, build.block.clone(), build.tile);
             any = true;
-            if !frame.services.net.active() && !frame.state.rules.pause_disabled {
+            if !frame.services.net.active() && !frame.state.rules.borrow().pause_disabled {
                 // Each existing take/restore pair executes that original subtype's pickedUp.
                 if let Some(state) = world.production.take_payload_state(id, &block) {
                     world.production.restore_payload_state(id, state);
@@ -187,7 +179,7 @@ impl LandingBuildings {
                 max_delay + 1.0,
                 SimulationTask::ControlLanding(LandingTask::Configure(self.clone())),
             );
-            for core in frame.state.teams.cores(frame.state.rules.default_team) {
+            for core in frame.state.teams.cores(frame.state.rules.borrow().default_team) {
                 world.timers.run(
                     core_delay,
                     SimulationTask::ControlLanding(LandingTask::Shockwave(core.clone(), radius)),
@@ -247,7 +239,7 @@ impl LandingBuildings {
         let build = world.resolve_building_ref(units, reference, None);
         let (position, block, team, rotation) =
             (build.tile, build.block.clone(), build.team, build.rotation);
-        let id = world
+        world
             .set_block_from_ref(
                 position >> 16,
                 position as i16 as i32,
@@ -260,7 +252,12 @@ impl LandingBuildings {
                 frame,
             )?
             .unwrap();
-        world.dropped_payload(id).map_err(io::Error::other)?;
+        crate::world::blocks::payloads::payload_ref_build_runtime::dropped(
+            world,
+            &mut UnitCombatAccess::new(units),
+            frame,
+            reference,
+        )?;
         Self::effects(world, units, frame, reference);
         Ok(())
     }
@@ -291,6 +288,8 @@ impl LandingBuildings {
         services: &mut RuntimeServices<'_>,
     ) -> io::Result<()> {
         let mut frame = UnitFrameContext {
+            event_owners: crate::core::simulation_events::EventOwners::default(),
+            weather: &mut logic.weather,
             detached_turrets: Vec::new(),
             state: &mut logic.state,
             paths: &mut logic.pathfinder,

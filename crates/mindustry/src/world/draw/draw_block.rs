@@ -8,7 +8,7 @@ use super::{
     DrawSoftParticles, DrawSpikes, DrawTurret, DrawWarmupRegion, DrawWeave,
 };
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     arc::math::Rand,
     core::World,
     graphics::{
@@ -34,7 +34,7 @@ pub struct DrawContext<'a> {
     pub heat_requirement: f32,
     pub lod: crate::graphics::lod::Lod,
     pub side_heat: [f32; 4],
-    pub liquid_drop: Option<ContentId>,
+    pub liquid_drop: Option<ContentRef>,
     pub output_liquids: &'a [LiquidStack],
     pub liquid_output_directions: &'a [i32],
 }
@@ -118,6 +118,23 @@ impl Default for Drawer {
     }
 }
 impl Drawer {
+    pub fn visit_resource_refs(&self, visitor: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        match &self.kind {
+            DrawerKind::Multi(multi) => { for drawer in &multi.drawers { drawer.visit_resource_refs(visitor); } },
+            DrawerKind::LiquidRegion(value) => { for liquid in &value.draw_liquid { visitor(liquid); } },
+            DrawerKind::LiquidTile(value) => { for liquid in &value.draw_liquid { visitor(liquid); } },
+            DrawerKind::Turret(value) => {
+                for liquid in &value.liquid_draw { visitor(liquid); }
+                for content in value.ammo_parts.keys() {
+                    match content {
+                        crate::ctype::ContentValue::Item(reference) | crate::ctype::ContentValue::Liquid(reference) | crate::ctype::ContentValue::Status(reference) => visitor(reference),
+                        _ => {},
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
     pub fn visit_block_refs(&self, visitor: &mut dyn FnMut(&crate::ctype::ContentRef)) {
         match &self.kind {
             DrawerKind::Multi(multi) => {

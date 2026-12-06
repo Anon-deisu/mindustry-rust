@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/logic/LExecutor.java, RadarI
 use super::{LogicAccess, LogicObject, RadarSort, RadarTarget, VarRef, radar_target::RadarUnit};
 use crate::{
-    ContentId, TeamId,
+    TeamId,
     ai::types::{ControllerState, logic_ai::ExecutionCache},
     arc::{math::Rect, util::Interval},
     core::World,
@@ -161,7 +161,7 @@ impl RadarInstruction {
                     }
                     let sensed = RadarUnitView {
                         unit,
-                        boss: units.boss_status,
+                        boss: &units.boss_status,
                     };
                     if !self.targets.iter().all(|target| target.test(team, &sensed)) {
                         continue;
@@ -238,7 +238,7 @@ pub(crate) fn building_range(
 
 struct RadarUnitView<'a> {
     unit: &'a Unit,
-    boss: ContentId,
+    boss: &'a crate::type_::StatusEffectRef,
 }
 impl RadarUnit for RadarUnitView<'_> {
     fn team(&self) -> TeamId {

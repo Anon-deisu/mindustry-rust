@@ -3,11 +3,13 @@ use super::patch_fields::{Field, PatchObject};
 use crate::{
     content::ContentRegistry,
     entities::pattern::{BarrelArray, PatternArray, PatternRef},
-    type_::{weapon_array::WeaponArray, weapon_ref::{WeaponColorRef, WeaponRef}},
+    type_::{ItemStackRef, ItemStackArrayRef, weapon_array::WeaponArray, weapon_ref::{WeaponColorRef, WeaponRef}},
 };
 
 #[derive(Clone)]
 pub(crate) enum SharedField {
+    Stack(ItemStackRef, String),
+    StackEntry(ItemStackArrayRef, usize),
     Weapon(WeaponRef, String),
     Pattern(PatternRef, String),
     Color(WeaponColorRef, String),
@@ -24,6 +26,15 @@ pub(crate) struct SharedFieldIdentity {
 impl SharedField {
     pub(crate) fn with_field<R>(&self, operation: impl FnOnce(Field<'_>) -> Result<R, String>) -> Result<R, String> {
         match self {
+            Self::Stack(reference, name) => {
+                let mut stack = reference.borrow_mut();
+                match name.as_str() {
+                    "item" => operation(Field::StackItem(&mut stack.item)),
+                    "amount" => operation(Field::I32(&mut stack.amount)),
+                    _ => Err(format!("Unknown ItemStack field '{name}'")),
+                }
+            }
+            Self::StackEntry(array, index) => operation(Field::ItemStackObject(&mut array.borrow_mut()[*index])),
             Self::Weapon(reference, name) => operation(reference.borrow_mut().field(name)?),
             Self::Pattern(reference, name) => match reference {
                 PatternRef::Single(value) => operation(value.borrow_mut().field(name)?),
@@ -43,15 +54,16 @@ impl SharedField {
     }
     pub(crate) fn identity(&self) -> Option<SharedFieldIdentity> {
         let (kind, allocation, field) = match self {
+            Self::Stack(reference, name) => (3, reference.allocation_id(), name),
             Self::Weapon(reference, name) => (0, reference.allocation_id(), name),
             Self::Pattern(reference, name) => (1, reference.allocation_id(), name),
             Self::Color(reference, name) => (2, reference.allocation_id(), name),
-            Self::WeaponEntry(..) | Self::PatternEntry(..) | Self::BarrelEntry(..) => return None,
+            Self::StackEntry(..) | Self::WeaponEntry(..) | Self::PatternEntry(..) | Self::BarrelEntry(..) => return None,
         };
         Some(SharedFieldIdentity { kind, allocation, field: field.clone() })
     }
     pub(crate) fn is_entry(&self) -> bool {
-        matches!(self, Self::WeaponEntry(..) | Self::PatternEntry(..) | Self::BarrelEntry(..))
+        matches!(self, Self::StackEntry(..) | Self::WeaponEntry(..) | Self::PatternEntry(..) | Self::BarrelEntry(..))
     }
     pub(crate) fn child(&self, name: &str, registry: &ContentRegistry) -> Result<Self, String> {
         let child = self.with_field(|field| capture_child(field, name, registry))?;
@@ -64,6 +76,14 @@ impl SharedField {
 /// assignment does not retarget a recorded child mutation/resetter.
 pub(crate) fn capture_child(field: Field<'_>, name: &str, _registry: &ContentRegistry) -> Result<SharedField, String> {
     match field {
+        Field::ItemStackObject(reference) => Ok(SharedField::Stack(
+            reference.as_ref().ok_or("Cannot resolve field on null ItemStack")?.clone(), name.to_owned(),
+        )),
+        Field::ItemStackArray(array) => {
+            if array.is_null() { return Err("Cannot resolve field on null ItemStack array".into()); }
+            let index = super::patch_fields::index(name, array.len())?;
+            Ok(SharedField::StackEntry(array.clone(), index))
+        }
         Field::WeaponRef(reference) => Ok(SharedField::Weapon(reference.clone(), name.to_owned())),
         Field::PatternRef(reference) => Ok(SharedField::Pattern(reference.clone(), name.to_owned())),
         Field::OptionalPatternRef(reference) => Ok(SharedField::Pattern(

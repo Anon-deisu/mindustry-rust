@@ -370,7 +370,7 @@ pub struct AiContext<'a> {
 }
 impl AiContext<'_> {
     pub fn unit_in_fog(&self, unit: &Unit, viewer: TeamId) -> bool {
-        if unit.team == viewer || !self.state.rules.fog {
+        if unit.team == viewer || !self.state.rules.borrow().fog {
             return false;
         }
         if unit.hit_size <= 16.0 {
@@ -378,7 +378,7 @@ impl AiContext<'_> {
                 Some(viewer),
                 unit.x,
                 unit.y,
-                &self.state.rules,
+                &self.state.rules.borrow(),
                 self.state.is_campaign(),
             )
         } else {
@@ -399,7 +399,7 @@ impl AiContext<'_> {
                     Some(viewer),
                     unit.x + x as f32 * radius,
                     unit.y + y as f32 * radius,
-                    &self.state.rules,
+                    &self.state.rules.borrow(),
                     self.state.is_campaign(),
                 )
             })
@@ -407,12 +407,12 @@ impl AiContext<'_> {
     }
     pub fn building_discovered(&self, building: &Building, viewer: TeamId) -> bool {
         let (x, y) = (building.tile_x(), building.tile_y());
-        if self.state.rules.limit_map_area
-            && self.world.get_darkness(x, y, &self.state.rules) >= 3.0
+        if self.state.rules.borrow().limit_map_area
+            && self.world.get_darkness(x, y, &self.state.rules.borrow()) >= 3.0
         {
             return false;
         }
-        if !self.state.rules.static_fog || !self.state.rules.fog {
+        if !self.state.rules.borrow().static_fog || !self.state.rules.borrow().fog {
             return true;
         }
         let size = self.world.resolve_block(&building.block).size;
@@ -421,7 +421,7 @@ impl AiContext<'_> {
                 Some(viewer),
                 x,
                 y,
-                &self.state.rules,
+                &self.state.rules.borrow(),
                 self.state.is_campaign(),
             )
         };
@@ -624,7 +624,7 @@ impl AiContext<'_> {
                 x,
                 y,
                 range,
-                self.state.rules.core_capture,
+                self.state.rules.borrow().core_capture,
                 |building| self.world.resolve_block(&building.block).priority,
                 building_predicate,
                 |building| self.building_discovered(building, team),

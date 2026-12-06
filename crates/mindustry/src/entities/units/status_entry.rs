@@ -1,8 +1,8 @@
 // Source: core/src/mindustry/entities/units/StatusEntry.java
-use crate::ContentId;
+use crate::type_::StatusEffectRef;
 #[derive(Clone, Debug)]
 pub struct StatusEntry {
-    pub effect: ContentId,
+    pub effect: Option<StatusEffectRef>,
     pub time: f32,
     pub damage_time: f32,
     pub damage_multiplier: f32,
@@ -16,7 +16,7 @@ pub struct StatusEntry {
 impl Default for StatusEntry {
     fn default() -> Self {
         Self {
-            effect: 0,
+            effect: None,
             time: 0.0,
             damage_time: 0.0,
             damage_multiplier: 1.0,
@@ -30,8 +30,8 @@ impl Default for StatusEntry {
     }
 }
 impl StatusEntry {
-    pub fn set(&mut self, effect: ContentId, time: f32) -> &mut Self {
-        self.effect = effect;
+    pub fn set(&mut self, effect: StatusEffectRef, time: f32) -> &mut Self {
+        self.effect = Some(effect);
         self.time = time;
         self
     }
@@ -72,5 +72,7 @@ impl StatusEntryRef {
     }
     pub fn borrow(&self) -> std::cell::Ref<'_, StatusEntry> { self.0.borrow() }
     pub fn borrow_mut(&self) -> std::cell::RefMut<'_, StatusEntry> { self.0.borrow_mut() }
+    pub fn allocation_id(&self) -> usize { std::rc::Rc::as_ptr(&self.0) as usize }
+    pub fn reference_count(&self) -> usize { std::rc::Rc::strong_count(&self.0) }
     pub fn ptr_eq(&self, other: &Self) -> bool { std::rc::Rc::ptr_eq(&self.0, &other.0) }
 }

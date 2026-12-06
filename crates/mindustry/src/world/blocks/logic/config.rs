@@ -70,9 +70,9 @@ impl LogicBlock {
         if data.len() > Self::MAX_COMPRESSED_LEN {
             return Ok(None);
         }
-        match read_point_config(data, transformer) {
+        match read_point_config(&data.borrow(), transformer) {
             Ok((bytes, links)) => Self::compress(&bytes, &links)
-                .map(|data| Some(Object::Bytes(data)))
+                .map(|data| Some(Object::Bytes(data.into())))
                 .map_err(LogicConfigError::Compression),
             // Java pointConfig catches only IOException; invalid array lengths
             // and the explicit maximum-length RuntimeException still escape.
@@ -108,7 +108,7 @@ impl LogicRuntime {
     /// The same configured handlers for a building owned by a payload/retired
     /// bundle. The caller resolves configuration copying before this dispatch.
     pub fn configure_payload(
-        payload: &mut crate::world::blocks::payloads::BuildPayload,
+        payload: &mut crate::world::blocks::payloads::BuildingOwnedState,
         value: &Object,
         world: &mut World,
         rules: &Rules,
@@ -179,7 +179,7 @@ impl LogicRuntime {
                 if !LogicBlock::accessible(block, rules) {
                     return Ok(true);
                 }
-                let (code, links) = read_compressed_links(world, base, data);
+                let (code, links) = read_compressed_links(world, base, &data.borrow());
                 if let Some(links) = links {
                     processor.links = links;
                 }
@@ -341,7 +341,7 @@ impl LogicRuntime {
             }
             (ConfigKind::Processor, Object::Bytes(data)) => {
                 if LogicBlock::accessible(world.blocks.resolve(&reference), rules) {
-                    configure_compressed(world, id, data, rules)?;
+                    configure_compressed(world, id, &data.borrow(), rules)?;
                 }
                 Ok(true)
             }
@@ -371,10 +371,10 @@ impl LogicRuntime {
             return Ok(Some(Object::Boolean(building.enabled)));
         }
         match world.processors.states.get(&id) {
-            Some(LogicState::Canvas(canvas)) => Ok(Some(Object::Bytes(canvas.config().to_vec()))),
+            Some(LogicState::Canvas(canvas)) => Ok(Some(Object::Bytes(canvas.config()))),
             Some(LogicState::Light(light)) => Ok(Some(Object::Integer(light.config()))),
             Some(LogicState::Processor(processor)) => {
-                processor.config(building).map(Object::Bytes).map(Some)
+                processor.config(building).map(|bytes| Object::Bytes(bytes.into())).map(Some)
             }
             Some(LogicState::Message(message)) => {
                 Ok(Some(Object::from_utf16(message.message.clone())))
@@ -397,9 +397,7 @@ impl LogicRuntime {
         detached_units: &[&crate::entities::Unit],
     ) -> io::Result<Option<Object>> {
         let parts = world.building_ref_parts(units);
-        let payload = detached_units.iter()
-            .find_map(|unit| crate::world::building_ref::find_in_unit(unit, reference))
-            .or_else(|| parts.find_payload(reference));
+        let payload = world.building_owned_state(reference);
         let building = parts.resolve(reference, detached_buildings, detached_units, &[]);
         if world.blocks.resolve(&building.block).subclass.as_deref() == Some("SwitchBlock") {
             return Ok(Some(Object::Boolean(building.enabled)));
@@ -409,9 +407,9 @@ impl LogicRuntime {
             None => world.processors.states.get(&building.id),
         };
         match state {
-            Some(LogicState::Processor(processor)) => processor.config(building).map(Object::Bytes).map(Some),
+            Some(LogicState::Processor(processor)) => processor.config(building).map(|bytes| Object::Bytes(bytes.into())).map(Some),
             Some(LogicState::Message(message)) => Ok(Some(Object::from_utf16(message.message.clone()))),
-            Some(LogicState::Canvas(canvas)) => Ok(Some(Object::Bytes(canvas.config().to_vec()))),
+            Some(LogicState::Canvas(canvas)) => Ok(Some(Object::Bytes(canvas.config()))),
             Some(LogicState::Light(light)) => Ok(Some(Object::Integer(light.config()))),
             _ => Ok(None),
         }

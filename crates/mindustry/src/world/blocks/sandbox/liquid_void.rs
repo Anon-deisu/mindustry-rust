@@ -20,7 +20,7 @@ impl LiquidVoid {
     pub fn accept_liquid(building: &Building) -> bool {
         building.enabled
     }
-    pub fn handle_liquid(building: &mut Building, liquid: ContentId, amount: f32) {
+    pub fn handle_liquid(building: &mut Building, liquid: &crate::ctype::ContentRef, amount: f32) {
         building
             .liquids
             .as_mut()

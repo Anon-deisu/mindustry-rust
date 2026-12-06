@@ -24,19 +24,21 @@ impl super::Application {
             logic.state.teams = Teams::default();
             logic.bind_team_building_indices();
             logic.players.resolve_handle_mut(&player).reset(
-                &mut logic.world, &mut logic.units, &logic.state.rules,
+                &mut logic.world, &mut logic.units, &logic.state.rules.borrow(),
             ).map_err(io::Error::other)?;
 
             // Rules.copy is the source's JSON copy. Only the editor-mode copy
-            // is new; resumeEditing receives the original owned Rules value.
-            let mut playing_rules = logic.state.rules.copy(services.registry, &logic.world.blocks, &|reference| logic.world.resolve_building_ref(&logic.units, reference, None).tile, &mindustry::io::json_io::JsonReadContext { building: &|position| logic.world.current_build_ref(position), marker_textures: services.marker_textures, unit_internal: &|reference| logic.units.resolve_unit_type(reference).internal })
+            // is new; resumeEditing receives the original Rules handle.
+            let mut playing_rules = logic.state.rules.borrow().copy(services.registry, &logic.world.blocks, &|reference| logic.world.resolve_building_ref(&logic.units, reference, None).tile, &mindustry::io::json_io::JsonReadContext { building: &|position| logic.world.current_build_ref(position), marker_textures: services.marker_textures, unit_internal: &|reference| logic.units.resolve_unit_type(reference).internal })
                 .map_err(io::Error::other)?;
             Gamemode::Editor.apply(&mut playing_rules);
-            let saved_rules = std::mem::replace(&mut logic.state.rules, playing_rules);
+            let saved_rules = std::mem::replace(&mut logic.state.rules, mindustry::game::RulesRef::new(playing_rules));
+            logic.units.rules = logic.state.rules.clone();
+            logic.world.processors.rules = logic.state.rules.clone();
             editor.preserve_rules_for_edit_in_game(saved_rules);
-            logic.state.rules.limit_map_area = false;
-            logic.state.rules.sector = None;
-            logic.state.rules.fog = false;
+            logic.state.rules.borrow_mut().limit_map_area = false;
+            logic.state.rules.borrow_mut().sector = None;
+            logic.state.rules.borrow_mut().fog = false;
             logic.state.map = Map::from_tags(HashMap::from([
                 ("name".into(), "Editor Playtesting".into()),
                 ("width".into(), logic.world.width().to_string()),
@@ -52,6 +54,8 @@ impl super::Application {
         let position = self.with_editor_simulation(|editor, logic, services| {
             {
                 let mut frame = UnitFrameContext {
+                    event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                    weather: &mut logic.weather,
                     detached_turrets: Vec::new(),
                     state: &mut logic.state,
                     paths: &mut logic.pathfinder,
@@ -62,7 +66,7 @@ impl super::Application {
                     unit_physics: &mut logic.physics,
                     services,
                 };
-                frame.set_player_unit(&mut logic.world, &mut logic.units, &player, None)?;
+                frame.set_player_unit(&mut logic.world, &mut logic.units, &mut logic.combat, &player, None)?;
             }
 
             // Java's enhanced-for uses Seq's own incrementing iterator, not
@@ -101,12 +105,14 @@ impl super::Application {
                     };
                     config.unit_type.clone()
                 }
-                None if logic.state.rules.has_env(env::SCORCHING) => logic.units.builtin_unit_type_ref(UnitTypes::EVOKE),
+                None if logic.state.rules.borrow().has_env(env::SCORCHING) => logic.units.builtin_unit_type_ref(UnitTypes::EVOKE),
                 None => logic.units.builtin_unit_type_ref(UnitTypes::ALPHA),
             };
             let current = logic.players.resolve_handle(&player);
             let (x, y) = (current.x, current.y);
             let mut frame = UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
                 detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
@@ -122,7 +128,7 @@ impl super::Application {
                 &mut UnitCreateContext { world: &mut logic.world, frame: &mut frame },
             )?;
             logic.units.resolve_ref_mut(&mut logic.world, &unit, None).spawned_by_core = true;
-            frame.set_player_unit(&mut logic.world, &mut logic.units, &player, Some(unit.clone()))?;
+            frame.set_player_unit(&mut logic.world, &mut logic.units, &mut logic.combat, &player, Some(unit.clone()))?;
             let unit = logic.units.resolve_ref(&logic.world, &unit, None);
             let current = frame.players.resolve_handle_mut(&player);
             current.x = unit.x;

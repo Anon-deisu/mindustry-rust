@@ -51,15 +51,15 @@ pub struct PointLaserBulletType {
     pub shake: f32,
 }
 
-impl Default for PointLaserBulletType {
-    fn default() -> Self {
-        Self::new()
+impl PointLaserBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(registry)
     }
 }
 
 impl PointLaserBulletType {
-    pub fn new() -> Self {
-        let mut base = BulletType::default();
+    pub fn new(registry: &crate::content::ContentRegistry) -> Self {
+        let mut base = BulletType::with_defaults(registry);
         base.remove_after_pierce = false;
         base.speed = 0.0;
         base.despawn_effect = "none".into();

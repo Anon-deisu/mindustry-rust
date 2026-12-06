@@ -101,3 +101,70 @@ impl Asset {
         }
     }
 }
+
+/// One DataAsset object. Clones retain the same subtype and mutable data body.
+#[derive(Clone)]
+pub struct AssetRef(std::rc::Rc<std::cell::RefCell<Asset>>);
+
+impl AssetRef {
+    pub fn new(asset: Asset) -> Self {
+        Self(std::rc::Rc::new(std::cell::RefCell::new(asset)))
+    }
+    pub fn borrow(&self) -> std::cell::Ref<'_, Asset> { self.0.borrow() }
+    pub fn borrow_mut(&self) -> std::cell::RefMut<'_, Asset> { self.0.borrow_mut() }
+    pub fn base(&self) -> std::cell::Ref<'_, DataAsset> {
+        std::cell::Ref::map(self.borrow(), Asset::base)
+    }
+    pub fn base_mut(&self) -> std::cell::RefMut<'_, DataAsset> {
+        std::cell::RefMut::map(self.borrow_mut(), Asset::base_mut)
+    }
+    pub fn allocation_id(&self) -> usize { std::rc::Rc::as_ptr(&self.0) as usize }
+    pub fn full_path(&self) -> String { self.borrow().full_path() }
+    pub fn compare_to(&self, other: &Self) -> std::cmp::Ordering {
+        self.borrow().compare_to(&other.borrow())
+    }
+    pub fn patch(&self) -> std::cell::Ref<'_, PatchAsset> {
+        std::cell::Ref::map(self.borrow(), |asset| match asset { Asset::Patch(value) => value, _ => unreachable!() })
+    }
+    pub fn patch_mut(&self) -> std::cell::RefMut<'_, PatchAsset> {
+        std::cell::RefMut::map(self.borrow_mut(), |asset| match asset { Asset::Patch(value) => value, _ => unreachable!() })
+    }
+    pub fn content(&self) -> std::cell::Ref<'_, ContentAsset> {
+        std::cell::Ref::map(self.borrow(), |asset| match asset { Asset::Content(value) => value, _ => unreachable!() })
+    }
+    pub fn content_mut(&self) -> std::cell::RefMut<'_, ContentAsset> {
+        std::cell::RefMut::map(self.borrow_mut(), |asset| match asset { Asset::Content(value) => value, _ => unreachable!() })
+    }
+}
+impl std::fmt::Debug for AssetRef {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_tuple("AssetRef").field(&self.allocation_id()).finish()
+    }
+}
+impl From<Asset> for AssetRef { fn from(asset: Asset) -> Self { Self::new(asset) } }
+impl PartialEq for AssetRef {
+    fn eq(&self, other: &Self) -> bool { std::rc::Rc::ptr_eq(&self.0, &other.0) }
+}
+impl Eq for AssetRef {}
+
+/// A Seq<DataAsset> has its own identity independently of its element objects.
+/// DataManager.load copies these handles into its collections, never the bodies.
+#[derive(Clone, Debug, Default)]
+pub struct AssetSeq(std::rc::Rc<std::cell::RefCell<Vec<AssetRef>>>);
+impl AssetSeq {
+    pub fn new(assets: Vec<AssetRef>) -> Self {
+        Self(std::rc::Rc::new(std::cell::RefCell::new(assets)))
+    }
+    pub fn from_assets(assets: Vec<Asset>) -> Self {
+        Self::new(assets.into_iter().map(AssetRef::new).collect())
+    }
+    pub fn borrow(&self) -> std::cell::Ref<'_, Vec<AssetRef>> { self.0.borrow() }
+    pub fn borrow_mut(&self) -> std::cell::RefMut<'_, Vec<AssetRef>> { self.0.borrow_mut() }
+    pub fn allocation_id(&self) -> usize { std::rc::Rc::as_ptr(&self.0) as usize }
+    pub fn is_empty(&self) -> bool { self.borrow().is_empty() }
+    pub fn len(&self) -> usize { self.borrow().len() }
+}
+impl PartialEq for AssetSeq {
+    fn eq(&self, other: &Self) -> bool { std::rc::Rc::ptr_eq(&self.0, &other.0) }
+}
+impl Eq for AssetSeq {}

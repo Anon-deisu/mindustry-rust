@@ -44,9 +44,9 @@ impl std::fmt::Display for UnboundBlockUnit {
 impl std::error::Error for UnboundBlockUnit {}
 
 impl BlockUnitComp {
-    pub fn new(id: EntityId, definition: &UnitType, team: TeamId) -> Self {
+    pub fn new(id: EntityId, definition: &UnitType, team: TeamId, copper: &ContentRef) -> Self {
         Self {
-            unit: Unit::new(id, definition, team),
+            unit: Unit::new(id, definition, team, copper),
             tile: None,
         }
     }

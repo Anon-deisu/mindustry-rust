@@ -118,7 +118,7 @@ impl UnitStance {
     pub fn load_all(
         registry: &mut ContentRegistry,
         commands: &mut [UnitCommand],
-        items: &[Item],
+        items: &crate::type_::ItemStore,
     ) -> Result<UnitStances, DuplicateContentName> {
         let definitions = [
             ("stop", "cancel", Some(Binding::CancelOrders), false),
@@ -200,13 +200,13 @@ pub enum UnitStanceEntry {
     Item(ItemUnitStance),
 }
 impl UnitStanceEntry {
-    pub fn localized(&self, bundle: &Bundle, items: &[Item]) -> String {
+    pub fn localized(&self, bundle: &Bundle, items: &crate::type_::ItemStore) -> String {
         match self {
             Self::Stance(stance) => stance.localized(bundle).to_owned(),
             Self::Item(stance) => stance.localized(bundle, items),
         }
     }
-    pub fn get_icon(&self, items: &[Item]) -> Drawable {
+    pub fn get_icon(&self, items: &crate::type_::ItemStore) -> Drawable {
         match self {
             Self::Stance(stance) => stance.get_icon(),
             Self::Item(stance) => stance.get_icon(items),
@@ -240,7 +240,7 @@ impl std::ops::DerefMut for UnitStanceEntry {
 #[derive(Clone, Debug, Default)]
 pub struct UnitStances {
     pub all: Vec<UnitStanceEntry>,
-    item_to_stance: HashMap<ContentId, ContentId>,
+    item_to_stance: HashMap<crate::type_::ItemRef, ContentId>,
     item_stance_ids: Vec<ContentId>,
 }
 impl UnitStances {
@@ -252,14 +252,14 @@ impl UnitStances {
         let name = registry.transform_name(&format!("item-{}", item.name));
         let id = registry.register(ContentType::UnitStance, &name)?;
         let stance = ItemUnitStance::new(id, name, item, &self.all[UnitStance::MINE_AUTO as usize]);
-        self.item_to_stance.insert(item.id, id);
+        self.item_to_stance.insert(item.reference(), id);
         self.item_stance_ids.push(id);
         self.all.push(UnitStanceEntry::Item(stance));
         Ok(id)
     }
 
-    pub fn get_by_item(&self, item: Option<ContentId>) -> Option<&ItemUnitStance> {
-        let id = self.item_to_stance.get(&item?)?;
+    pub fn get_by_item(&self, item: Option<&crate::type_::ItemRef>) -> Option<&ItemUnitStance> {
+        let id = self.item_to_stance.get(item?)?;
         Some(
             self.all[*id as usize]
                 .as_item()
@@ -301,10 +301,10 @@ impl UnitStances {
     pub fn load_after_mods(
         &mut self,
         registry: &mut ContentRegistry,
-        items: &[Item],
+        items: &crate::type_::ItemStore,
     ) -> Result<(), DuplicateContentName> {
         for item in items {
-            if self.get_by_item(Some(item.id)).is_none() {
+            if self.get_by_item(Some(&item.reference())).is_none() {
                 self.register_item(registry, item)?;
             }
         }

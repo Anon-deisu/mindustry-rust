@@ -102,8 +102,8 @@ fn reinitialize(world: &mut World, reference: &ContentRef, registry: &ContentReg
         }
     }
     block.reinitialize_consumers(
-        &world.items[..registry.count(ContentType::Item)],
-        &world.liquids[..registry.count(ContentType::Liquid)],
+        &world.items,
+        &world.liquids,
     );
 }
 
@@ -243,18 +243,18 @@ fn read_declared_using(
                 value_out
             }
             "items" | "itemsBoost" => {
-                let mut out = Consumer::Items(ConsumeItems::new(Vec::new()));
+                let mut out = Consumer::Items(ConsumeItems::new(crate::type_::ItemStackArrayRef::empty()));
                 if matches!(value, Jval::Array(_)) {
                     let Consumer::Items(items) = &mut out else {
                         unreachable!()
                     };
-                    reader.assign(Field::RequiredItems(&mut items.items), value, registry, &mut warnings)?;
+                    reader.assign(Field::ItemStackArray(&mut items.items), value, registry, &mut warnings)?;
                 } else if name == "items" && matches!(value, Jval::String(_)) {
                     let Consumer::Items(items) = &mut out else {
                         unreachable!()
                     };
                     reader.assign(
-                        Field::RequiredItems(&mut items.items),
+                        Field::ItemStackArray(&mut items.items),
                         &Jval::Array(vec![value.clone()]),
                         registry,
                         &mut warnings,
@@ -271,14 +271,8 @@ fn read_declared_using(
                     let stack = stack.unwrap();
                     Consumer::Liquid(ConsumeLiquid::new(stack.liquid, stack.amount))
                 } else {
-                    let mut out = Consumer::Liquid(ConsumeLiquid::new(-1, 0.0));
+                    let mut out = Consumer::Liquid(ConsumeLiquid::serialization());
                     fields(&mut out, value, registry, reader, &mut warnings)?;
-                    let Consumer::Liquid(liquid) = &out else {
-                        unreachable!()
-                    };
-                    if liquid.liquid < 0 {
-                        return Err("ConsumeLiquid.liquid is required".into());
-                    }
                     out
                 }
             }
@@ -434,9 +428,9 @@ fn fields(
                 charged.item_duration_multipliers = if matches!(value, Jval::Null) {
                     None
                 } else {
-                    let mut multipliers = std::collections::BTreeMap::new();
+                    let mut multipliers = std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashMap::new()));
                     reader.assign(
-                        Field::ContentFloatMap(&mut multipliers, ContentType::Item),
+                        Field::ItemMultiplierMap(&mut multipliers),
                         value,
                         registry,
                         warnings,
@@ -473,14 +467,14 @@ impl PatchObject for Consumer {
             (Self::PowerCondition(value), "usage") => Field::F32(&mut value.power.usage),
             (Self::PowerCondition(value), "capacity") => Field::F32(&mut value.power.capacity),
             (Self::PowerCondition(value), "buffered") => Field::Bool(&mut value.power.buffered),
-            (Self::Items(value), "items") => Field::RequiredItems(&mut value.items),
+            (Self::Items(value), "items") => Field::ItemStackArray(&mut value.items),
             (Self::Liquids(value), "liquids") => Field::RequiredLiquids(&mut value.liquids),
             (Self::Liquid(value), "liquid") => {
-                Field::Content(&mut value.liquid, ContentType::Liquid)
+                Field::OptionalContentRef(&mut value.liquid, ContentType::Liquid)
             }
             (Self::Liquid(value), "amount") => Field::F32(&mut value.amount),
             (Self::LandingPadLiquid(value), "liquid") => {
-                Field::Content(&mut value.liquid.liquid, ContentType::Liquid)
+                Field::OptionalContentRef(&mut value.liquid.liquid, ContentType::Liquid)
             }
             (Self::LandingPadLiquid(value), "amount") => Field::F32(&mut value.liquid.amount),
             (Self::LiquidFilter(value), "amount") => Field::F32(&mut value.amount),
@@ -507,14 +501,13 @@ impl PatchObject for Consumer {
                 Field::F32(&mut value.min_radioactivity)
             }
             (Self::ItemCharged(value), "minCharge") => Field::F32(&mut value.min_charge),
-            (Self::ItemCharged(value), "itemDurationMultipliers") => Field::ContentFloatMap(
+            (Self::ItemCharged(value), "itemDurationMultipliers") => Field::ItemMultiplierMap(
                 value.item_duration_multipliers.as_mut().ok_or(
                     "ConsumeItemCharged.itemDurationMultipliers is null",
                 )?,
-                ContentType::Item,
             ),
             (Self::ItemList(value), "itemMultipliers") => {
-                Field::ContentFloatMap(&mut value.item_multipliers, ContentType::Item)
+                Field::ItemMultiplierMap(&mut value.item_multipliers)
             }
             (_, name) => {
                 return Err(format!(

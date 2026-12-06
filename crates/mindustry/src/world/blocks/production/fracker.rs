@@ -59,7 +59,7 @@ impl FrackerBuild {
             let result = {
                 let config = definition.borrow();
                 let ProductionBlock::Fracker(block) = &*config else { unreachable!() };
-                block.pump.result
+                block.pump.result.clone()
             };
             context.dump_liquid(&mut self.pump.pump.base, result, 2.0, -1)?;
         }

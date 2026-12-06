@@ -311,7 +311,7 @@ pub fn draw_splashes(
             if let Some(tile) = world.tile_world(x, y) {
                 let floor = world.floor(&tile.floor).unwrap();
                 let base = world.resolve_block(&tile.floor);
-                if floor.liquid_drop == Some(config.liquid) {
+                if floor.liquid_drop.as_ref() == Some(&config.liquid) {
                     draw.color = base.map_color;
                     draw.color.mul(1.5);
                     draw.color.a = state.opacity;

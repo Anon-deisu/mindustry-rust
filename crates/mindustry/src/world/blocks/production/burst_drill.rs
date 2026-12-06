@@ -69,7 +69,7 @@ impl BurstDrillBuild {
         delta: f32,
         context: &mut impl ProductionContext,
     ) -> std::io::Result<()> {
-        let Some(item) = self.drill.dominant_item else {
+        let Some(item) = self.drill.dominant_item.clone() else {
             return Ok(());
         };
         if self.invert_time > 0.0 {
@@ -82,8 +82,8 @@ impl BurstDrillBuild {
         let dump_interval = context.block(definition.content_ref()).dump_time as f32
             / self.drill.base.time_scale;
         if context.dump_timer(&self.drill.base, dump_interval) {
-            let item = if self.drill.base.items.as_ref().unwrap().get(item) > 0 {
-                Some(item)
+            let item = if self.drill.base.items.as_ref().unwrap().get(&item) > 0 {
+                Some(&item)
             } else {
                 None
             };
@@ -96,7 +96,7 @@ impl BurstDrillBuild {
             let ProductionBlock::BurstDrill(block) = &*original else {
                 unreachable!()
             };
-            block.drill.get_drill_time(item, 0)
+            block.drill.get_drill_time(&item, 0)
         };
         self.smooth_progress = lerp_delta(
             self.smooth_progress,
@@ -137,7 +137,7 @@ impl BurstDrillBuild {
                 < context.block(definition.content_ref()).item_capacity
         {
             for _ in 0..self.drill.dominant_items {
-                context.offload(&mut self.drill.base, item)?;
+                context.offload(&mut self.drill.base, &item)?;
             }
             self.invert_time = 1.0;
             self.drill.progress %= drill_time;
@@ -160,7 +160,7 @@ impl BurstDrillBuild {
                     pitch_range,
                     volume,
                     spread,
-                    item,
+                    &item,
                 );
             }
         }

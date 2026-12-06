@@ -26,14 +26,14 @@ pub fn write_entity(
                 world: &logic.world,
                 units: &logic.units,
                 registry,
-                fog: logic.state.rules.fog,
+                fog: logic.state.rules.borrow().fog,
             };
             output.write_u8(writer.class_id(unit)?)?;
             crate::io::entity_sync::write_unit_sync(
                 unit,
                 &logic.world,
                 &logic.units,
-                logic.state.rules.fog,
+                logic.state.rules.borrow().fog,
                 registry,
                 logic.units.controller_ref(&logic.world, reference),
                 &mut output,
@@ -147,7 +147,7 @@ pub fn write_entity_snapshots(
     resolver: &dyn PlayerUnitResolver,
 ) -> io::Result<()> {
     let entities = logic.world.sync_entities.copy();
-    if logic.state.rules.fog {
+    if logic.state.rules.borrow().fog {
         // Source iterates Team.all, including inactive teams, in ordinal order.
         for team in 0..=u8::MAX {
             let players = logic.state.teams.get_mut(team).players.clone();
@@ -179,7 +179,7 @@ pub fn write_entity_snapshots(
         write_entities(net, logic, &entities, None, None, registry, resolver)?;
     }
     for player in logic.players.player_group.copy() {
-        if let Some((id, entities)) = net
+        let local_entities = net
             .connections
             .values()
             .find(|connection| {
@@ -187,8 +187,8 @@ pub fn write_entity_snapshots(
                     && connection.has_connected
                     && !connection.local_entities.is_empty()
             })
-            .map(|connection| (connection.id, connection.local_entities.clone()))
-        {
+            .map(|connection| (connection.id, connection.local_entities.clone()));
+        if let Some((id, entities)) = local_entities {
             write_entities(net, logic, &entities, Some(&[id]), None, registry, resolver)?;
         }
     }
@@ -291,7 +291,7 @@ pub fn read_sync_entity(
             &mut logic.world,
             &mut logic.units,
             input,
-            &logic.state.rules,
+            &logic.state.rules.borrow(),
             now,
             services.player_units,
         );

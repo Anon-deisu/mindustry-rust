@@ -14,7 +14,7 @@ pub use liquid_junction::LiquidJunctionBuild;
 pub use liquid_router::{LiquidRouter, LiquidRouterBuild};
 
 use crate::world::{Block, Building};
-use crate::{ContentId, TilePosition};
+use crate::{ctype::ContentRef, TilePosition};
 
 pub trait LiquidWorldView<K: Copy + Eq = TilePosition> {
     fn building(&self, position: K) -> &Building;
@@ -34,19 +34,19 @@ pub trait LiquidWorldView<K: Copy + Eq = TilePosition> {
         &self,
         destination: K,
         source: K,
-        liquid: ContentId,
+        liquid: &ContentRef,
     ) -> bool;
     fn liquid_destination(
         &self,
         destination: K,
         source: K,
-        liquid: ContentId,
+        liquid: &ContentRef,
     ) -> K;
 }
 
 pub trait LiquidWorld<K: Copy + Eq = TilePosition>: LiquidWorldView<K> {
     fn building_mut(&mut self, position: K) -> &mut Building;
-    fn move_liquid_forward(&mut self, position: K, leaks: bool, liquid: ContentId, frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>);
+    fn move_liquid_forward(&mut self, position: K, leaks: bool, liquid: &ContentRef, frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>);
     fn flow_timer(&mut self, position: K, interval: f32) -> bool;
 }
 

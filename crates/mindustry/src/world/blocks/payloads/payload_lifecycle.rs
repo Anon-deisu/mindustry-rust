@@ -2,7 +2,7 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadConveyor.java
 // Source: core/src/mindustry/world/blocks/payloads/BuildPayload.java
 // Source: core/src/mindustry/world/blocks/payloads/Payload.java
-use super::{Payload, PayloadState};
+use super::PayloadState;
 use crate::{
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, Unit, UnitCombatAccess},
@@ -10,7 +10,7 @@ use crate::{
 };
 use std::io;
 
-fn state<'a>(
+pub(super) fn state<'a>(
     world: &'a World,
     access: &'a UnitCombatAccess<'_>,
     reference: &BuildingRef,
@@ -35,9 +35,8 @@ fn state<'a>(
     {
         Some(&world.payloads.states[&building.id])
     } else {
-        let payload = detached_unit
-            .and_then(|unit| crate::world::building_ref::find_in_unit(unit, reference))
-            .or_else(|| block_unit_world::building_ref_parts(world, access).find_payload(reference))
+        let payload = block_unit_world::building_ref_parts(world, access)
+            .find_payload(reference)
             .unwrap();
         Some(payload.payloads.as_deref().unwrap())
     }
@@ -62,11 +61,8 @@ pub fn on_destroyed(
         detached_building.as_deref(),
     )
     .and_then(PayloadState::payload)
-    .and_then(|payload| match payload {
-        Payload::Build(payload) => Some(payload.build.object_ref()),
-        // UnitPayload inherits Payload.destroyed's empty body.
-        Payload::Unit(_) => None,
-    });
+    // UnitPayload inherits Payload.destroyed's empty body.
+    .and_then(|payload| payload.building_ref());
     if let Some(child) = child {
         block_unit_world::resolve_building_mut(
             world,

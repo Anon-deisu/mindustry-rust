@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/content/Blocks.java
-use super::{Blocks, Liquids};
+use super::{Blocks, ContentRegistry, Liquids};
 use crate::{
     arc::graphics::Color,
     graphics::{Layer, Pal},
@@ -14,6 +14,7 @@ use crate::{
 pub fn install(
     blocks: &mut BlockStore,
     runtime: &mut DefenseRuntime,
+    registry: &ContentRegistry,
     mut initialize: impl FnMut(&mut Block),
 ) {
     for id in [Blocks::DOOR, Blocks::DOOR_LARGE] {
@@ -91,7 +92,7 @@ pub fn install(
     config.base_color = Pal::REGEN;
     config.heal_percent = 4.0 / 60.0;
     let color = Color::rgba8888(0x8ca9e8ff);
-    let mut liquid = DrawLiquidTile::new(Liquids::HYDROGEN);
+    let mut liquid = DrawLiquidTile::new(registry.liquid_builtin_reference(Liquids::HYDROGEN));
     liquid.padding = 9.0 / 4.0;
     let mut glow = DrawGlowRegion::default();
     glow.color = Color::SKY;

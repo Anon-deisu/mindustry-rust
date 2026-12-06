@@ -5,7 +5,7 @@ use crate::asset_runtime::NativeAssetRuntime;
 use mindustry::{
     core::World,
     modding::{
-        data::Asset, data_asset_cache::DataAssetCache, data_manager::DataManager,
+        data::AssetSeq, data_asset_cache::DataAssetCache, data_manager::DataManager,
         data_patcher::PatchReport,
     },
 };
@@ -63,7 +63,7 @@ impl super::Application {
         Ok(report)
     }
 
-    pub(super) fn load_editor_assets(&mut self, assets: Vec<Asset>) -> io::Result<PatchReport> {
+    pub(super) fn load_editor_assets(&mut self, assets: AssetSeq) -> io::Result<PatchReport> {
         // Java DataManager.load: unapply, unload bundles/images/audio, install
         // audio/bundles/images, then apply content. The renderer borrow ends
         // between phases so real Tile.remove callbacks and atlas operations

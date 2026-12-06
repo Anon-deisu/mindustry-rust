@@ -7,7 +7,7 @@ use crate::{
     arc::settings::Settings,
     content::{ContentRegistry, Planets},
     core::Logic,
-    type_::SectorId,
+    type_::{ItemRef, SectorId},
 };
 use std::io;
 
@@ -56,7 +56,7 @@ pub fn landing_pad_configuration(
     view: &CampaignView<'_>,
 ) -> Vec<CampaignBuildAction> {
     landing_pad_actions(
-        build.config,
+        build.config.as_ref(),
         crate::world::blocks::campaign::landing_pad::LandingPadBuild::is_fake(
             building,
             &view.logic.state,
@@ -75,14 +75,14 @@ pub fn launch_pad_actions(view: &CampaignView<'_>) -> Vec<CampaignBuildAction> {
         icon: Some("upOpen"),
         enabled: true,
         command: CampaignBuildConfigCommand::ChooseLaunchDestination {
-            source: view.logic.state.rules.sector.unwrap(),
+            source: view.logic.state.rules.borrow().sector.unwrap(),
         },
     }]
 }
 
 /// `item` and `fake` are read from the canonical LandingPadBuild, not retained by this UI provider.
 pub fn landing_pad_actions(
-    item: Option<ContentId>,
+    item: Option<&ItemRef>,
     fake: bool,
     view: &CampaignView<'_>,
 ) -> Vec<CampaignBuildAction> {
@@ -91,14 +91,14 @@ pub fn landing_pad_actions(
     }
     let enabled = view.logic.state.is_campaign()
         && item.is_some_and(|item| {
-            let destination = view.logic.state.rules.sector.unwrap();
+            let destination = view.logic.state.rules.borrow().sector.unwrap();
             view.planets.all[destination.planet as usize]
                 .sectors
-                .iter()
+                .iter().map(crate::type_::SectorRef::borrow)
                 .any(|sector| {
                     sector.key != destination
                         && sector.has_base(&view.logic.state)
-                        && sector.info.has_export(item)
+                        && sector.info.has_export(view.logic.world.items.resolve(item).id)
                         && sector.info.destination != Some(destination)
                 })
         });
@@ -120,7 +120,7 @@ pub fn accelerator_command(
     if !can_launch {
         return None;
     }
-    let source = view.logic.state.rules.sector.unwrap();
+    let source = view.logic.state.rules.borrow().sector.unwrap();
     Some(CampaignBuildConfigCommand::AcceleratorLaunch {
         source,
         candidates: launch_candidates
@@ -130,21 +130,9 @@ pub fn accelerator_command(
 }
 
 fn refresh_imports(destination: SectorId, logic: &Logic, planets: &mut Planets) {
-    let sectors = &mut planets.all[destination.planet as usize].sectors;
-    let (before, after) = sectors.split_at_mut(destination.id as usize);
-    let (target, after) = after.split_first_mut().unwrap();
-    let sources = before
-        .iter()
-        .chain(after.iter())
-        .filter(|sector| {
-            sector.has_base(&logic.state)
-                && sector.info.destination == Some(destination)
-                && sector.info.any_exports()
-        })
-        .map(|sector| &sector.info);
-    target
-        .info
-        .refresh_import_rates(logic.world.item_count, sources);
+    crate::game::SectorInfo::refresh_sector_import_rates(
+        destination, &mut planets.all, &logic.state, logic.world.item_count,
+    );
 }
 
 /// Source LaunchPad's selector callback updates the current sector and invalidates the old receiver.
@@ -152,13 +140,16 @@ pub fn set_launch_destination(other: SectorId, logic: &Logic, planets: &mut Plan
     if !logic.state.is_campaign() {
         return;
     }
-    let current = logic.state.rules.sector.unwrap();
+    let current = logic.state.rules.borrow().sector.unwrap();
     if other.planet != current.planet {
         return;
     }
-    let info = &mut planets.all[current.planet as usize].sectors[current.id as usize].info;
-    let previous = info.destination;
-    info.destination = Some(other);
+    let previous = {
+        let mut sector = planets.all[current.planet as usize].sectors[current.id as usize].borrow_mut();
+        let previous = sector.info.destination;
+        sector.info.destination = Some(other);
+        previous
+    };
     if let Some(previous) = previous {
         refresh_imports(previous, logic, planets);
     }
@@ -175,16 +166,17 @@ pub fn redirect_exports(
     if !logic.state.is_campaign() {
         return Ok(());
     }
-    let destination = logic.state.rules.sector.unwrap();
+    let destination = logic.state.rules.borrow().sector.unwrap();
     let planet = &mut planets.all[destination.planet as usize];
     for sector in &mut planet.sectors {
+                let sector = &mut *sector.borrow_mut();
         if sector.has_base(&logic.state)
             && sector.key != destination
             && sector.info.has_export(item)
             && sector.info.destination != Some(destination)
         {
             sector.info.destination = Some(destination);
-            sector.save_info(&planet.unlockable.mappable.name, settings, registry, &logic.world.blocks)?;
+            sector.save_info(&planet.unlockable.mappable.name, settings, registry, &logic.world.blocks, &logic.world.items)?;
         }
     }
     refresh_imports(destination, logic, planets);
@@ -205,7 +197,7 @@ pub fn landing_pad_display(
     {
         return None;
     }
-    let current = view.logic.state.rules.sector.unwrap();
+    let current = view.logic.state.rules.borrow().sector.unwrap();
     let planet = &view.planets.all[current.planet as usize];
     if planet.campaign_rules.legacy_launch_pads {
         return Some(view.bundle.resolve("@landingpad.legacy.disabled").into());
@@ -214,6 +206,7 @@ pub fn landing_pad_display(
     let mut sources = 0;
     let mut per_second = 0.0;
     for sector in &planet.sectors {
+                let sector = &*sector.borrow();
         if sector.key == current
             || !sector.has_base(&view.logic.state)
             || sector.info.destination != Some(current)

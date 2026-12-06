@@ -30,7 +30,7 @@ use crate::{
         rpc_schema::{RpcId, RpcType},
         validate_exception::ValidateException,
     },
-    type_::{ItemStack, LiquidStack},
+    type_::{ItemStackArrayRef, LiquidRef, LiquidStack},
     world::{BuildingRef, command_building::CommandPositionRef},
 };
 use std::io;
@@ -90,15 +90,15 @@ pub enum InputCall {
     },
     SetItem {
         build: Option<BuildingRef>,
-        item: Option<ContentId>,
+        item: Option<crate::ctype::ContentRef>,
         amount: i32,
     },
     SetItems {
         build: Option<BuildingRef>,
-        items: Vec<ItemStack>,
+        items: ItemStackArrayRef,
     },
     SetTileItems {
-        item: Option<ContentId>,
+        item: Option<crate::ctype::ContentRef>,
         amount: i32,
         positions: Vec<i32>,
     },
@@ -107,7 +107,7 @@ pub enum InputCall {
     },
     SetLiquid {
         build: Option<BuildingRef>,
-        liquid: Option<ContentId>,
+        liquid: Option<LiquidRef>,
         amount: f32,
     },
     SetLiquids {
@@ -115,7 +115,7 @@ pub enum InputCall {
         liquids: Vec<LiquidStack>,
     },
     SetTileLiquids {
-        liquid: Option<ContentId>,
+        liquid: Option<LiquidRef>,
         amount: f32,
         positions: Vec<i32>,
     },
@@ -200,7 +200,7 @@ pub fn read_input_call(
             None
         } else {
             match connection {
-                Some(connection) => frame.services.net.connections[&connection].player,
+                Some(connection) => frame.services.net.connections.get(&connection).unwrap().player,
                 None => {
                     let id = input.read_i32()?;
                     frame.players.player_group.contains(id).then_some(id)
@@ -224,7 +224,7 @@ pub fn read_input_call(
                     input,
                     world,
                     units,
-                    &frame.state.rules,
+                    &frame.state.rules.borrow(),
                     frame.services.player_units,
                 )?,
             },
@@ -239,7 +239,7 @@ pub fn read_input_call(
                     input,
                     world,
                     units,
-                    &frame.state.rules,
+                    &frame.state.rules.borrow(),
                     frame.services.player_units,
                 )?,
                 pos_target: Some(type_io::read_vec2(input)?),
@@ -285,18 +285,18 @@ pub fn read_input_call(
                 item: world
                     .items
                     .get(input.read_i16()? as usize)
-                    .map(|item| item.id),
+                    .map(|item| item.reference()),
                 amount: input.read_i32()?,
             },
             RpcId::SetItems => InputCall::SetItems {
                 build: read_building(input, world)?,
-                items: type_io::read_item_stacks(input)?,
+                items: type_io::read_item_stacks(input, |id| world.items.get(id as usize).map(|item| item.reference()), &world.processors.registry.item_builtin_reference(crate::content::Items::COPPER))?,
             },
             RpcId::SetTileItems => InputCall::SetTileItems {
                 item: world
                     .items
                     .get(input.read_i16()? as usize)
-                    .map(|item| item.id),
+                    .map(|item| item.reference()),
                 amount: input.read_i32()?,
                 positions: type_io::read_ints(input)?,
             },
@@ -308,18 +308,18 @@ pub fn read_input_call(
                 liquid: world
                     .liquids
                     .get(input.read_i16()? as usize)
-                    .map(|liquid| liquid.id),
+                    .map(|liquid| liquid.reference()),
                 amount: input.read_f32()?,
             },
             RpcId::SetLiquids => InputCall::SetLiquids {
                 build: read_building(input, world)?,
-                liquids: type_io::read_liquid_stacks(input)?,
+                liquids: type_io::read_liquid_stacks(input, frame.services.registry)?,
             },
             RpcId::SetTileLiquids => InputCall::SetTileLiquids {
                 liquid: world
                     .liquids
                     .get(input.read_i16()? as usize)
-                    .map(|liquid| liquid.id),
+                    .map(|liquid| liquid.reference()),
                 amount: input.read_f32()?,
                 positions: type_io::read_ints(input)?,
             },
@@ -665,19 +665,19 @@ fn encode_call_detached(
                 amount,
             } => {
                 write_building(output, world, units, build.as_ref())?;
-                type_io::write_content_id(output, *item)?;
+                type_io::write_content_id(output, item.as_ref().map(|item| world.items.resolve(item).id))?;
                 output.write_i32(*amount)
             }
             InputCall::SetItems { build, items } => {
                 write_building(output, world, units, build.as_ref())?;
-                type_io::write_item_stacks(output, items)
+                type_io::write_item_stacks(output, items, |item| world.items.resolve(item).id)
             }
             InputCall::SetTileItems {
                 item,
                 amount,
                 positions,
             } => {
-                type_io::write_content_id(output, *item)?;
+                type_io::write_content_id(output, item.as_ref().map(|item| world.items.resolve(item).id))?;
                 output.write_i32(*amount)?;
                 type_io::write_ints(output, positions)
             }
@@ -690,7 +690,7 @@ fn encode_call_detached(
                 amount,
             } => {
                 write_building(output, world, units, build.as_ref())?;
-                type_io::write_content_id(output, *liquid)?;
+                type_io::write_content_id(output, liquid.as_ref().map(|liquid| liquid.id()))?;
                 output.write_f32(*amount)
             }
             InputCall::SetLiquids { build, liquids } => {
@@ -702,7 +702,7 @@ fn encode_call_detached(
                 amount,
                 positions,
             } => {
-                type_io::write_content_id(output, *liquid)?;
+                type_io::write_content_id(output, liquid.as_ref().map(|liquid| liquid.id()))?;
                 output.write_f32(*amount)?;
                 type_io::write_ints(output, positions)
             }
@@ -724,14 +724,15 @@ fn input_body(
         }
         InputCall::TileTap { tile } => {
             if let Some(tile) = tile {
+                let mut event = TapEvent::new(
+                    player.map(|id| frame.players.player(id).reference.clone()),
+                    world.tile_at(*tile).unwrap().object_ref(),
+                );
                 frame.fire_combat_event(
                     world,
                     units,
                     combat,
-                    &mut TapEvent {
-                        player,
-                        tile: *tile,
-                    },
+                    &mut event,
                     None,
                     None,
                     None,
@@ -768,7 +769,7 @@ fn input_body(
                 return Ok(());
             };
             let unit = units.resolve_ref(world, reference, None);
-            if frame.services.net.server() && unit.stack.amount <= 0 {
+            if frame.services.net.server() && unit.stack.borrow().amount <= 0 {
                 return Err(ValidateException::io(
                     player.id,
                     "Player cannot drop an item.",
@@ -784,7 +785,7 @@ fn input_body(
                         rotation: *angle,
                         color: Color::WHITE,
                         data: Some(std::rc::Rc::new(crate::entities::effect::ItemEffectData {
-                            item: unit.stack.item,
+                            item: world.items.resolve(unit.stack.borrow().item.as_ref().unwrap()).id,
                         })),
                         parent: None,
                     },
@@ -812,6 +813,7 @@ fn input_body(
             frame,
             world,
             units,
+            combat,
             player,
             unit_ids,
             build_target.as_ref(),
@@ -891,7 +893,7 @@ fn input_body(
         } => {
             if let Some(build) = build {
                 if let Some(items) = &mut world.resolve_building_ref_mut(units, build, None).items {
-                    items.set(item.unwrap(), *amount);
+                    items.set(item.as_ref().unwrap(), *amount);
                 }
             }
             Ok(())
@@ -901,7 +903,7 @@ fn input_body(
                 if let Some(module) = &mut world.resolve_building_ref_mut(units, build, None).items
                 {
                     for stack in items {
-                        module.set(stack.item, stack.amount);
+                        module.set(stack.borrow().item.as_ref().unwrap(), stack.amount());
                     }
                 }
             }
@@ -915,7 +917,7 @@ fn input_body(
             for &position in positions {
                 if let Some(build) = world.build_at_mut(position) {
                     if let Some(items) = &mut build.items {
-                        items.set(item.unwrap(), *amount);
+                        items.set(item.as_ref().unwrap(), *amount);
                     }
                 }
             }
@@ -938,7 +940,7 @@ fn input_body(
                 if let Some(liquids) =
                     &mut world.resolve_building_ref_mut(units, build, None).liquids
                 {
-                    liquids.set(liquid.unwrap(), *amount);
+                    liquids.set(liquid.as_ref().unwrap(), *amount);
                 }
             }
             Ok(())
@@ -949,7 +951,7 @@ fn input_body(
                     &mut world.resolve_building_ref_mut(units, build, None).liquids
                 {
                     for stack in liquids {
-                        module.set(stack.liquid, stack.amount);
+                        module.set(&stack.liquid, stack.amount);
                     }
                 }
             }
@@ -963,7 +965,7 @@ fn input_body(
             for &position in positions {
                 if let Some(build) = world.build_at_mut(position) {
                     if let Some(liquids) = &mut build.liquids {
-                        liquids.set(liquid.unwrap(), *amount);
+                        liquids.set(liquid.as_ref().unwrap(), *amount);
                     }
                 }
             }
@@ -1021,10 +1023,10 @@ pub(crate) fn allow_action(
         .player
         .is_none_or(|player| frame.players.player(player).local);
     let uuid = connection
-        .map(|id| frame.services.net.connections[&id].uuid.as_str())
-        .unwrap_or("");
+        .map(|id| frame.services.net.connections.get(&id).unwrap().uuid.clone())
+        .unwrap_or_default();
     match frame.services.net_server.admins.allow_action(
-        uuid,
+        &uuid,
         local,
         action,
         now_millis(),
@@ -1043,13 +1045,14 @@ pub(crate) fn allow_action(
                     )?;
                 }
                 if let Some((message, duration)) = kick {
-                    let session = &frame.services.net.connections[&connection];
+                    let session = frame.services.net.connections.get(&connection).unwrap();
                     frame.services.net_server.admins.handle_kicked(
                         &session.uuid,
                         &session.address,
                         duration,
                         now_millis(),
                     );
+                    drop(session);
                     frame.services.net.kick_message(connection, &message)?;
                     frame.services.net_server.admins.save();
                 }
@@ -1082,7 +1085,7 @@ fn can_interact_detached(
             frame.players.player(player).team,
             world.resolve_building_ref_with_detached(units, build, &[], detached_unit.as_slice(), &[]).team,
         )
-    }) || frame.state.rules.editor
+    }) || frame.state.rules.borrow().editor
 }
 
 fn tile_config_body(
@@ -1107,6 +1110,7 @@ fn tile_config_body_detached(
     value: &Object,
     mut detached_unit: Option<&mut crate::entities::Unit>,
 ) -> io::Result<()> {
+    let event_player = player.map(|id| frame.players.player(id).reference.clone());
     let Some(build) = build else {
         if frame.services.net.server() {
             return Err(ValidateException::io(player, "building is null"));
@@ -1180,11 +1184,7 @@ fn tile_config_body_detached(
         world,
         units,
         combat,
-        &mut ConfigEvent {
-            tile: build.id(),
-            player,
-            value: value.clone(),
-        },
+        &mut ConfigEvent::new(build.clone(), event_player, value.clone()),
         detached_unit,
         None,
         None,
@@ -1200,6 +1200,7 @@ fn rotate_block_body(
     build: Option<&BuildingRef>,
     direction: bool,
 ) -> io::Result<()> {
+    let event_player = player.map(|id| frame.players.player(id).reference.clone());
     let Some(build) = build else {
         return Ok(());
     };
@@ -1241,16 +1242,12 @@ fn rotate_block_body(
         let pitch = 1.0 + world.rng.range(0.1);
         frame.services.sound_at(&mut world.rng, "blockRotate", x, y, pitch, 1.0);
     }
-    let unit = player.and_then(|player| frame.players.player(player).unit_id());
+    let unit = event_player.as_ref().and_then(|player| frame.players.resolve_handle(player).unit.clone());
     frame.fire_combat_event(
         world,
         units,
         combat,
-        &mut BuildRotateEvent {
-            build: build.id(),
-            unit,
-            previous,
-        },
+        &mut BuildRotateEvent::new(build.clone(), unit, previous),
         None,
         None,
         None,
@@ -1284,7 +1281,7 @@ fn command_building_body(
         let building = world.resolve_building_ref(units, &reference, None);
         if building.team != frame.players.resolve_handle(&player_reference).team
             || !crate::input::command_selection_queries::is_commandable_building(
-                world, building, &frame.state.rules,
+                world, building, &frame.state.rules.borrow(),
             )
         {
             continue;
@@ -1305,11 +1302,7 @@ fn command_building_body(
             world,
             units,
             combat,
-            &mut BuildingCommandEvent {
-                player: player_reference.clone(),
-                building: reference,
-                position: target.clone(),
-            },
+            &mut BuildingCommandEvent::new(player_reference.clone(), reference, target.clone()),
             None,
             None,
             None,
@@ -1322,6 +1315,7 @@ fn command_units_body(
     frame: &mut UnitFrameContext<'_, '_>,
     world: &mut World,
     units: &mut UnitWorld,
+    combat: &mut CombatWorld,
     player: Option<EntityId>,
     ids: &[i32],
     build_target: Option<&BuildingRef>,
@@ -1365,6 +1359,7 @@ fn command_units_body(
     frame.fire_trigger(
         world,
         units,
+        combat,
         if team_target.is_some() {
             Trigger::UnitCommandAttack
         } else {

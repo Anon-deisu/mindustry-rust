@@ -2,11 +2,10 @@
 // Source: core/src/mindustry/entities/comp/{UnitComp,BuildingComp,BulletComp}.java
 // Source: core/src/mindustry/world/blocks/{distribution/Conveyor,defense/ForceProjector}.java
 use crate::{
-    ContentId, TeamId,
+    TeamId,
     arc::{math::Mathf, util::Time},
     content::StatusEffects,
     core::{World, runtime_context::UnitFrameContext},
-    ctype::ContentType,
     entities::{CombatWorld, UnitCombatAccess, UnitRef, UnitWorld, entity_pool::EntityHandle},
     logic::{LAccess, LogicExecutionError, LogicObject, VarRef},
     type_::UnitEntityKind,
@@ -14,7 +13,7 @@ use crate::{
         defense::{block_unit_world, runtime::{DefenseBlock, DefenseState}},
         distribution::{runtime::LogisticsState, stack_refs, state_refs},
         liquid::transfer_refs,
-        payloads::{BuildPayload, Payload, UnitPayload},
+        payloads::{BuildPayload, BuildingOwnedState, Payload, PayloadRef, UnitPayload},
     }},
 };
 
@@ -84,17 +83,34 @@ pub fn run(
                 }
             }
         }
-        Some(LogicObject::Content { kind, id }) => {
+        Some(LogicObject::Item(item)) => {
             let number = value.borrow().num();
             match receiver {
-                Receiver::Building(reference) => {
-                    building_content(world, units, combat, frame, &reference, kind, id, number)?;
-                }
+                Receiver::Building(reference) => building_item(world, units, combat, frame, &reference, &item, number)?,
                 Receiver::Unit(reference) => {
-                    unit_content(world, units, combat, frame, &reference, kind, id, number)?;
-                }
+                    let capacity = units.resolve_unit_type(units.resolve_ref(world, &reference, None).type_ref()).item_capacity;
+                    let unit = units.resolve_ref_mut(world, &reference, None);
+                    let mut stack = unit.stack.borrow_mut();
+                    stack.item = Some(item);
+                    stack.amount = Mathf::clamp_int(number as i32, 0, capacity);
+                },
                 Receiver::Bullet(_) => {}
             }
+        }
+        Some(LogicObject::Liquid(liquid)) => {
+            let number = value.borrow().num();
+            if let Receiver::Building(reference) = receiver {
+                building_liquid(world, units, &reference, &liquid, number);
+            }
+        }
+        Some(LogicObject::Status(effect)) => {
+            let number = value.borrow().num();
+            if let Receiver::Unit(reference) = receiver {
+                units.set_status_duration_ref(world, combat, &reference, &effect, number as f32 * 60.0, None, frame)?;
+            }
+        }
+        Some(LogicObject::Content { .. }) => {
+            let _ = value.borrow().num();
         }
         // Block is UnlockableContent, but none of the three source setters
         // has a Block case. Its supplied value is nevertheless evaluated.
@@ -175,13 +191,13 @@ fn building_number(
     Ok(())
 }
 
-fn building_content(
+fn building_item(
     world: &mut World, units: &mut UnitWorld, combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>, reference: &BuildingRef,
-    kind: u8, content: ContentId, value: f64,
+    content: &crate::ctype::ContentRef, value: f64,
 ) -> std::io::Result<()> {
     let mut access = UnitCombatAccess::new(units);
-    if kind == ContentType::Item as u8 {
+    {
         let build = block_unit_world::resolve_building(world, &access, reference, None, None);
         if let Some(items) = &build.items {
             let conveyor = matches!(state_refs::state(world, &access, reference, None, None), Some(LogisticsState::Conveyor(_)));
@@ -199,23 +215,27 @@ fn building_content(
                 }
             }
         }
-    } else if kind == ContentType::Liquid as u8 {
-        let build = block_unit_world::resolve_building(world, &access, reference, None, None);
-        if let Some(liquids) = &build.liquids {
-            let amount = Mathf::clamp_range(value as f32, 0.0, world.resolve_block(&build.block).liquid_capacity);
-            let decreasing = amount < liquids.get(content);
-            let accepted = decreasing || (transfer_refs::accept_liquid_ref(world, &mut access, reference, reference, content, None, None) && {
-                let build = block_unit_world::resolve_building(world, &access, reference, None, None);
-                let liquids = build.liquids.as_ref().unwrap();
-                liquids.current() == content || liquids.current_amount() <= 0.1 || world.resolve_block(&build.block).consumes_liquid(content)
-            });
-            if accepted {
-                block_unit_world::resolve_building_mut(world, &mut access, reference, None, None)
-                    .liquids.as_mut().unwrap().set(content, amount);
-            }
-        }
     }
     Ok(())
+}
+
+fn building_liquid(world: &mut World, units: &mut UnitWorld, reference: &BuildingRef,
+    liquid: &crate::ctype::ContentRef, value: f64) {
+    let mut access = UnitCombatAccess::new(units);
+    let build = block_unit_world::resolve_building(world, &access, reference, None, None);
+    if let Some(liquids) = &build.liquids {
+        let amount = Mathf::clamp_range(value as f32, 0.0, world.resolve_block(&build.block).liquid_capacity);
+        let decreasing = amount < liquids.get(liquid);
+        let accepted = decreasing || (transfer_refs::accept_liquid_ref(world, &mut access, reference, reference, liquid, None, None) && {
+            let build = block_unit_world::resolve_building(world, &access, reference, None, None);
+            let liquids = build.liquids.as_ref().unwrap();
+            liquids.current() == liquid || liquids.current_amount() <= 0.1 || world.resolve_block(&build.block).consumes_liquid(liquid)
+        });
+        if accepted {
+            block_unit_world::resolve_building_mut(world, &mut access, reference, None, None)
+                .liquids.as_mut().unwrap().set(liquid, amount);
+        }
+    }
 }
 
 fn unit_team(
@@ -255,7 +275,7 @@ fn unit_number(
             if !local {
                 let class = {
                     let unit = units.resolve_ref(world, reference, None);
-                    crate::io::entity_save::EntityWriter { world, units, registry: frame.services.registry, fog: frame.state.rules.fog }.class_id(unit)?
+                    crate::io::entity_save::EntityWriter { world, units, registry: frame.services.registry, fog: frame.state.rules.borrow().fog }.class_id(unit)?
                 };
                 crate::io::entity_sync::snap_unit_interpolation(units.resolve_ref_mut(world, reference, None), class, Time::millis())?;
             }
@@ -271,7 +291,8 @@ fn unit_number(
                 &mut world.payloads.states, &mut world.retired_buildings, reference, None,
             );
             let definition = units.unit_types.resolve(unit.type_ref());
-            let entry = unit.apply_dynamic_status(StatusEffects::DYNAMIC, &units.status_effects, definition, &world.timers, frame);
+            let dynamic = frame.services.registry.status_builtin_reference(StatusEffects::DYNAMIC);
+            let entry = unit.apply_dynamic_status(&dynamic, &units.status_effects, definition, &world.timers, frame);
             let mut entry = entry.borrow_mut();
             if property == LAccess::Speed {
                 entry.speed_multiplier = Mathf::clamp_range(value as f32, 0.0, 1000.0) / (definition.speed * 60.0 / TILE_SIZE);
@@ -305,37 +326,40 @@ fn unit_object(
                         let graph = crate::world::blocks::power::PowerGraph::new();
                         let id = graph.id(); world.logistics.graphs.insert(id, graph); id
                     } else { 0 };
-                    let mut payload = BuildPayload::new(world.resolve_block(&block), team, (world.item_count, world.liquid_count), graph_id, world.empty_tile_ref());
-                    if payload.build.power.is_some() {
+                    let mut owned = BuildingOwnedState::new(world.resolve_block(&block), team, (world.item_count, world.liquid_count), graph_id, world.empty_tile_ref(), &world.liquids);
+                    if owned.build.power.is_some() {
                         world.logistics.graphs.get_mut(&graph_id).unwrap()
-                            .add_building(&mut payload.build, world.blocks.resolve(&block));
+                            .add_building(&mut owned.build, world.blocks.resolve(&block));
                     }
-                    payload.initialize_state(world, units);
+                    owned.initialize_state(world, units);
                     let carrier = units.resolve_ref(world, reference, None);
                     let definition = units.resolve_unit_type(carrier.type_ref());
-                    let accepted = carrier.payload_used(&world.blocks) + (world.resolve_block(&payload.build.block).size.pow(2) as f32 * TILE_SIZE * TILE_SIZE)
+                    let accepted = carrier.payload_used(world, units) + (world.resolve_block(&owned.build.block).size.pow(2) as f32 * TILE_SIZE * TILE_SIZE)
                         <= definition.payload_capacity + 0.001
-                        && build_payload_can_pickup(world, &payload) && payload.build.team == carrier.team;
+                        && build_payload_can_pickup(world, &owned) && owned.build.team == carrier.team;
+                    let build = owned.build.object_ref();
+                    world.retain_removed_building(owned);
                     if accepted {
-                        units.resolve_ref_mut(world, reference, None).add_payload(Payload::Build(payload));
-                    } else { units.retire_payload(world, Payload::Build(payload)); }
+                        units.resolve_ref_mut(world, reference, None)
+                            .add_payload(PayloadRef::new(Payload::Build(BuildPayload::new(build))));
+                    }
                 }
                 Some(LogicObject::UnitType(unit_type)) => {
                     let team = units.resolve_ref(world, reference, None).team;
-                    let created = units.create_detached_ref(&unit_type, team, &frame.state.rules, world)?;
+                    let created = units.create_detached_ref(&unit_type, team, &frame.state.rules.borrow(), world)?;
                     let carrier = units.resolve_ref(world, reference, None);
-                    let accepted = carrier.can_pickup_unit_payload(units.resolve_unit_type(carrier.type_ref()), &created.unit, units.resolve_unit_type(created.unit.type_ref()), world);
+                    let accepted = carrier.can_pickup_unit_payload(units.resolve_unit_type(carrier.type_ref()), &created.unit, units.resolve_unit_type(created.unit.type_ref()), world, units);
+                    let unit = created.unit.unit_ref();
+                    units.retain_removed_with_controller(created.unit, Some(Box::new(created.controller)));
                     if accepted {
-                        let mut payload = UnitPayload::new(created.unit);
-                        payload.controller_state = Some(Box::new(created.controller));
-                        units.resolve_ref_mut(world, reference, None).add_payload(Payload::Unit(payload));
-                    } else { units.retain_detached(created); }
+                        units.resolve_ref_mut(world, reference, None)
+                            .add_payload(PayloadRef::new(Payload::Unit(UnitPayload::new(unit))));
+                    }
                 }
                 None => {
                     let unit = units.resolve_ref_mut(world, reference, None);
                     if !unit.payloads.is_empty() {
-                        let payload = unit.payloads.pop().unwrap();
-                        units.retire_payload(world, payload);
+                        unit.payloads.pop();
                     }
                 }
                 _ => {}
@@ -346,7 +370,7 @@ fn unit_object(
     Ok(())
 }
 
-fn build_payload_can_pickup(world: &World, payload: &BuildPayload) -> bool {
+fn build_payload_can_pickup(world: &World, payload: &BuildingOwnedState) -> bool {
     use crate::world::blocks::logic::runtime::LogicState;
     if matches!(payload.logic.as_deref(), Some(LogicState::Processor(_) | LogicState::Memory(_) | LogicState::Message(_))) { return false; }
     if matches!(payload.defense.as_deref().and_then(|state| state.defense.as_ref()), Some(DefenseState::TargetDummy(_) | DefenseState::Radar(_))) { return false; }
@@ -354,27 +378,6 @@ fn build_payload_can_pickup(world: &World, payload: &BuildPayload) -> bool {
     let block = world.resolve_block(&payload.build.block);
     if world.blocks.class(&payload.build.block) == crate::world::BlockClass::SwitchBlock { return !block.privileged; }
     block.allowed_in_payloads
-}
-
-fn unit_content(
-    world: &mut World, units: &mut UnitWorld, combat: &mut CombatWorld,
-    frame: &mut UnitFrameContext<'_, '_>,
-    reference: &UnitRef, kind: u8, content: ContentId, value: f64,
-) -> std::io::Result<()> {
-    if kind == ContentType::Item as u8 {
-        let unit = crate::entities::unit_ref::resolve_parts_mut(
-            &mut units.units, &mut units.block_units, &mut units.retired_units,
-            &mut world.payloads.states, &mut world.retired_buildings, reference, None,
-        );
-        unit.stack.item = content;
-        unit.stack.amount = Mathf::clamp_int(value as i32, 0, units.unit_types.resolve(unit.type_ref()).item_capacity);
-    }
-    if kind == ContentType::Status as u8 {
-        units.set_status_duration_ref(
-            world, combat, reference, content, value as f32 * 60.0, None, frame,
-        )?;
-    }
-    Ok(())
 }
 
 fn bullet_number(combat: &mut CombatWorld, reference: &EntityHandle, property: LAccess, value: f64) {

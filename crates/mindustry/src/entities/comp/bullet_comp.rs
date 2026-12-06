@@ -164,7 +164,7 @@ pub struct Bullet {
     pub vel: Vec2,
     pub collided: Vec<EntityId>,
     pub fdata: f32,
-    pub data_liquid: Option<ContentId>,
+    pub data_liquid: Option<crate::ctype::ContentRef>,
     pub data_bullet: Option<crate::entities::entity_pool::EntityHandle>,
     pub data_position: Option<BulletPositionData>,
     pub driver_data: Option<

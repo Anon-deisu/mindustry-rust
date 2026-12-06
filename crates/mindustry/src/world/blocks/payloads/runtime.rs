@@ -2,7 +2,7 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadConveyor.java
 // Source: core/src/mindustry/world/blocks/payloads/PayloadRouter.java
 use super::{
-    BlockProducer, BlockProducerState, Constructor, Payload, PayloadBlock, PayloadBlockState,
+    BlockProducer, BlockProducerState, Constructor, Payload, PayloadRef, PayloadBlock, PayloadBlockState,
     PayloadConveyor, PayloadConveyorState, PayloadRouter, PayloadRouterState, PayloadVoid,
     extra_runtime::{PayloadExtraDefinition, PayloadExtraState},
     payload_loader::{PayloadLoader, PayloadLoaderState},
@@ -92,7 +92,7 @@ impl PayloadSlot {
     pub const ALL: [Self; 2] = [Self::Main, Self::Deconstructing];
 }
 impl PayloadState {
-    pub fn payload_in_slot(&self, slot: PayloadSlot) -> Option<&Payload> {
+    pub fn payload_in_slot(&self, slot: PayloadSlot) -> Option<&PayloadRef> {
         if let Self::Extra(state) = self {
             return state.payload_in_slot(slot);
         }
@@ -101,7 +101,7 @@ impl PayloadState {
             PayloadSlot::Deconstructing => None,
         }
     }
-    pub fn payload_in_slot_mut(&mut self, slot: PayloadSlot) -> Option<&mut Payload> {
+    pub fn payload_in_slot_mut(&mut self, slot: PayloadSlot) -> Option<&mut PayloadRef> {
         if let Self::Extra(state) = self {
             return state.payload_in_slot_mut(slot);
         }
@@ -110,7 +110,7 @@ impl PayloadState {
             PayloadSlot::Deconstructing => None,
         }
     }
-    pub fn take_slot(&mut self, slot: PayloadSlot) -> Option<Payload> {
+    pub fn take_slot(&mut self, slot: PayloadSlot) -> Option<PayloadRef> {
         if let Self::Extra(state) = self {
             return state.take_slot(slot);
         }
@@ -119,7 +119,7 @@ impl PayloadState {
             PayloadSlot::Deconstructing => None,
         }
     }
-    pub fn put_slot(&mut self, slot: PayloadSlot, payload: Payload) {
+    pub fn put_slot(&mut self, slot: PayloadSlot, payload: PayloadRef) {
         if let Self::Extra(state) = self {
             return state.put_slot(slot, payload);
         }
@@ -141,7 +141,7 @@ impl PayloadState {
             _ => unreachable!("payload block state required"),
         }
     }
-    pub fn put(&mut self, payload: Payload) {
+    pub fn put(&mut self, payload: PayloadRef) {
         match self {
             Self::Block(state) | Self::Void(state) => state.payload = Some(payload),
             Self::Conveyor(state) => state.item = Some(payload),
@@ -167,7 +167,7 @@ impl PayloadState {
             _ => unreachable!("conveyor operation requires conveyor state"),
         }
     }
-    pub fn payload(&self) -> Option<&Payload> {
+    pub fn payload(&self) -> Option<&PayloadRef> {
         match self {
             Self::Block(state) | Self::Void(state) => state.payload.as_ref(),
             Self::Conveyor(state) => state.item.as_ref(),
@@ -179,7 +179,7 @@ impl PayloadState {
             Self::Extra(state) => state.base().payload.as_ref(),
         }
     }
-    pub fn payload_mut(&mut self) -> Option<&mut Payload> {
+    pub fn payload_mut(&mut self) -> Option<&mut PayloadRef> {
         match self {
             Self::Block(state) | Self::Void(state) => state.payload.as_mut(),
             Self::Conveyor(state) => state.item.as_mut(),
@@ -191,7 +191,7 @@ impl PayloadState {
             Self::Extra(state) => state.base_mut().payload.as_mut(),
         }
     }
-    pub fn take(&mut self) -> Option<Payload> {
+    pub fn take(&mut self) -> Option<PayloadRef> {
         match self {
             Self::Block(state) | Self::Void(state) => state.payload.take(),
             Self::Conveyor(state) => state.item.take(),
@@ -280,7 +280,7 @@ impl PayloadRuntime {
     pub fn maximum_accepted(
         world: &World,
         id: EntityId,
-        item: ContentId,
+        item: &ContentRef,
         context: ItemContext<'_>,
     ) -> Option<i32> {
         let building = &world.buildings[&id];
@@ -294,6 +294,7 @@ impl PayloadRuntime {
                 world.resolve_block(&building.block),
                 item,
                 building.team,
+                &world.items,
                 context,
             )),
             PayloadDefinition::Constructor(_) | PayloadDefinition::SingleBlockProducer(_) => {
@@ -401,8 +402,8 @@ impl PayloadRuntime {
             PayloadState::Units(unit_state) => {
                 use crate::world::blocks::units::UnitState;
                 match unit_state {
-                    UnitState::Factory(state) => state.should_consume(building, &game.rules, game.tick),
-                    UnitState::Reconstructor(state) => state.should_consume(building, &game.rules, game.tick),
+                    UnitState::Factory(state) => state.should_consume(building, &game.rules.borrow(), game.tick),
+                    UnitState::Reconstructor(state) => state.should_consume(building, &game.rules.borrow(), game.tick),
                     UnitState::Assembler(assembler) => assembler.should_consume(
                         &self.definitions[&building.block.object_id()], world, state, building, units, game),
                     UnitState::AssemblerModule(_) => building.should_consume(),
@@ -463,7 +464,7 @@ impl PayloadRuntime {
         world: &World,
         id: EntityId,
         source: TilePosition,
-        item: ContentId,
+        item: &ContentRef,
         item_context: ItemContext<'_>,
     ) -> Option<bool> {
         let building = &world.buildings[&id];
@@ -499,6 +500,7 @@ impl PayloadRuntime {
                     state,
                     building,
                     item,
+                    &world.items,
                     item_context,
                 ))
             }
@@ -512,7 +514,7 @@ impl PayloadRuntime {
         world: &World,
         building: &Building,
         state: &PayloadState,
-        item: ContentId,
+        item: &ContentRef,
         item_context: ItemContext<'_>,
     ) -> bool {
         match &*self.definitions[&building.block.object_id()].borrow() {
@@ -546,6 +548,7 @@ impl PayloadRuntime {
                     state,
                     building,
                     item,
+                    &world.items,
                     item_context,
                 )
             }
@@ -563,7 +566,7 @@ impl PayloadRuntime {
         world: &World,
         building: &Building,
         _state: &PayloadState,
-        liquid: ContentId,
+        liquid: &ContentRef,
     ) -> bool {
         match &*self.definitions[&building.block.object_id()].borrow() {
             PayloadDefinition::Loader(block) => block.accept_liquid(building, liquid, false),
@@ -584,7 +587,7 @@ impl PayloadRuntime {
         world: &World,
         id: EntityId,
         source: TilePosition,
-        liquid: ContentId,
+        liquid: &ContentRef,
     ) -> Option<bool> {
         let building = &world.buildings[&id];
         match &*world
@@ -609,21 +612,34 @@ impl PayloadRuntime {
         world.payloads.payload_requested_power(
             building,
             &world.payloads.states[&building.id],
-            &world.blocks,
+            world,
         )
     }
     pub fn payload_requested_power(
         &self,
         building: &Building,
         state: &PayloadState,
-        blocks: &BlockStore,
+        world: &World,
     ) -> Option<f32> {
         match &*self.definitions.get(&building.block.object_id())?.borrow() {
             PayloadDefinition::Loader(block) if block.load_power_dynamic => {
                 let PayloadState::Loader(state) = state else {
                     unreachable!()
                 };
-                Some(block.power_usage(state, blocks))
+                let has_battery = state.base.payload.as_ref()
+                    .and_then(super::payload_loader::build_reference)
+                    .is_some_and(|reference| {
+                        let payload_build = if reference == building.reference {
+                            building
+                        } else if let Some(body) = world.buildings.values().find(|body| body.reference == reference) {
+                            body
+                        } else {
+                            &world.building_owned_state(&reference).unwrap().build
+                        };
+                        world.resolve_block(&payload_build.block).cons_power.as_ref()
+                            .is_some_and(|power| power.power().buffered)
+                    });
+                Some(block.power_usage(state, has_battery))
             }
             _ => None,
         }
@@ -694,8 +710,7 @@ impl World {
             self.resolve_building_ref_with_detached(units, receiver, &[], detached.as_slice(), &[]);
         let source_build =
             self.resolve_building_ref_with_detached(units, source, &[], detached.as_slice(), &[]);
-        let carried = crate::world::building_ref::find_in_unit(unit, receiver)
-            .or_else(|| self.building_ref_parts(units).find_payload(receiver));
+        let carried = self.building_owned_state(receiver);
         if let Some(turret_definition) =
             self.defense.turrets.blocks.get(&building.block.object_id())
         {
@@ -742,7 +757,7 @@ impl World {
                 unit,
                 self,
                 units,
-                &game.rules,
+                &game.rules.borrow(),
             );
             return Ok(match overlay {
                 Some(duration) => PayloadAcceptance::ReceiverOverlay {
@@ -803,11 +818,12 @@ impl World {
         source: EntityId,
         unit: &mut Unit,
         units: &mut UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> Result<bool, PayloadRuntimeError> {
         let receiver = self.buildings[&id].object_ref();
         let source = self.buildings[&source].object_ref();
-        self.accept_unit_payload_ref_with_frame(&receiver, &source, unit, units, frame)
+        self.accept_unit_payload_ref_with_frame(&receiver, &source, unit, units, combat, frame)
     }
     pub fn accept_unit_payload_ref_with_frame(
         &mut self,
@@ -815,6 +831,7 @@ impl World {
         source: &crate::world::BuildingRef,
         unit: &mut Unit,
         units: &mut UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> Result<bool, PayloadRuntimeError> {
         let decision =
@@ -829,6 +846,7 @@ impl World {
                 .fire_trigger_with_detached(
                     self,
                     units,
+                    combat,
                     crate::game::event_type::Trigger::CannotUpgrade,
                     Some(&mut *unit),
                     None,
@@ -942,10 +960,33 @@ impl World {
         allowed
     }
 
-    pub fn building_payload(&self, id: EntityId) -> Result<Option<&Payload>, PayloadRuntimeError> {
+    pub fn building_payload(&self, id: EntityId) -> Result<Option<&PayloadRef>, PayloadRuntimeError> {
         let building = &self.buildings[&id];
         if let Some(state) = self.payloads.states.get(&id) {
             return Ok(state.payload());
+        }
+        if PayloadRuntime::unported_override(self.resolve_block(&building.block)) {
+            Err(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))
+        } else {
+            Ok(None)
+        }
+    }
+    pub fn building_payload_ref(
+        &self,
+        units: &UnitWorld,
+        reference: &crate::world::BuildingRef,
+        detached: Option<&Unit>,
+    ) -> Result<Option<PayloadRef>, PayloadRuntimeError> {
+        let building = self.resolve_building_ref_with_detached(units, reference, &[], detached.as_slice(), &[]);
+        if let Some((&id, _)) = self.buildings.iter()
+            .find(|(_, live)| live.reference == *reference)
+        {
+            if let Some(state) = self.payloads.states.get(&id) {
+                return Ok(state.payload().cloned());
+            }
+        }
+        if let Some(owned) = self.building_owned_state(reference) {
+            return owned.payload(self).map(|payload| payload.cloned());
         }
         if PayloadRuntime::unported_override(self.resolve_block(&building.block)) {
             Err(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))
@@ -957,70 +998,36 @@ impl World {
         &mut self,
         id: EntityId,
         source: EntityId,
-        payload: &mut Payload,
+        payload: &PayloadRef,
         units: &mut UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> Result<bool, PayloadRuntimeError> {
         let receiver = self.buildings[&id].object_ref();
         let source = self.buildings[&source].object_ref();
-        self.accept_payload_ref(&receiver, &source, payload, units, frame)
+        self.accept_payload_ref(&receiver, &source, payload, units, combat, frame)
     }
     pub fn accept_payload_ref(
         &mut self,
         receiver: &crate::world::BuildingRef,
         source: &crate::world::BuildingRef,
-        payload: &mut Payload,
+        payload: &PayloadRef,
         units: &mut UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> Result<bool, PayloadRuntimeError> {
-        let detached: Option<&Unit> = match &*payload {
-            Payload::Unit(unit) => Some(&unit.unit),
-            Payload::Build(_) => None,
-        };
         let (decision, overlay) = self.check_payload_accept_readonly_ref(
-            receiver,
-            source,
-            payload,
-            units,
-            &frame.state,
-            detached,
+            receiver, source, payload, units, &frame.state, None,
         )?;
-        self.apply_payload_acceptance(
-            &decision,
-            units,
-            match payload {
-                Payload::Unit(unit) => Some(&mut unit.unit),
-                Payload::Build(_) => None,
-            },
-        );
+        self.apply_payload_acceptance(&decision, units, None);
         show_acceptance_overlay(payload, overlay);
         if let PayloadAcceptance::CannotUpgrade { receiver, .. } = &decision {
-            let Payload::Unit(unit) = payload else {
-                unreachable!()
-            };
-            let block = self
-                .resolve_building_ref_with_detached(units, receiver, &[], &[&unit.unit], &[])
-                .block
-                .id();
-            frame
-                .fire_trigger_with_detached(
-                    self,
-                    units,
-                    crate::game::event_type::Trigger::CannotUpgrade,
-                    Some(&mut unit.unit),
-                    None,
-                )
-                .map_err(|error| PayloadRuntimeError::Event {
-                    block,
-                    error: error.to_string(),
-                })?;
+            let block = self.resolve_building_ref(units, receiver, None).block.id();
+            frame.fire_trigger_with_detached(
+                self, units, combat, crate::game::event_type::Trigger::CannotUpgrade, None, None,
+            ).map_err(|error| PayloadRuntimeError::Event { block, error: error.to_string() })?;
         }
-        let detached: Option<&Unit> = match &*payload {
-            Payload::Unit(unit) => Some(&unit.unit),
-            Payload::Build(_) => None,
-        };
-        let (accepted, cancel) =
-            self.finish_payload_accept(&decision, units, &frame.state, detached.as_slice());
+        let (accepted, cancel) = self.finish_payload_accept(&decision, units, &frame.state, &[]);
         if cancel {
             show_acceptance_overlay(payload, Some("cancel"));
         }
@@ -1033,11 +1040,12 @@ impl World {
         carrier: &mut Unit,
         index: usize,
         units: &mut UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> Result<bool, PayloadRuntimeError> {
         let receiver = self.buildings[&id].object_ref();
         let source = self.buildings[&source].object_ref();
-        self.accept_carrier_payload_ref(&receiver, &source, carrier, index, units, frame)
+        self.accept_carrier_payload_ref(&receiver, &source, carrier, index, units, combat, frame)
     }
     pub fn accept_carrier_payload_ref(
         &mut self,
@@ -1046,18 +1054,20 @@ impl World {
         carrier: &mut Unit,
         index: usize,
         units: &mut UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> Result<bool, PayloadRuntimeError> {
+        let payload = carrier.payloads.index(index);
         let (decision, overlay) = self.check_payload_accept_readonly_ref(
             receiver,
             source,
-            &carrier.payloads[index],
+            &payload,
             units,
             &frame.state,
             Some(carrier),
         )?;
         self.apply_payload_acceptance(&decision, units, Some(&mut *carrier));
-        show_acceptance_overlay(&mut carrier.payloads[index], overlay);
+        show_acceptance_overlay(&payload, overlay);
         if let PayloadAcceptance::CannotUpgrade { receiver, .. } = &decision {
             let block = self
                 .resolve_building_ref_with_detached(units, receiver, &[], &[&*carrier], &[])
@@ -1067,6 +1077,7 @@ impl World {
                 .fire_trigger_with_detached(
                     self,
                     units,
+                    combat,
                     crate::game::event_type::Trigger::CannotUpgrade,
                     Some(&mut *carrier),
                     None,
@@ -1079,7 +1090,7 @@ impl World {
         let (accepted, cancel) =
             self.finish_payload_accept(&decision, units, &frame.state, &[&*carrier]);
         if cancel {
-            show_acceptance_overlay(&mut carrier.payloads[index], Some("cancel"));
+            show_acceptance_overlay(&payload, Some("cancel"));
         }
         Ok(accepted)
     }
@@ -1087,7 +1098,7 @@ impl World {
         &self,
         id: EntityId,
         source: EntityId,
-        payload: &mut Payload,
+        payload: &PayloadRef,
         units: &UnitWorld,
         game: &GameState,
     ) -> Result<PayloadAcceptance, PayloadRuntimeError> {
@@ -1104,7 +1115,7 @@ impl World {
         &self,
         receiver: &crate::world::BuildingRef,
         source: &crate::world::BuildingRef,
-        payload: &mut Payload,
+        payload: &PayloadRef,
         units: &UnitWorld,
         game: &GameState,
         detached: Option<&Unit>,
@@ -1118,7 +1129,7 @@ impl World {
         &self,
         receiver: &crate::world::BuildingRef,
         source: &crate::world::BuildingRef,
-        payload: &Payload,
+        payload: &PayloadRef,
         units: &UnitWorld,
         game: &GameState,
         detached: Option<&Unit>,
@@ -1127,16 +1138,15 @@ impl World {
             self.resolve_building_ref_with_detached(units, receiver, &[], detached.as_slice(), &[]);
         let source_build =
             self.resolve_building_ref_with_detached(units, source, &[], detached.as_slice(), &[]);
-        let carried = detached
-            .and_then(|unit| crate::world::building_ref::find_in_unit(unit, receiver))
-            .or_else(|| self.building_ref_parts(units).find_payload(receiver));
+        let carried = self.building_owned_state(receiver);
+        let content = payload_content_ref(self, units, payload, detached);
         let turret_accepts = if let Some(carried) = carried {
             carried
                 .defense
                 .as_ref()
-                .and_then(|state| self.defense.accept_payload_state(building, state, payload))
+                .and_then(|state| self.defense.accept_payload_state(building, state, &content))
         } else {
-            self.defense.turrets.accept_payload(building, payload)
+            self.defense.turrets.accept_payload(building, &content)
         };
         if let Some(accepted) = turret_accepts {
             return Ok((PayloadAcceptance::Complete(accepted), None));
@@ -1164,7 +1174,8 @@ impl World {
                 payload,
                 self,
                 units,
-                &game.rules,
+                &game.rules.borrow(),
+                detached,
             );
             return Ok((
                 match overlay {
@@ -1197,7 +1208,7 @@ impl World {
             (PayloadDefinition::Block(_), PayloadState::Block(state))
             | (PayloadDefinition::Void(_), PayloadState::Void(state)) => state.accept_payload(),
             (PayloadDefinition::Conveyor(block), PayloadState::Conveyor(state)) => {
-                state.accept_payload(block, building, source == receiver, payload, &self.blocks)
+                state.accept_payload(block, building, source == receiver, payload, self, units, detached)
             }
             (PayloadDefinition::Router(block), PayloadState::Router(state)) => {
                 state.conveyor.accept_payload(
@@ -1205,7 +1216,7 @@ impl World {
                     building,
                     source == receiver,
                     payload,
-                    &self.blocks,
+                    self, units, detached,
                 )
             }
             (
@@ -1213,24 +1224,26 @@ impl World {
                 PayloadState::Producer(_),
             ) => false,
             (PayloadDefinition::Loader(block), PayloadState::Loader(state)) => {
-                block.accept_payload(state, payload, &self.blocks)
+                block.accept_payload(state, payload, self, units, detached)
             }
             (PayloadDefinition::Unloader(block), PayloadState::Unloader(state)) => block
                 .loader
-                .accept_payload(&state.loader, payload, &self.blocks),
+                .accept_payload(&state.loader, payload, self, units, detached),
             _ => unreachable!("payload state matches its registered block"),
         };
         if cannot_upgrade {
             let PayloadDefinition::Units(UnitDefinition::Reconstructor(config)) = definition else {
                 unreachable!()
             };
-            let Payload::Unit(payload) = payload else {
-                unreachable!()
+            let reference = match &*payload.borrow() {
+                Payload::Unit(payload) => payload.unit.clone(),
+                _ => unreachable!(),
             };
+            let unit = units.resolve_ref(self, &reference, detached);
             return Ok((
                 PayloadAcceptance::CannotUpgrade {
                     receiver: receiver.clone(),
-                    upgrade: config.upgrade(payload.unit.type_ref()).unwrap(),
+                    upgrade: config.upgrade(unit.type_ref()).unwrap(),
                 },
                 overlay,
             ));
@@ -1280,7 +1293,7 @@ impl World {
                         units,
                         game,
                     ),
-                    game.rules.is_unit_banned(upgrade),
+                    game.rules.borrow().is_unit_banned(upgrade),
                 )
             }
         }
@@ -1289,7 +1302,7 @@ impl World {
         &mut self,
         id: EntityId,
         source: EntityId,
-        payload: Payload,
+        payload: PayloadRef,
         units: &mut UnitWorld,
     ) -> Result<(), PayloadRuntimeError> {
         let receiver = self.buildings[&id].object_ref();
@@ -1300,237 +1313,133 @@ impl World {
         &mut self,
         receiver: &crate::world::BuildingRef,
         source: &crate::world::BuildingRef,
-        payload: Payload,
+        payload: PayloadRef,
         units: &mut UnitWorld,
-        detached: Option<&mut Unit>,
+        mut detached: Option<&mut Unit>,
     ) -> Result<(), PayloadRuntimeError> {
-        let source_build = self.resolve_building_ref_with_detached(
-            units,
-            source,
-            &[],
-            detached.as_deref().as_slice(),
-            &[],
-        );
-        let source_position = (source_build.x, source_build.y);
-        let source_is_self = source == receiver;
-        crate::world::building_ref::with_building_ref_detached(
-            self,
-            units,
-            receiver,
-            detached,
-            |target, world, units, _| {
-                use crate::world::building_ref::BuildingRefTarget;
+        // Ammo receivers read this call's current content from the same wrapper.
+        let content = payload_content_ref(self, units, &payload, detached.as_deref());
+        let handled = crate::world::building_ref::with_building_ref_detached(
+            self, units, receiver, detached.as_deref_mut(), |target, world, _, _| {
                 match target {
-                    BuildingRefTarget::Live(id) => {
-                        let building = &world.buildings[&id];
-                        if world.defense.turrets.handle_payload(building, &payload) {
-                            units.retire_payload(world, payload);
-                            return Ok(());
-                        }
-                        let definition = world
-                            .payloads
-                            .definitions
-                            .get(&building.block.object_id())
-                            .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))?;
-                        handle_payload_state(
-                            &definition.borrow(),
-                            building,
-                            world.blocks.resolve(&building.block),
-                            world.payloads.states.get_mut(&id).unwrap(),
-                            source_is_self,
-                            source_position,
-                            payload,
-                            world.time,
-                        );
+                    crate::world::building_ref::BuildingRefTarget::Live(id) => {
+                        world.defense.turrets.handle_payload(&world.buildings[&id], &content)
                     }
-                    BuildingRefTarget::Payload(receiver) => {
-                        if receiver.defense.as_mut().is_some_and(|state| {
-                            world
-                                .defense
-                                .handle_payload_state(&receiver.build, state, &payload)
-                        }) {
-                            units.retire_payload(world, payload);
-                            return Ok(());
-                        }
-                        let definition = world
-                            .payloads
-                            .definitions
-                            .get(&receiver.build.block.object_id())
-                            .ok_or(PayloadRuntimeError::RuntimeUnavailable(
-                                receiver.build.block.id(),
-                            ))?;
-                        handle_payload_state(
-                            &definition.borrow(),
-                            &receiver.build,
-                            world.blocks.resolve(&receiver.build.block),
-                            receiver.payloads.as_mut().unwrap(),
-                            source_is_self,
-                            source_position,
-                            payload,
-                            world.time,
-                        );
+                    crate::world::building_ref::BuildingRefTarget::Payload(receiver) => {
+                        receiver.defense.as_mut().is_some_and(|state| {
+                            world.defense.handle_payload_state(&receiver.build, state, &content)
+                        })
                     }
                 }
-                Ok(())
             },
-        )
+        );
+        if handled { return Ok(()); }
+        let source_position = {
+            let source = self.resolve_building_ref_with_detached(
+                units, source, &[], detached.as_deref().as_slice(), &[],
+            );
+            (source.x, source.y)
+        };
+        let definition = {
+            let building = super::update::resolve_payload_build(self, units, receiver, detached.as_deref());
+            self.payloads.definitions.get(&building.block.object_id())
+                .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))?.clone()
+        };
+        let (position, rotation, hit_size) = payload_geometry(self, units, &payload, detached.as_deref());
+        let time = self.time;
+        super::update::with_payload_state_base(
+            self, units, receiver, detached.as_deref_mut(), |base, building, state| {
+                handle_payload_state(
+                    &definition.borrow(), building, base, state, source == receiver,
+                    source_position, payload, time, position, rotation, hit_size,
+                );
+            },
+        );
+        PayloadRuntime::update_payload_ref(self, units, receiver, detached.as_deref_mut());
+        // Subclass continuations follow super.handlePayload's setter.
+        super::update::with_payload_state(self, units, receiver, detached.as_deref_mut(), |building, state| {
+            match state {
+                PayloadState::Loader(state) => state.exporting = false,
+                PayloadState::Unloader(state) => state.loader.exporting = false,
+                PayloadState::Extra(PayloadExtraState::Deconstructor(state)) => state.accum = None,
+                PayloadState::Router(state) if state.control_time < 0.0 => {
+                    state.rec_dir = crate::world::Tile::relative_float(
+                        source_position.0, source_position.1, building.x, building.y,
+                    ) as i32;
+                }
+                _ => {}
+            }
+        });
+        PayloadRuntime::check_router_match_ref(self, units, receiver, detached);
+        Ok(())
     }
     pub fn handle_unit_payload(
         &mut self,
         id: EntityId,
-        payload: Payload,
+        payload: PayloadRef,
         source_position: (f32, f32),
+        units: &mut UnitWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> Result<(), PayloadRuntimeError> {
-        if !matches!(payload, Payload::Unit(_)) {
-            return Err(PayloadRuntimeError::InvalidPayloadKind(self.buildings[&id].block.id()));
-        }
-        self.payloads.states.get_mut(&id).unwrap().put(payload);
-        let payload = self.payloads.states[&id].payload().unwrap();
-        frame.emit_plain_effect(
-            &self.timers, "unitDrop", payload.x(), payload.y(), 0.0,
-            crate::arc::graphics::Color::WHITE,
-        );
-        let building = &self.buildings[&id];
-        let definition = self
-            .payloads
-            .definitions
-            .get(&building.block.object_id())
-            .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))?;
-        let state = self.payloads.states.get_mut(&id).unwrap();
-        let finish = |state: &mut PayloadBlockState| {
-            let rotation = state.payload.as_ref().unwrap().rotation();
-            state.finish_unit_payload(
-                building, self.blocks.resolve(&building.block), source_position, rotation,
-            );
-        };
-        match (&*definition.borrow(), state) {
-            (PayloadDefinition::Extra(_), PayloadState::Extra(state)) => finish(state.base_mut()),
-            (PayloadDefinition::Units(_), PayloadState::Units(state)) => finish(state.base_mut()),
-            (PayloadDefinition::Block(_), PayloadState::Block(state)) => finish(state),
-            (PayloadDefinition::Void(_), PayloadState::Void(state)) => finish(state),
-            (PayloadDefinition::Conveyor(_), PayloadState::Conveyor(_)) => {}
-            (PayloadDefinition::Router(block), PayloadState::Router(state)) => {
-                state.rec_dir = building.rotation;
-                state.check_match(block);
-            }
-            _ => unreachable!("payload state matches its registered block"),
-        }
-        Ok(())
+        let receiver = self.buildings[&id].object_ref();
+        self.control_select_unit_payload_ref(&receiver, payload, source_position, units, frame)
     }
     /// BuildingComp.handleUnitPayload's grabber and the concrete
     /// onControlSelect continuation, separated by Fx.unitDrop on the same unit.
     pub fn control_select_unit_payload_ref(
         &mut self,
         receiver: &crate::world::BuildingRef,
-        payload: Payload,
+        payload: PayloadRef,
         source_position: (f32, f32),
         units: &mut UnitWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> Result<(), PayloadRuntimeError> {
-        use crate::world::building_ref::{BuildingRefTarget, with_building_ref};
-        let unit = match &payload {
-            Payload::Unit(payload) => payload.unit.unit_ref(),
+        let unit = match &*payload.borrow() {
+            Payload::Unit(payload) => payload.unit.clone(),
             _ => unreachable!("BuildingComp.handleUnitPayload creates a UnitPayload"),
         };
-        with_building_ref(self, units, receiver, |target, world, _| {
-            match target {
-                BuildingRefTarget::Live(id) => {
-                    world.payloads.states.get_mut(&id).unwrap().put(payload);
-                }
-                BuildingRefTarget::Payload(receiver) => {
-                    receiver.payloads.as_mut().unwrap().put(payload);
-                }
-            }
-        });
+        super::update::with_payload_state(self, units, receiver, None, |_, state| state.put(payload));
         let (x, y) = {
             let unit = units.resolve_ref(self, &unit, None);
             (unit.x, unit.y)
         };
         frame.emit_plain_effect(
-            &self.timers, "unitDrop", x, y, 0.0,
-            crate::arc::graphics::Color::WHITE,
+            &self.timers, "unitDrop", x, y, 0.0, crate::arc::graphics::Color::WHITE,
         );
         let rotation = units.resolve_ref(self, &unit, None).rotation;
-        with_building_ref(self, units, receiver, |target, world, _| {
-            match target {
-                BuildingRefTarget::Live(id) => {
-                    let building = &world.buildings[&id];
-                    let definition = world.payloads.definitions
-                        .get(&building.block.object_id())
-                        .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))?;
-                    finish_control_select_unit_payload_state(
-                        &definition.borrow(), building,
-                        world.blocks.resolve(&building.block),
-                        world.payloads.states.get_mut(&id).unwrap(),
-                        source_position, rotation,
-                    );
-                }
-                BuildingRefTarget::Payload(receiver) => {
-                    let building = &receiver.build;
-                    let definition = world.payloads.definitions
-                        .get(&building.block.object_id())
-                        .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))?;
-                    finish_control_select_unit_payload_state(
-                        &definition.borrow(), building,
-                        world.blocks.resolve(&building.block),
-                        receiver.payloads.as_mut().unwrap(),
-                        source_position, rotation,
-                    );
-                }
-            }
-            Ok(())
-        })
+        let definition = {
+            let building = super::update::resolve_payload_build(self, units, receiver, None);
+            self.payloads.definitions.get(&building.block.object_id())
+                .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))?.clone()
+        };
+        super::update::with_payload_state_base(self, units, receiver, None, |base, building, state| {
+            finish_control_select_unit_payload_state(
+                &definition.borrow(), building, base, state, source_position, rotation,
+            );
+        });
+        PayloadRuntime::check_router_match_ref(self, units, receiver, None);
+        Ok(())
     }
     pub fn handle_unit_payload_ref(
         &mut self,
         receiver: &crate::world::BuildingRef,
-        payload: Payload,
+        payload: PayloadRef,
         units: &mut UnitWorld,
-        detached: Option<&mut Unit>,
+        mut detached: Option<&mut Unit>,
     ) -> Result<(), PayloadRuntimeError> {
-        crate::world::building_ref::with_building_ref_detached(
-            self,
-            units,
-            receiver,
-            detached,
-            |target, world, _, _| {
-                use crate::world::building_ref::BuildingRefTarget;
-                match target {
-                    BuildingRefTarget::Live(id) => {
-                        let building = &world.buildings[&id];
-                        let definition = world
-                            .payloads
-                            .definitions
-                            .get(&building.block.object_id())
-                            .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))?;
-                        handle_unit_payload_state(
-                            &definition.borrow(),
-                            building,
-                            world.blocks.resolve(&building.block),
-                            world.payloads.states.get_mut(&id).unwrap(),
-                            payload,
-                        )
-                    }
-                    BuildingRefTarget::Payload(receiver) => {
-                        let definition = world
-                            .payloads
-                            .definitions
-                            .get(&receiver.build.block.object_id())
-                            .ok_or(PayloadRuntimeError::RuntimeUnavailable(
-                                receiver.build.block.id(),
-                            ))?;
-                        handle_unit_payload_state(
-                            &definition.borrow(),
-                            &receiver.build,
-                            world.blocks.resolve(&receiver.build.block),
-                            receiver.payloads.as_mut().unwrap(),
-                            payload,
-                        )
-                    }
-                }
+        let (position, rotation, _) = payload_geometry(self, units, &payload, detached.as_deref());
+        let definition = {
+            let building = super::update::resolve_payload_build(self, units, receiver, detached.as_deref());
+            self.payloads.definitions.get(&building.block.object_id())
+                .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))?.clone()
+        };
+        super::update::with_payload_state_base(
+            self, units, receiver, detached.as_deref_mut(), |base, building, state| {
+                handle_unit_payload_state(&definition.borrow(), building, base, state, payload, position, rotation)
             },
-        )
+        )?;
+        PayloadRuntime::check_router_match_ref(self, units, receiver, detached);
+        Ok(())
     }
     pub fn can_enter_unit_payload(
         &self,
@@ -1651,7 +1560,20 @@ impl World {
             | PayloadDefinition::Unloader(_) => Ok(false),
         }
     }
-    pub fn take_payload(&mut self, id: EntityId) -> Result<Option<Payload>, PayloadRuntimeError> {
+    pub fn take_payload_ref(
+        &mut self,
+        units: &mut UnitWorld,
+        reference: &crate::world::BuildingRef,
+        detached: Option<&mut Unit>,
+    ) -> Result<Option<PayloadRef>, PayloadRuntimeError> {
+        crate::world::building_ref::with_building_ref_detached(
+            self, units, reference, detached, |target, world, _, _| match target {
+                crate::world::building_ref::BuildingRefTarget::Live(id) => world.take_payload(id),
+                crate::world::building_ref::BuildingRefTarget::Payload(owned) => owned.take_payload(world),
+            },
+        )
+    }
+    pub fn take_payload(&mut self, id: EntityId) -> Result<Option<PayloadRef>, PayloadRuntimeError> {
         let building = &self.buildings[&id];
         if let Some(state) = self.payloads.states.get_mut(&id) {
             return Ok(state.take());
@@ -1678,65 +1600,26 @@ fn handle_payload_state(
     state: &mut PayloadState,
     source_is_self: bool,
     source_position: (f32, f32),
-    payload: Payload,
+    payload: PayloadRef,
     time: f32,
+    payload_position: (f32, f32),
+    payload_rotation: f32,
+    unit_hit_size: Option<f32>,
 ) {
     match (definition, state) {
-        (PayloadDefinition::Extra(config), PayloadState::Extra(state)) => {
-            config.handle_payload(state, building, base, source_position, payload)
-        }
-        (PayloadDefinition::Units(config), PayloadState::Units(state)) => {
-            state.base_mut().handle_payload(
-                building,
-                base,
-                config.payload_block(),
-                source_position,
-                payload,
-            )
-        }
-        (PayloadDefinition::Block(block), PayloadState::Block(state)) => {
-            state.handle_payload(building, base, block, source_position, payload)
-        }
-        (PayloadDefinition::Void(block), PayloadState::Void(state)) => {
-            state.handle_payload(building, base, &block.payload, source_position, payload)
-        }
-        (PayloadDefinition::Loader(block), PayloadState::Loader(state)) => {
-            state.handle_payload(building, base, block, source_position, payload)
-        }
-        (PayloadDefinition::Unloader(block), PayloadState::Unloader(state)) => state
-            .loader
-            .handle_payload(building, base, &block.loader, source_position, payload),
-        (PayloadDefinition::Conveyor(block), PayloadState::Conveyor(state)) => state
-            .handle_payload(
-                block,
-                building,
-                base,
-                source_is_self,
-                source_position,
-                payload,
-                time,
-            ),
-        (PayloadDefinition::Router(block), PayloadState::Router(state)) => {
-            state.conveyor.handle_payload(
-                &block.conveyor,
-                building,
-                base,
-                source_is_self,
-                source_position,
-                payload,
-                time,
-            );
-            if state.control_time < 0.0 {
-                state.rec_dir = crate::world::Tile::relative_float(
-                    source_position.0,
-                    source_position.1,
-                    building.x,
-                    building.y,
-                ) as i32;
-            }
-            state.check_match(block);
-        }
-        _ => unreachable!("payload state matches its registered block"),
+        (PayloadDefinition::Extra(config), PayloadState::Extra(state)) => config.handle_payload_fields(
+            state, building, base, source_position, payload, payload_position, payload_rotation, unit_hit_size,
+        ),
+        (PayloadDefinition::Conveyor(block), PayloadState::Conveyor(state)) => state.handle_payload_fields(
+            block, building, base, source_is_self, source_position, payload, time,
+        ),
+        (PayloadDefinition::Router(block), PayloadState::Router(state)) => state.conveyor.handle_payload_fields(
+            &block.conveyor, building, base, source_is_self, source_position, payload, time,
+        ),
+        (definition, state) => state.block_state_mut().handle_payload_fields(
+            building, base, super::update::payload_block(definition), source_position, payload,
+            payload_position, payload_rotation, unit_hit_size,
+        ),
     }
 }
 fn finish_control_select_unit_payload_state(
@@ -1761,7 +1644,6 @@ fn finish_control_select_unit_payload_state(
         (PayloadDefinition::Conveyor(_), PayloadState::Conveyor(_)) => {}
         (PayloadDefinition::Router(block), PayloadState::Router(state)) => {
             state.rec_dir = building.rotation;
-            state.check_match(block);
         }
         _ => unreachable!("payload state matches its registered control-select block"),
     }
@@ -1771,42 +1653,64 @@ fn handle_unit_payload_state(
     building: &Building,
     base: &Block,
     state: &mut PayloadState,
-    payload: Payload,
+    payload: PayloadRef,
+    payload_position: (f32, f32),
+    rotation: f32,
 ) -> Result<(), PayloadRuntimeError> {
-    if !matches!(payload, Payload::Unit(_)) {
+    if !matches!(&*payload.borrow(), Payload::Unit(_)) {
         return Err(PayloadRuntimeError::InvalidPayloadKind(building.block.id()));
     }
     match (definition, state) {
-        (PayloadDefinition::Extra(config), PayloadState::Extra(state)) => state
-            .base_mut()
-            .handle_unit_payload(building, base, config.payload_block(), payload),
-        (PayloadDefinition::Units(config), PayloadState::Units(state)) => state
-            .base_mut()
-            .handle_unit_payload(building, base, config.payload_block(), payload),
-        (PayloadDefinition::Block(block), PayloadState::Block(state)) => {
-            state.handle_unit_payload(building, base, block, payload)
-        }
-        (PayloadDefinition::Void(block), PayloadState::Void(state)) => {
-            state.handle_unit_payload(building, base, &block.payload, payload)
-        }
-        (PayloadDefinition::Conveyor(_), PayloadState::Conveyor(state)) => {
-            state.item = Some(payload)
-        }
-        (PayloadDefinition::Router(block), PayloadState::Router(state)) => {
+        (PayloadDefinition::Conveyor(_), PayloadState::Conveyor(state)) => state.item = Some(payload),
+        (PayloadDefinition::Router(_), PayloadState::Router(state)) => {
             state.conveyor.item = Some(payload);
             state.rec_dir = building.rotation;
-            state.check_match(block);
         }
-        _ => unreachable!("payload state matches its registered block"),
+        (definition, state) => state.block_state_mut().handle_unit_payload_fields(
+            building, base, super::update::payload_block(definition), payload, payload_position, rotation,
+        ),
     }
     Ok(())
 }
 
-fn show_acceptance_overlay(payload: &mut Payload, overlay: Option<&'static str>) {
+fn show_acceptance_overlay(payload: &PayloadRef, overlay: Option<&'static str>) {
     if let Some(overlay) = overlay {
-        let Payload::Unit(payload) = payload else {
+        let mut wrapper = payload.borrow_mut();
+        let Payload::Unit(payload) = &mut *wrapper else {
             unreachable!("only unit payload acceptance emits an overlay");
         };
         payload.show_overlay(overlay);
     }
+}
+
+/// Current Java payload.content() read, retaining the actual ContentRef.
+pub(crate) fn payload_content_ref(
+    world: &World, units: &UnitWorld, payload: &PayloadRef, detached: Option<&Unit>,
+) -> super::PayloadContent {
+    let references = match &*payload.borrow() {
+        Payload::Unit(value) => (Some(value.unit.clone()), None),
+        Payload::Build(value) => (None, Some(value.build.clone())),
+    };
+    if let Some(unit) = references.0 {
+        super::PayloadContent::Unit(units.resolve_ref(world, &unit, detached).type_ref().clone())
+    } else {
+        let building = world.resolve_building_ref_with_detached(
+            units, references.1.as_ref().unwrap(), &[], detached.as_slice(), &[],
+        );
+        super::PayloadContent::Block(building.block.clone())
+    }
+}
+
+fn payload_geometry(
+    world: &World, units: &UnitWorld, payload: &PayloadRef, detached: Option<&Unit>,
+) -> ((f32, f32), f32, Option<f32>) {
+    let reference = match &*payload.borrow() {
+        Payload::Unit(value) => Some(value.unit.clone()),
+        Payload::Build(_) => None,
+    };
+    let hit_size = reference.map(|reference| units.resolve_ref(world, &reference, detached).hit_size);
+    (
+        (payload.x_with_detached(world, units, detached, None), payload.y_with_detached(world, units, detached, None)),
+        payload.rotation_with_detached(world, units, detached, None), hit_size,
+    )
 }

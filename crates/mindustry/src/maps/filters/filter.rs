@@ -235,8 +235,8 @@ impl Filter {
                         filter
                             .drops
                             .iter()
-                            .map(|stack| stack.to_json(registry))
-                            .collect::<Result<_, _>>()?,
+                            .map(|stack| stack.to_json())
+                            .collect(),
                     ),
                 );
             }
@@ -403,12 +403,12 @@ impl Filter {
                 let mut filter = RandomItemFilter::default();
                 floats!(filter, chance=>"chance");
                 if let Some(value) = object.get("drops") {
-                    filter.drops = value
+                    filter.drops = crate::type_::ItemStackSeqRef::from_stacks(value
                         .as_array()
                         .ok_or("Random item drops must be an array")?
                         .iter()
-                        .map(|value| crate::type_::ItemStack::from_json(value, registry))
-                        .collect::<Result<_, _>>()?;
+                        .map(|value| crate::type_::ItemStackRef::from_json(value, registry))
+                        .collect::<Result<_, _>>()?);
                 }
                 FilterKind::RandomItem(filter)
             }
@@ -472,8 +472,8 @@ impl Filter {
                 )?;
             }
             world.resolve_tile_mut(&tile).set_packed_data(data);
-            world.set_floor_on_tile(&tile, floor, access, frame, None)?;
-            world.set_overlay_on_tile(&tile, overlay, access, frame, None)?;
+            world.set_floor_on_tile(&tile, floor, access, combat, frame, None)?;
+            world.set_overlay_on_tile(&tile, overlay, access, combat, frame, None)?;
         }
         Ok(())
     }
@@ -616,7 +616,7 @@ impl Filter {
             FilterKind::EnemySpawn(filter) => {
                 let spawn = world.block_ref(Blocks::SPAWN);
                 filter
-                    .apply(world, &spawn, access, frame)
+                    .apply(world, &spawn, access, combat, frame)
                     .map_err(|error| error.to_string())?;
             }
             FilterKind::SpawnPath(filter) => {

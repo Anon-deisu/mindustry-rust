@@ -138,7 +138,7 @@ pub fn read_world_entity_sync(
                 let mut entity = Puddle::new(
                     entity_group::next_id(),
                     -1,
-                    -1,
+                    None,
                     0.0,
                     0.0,
                     0.0,
@@ -176,7 +176,7 @@ pub fn read_world_entity_sync(
         // afterSync registration, so the unused fresh object is released.
         let retained = match class {
             FIRE_CLASS => world.fires.by_id[&key].tile.is_some(),
-            PUDDLE_CLASS => world.puddles.by_id[&key].liquid >= 0,
+            PUDDLE_CLASS => world.puddles.by_id[&key].liquid.is_some(),
             _ => unreachable!(),
         };
         if !retained {
@@ -440,7 +440,7 @@ pub fn write_world_entity_sync(
         PUDDLE_CLASS => {
             let entity = &world.puddles.by_id[&id];
             output.write_f32(entity.amount)?;
-            output.write_i16(entity.liquid)?;
+            output.write_i16(entity.liquid.as_ref().map_or(-1, |liquid| liquid.id()))?;
             output.write_i32(entity.tile)?;
             output.write_f32(entity.x)?;
             output.write_f32(entity.y)
@@ -478,7 +478,8 @@ pub fn read_world_entity_sync_fields(
         PUDDLE_CLASS => {
             let entity = world.puddles.by_id.get_mut(&id).unwrap();
             entity.amount = input.read_f32()?;
-            entity.liquid = read_content(&mut input, registry, ContentType::Liquid)?;
+            let liquid = read_content(&mut input, registry, ContentType::Liquid)?;
+            entity.liquid = (liquid >= 0).then(|| registry.liquid_reference(liquid));
             let tile = input.read_i32()?;
             let tile = world.tile_at(tile).map_or(-1, |tile| tile.pos());
             world.puddles.by_id.get_mut(&id).unwrap().tile = tile;
@@ -499,7 +500,7 @@ pub fn after_world_entity_sync(class: u8, id: EntityId, world: &mut World) -> io
         FIRE_CLASS => Fires::register(world, id),
         PUDDLE_CLASS => {
             let entity = &world.puddles.by_id[&id];
-            if entity.liquid >= 0 && world.tile_at(entity.tile).is_none() {
+            if entity.liquid.is_some() && world.tile_at(entity.tile).is_none() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "Puddle.afterSync cannot register a null tile",

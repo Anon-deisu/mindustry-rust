@@ -62,3 +62,47 @@ impl NetConnection {
         }
     }
 }
+
+/// Shared session body retained by Net and synchronous connection events.
+#[derive(Clone)]
+pub struct NetConnectionRef(std::rc::Rc<std::cell::RefCell<NetConnection>>);
+
+impl NetConnectionRef {
+    pub fn new(connection: NetConnection) -> Self {
+        Self(std::rc::Rc::new(std::cell::RefCell::new(connection)))
+    }
+    pub fn borrow(&self) -> std::cell::Ref<'_, NetConnection> { self.0.borrow() }
+    pub fn borrow_mut(&self) -> std::cell::RefMut<'_, NetConnection> { self.0.borrow_mut() }
+    pub fn allocation_id(&self) -> usize { std::rc::Rc::as_ptr(&self.0) as usize }
+}
+impl std::fmt::Debug for NetConnectionRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("NetConnectionRef").field(&self.allocation_id()).finish()
+    }
+}
+impl PartialEq for NetConnectionRef {
+    fn eq(&self, other: &Self) -> bool { std::rc::Rc::ptr_eq(&self.0, &other.0) }
+}
+impl Eq for NetConnectionRef {}
+
+/// Active sessions own the same bodies as references retained by event listeners.
+/// Removing a disconnected session only releases the transport owner's reference.
+#[derive(Default)]
+pub struct ConnectionStore(std::collections::HashMap<ConnectionId, NetConnectionRef>);
+impl ConnectionStore {
+    pub fn get(&self, id: &ConnectionId) -> Option<std::cell::Ref<'_, NetConnection>> {
+        self.0.get(id).map(NetConnectionRef::borrow)
+    }
+    pub fn get_mut(&self, id: &ConnectionId) -> Option<std::cell::RefMut<'_, NetConnection>> {
+        self.0.get(id).map(NetConnectionRef::borrow_mut)
+    }
+    pub fn reference(&self, id: ConnectionId) -> NetConnectionRef { self.0[&id].clone() }
+    pub fn values(&self) -> impl Iterator<Item = std::cell::Ref<'_, NetConnection>> {
+        self.0.values().map(NetConnectionRef::borrow)
+    }
+    pub fn keys(&self) -> impl Iterator<Item = &ConnectionId> { self.0.keys() }
+    pub fn insert(&mut self, id: ConnectionId, connection: NetConnection) -> Option<NetConnectionRef> {
+        self.0.insert(id, NetConnectionRef::new(connection))
+    }
+    pub fn remove(&mut self, id: &ConnectionId) -> Option<NetConnectionRef> { self.0.remove(id) }
+}

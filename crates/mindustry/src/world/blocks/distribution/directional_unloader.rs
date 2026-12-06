@@ -51,10 +51,14 @@ impl DirectionalUnloader {
 #[derive(Clone, Debug, Default)]
 pub struct DirectionalUnloaderBuild {
     pub unload_timer: f32,
-    pub unload_item: Option<ContentId>,
+    pub unload_item: Option<crate::ctype::ContentRef>,
     pub offset: i32,
 }
 impl DirectionalUnloaderBuild {
+    pub fn visit_resource_refs(&self, visit: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        if let Some(reference) = &self.unload_item { visit(reference); }
+    }
+
     pub fn update(
         &mut self,
         config: &DirectionalUnloader,
@@ -136,15 +140,15 @@ impl DirectionalUnloaderBuild {
                             )
                         ))
                 {
-                    let selected = if let Some(item) = self.unload_item {
-                        (source.items.as_ref().unwrap().has(item)
+                    let selected = if let Some(item) = self.unload_item.clone() {
+                        (source.items.as_ref().unwrap().has(&item)
                             && transfer_refs::accept_item_ref(
                                 world,
                                 access,
                                 frame,
                                 &front,
                                 receiver,
-                                item,
+                                &item,
                                 detached_unit.as_deref(),
                                 detached_building.as_deref(),
                             ))
@@ -152,9 +156,9 @@ impl DirectionalUnloaderBuild {
                     } else {
                         (0..world.item_count)
                             .map(|index| {
-                                ((index + self.offset as usize) % world.item_count) as ContentId
+                                world.items.current_ref(((index + self.offset as usize) % world.item_count) as ContentId)
                             })
-                            .find(|&item| {
+                            .find(|item| {
                                 source.items.as_ref().unwrap().has(item)
                                     && transfer_refs::accept_item_ref(
                                         world,
@@ -178,7 +182,7 @@ impl DirectionalUnloaderBuild {
                             frame,
                             &front,
                             receiver,
-                            item,
+                            &item,
                             detached_unit.as_deref_mut(),
                             detached_building.as_deref_mut(),
                         )?;
@@ -192,18 +196,18 @@ impl DirectionalUnloaderBuild {
                         .items
                         .as_mut()
                         .unwrap()
-                        .remove(item, 1);
+                        .remove(&item, 1);
                         stack_refs::item_taken_ref(
                             world,
                             access,
                             frame,
                             &back,
-                            item,
+                            &item,
                             detached_unit.as_deref_mut(),
                             detached_building.as_deref_mut(),
                         );
                         if update_offset {
-                            self.offset = item as i32 + 1;
+                            self.offset = item.id() as i32 + 1;
                         }
                     }
                 }
@@ -213,14 +217,14 @@ impl DirectionalUnloaderBuild {
         Ok(())
     }
     pub fn write(&self, out: &mut impl Write) -> io::Result<()> {
-        out.write_all(&self.unload_item.unwrap_or(-1).to_be_bytes())?;
+        out.write_all(&self.unload_item.as_ref().map_or(-1, crate::ctype::ContentRef::id).to_be_bytes())?;
         out.write_all(&(self.offset as i16).to_be_bytes())
     }
-    pub fn read(&mut self, input: &mut impl Read) -> io::Result<()> {
+    pub fn read(&mut self, input: &mut impl Read, map_item: &mut dyn FnMut(ContentId) -> Option<crate::ctype::ContentRef>) -> io::Result<()> {
         let mut b = [0; 2];
         input.read_exact(&mut b)?;
         let item = i16::from_be_bytes(b);
-        self.unload_item = if item == -1 { None } else { Some(item) };
+        self.unload_item = if item == -1 { None } else { map_item(item) };
         input.read_exact(&mut b)?;
         self.offset = i16::from_be_bytes(b) as i32;
         Ok(())

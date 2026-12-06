@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/input/InputHandler.java
 use super::{placement::Placement, placement_chain, placement_hooks};
 use crate::{
-    ContentId, EntityId, TilePosition,
+    EntityId, TilePosition,
     core::{World, runtime_context::UnitFrameContext},
     ctype::ContentRef,
     entities::{
@@ -22,13 +22,13 @@ pub enum InputEvent {
     Withdraw {
         building: EntityId,
         player: EntityId,
-        item: ContentId,
+        item: ContentRef,
         requested: i32,
     },
     Deposit {
         building: EntityId,
         player: EntityId,
-        item: ContentId,
+        item: ContentRef,
         amount: i32,
     },
 }
@@ -274,7 +274,7 @@ impl InputHandler {
         if closest.is_none() && &controlled_type == units.unit_types.builtin_ref(crate::content::UnitTypes::BLOCK) {
             if let Some(id) = world.build_world(x, y).map(|building| building.id) {
                 closest = crate::core::runtime_context::RuntimePlayerUnitResolver
-                    .controllable_block_unit(world, units, id, &frame.state.rules)?;
+                    .controllable_block_unit(world, units, id, &frame.state.rules.borrow())?;
             }
         }
         if let Some(reference) = closest {
@@ -293,7 +293,7 @@ impl InputHandler {
                     crate::entities::units::unit_controller::UnitControllerKind::Player(
                         player.clone(),
                     );
-                frame.set_player_unit(world, units, player, Some(reference))?;
+                frame.set_player_unit(world, units, combat, player, Some(reference))?;
             }
         }
         Ok(())
@@ -320,7 +320,7 @@ impl InputHandler {
         let tile = tile.unwrap();
         let item = unit.get_mine_result(Some(tile), definition, world).unwrap();
         let overlay = world.resolve_block(&tile.overlay);
-        unit.accepts_item(item, definition)
+        unit.accepts_item(&item, definition)
             && !(!double_tap_mine
                 && world.resolve_block(&tile.floor).player_unmineable
                 && overlay.item_drop.is_none())
@@ -355,7 +355,7 @@ impl InputHandler {
             if unit.mining(
                 units.resolve_unit_type(unit.type_ref()),
                 world,
-                &state.rules,
+                &state.rules.borrow(),
                 state.is_editor(),
             ) {
                 player.unit_mut(world, units).unwrap().mine_tile = None;
@@ -390,7 +390,7 @@ impl InputHandler {
         units: &mut UnitWorld,
         player_handle: &EntityHandle,
         building: EntityId,
-        item: ContentId,
+        item: ContentRef,
         amount: i32,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> i32 {
@@ -405,7 +405,7 @@ impl InputHandler {
         units: &mut UnitWorld,
         player_handle: &EntityHandle,
         building: &crate::world::BuildingRef,
-        item: ContentId,
+        item: ContentRef,
         amount: i32,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> i32 {
@@ -425,14 +425,14 @@ impl InputHandler {
         let accepted = player
             .unit(world, units)
             .unwrap()
-            .max_accepted(item, definition)
+            .max_accepted(&item, definition)
             .min(amount);
         let removed = crate::world::blocks::distribution::stack_refs::remove_stack_ref(
             world,
             &mut UnitCombatAccess::new(units),
             frame,
             &reference,
-            item,
+            &item,
             accepted,
             None,
             None,
@@ -440,7 +440,7 @@ impl InputHandler {
         if removed > 0 {
             units.with_unit_ref_mut_access(world, &target_unit, |unit, _world, units| {
                 let definition = units.resolve_unit_type(unit.type_ref());
-                unit.add_item(item, removed, definition);
+                unit.add_item(item.clone(), removed, definition);
             });
             use crate::entities::{
                 comp::miner_comp::MiningTask,
@@ -450,7 +450,7 @@ impl InputHandler {
                 world.timers.run(
                     index as f32 * 3.0,
                     SimulationTask::Mining(MiningTask::TakeEffect {
-                        building: reference.clone(), unit: target_unit.clone(), item,
+                        building: reference.clone(), unit: target_unit.clone(), item: item.clone(),
                     }),
                 );
             }
@@ -484,15 +484,15 @@ impl InputHandler {
             || build.items.is_none()
             || player.dead(world, units)
             || !(world.resolve_block(&build.block).always_allow_deposit
-                || !frame.state.rules.only_deposit_core)
+                || !frame.state.rules.borrow().only_deposit_core)
         {
             return Ok(0);
         }
         let reference = build.object_ref();
         let unit = player.unit(world, units).unwrap();
         let (item, amount, x, y, team) = (
-            unit.stack.item,
-            unit.stack.amount,
+            unit.stack.borrow().item.as_ref().unwrap().clone(),
+            unit.stack.borrow().amount,
             unit.x,
             unit.y,
             unit.team,
@@ -502,14 +502,14 @@ impl InputHandler {
             &UnitCombatAccess::new(units),
             frame,
             &reference,
-            item,
+            &item,
             amount,
             Some(team),
             None,
             None,
         );
         let unit = player.unit_mut(world, units).unwrap();
-        unit.stack.amount = (unit.stack.amount - accepted).max(0);
+        { let mut stack = unit.stack.borrow_mut(); stack.amount = (stack.amount - accepted).max(0); }
         use crate::entities::{
             comp::miner_comp::MiningTask,
             simulation_timers::SimulationTask,
@@ -518,7 +518,7 @@ impl InputHandler {
             world.timers.run(
                 index as f32 * 3.0,
                 SimulationTask::Mining(MiningTask::DepositEffect {
-                    building: reference.clone(), item, amount: accepted, x, y,
+                    building: reference.clone(), item: item.clone(), amount: accepted, x, y,
                 }),
             );
         }
@@ -529,7 +529,7 @@ impl InputHandler {
                 &mut UnitCombatAccess::new(units),
                 frame,
                 &reference,
-                item,
+                &item,
                 accepted,
                 Some(team),
                 None,
@@ -573,7 +573,7 @@ impl InputHandler {
     ) -> bool {
         (player.x - x).powi(2) + (player.y - y).powi(2) <= Self::PLAYER_SELECT_RANGE.powi(2)
             && !player.dead(world, units)
-            && player.unit(world, units).unwrap().stack.amount > 0
+            && player.unit(world, units).unwrap().stack.borrow().amount > 0
             && self.block.is_none()
     }
     pub fn try_tap_player(
@@ -620,7 +620,7 @@ impl InputHandler {
             return Ok(());
         }
         if !self.dropping_item
-            || player.unit(world, units).unwrap().stack.amount <= 0
+            || player.unit(world, units).unwrap().stack.borrow().amount <= 0
             || self.can_tap_player(x, y, player, world, units)
             || paused
         {
@@ -629,7 +629,7 @@ impl InputHandler {
         }
         self.dropping_item = false;
         let unit = &player.unit(world, units).unwrap();
-        let stack = unit.stack;
+        let stack = unit.stack.clone();
         let valid = building
             .and_then(|id| world.buildings.get(&id))
             .is_some_and(|build| {
@@ -638,8 +638,8 @@ impl InputHandler {
                     &UnitCombatAccess::new(units),
                     frame,
                     &build.object_ref(),
-                    stack.item,
-                    stack.amount,
+                    stack.borrow().item.as_ref().unwrap(),
+                    stack.amount(),
                     Some(player.team),
                     None,
                     None,
@@ -651,11 +651,11 @@ impl InputHandler {
             let id = building.unwrap();
             let build = &world.buildings[&id];
             if (world.resolve_block(&build.block).always_allow_deposit
-                || !frame.state.rules.only_deposit_core)
-                && self.can_deposit_item(build, world, &frame.state.rules)
+                || !frame.state.rules.borrow().only_deposit_core)
+                && self.can_deposit_item(build, world, &frame.state.rules.borrow())
             {
                 self.transfer_inventory(world, units, player_handle, id, combat, frame)?;
-                self.item_deposit_cooldown = frame.state.rules.item_deposit_cooldown;
+                self.item_deposit_cooldown = frame.state.rules.borrow().item_deposit_cooldown;
             }
         } else {
             let angle = crate::arc::math::Angles::angle(x - player.x, y - player.y);
@@ -1043,7 +1043,7 @@ impl InputHandler {
                 if world.resolve_block(&replacement).unlocked_now_rules(
                     environment.state.is_campaign(),
                     units.network_client,
-                    &environment.state.rules.researched,
+                    &environment.state.rules.borrow().researched,
                 ) {
                     plan.borrow_mut().block = Some(replacement);
                 }

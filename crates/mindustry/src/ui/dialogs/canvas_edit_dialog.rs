@@ -139,7 +139,7 @@ impl CanvasEditDialog {
         let (pixmap, initial_color) = {
             let config = canvas_definition(&definition);
             let mut pixmap = CanvasPixmap::new(config.canvas_size, config.canvas_size);
-            config.make_pixmap(&canvas.data, &mut pixmap);
+            config.make_pixmap(&canvas.data.borrow(), &mut pixmap);
             (pixmap, config.palette[0])
         };
         self.definition = Some(definition);
@@ -205,7 +205,7 @@ impl CanvasEditDialog {
     }
     pub fn pending_configuration(&self, canvas: &CanvasBuild) -> Option<Object> {
         self.modified.get().then(|| {
-            Object::Bytes(canvas.pack_pixmap(&canvas_definition(self.definition.as_ref().unwrap()), &self.pixmap()))
+            Object::Bytes(canvas.pack_pixmap(&canvas_definition(self.definition.as_ref().unwrap()), &self.pixmap()).into())
         })
     }
     pub fn saved(&mut self, close: bool) {

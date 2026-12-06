@@ -169,11 +169,42 @@ impl NetServer {
         }
         Ok(())
     }
+    pub fn connection_opened(
+        logic: &mut Logic,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+        connection: ConnectionId,
+    ) -> io::Result<()> {
+        let reference = services.net.connections.reference(connection);
+        fire_network_event(logic, services,
+            &mut crate::game::event_type::ConnectionEvent::new(reference))?;
+        services.net_server.connected(services.net, connection)
+    }
+    pub fn receive_connect_packet(
+        logic: &mut Logic,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+        connection: ConnectionId,
+        packet: ConnectPacket,
+        version: &Version,
+        required_mods: &[String],
+    ) -> io::Result<Option<EntityId>> {
+        let reference = services.net.connections.reference(connection);
+        if reference.borrow().kicked { return Ok(None); }
+        let packet = crate::net::packets::ConnectPacketRef::new(packet);
+        fire_network_event(logic, services,
+            &mut crate::game::event_type::ConnectPacketEvent::new(reference.clone(), packet.clone()))?;
+        reference.borrow_mut().connect_time = now_millis();
+        if reference.borrow().kicked || services.net.provider.connection_info(connection).is_none() {
+            return Ok(None);
+        }
+        let mut packet_body = packet.borrow_mut();
+        services.net_server.connect_packet(services.net, logic, connection,
+            &mut packet_body, services.settings, version, required_mods)
+    }
     pub fn connected(&mut self, net: &mut Net, connection: ConnectionId) -> io::Result<()> {
-        let address = &net.connections[&connection].address;
+        let address = net.connections.get(&connection).unwrap().address.clone();
         if (self.player_limit_cache > 0
             && net.provider.connections().count() > self.player_limit_cache as usize)
-            || self.admins.is_dos_blacklisted(address)
+            || self.admins.is_dos_blacklisted(&address)
         {
             net.provider.disconnect(
                 connection,
@@ -181,7 +212,7 @@ impl NetServer {
             )?;
             return Ok(());
         }
-        if self.admins.is_ip_banned(address) || self.admins.is_subnet_banned(address) {
+        if self.admins.is_ip_banned(&address) || self.admins.is_subnet_banned(&address) {
             self.kick(net, connection, KickReason::Banned)?;
         }
         Ok(())
@@ -232,7 +263,7 @@ impl NetServer {
         connection: ConnectionId,
         reason: KickReason,
     ) -> io::Result<()> {
-        let session = &net.connections[&connection];
+        let session = net.connections.get(&connection).unwrap();
         if session.kicked {
             return Ok(());
         }
@@ -243,32 +274,33 @@ impl NetServer {
             self.admins
                 .handle_kicked(&session.uuid, &session.address, 30_000, now_millis());
         }
+        drop(session);
         net.kick(connection, reason)?;
         self.admins.save();
         Ok(())
     }
     /// Returns a canonical Player ID only after the original admission checks.
     /// Groups.player membership remains false until connectConfirm arrives.
-    pub fn connect_packet(
+    fn connect_packet(
         &mut self,
         net: &mut Net,
         logic: &mut Logic,
         connection: ConnectionId,
-        mut packet: ConnectPacket,
+        packet: &mut ConnectPacket,
         settings: &Settings,
         version: &Version,
         required_mods: &[String],
     ) -> io::Result<Option<EntityId>> {
-        let session = &net.connections[&connection];
+        let session = net.connections.get(&connection).unwrap();
         if session.kicked {
             return Ok(None);
         }
         let address = session.address.clone();
+        drop(session);
         if self.admins.is_ip_banned(&address) || self.admins.is_subnet_banned(&address) {
             return Ok(None);
         }
-        let now = now_millis();
-        net.connections.get_mut(&connection).unwrap().connect_time = now;
+        let now = net.connections.get(&connection).unwrap().connect_time;
         if self.admins.check_uuid_changes(
             &address,
             &packet.uuid,
@@ -279,12 +311,12 @@ impl NetServer {
             self.kick(net, connection, KickReason::Banned)?;
             return Ok(None);
         }
-        if net.connections[&connection].has_begun_connecting {
+        if net.connections.get(&connection).unwrap().has_begun_connecting {
             self.kick(net, connection, KickReason::IdInUse)?;
             return Ok(None);
         }
         {
-            let session = net.connections.get_mut(&connection).unwrap();
+            let mut session = net.connections.get_mut(&connection).unwrap();
             session.has_begun_connecting = true;
             session.mobile = packet.mobile;
         }
@@ -402,7 +434,7 @@ impl NetServer {
                     && (other.uuid == packet.uuid || (other.has_connected && other.usid == usid))
             });
             if duplicate {
-                net.connections.get_mut(&connection).unwrap().uuid = packet.uuid;
+                net.connections.get_mut(&connection).unwrap().uuid = packet.uuid.clone();
                 self.kick(net, connection, KickReason::IdInUse)?;
                 return Ok(None);
             }
@@ -431,11 +463,11 @@ impl NetServer {
         let player = logic.players.player_mut(player_id);
         player.admin = admin;
         player.name = Some(name);
-        player.locale = packet.locale.take().unwrap_or_else(|| "en".into());
+        player.locale = packet.locale.clone().unwrap_or_else(|| "en".into());
         player.color = Color::rgba8888(packet.color as u32);
         player.color.a = 1.0;
         player.team = team;
-        let session = net.connections.get_mut(&connection).unwrap();
+        let mut session = net.connections.get_mut(&connection).unwrap();
         session.player = Some(player_id);
         session.usid = usid.into();
         session.uuid = packet.uuid.clone();
@@ -476,14 +508,14 @@ impl NetServer {
         current: Option<EntityId>,
         ids: &[EntityId],
     ) -> io::Result<TeamId> {
-        if !state.rules.pvp {
-            return Ok(state.rules.default_team);
+        if !state.rules.borrow().pvp {
+            return Ok(state.rules.borrow().default_team);
         }
-        let active = state.teams.get_active(&state.rules).to_vec();
+        let active = state.teams.get_active(&state.rules.borrow()).to_vec();
         let mut best = None;
         let mut score = f32::MAX;
         for team in active {
-            let rules = &state.rules;
+            let rules = &state.rules.borrow();
             let data = state.teams.get(team).unwrap();
             let value = if (team == rules.wave_team && rules.waves)
                 || !data.has_core()
@@ -517,10 +549,11 @@ impl NetServer {
         write_world: impl FnOnce(&mut Logic, EntityId, &mut dyn Write) -> io::Result<()>,
     ) -> io::Result<()> {
         if logic.state.data.borrow().has_external_assets() {
-            let session = net.connections.get_mut(&connection).unwrap();
+            let mut session = net.connections.get_mut(&connection).unwrap();
             session.determining_assets = true;
             session.receiving_assets = false;
             session.has_connected = false;
+            drop(session);
             self.send_asset_requirements(net, logic, connection)
         } else {
             self.send_world_data(net, logic, connection, write_world)
@@ -571,7 +604,7 @@ impl NetServer {
         cache: &DataAssetCache,
         write_world: impl FnOnce(&mut Logic, EntityId, &mut dyn Write) -> io::Result<()>,
     ) -> io::Result<()> {
-        let session = net.connections.get_mut(&connection).unwrap();
+        let mut session = net.connections.get_mut(&connection).unwrap();
         if !session.has_begun_connecting
             || !session.determining_assets
             || session.receiving_assets
@@ -583,6 +616,7 @@ impl NetServer {
         session.receiving_assets = true;
         if ids.is_empty() {
             session.receiving_assets = false;
+            drop(session);
             return self.send_world_data(net, logic, connection, write_world);
         }
         let data = logic.state.data.borrow();
@@ -609,7 +643,7 @@ impl NetServer {
         connection: ConnectionId,
         write_world: impl FnOnce(&mut Logic, EntityId, &mut dyn Write) -> io::Result<()>,
     ) -> io::Result<()> {
-        let session = net.connections.get_mut(&connection).unwrap();
+        let mut session = net.connections.get_mut(&connection).unwrap();
         if !session.has_begun_connecting
             || session.determining_assets
             || !session.receiving_assets
@@ -618,6 +652,7 @@ impl NetServer {
             return Ok(());
         }
         session.receiving_assets = false;
+        drop(session);
         self.send_world_data(net, logic, connection, write_world)
     }
     /// Called after the initial world/asset send, at NetServer's PlayerConnect site.
@@ -631,7 +666,7 @@ impl NetServer {
         fire_network_event(
             logic,
             services,
-            &mut crate::game::event_type::PlayerConnect { player: player.clone() },
+            &mut crate::game::event_type::PlayerConnect::new(player.clone()),
         )
     }
     pub fn connect_confirm(
@@ -639,10 +674,10 @@ impl NetServer {
         services: &mut crate::core::runtime_context::RuntimeServices<'_>,
         connection: ConnectionId,
     ) -> io::Result<()> {
-        if services.net.connections[&connection].kicked {
+        if services.net.connections.get(&connection).unwrap().kicked {
             return Ok(());
         }
-        let player_id = services.net.connections[&connection]
+        let player_id = services.net.connections.get(&connection).unwrap()
             .player
             .ok_or_else(|| {
                 io::Error::new(
@@ -655,9 +690,9 @@ impl NetServer {
         fire_network_event(
             logic,
             services,
-            &mut crate::game::event_type::PlayerConnectionConfirmed { player: player.clone() },
+            &mut crate::game::event_type::PlayerConnectionConfirmed::new(player.clone()),
         )?;
-        if services.net.connections[&connection].has_connected {
+        if services.net.connections.get(&connection).unwrap().has_connected {
             return Ok(());
         }
         services
@@ -696,12 +731,14 @@ impl NetServer {
         fire_network_event(
             logic,
             services,
-            &mut crate::game::event_type::PlayerJoin { player: player.clone() },
+            &mut crate::game::event_type::PlayerJoin::new(player.clone()),
         )?;
-        if !services.net.connections[&connection].kicked {
+        if !services.net.connections.get(&connection).unwrap().kicked {
             logic.players.resolve_handle_mut(&player).death_timer =
                 crate::entities::comp::player_comp::Player::DEATH_DELAY;
             let mut frame = crate::core::runtime_context::UnitFrameContext {
+                event_owners: crate::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
                 detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
@@ -747,13 +784,14 @@ impl NetServer {
         logic: &Logic,
         connection: ConnectionId,
     ) -> io::Result<()> {
-        let session = &net.connections[&connection];
+        let session = net.connections.get(&connection).unwrap();
         let player = logic.players.player(session.player.unwrap());
         let flags = i32::from(session.has_disconnected)
             | (i32::from(session.has_connected) << 1)
             | (i32::from(player.added) << 2)
             | (i32::from(session.has_begun_connecting) << 3);
         let last_snapshot = session.last_received_client_snapshot;
+        drop(session);
         for id in [RpcId::DebugStatusClient, RpcId::DebugStatusClientUnreliable] {
             net.send_rpc_to(connection, &RpcPacket::new(id, |output| {
                 output.write_i32(flags)?;
@@ -767,12 +805,15 @@ impl NetServer {
         services: &mut crate::core::runtime_context::RuntimeServices<'_>,
         connection: ConnectionId,
     ) -> io::Result<()> {
-        let Some(player_id) = services.net.connections[&connection].player else {
+        let player_id = services.net.connections.get(&connection).unwrap().player;
+        let Some(player_id) = player_id else {
             services.net.complete_disconnection(connection);
             return Ok(());
         };
-        let session = &services.net.connections[&connection];
-        if !session.has_disconnected && session.has_connected {
+        let session = services.net.connections.get(&connection).unwrap();
+        let announce = !session.has_disconnected && session.has_connected;
+        drop(session);
+        if announce {
             if services.settings.get_bool_or("showConnectMessages", true)
                 && services.net.transmits(RpcId::SendMessage)
             {
@@ -808,7 +849,7 @@ impl NetServer {
                 player_id,
                 &mut logic.world,
                 &mut logic.units,
-                &logic.state.rules,
+                &logic.state.rules.borrow(),
             )
             .map_err(|error| io::Error::other(error.to_string()))?;
         services.net.connections
@@ -911,7 +952,7 @@ impl NetServer {
             world: &logic.world,
             units: &logic.units,
             registry,
-            fog: logic.state.rules.fog,
+            fog: logic.state.rules.borrow().fog,
         };
         let mut data = Writes::new(Vec::new());
         let mut sent: i16 = 0;
@@ -958,7 +999,7 @@ impl NetServer {
                 type_io::read_client_plans(input, &logic.world, registry)?,
             ))
         })?;
-        if let Some(player) = net.connections[&connection].player {
+        if let Some(player) = net.connections.get(&connection).unwrap().player {
             logic.players.player_mut(player).handle_preview_plans(
                 group,
                 plans.as_deref(),
@@ -1042,7 +1083,7 @@ impl NetServer {
         if !services.net.server() || !logic.state.is_game() {
             return Ok(());
         }
-        if logic.state.rules.pvp && logic.state.rules.pvp_auto_pause {
+        if logic.state.rules.borrow().pvp && logic.state.rules.borrow().pvp_auto_pause {
             let waiting = Self::is_waiting_for_players(logic);
             if waiting != logic.state.is_paused() {
                 if waiting {
@@ -1075,7 +1116,7 @@ impl NetServer {
                             player,
                             &mut logic.world,
                             &mut logic.units,
-                            &logic.state.rules,
+                            &logic.state.rules.borrow(),
                         )
                         .map_err(|error| io::Error::other(error.to_string()))?;
                 }
@@ -1127,10 +1168,10 @@ impl NetServer {
         Ok(())
     }
     pub fn is_waiting_for_players(logic: &mut Logic) -> bool {
-        if logic.state.is_menu() || !logic.state.rules.pvp || logic.state.game_over {
+        if logic.state.is_menu() || !logic.state.rules.borrow().pvp || logic.state.game_over {
             return false;
         }
-        let teams = logic.state.teams.get_active(&logic.state.rules).to_vec();
+        let teams = logic.state.teams.get_active(&logic.state.rules.borrow()).to_vec();
         teams
             .into_iter()
             .filter(|&team| logic.players.iter_group().any(|player| player.team == team))
@@ -1176,6 +1217,7 @@ impl NetServer {
                     self.admins.ban_player_id(&connection.uuid);
                     self.admins.ban_player_ip(&connection.address);
                 }
+                drop(connection);
                 self.kick(
                     net,
                     id,
@@ -1218,12 +1260,13 @@ impl NetServer {
                     ips: stats.ips.clone(),
                     names: stats.names.clone(),
                 };
-                if let Some(id) = net
+                drop(target);
+                let actor_connection = net
                     .connections
                     .values()
                     .find(|connection| connection.player == Some(actor))
-                    .map(|connection| connection.id)
-                {
+                    .map(|connection| connection.id);
+                if let Some(id) = actor_connection {
                     net.send_rpc_to(
                         id,
                         &RpcPacket::new(RpcId::TraceInfo, |out| {
@@ -1279,8 +1322,8 @@ impl NetServer {
             });
             let local = actor.is_none_or(|actor| logic.players.player(actor).local);
             let uuid = connection
-                .map(|id| net.connections[&id].uuid.as_str())
-                .unwrap_or("");
+                .map(|id| net.connections.get(&id).unwrap().uuid.clone())
+                .unwrap_or_default();
             let action = PlayerAction {
                 player: actor,
                 action_type: ActionType::PingLocation,
@@ -1301,7 +1344,7 @@ impl NetServer {
                 ping_y: y,
             };
             if let ActionDecision::Denied { message, kick } = self.admins.allow_action(
-                uuid,
+                &uuid,
                 local,
                 &action,
                 now_millis(),
@@ -1318,13 +1361,14 @@ impl NetServer {
                         )?;
                     }
                     if let Some((reason, duration)) = kick {
-                        let session = &net.connections[&id];
+                        let session = net.connections.get(&id).unwrap();
                         self.admins.handle_kicked(
                             &session.uuid,
                             &session.address,
                             duration,
                             now_millis(),
                         );
+                        drop(session);
                         net.kick_message(id, &reason)?;
                     }
                 }
@@ -1348,6 +1392,7 @@ impl NetServer {
         settings: &mut Settings,
         context: &mut C,
         chat_received: impl FnOnce(
+            &mut Self,
             &mut Net,
             &mut Logic,
             EntityId,
@@ -1365,6 +1410,7 @@ impl NetServer {
             &mut C,
         ) -> io::Result<bool>,
         local_message: impl FnOnce(
+            &mut Self,
             &mut Net,
             &mut Logic,
             &ChatMessage,
@@ -1379,7 +1425,7 @@ impl NetServer {
             .find(|connection| connection.player == Some(player_id))
             .map(|connection| connection.id);
         if let Some(id) = connection {
-            let session = net.connections.get_mut(&id).unwrap();
+            let mut session = net.connections.get_mut(&id).unwrap();
             if net.provider.is_server()
                 && (now - session.connect_time < 500
                     || !session.has_connected
@@ -1397,6 +1443,7 @@ impl NetServer {
                     .connections()
                     .find(|peer| peer.id == id)
                     .and_then(|peer| peer.address_udp);
+                drop(session);
                 self.kick(net, id, KickReason::Kick)?;
                 self.admins.blacklist_dos(&ip);
                 if let Some(address) = udp {
@@ -1415,17 +1462,17 @@ impl NetServer {
             ));
         }
         let message = message.replace('\n', "");
-        chat_received(net, logic, player_id, &message, settings, context)?;
+        chat_received(self, net, logic, player_id, &message, settings, context)?;
         if command(self, net, logic, player_id, &message, settings, context)? {
             return Ok(None);
         }
         let player = logic.players.player(player_id);
         let uuid = connection
-            .map(|id| net.connections[&id].uuid.as_str())
-            .unwrap_or("AAAAAAAA");
+            .map(|id| net.connections.get(&id).unwrap().uuid.clone())
+            .unwrap_or_else(|| "AAAAAAAA".to_owned());
         let decision = self.admins.filter_message_for_player(
             player_id,
-            uuid,
+            &uuid,
             &message,
             player.local,
             player.admin,
@@ -1444,9 +1491,10 @@ impl NetServer {
                         })?,
                     )?;
                     if let Some((reason, duration)) = kick {
-                        let session = &net.connections[&id];
+                        let session = net.connections.get(&id).unwrap();
                         self.admins
                             .handle_kicked(&session.uuid, &session.address, duration, now);
+                        drop(session);
                         net.kick_message(id, &reason)?;
                     }
                 }
@@ -1464,7 +1512,7 @@ impl NetServer {
             sender: player_id,
         };
         if !self.headless {
-            local_message(net, logic, &chat, settings, context)?;
+            local_message(self, net, logic, &chat, settings, context)?;
         }
         if net.transmits(RpcId::SendMessage2) {
             net.send_rpc(&RpcPacket::new(RpcId::SendMessage2, |out| {
@@ -1499,7 +1547,7 @@ pub fn send_world_data(
     connection: ConnectionId,
     write_world: impl FnOnce(&mut Logic, EntityId, &mut dyn Write) -> io::Result<()>,
 ) -> io::Result<()> {
-    let player = net.connections[&connection].player.ok_or_else(|| {
+    let player = net.connections.get(&connection).unwrap().player.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             "World transfer has no canonical player",
@@ -1568,6 +1616,8 @@ fn fire_network_event<E: 'static>(
     event: &mut E,
 ) -> io::Result<()> {
     let mut frame = crate::core::runtime_context::UnitFrameContext {
+        event_owners: crate::core::simulation_events::EventOwners::default(),
+        weather: &mut logic.weather,
         detached_turrets: Vec::new(),
         state: &mut logic.state,
         paths: &mut logic.pathfinder,

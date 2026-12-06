@@ -3,7 +3,7 @@ use super::{sprite, white, DrawBehavior, DrawContext, PlanContext};
 use crate::{
     arc::math::Rand,
     core::World,
-    ctype::{ContentKey, ContentType, ContentValue, ModOrigin},
+    ctype::{ContentValue, ModOrigin},
     entities::part::{DrawPart, PartParams},
     graphics::{
         draw::{DrawList, RegionSource, TextureRegion},
@@ -15,7 +15,6 @@ use crate::{
         blocks::defense::turrets::{TurretBuild, TurretDefinition},
         Block, Building,
     },
-    ContentId,
 };
 use std::collections::HashMap;
 #[derive(Clone, Debug)]
@@ -23,7 +22,7 @@ pub struct DrawTurret {
     pub parts: Vec<DrawPart>,
     pub ammo_parts: HashMap<ContentValue, Vec<DrawPart>>,
     pub base_prefix: String,
-    pub liquid_draw: Option<ContentId>,
+    pub liquid_draw: Option<crate::ctype::ContentRef>,
     pub turret_layer: f32,
     pub shadow_layer: f32,
     pub heat_layer: f32,
@@ -75,18 +74,12 @@ impl DrawTurret {
         b: &Building,
     ) -> Option<ContentValue> {
         match config {
-            TurretDefinition::Item(_) => state.ammo.last().map(|entry| ContentValue::Other(ContentKey {
-                content_type: ContentType::Item,
-                id: entry.item,
-            })),
+            TurretDefinition::Item(_) => state.ammo.last().map(|entry| ContentValue::Item(entry.item.clone())),
             TurretDefinition::Liquid(_) | TurretDefinition::ContinuousLiquid(_) => b
                 .liquids
                 .as_ref()
                 .filter(|module| module.current_amount() > 0.0)
-                .map(|module| ContentValue::Other(ContentKey {
-                    content_type: ContentType::Liquid,
-                    id: module.current(),
-                })),
+.map(|module| ContentValue::Liquid(module.current().clone())),
             TurretDefinition::PayloadAmmo(config) => {
                 let crate::world::blocks::defense::turrets::TurretSpecialState::PayloadAmmo(state) =
                     &state.special
@@ -147,15 +140,15 @@ impl DrawTurret {
         let liquid = format!("{}-liquid", block.name);
         if r.has_region(&liquid) {
             let module = b.liquids.as_ref().unwrap();
-            let id = self.liquid_draw.unwrap_or_else(|| module.current());
-            let mut color = world.liquids[id as usize].color;
+            let liquid_ref = self.liquid_draw.as_ref().unwrap_or_else(|| module.current());
+            let mut color = world.liquids.resolve(liquid_ref).color;
             color.a = 1.0;
             Drawf::liquid(
                 d,
                 &r.region(&liquid),
                 x,
                 y,
-                module.get(id) / block.liquid_capacity,
+                module.get(liquid_ref) / block.liquid_capacity,
                 color,
                 rotation,
             );

@@ -30,7 +30,7 @@ pub struct Weather {
     pub sound_vol_osc_mag: f32,
     pub sound_vol_osc_scl: f32,
     pub hidden: bool,
-    pub status: ContentId,
+    pub status: Option<super::StatusEffectRef>,
     pub status_duration: f32,
     pub status_air: bool,
     pub status_ground: bool,
@@ -43,7 +43,7 @@ impl Weather {
     pub fn resolve_mut<'a>(weathers: &'a mut [Weather], reference: &crate::ctype::ContentRef) -> &'a mut Weather {
         weathers.iter_mut().find(|weather| weather.object_id() == reference.object_id()).unwrap()
     }
-    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
+    pub fn new(id: ContentId, name: impl Into<String>, registry: &crate::content::ContentRegistry) -> Self {
         Self {
             unlockable: UnlockableContent::new(id, ContentType::Weather, name),
             duration: 10.0 * 60.0 * 60.0,
@@ -55,7 +55,7 @@ impl Weather {
             sound_vol_osc_mag: 0.0,
             sound_vol_osc_scl: 20.0,
             hidden: false,
-            status: crate::content::StatusEffects::NONE,
+            status: Some(registry.status_builtin_reference(crate::content::StatusEffects::NONE)),
             status_duration: 60.0 * 2.0,
             status_air: true,
             status_ground: true,

@@ -87,6 +87,8 @@ impl super::Application {
                 };
                 self.with_editor_simulation(|editor, logic, services| {
                     let mut frame = UnitFrameContext {
+                        event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                        weather: &mut logic.weather,
                         detached_turrets: Vec::new(),
                         state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
                         players: &mut logic.players, effects: &mut logic.effects, spawner: &mut logic.spawner,
@@ -105,6 +107,8 @@ impl super::Application {
                 let (tile, block) = context::deletion_tile(&self.logic.world, &self.logic.units, &reference);
                 self.with_editor_simulation(|editor, logic, services| {
                     let mut frame = UnitFrameContext {
+                        event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                        weather: &mut logic.weather,
                         detached_turrets: Vec::new(),
                         state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
                         players: &mut logic.players, effects: &mut logic.effects, spawner: &mut logic.spawner,

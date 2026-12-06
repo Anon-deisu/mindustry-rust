@@ -85,7 +85,7 @@ impl ShockMineContext for ShockMineOwnerContext<'_, '_, '_, '_> {
         let mut spawn = BulletSpawn::new(bullet, building.team, building.x, building.y, rotation);
         spawn.owner = Some(building.id);
         spawn.owner_building = Some(building.object_ref());
-        spawn.damage_multiplier = self.frame.state.rules.block_damage(building.team);
+        spawn.damage_multiplier = self.frame.state.rules.borrow().block_damage(building.team);
         self.combat.create_with_detached(
             self.world,
             spawn,
@@ -139,7 +139,7 @@ impl TargetDummyContext for LeafRuntimeContext<'_, '_, '_, '_> {
         let mut detached = self.core.units.create_detached_ref(
             unit_type,
             building.team,
-            &self.core.frame.state.rules,
+            &self.core.frame.state.rules.borrow(),
             self.core.world,
         )?;
         let unit = &mut detached.unit;
@@ -330,7 +330,7 @@ impl ShockMineContext for LeafRuntimeContext<'_, '_, '_, '_> {
         let mut spawn = BulletSpawn::new(bullet, building.team, building.x, building.y, rotation);
         spawn.owner = Some(building.id);
         spawn.owner_building = Some(building.object_ref());
-        spawn.damage_multiplier = self.core.frame.state.rules.block_damage(building.team);
+        spawn.damage_multiplier = self.core.frame.state.rules.borrow().block_damage(building.team);
         self.core.combat.create_with_building(
             self.core.world,
             spawn,
@@ -409,12 +409,13 @@ impl ShockwaveContext for LeafRuntimeContext<'_, '_, '_, '_> {
         });
     }
     fn default_team(&self) -> TeamId {
-        self.core.frame.state.rules.default_team
+        self.core.frame.state.rules.borrow().default_team
     }
     fn use_trigger(&mut self, source: &mut Building) -> std::io::Result<()> {
         self.core.frame.fire_trigger_with_detached(
             self.core.world,
             self.core.units,
+            self.core.combat,
             Trigger::ShockwaveTowerUse,
             None,
             Some(source),

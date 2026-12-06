@@ -9,7 +9,7 @@ use crate::{
         scene::ui::tooltip::{Tooltip, TooltipTarget},
     },
     core::World,
-    ctype::{ContentKey, ContentType, ContentValue, UnlockContext},
+    ctype::{ContentKey, ContentValue, UnlockContext},
     entities::{UnitWorld, units::BuildPlanRef},
     graphics::draw::DrawList,
     io::type_io::Object,
@@ -221,21 +221,15 @@ impl PlanConfigFragment {
                         hidden: unit.is_hidden(),
                     }
                 }
-                ContentValue::Other(ContentKey {
-                    content_type: ContentType::Item,
-                    id,
-                }) => {
-                    let item = &world.items[*id as usize];
+                ContentValue::Item(reference) => {
+                    let item = world.items.resolve(reference);
                     SelectableContent {
                         content: &item.unlockable,
                         hidden: item.hidden,
                     }
                 }
-                ContentValue::Other(ContentKey {
-                    content_type: ContentType::Liquid,
-                    id,
-                }) => {
-                    let liquid = &world.liquids[*id as usize];
+                ContentValue::Liquid(reference) => {
+                    let liquid = world.liquids.resolve(reference);
                     SelectableContent {
                         content: &liquid.unlockable,
                         hidden: liquid.hidden,
@@ -249,6 +243,9 @@ impl PlanConfigFragment {
     fn holder(&self) -> Option<ContentValue> {
         let selected = self.selected.as_ref()?.borrow();
         match selected.config.as_deref()? {
+            Object::Item(reference) => Some(ContentValue::Item(reference.clone())),
+            Object::Liquid(reference) => Some(ContentValue::Liquid(reference.clone())),
+            Object::Status(reference) => Some(ContentValue::Status(reference.clone())),
             Object::Block(reference) => Some(ContentValue::Block(reference.clone())),
             Object::UnitType(reference) => Some(ContentValue::Unit(reference.clone())),
             Object::Weather(reference) => Some(ContentValue::Weather(reference.clone())),
@@ -447,6 +444,9 @@ impl PlanConfigFragment {
         ) {
             self.selected.as_ref().unwrap().borrow_mut().config = content.map(|content| {
                 Rc::new(match content {
+                    ContentValue::Item(reference) => Object::Item(reference),
+                    ContentValue::Liquid(reference) => Object::Liquid(reference),
+                    ContentValue::Status(reference) => Object::Status(reference),
                     ContentValue::Block(reference) => Object::Block(reference),
                     ContentValue::Unit(reference) => Object::UnitType(reference),
                     ContentValue::Weather(reference) => Object::Weather(reference),

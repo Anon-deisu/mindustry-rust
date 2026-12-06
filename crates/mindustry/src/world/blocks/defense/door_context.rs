@@ -109,9 +109,7 @@ impl DoorContext for DoorRuntimeContext<'_, '_, '_, '_> {
         {
             &self.core.world.defense.states[&reference.id()]
         } else {
-            self.detached_unit.as_deref()
-                .and_then(|unit| crate::world::building_ref::find_in_unit(unit, reference))
-                .or_else(|| self.core.world.building_ref_parts(self.core.units).find_payload(reference))
+            self.core.world.building_owned_state(reference)
                 .unwrap()
                 .defense
                 .as_ref()
@@ -357,13 +355,13 @@ fn door_sound(
 
 fn update_pathfinder(
     world: &World,
-    status_effects: &[crate::type_::StatusEffect],
+    status_effects: &crate::type_::StatusEffectStore,
     control: &mut crate::ai::ControlPathfinder,
     frame: &mut UnitFrameContext<'_, '_>,
     building: &Building,
     solid: bool,
 ) {
-    let status_damage = |status: ContentId| status_effects[status as usize].damage;
+    let status_damage = |reference: &crate::type_::StatusEffectRef| status_effects.resolve(reference).damage;
     let building_solid = |other: &Building| {
         if other.reference == building.reference {
             solid

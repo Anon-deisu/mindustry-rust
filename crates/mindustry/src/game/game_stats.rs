@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/game/GameStats.java
-use crate::{ContentId, ctype::ContentRef};
+use crate::{ctype::ContentRef, type_::ItemRef};
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, Default)]
@@ -12,7 +12,7 @@ pub struct GameStats {
     pub units_created: i32,
     pub placed_block_count: HashMap<ContentRef, i32>,
     pub destroyed_block_count: HashMap<ContentRef, i32>,
-    pub core_item_count: HashMap<ContentId, i32>,
+    pub core_item_count: HashMap<ItemRef, i32>,
 }
 
 impl GameStats {

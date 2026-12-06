@@ -20,8 +20,8 @@ impl ConsumeLiquids {
         block.has_liquids = true;
         for stack in self.liquids.borrow().iter() {
             let stack = stack.borrow();
-            if (stack.liquid as usize) < block.liquid_filter.len() {
-                block.liquid_filter[stack.liquid as usize] = true;
+            if (stack.liquid.id() as usize) < block.liquid_filter.len() {
+                block.liquid_filter[stack.liquid.id() as usize] = true;
             }
         }
     }
@@ -36,7 +36,7 @@ impl ConsumeLiquids {
                 .liquids
                 .as_mut()
                 .unwrap()
-                .remove(stack.liquid, stack.amount * amount);
+                .remove(&stack.liquid, stack.amount * amount);
         }
     }
     pub fn efficiency(&self, build: &Building, delta: f32, scale: f32) -> f32 {
@@ -50,7 +50,7 @@ impl ConsumeLiquids {
         self.liquids.borrow().iter().fold(1.0, |min, stack| {
             let stack = stack.borrow();
             crate::arc::math::Mathf::min(
-                build.liquids.as_ref().unwrap().get(stack.liquid)
+                build.liquids.as_ref().unwrap().get(&stack.liquid)
                     / (stack.amount * ed * multiplier), min,
             )
         })

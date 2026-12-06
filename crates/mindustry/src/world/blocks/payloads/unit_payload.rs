@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/world/blocks/payloads/UnitPayload.java
-use crate::entities::comp::unit_comp::Unit;
+use crate::entities::UnitRef;
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Debug, Default)]
@@ -10,28 +10,21 @@ pub struct PayloadOverlay {
 pub type PayloadOverlayRef = Rc<RefCell<PayloadOverlay>>;
 
 pub struct UnitPayload {
-    pub unit: Box<Unit>,
+    pub unit: UnitRef,
     pub overlay: PayloadOverlayRef,
-    pub controller_state: Option<Box<crate::ai::types::ControllerState>>,
 }
 impl UnitPayload {
     pub const OVERLAY_DURATION: f32 = 40.0;
-    pub fn new(unit: Unit) -> Self {
+    pub fn new(unit: UnitRef) -> Self {
         Self {
-            unit: Box::new(unit),
+            unit,
             overlay: Rc::new(RefCell::new(PayloadOverlay::default())),
-            controller_state: None,
         }
     }
-    pub fn show_overlay(&mut self, region: impl Into<String>) {
+    pub fn show_overlay(&self, region: impl Into<String>) {
         let mut overlay = self.overlay.borrow_mut();
         overlay.region = Some(region.into());
         overlay.time = 1.0;
-    }
-    pub fn set(&mut self, x: f32, y: f32, rotation: f32) {
-        self.unit.x = x;
-        self.unit.y = y;
-        self.unit.rotation = rotation;
     }
     pub fn advance_overlay(&mut self, delta: f32) {
         let mut overlay = self.overlay.borrow_mut();

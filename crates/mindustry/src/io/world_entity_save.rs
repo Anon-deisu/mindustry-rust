@@ -120,7 +120,7 @@ pub fn write_entity<W: Write>(
             let entity = world.puddles.resolve(reference);
             output.write_i16(1)?;
             output.write_f32(entity.amount)?;
-            output.write_i16(entity.liquid)?;
+            output.write_i16(entity.liquid.as_ref().map_or(-1, |liquid| liquid.id()))?;
             output.write_i32(entity.tile)?;
             output.write_f32(entity.x)?;
             output.write_f32(entity.y)
@@ -144,7 +144,7 @@ pub fn write_entity<W: Write>(
             output.write_f32(entity.lifetime)?;
             output.write_i32(entity.stacks.len() as i32)?;
             for stack in &entity.stacks {
-                super::type_io::write_items(output, stack)?;
+                super::type_io::write_items(output, &stack, |item| world.items.resolve(item).id)?;
             }
             output.write_u8(entity.team)?;
             output.write_f32(entity.time)?;
@@ -205,7 +205,7 @@ pub fn read_entity_with_id<R: Read>(
             let mut entity = Puddle::new(
                 entity_group::next_id(),
                 -1,
-                -1,
+                None,
                 0.0,
                 0.0,
                 0.0,
@@ -226,7 +226,8 @@ pub fn read_entity_with_id<R: Read>(
                 }
                 _ => return Err(unknown_revision(class, revision)),
             }
-            entity.liquid = read_content(input, ContentType::Liquid, mapper)?;
+            let liquid = read_content(input, ContentType::Liquid, mapper)?;
+            entity.liquid = (liquid >= 0).then(|| world.liquids.current_ref(liquid));
             entity.tile = input.read_i32()?;
             entity.x = input.read_f32()?;
             entity.y = input.read_f32()?;
@@ -274,16 +275,16 @@ pub fn read_entity_with_id<R: Read>(
                 // Seq uses TypeIO.readItems(read), whose ItemStack constructor
                 // replaces a null item with copper (unlike the stack mutator).
                 let saved_item = input.read_i16()?;
-                let item =
-                    mapper(ContentType::Item, saved_item).unwrap_or(crate::content::Items::COPPER);
-                stacks.push(crate::type_::ItemStack::new(item, input.read_i32()?));
+                let item = mapper(ContentType::Item, saved_item).map(|id| world.items.current_ref(id));
+                stacks.push(crate::type_::ItemStackRef::new(item, input.read_i32()?,
+                    &world.processors.registry.item_builtin_reference(crate::content::Items::COPPER)));
             }
             Ok(DecodedWorldEntity::LaunchPayload(LaunchPayload {
                 id,
                 identity: EntityHandle::new(id),
                 added: false,
                 lifetime,
-                stacks,
+                stacks: crate::type_::ItemStackSeqRef::from_stacks(stacks),
                 team: input.read_u8()?,
                 time: input.read_f32()?,
                 x: input.read_f32()?,

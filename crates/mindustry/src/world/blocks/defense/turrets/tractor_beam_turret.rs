@@ -36,7 +36,7 @@ pub struct TractorBeamTurret {
     pub target_air: bool,
     pub target_ground: bool,
     pub laser_color: Color,
-    pub status: ContentId,
+    pub status: Option<crate::type_::StatusEffectRef>,
     pub status_duration: f32,
     pub status_chance: f32,
     pub shoot_sound: String,
@@ -56,7 +56,7 @@ impl std::ops::DerefMut for TractorBeamTurret {
 impl TractorBeamTurret {
     pub fn visit_block_refs(&self, _visitor: &mut dyn FnMut(&crate::ctype::ContentRef)) {}
 
-    pub fn new(block: &mut crate::world::Block) -> Self {
+    pub fn new(block: &mut crate::world::Block, registry: &crate::content::ContentRegistry) -> Self {
         let mut base = BaseTurret::new(block);
         let timer_target = block.timers;
         block.timers += 1;
@@ -76,7 +76,7 @@ impl TractorBeamTurret {
             target_air: true,
             target_ground: false,
             laser_color: Color::WHITE,
-            status: StatusEffects::NONE,
+            status: Some(registry.status_builtin_reference(StatusEffects::NONE)),
             status_duration: 300.0,
             status_chance: 1.0,
             shoot_sound: "beamParallax".into(),
@@ -226,23 +226,23 @@ impl TractorBeamBuild {
                 building,
                 world,
                 units,
-                &frame.state.rules,
+                &frame.state.rules.borrow(),
                 frame.fog,
                 frame.state.is_campaign(),
             );
         }
         if self.target.is_some() {
             if let Some(coolant) = &config.coolant {
-                let liquid = building.liquids.as_ref().unwrap().current();
-                let heat_capacity = world.liquids[liquid as usize].heat_capacity;
+                let liquid = building.liquids.as_ref().unwrap().current().clone();
+                let heat_capacity = world.liquids.resolve(&liquid).heat_capacity;
                 let used = building
                     .liquids
                     .as_ref()
                     .unwrap()
-                    .get(liquid)
+                    .get(&liquid)
                     .min(coolant.amount() * delta)
                     .min(((1.0 / self.coolant_multiplier) / heat_capacity).max(0.0));
-                building.liquids.as_mut().unwrap().remove(liquid, used);
+                building.liquids.as_mut().unwrap().remove(&liquid, used);
                 if Mathf::chance(&mut world.rng, 0.06 * used as f64) {
                     let size = world.resolve_block(&building.block).size;
                     let name = config.cool_effect.clone();
@@ -253,7 +253,7 @@ impl TractorBeamBuild {
                     config = definition.borrow();
                 }
                 self.coolant_multiplier = 1.0
-                    + used * world.liquids[liquid as usize].heat_capacity * self.coolant_multiplier;
+                    + used * world.liquids.resolve(&liquid).heat_capacity * self.coolant_multiplier;
             }
         }
         self.any = false;
@@ -285,7 +285,7 @@ impl TractorBeamBuild {
                     let damage = config.damage
                         * eff
                         * building.time_scale
-                        * frame.state.rules.block_damage(building.team)
+                        * frame.state.rules.borrow().block_damage(building.team)
                         * delta;
                     drop(config);
                     UnitCombatAccess::new(units).damage_ref_frame(
@@ -300,22 +300,19 @@ impl TractorBeamBuild {
                     )?;
                     config = definition.borrow();
                 }
-                if config.status != StatusEffects::NONE
+                if config.status.as_ref() != Some(units.status_none())
                     && Mathf::chance(&mut world.rng, config.status_chance as f64)
                 {
-                    let status = config.status;
+                    let status = config.status.clone();
                     let duration = config.status_duration;
                     drop(config);
-                    units.apply_status_ref(
-                        world,
-                        combat,
-                        &reference,
-                        status,
-                        duration,
-                        frame.state.rules.wave_team,
-                        None,
-                        frame,
-                    )?;
+                    let wave_team = frame.state.rules.borrow().wave_team;
+                    if let Some(status) = status {
+                        units.apply_status_ref(
+                            world, combat, &reference, &status, duration,
+                            wave_team, None, frame,
+                        )?;
+                    }
                     config = definition.borrow();
                 }
                 self.any = true;

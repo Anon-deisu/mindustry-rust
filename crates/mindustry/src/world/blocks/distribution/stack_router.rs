@@ -2,7 +2,7 @@
 use super::ItemWorldView;
 use super::{DuctRouter, DuctRouterBuild, ItemWorld};
 use crate::world::ItemContext;
-use crate::{ContentId, TilePosition, arc::graphics::Color, graphics::Pal, world::Block};
+use crate::{TilePosition, arc::graphics::Color, graphics::Pal, world::Block};
 
 #[derive(Clone, Debug)]
 pub struct StackRouter {
@@ -35,6 +35,10 @@ pub struct StackRouterBuild {
     pub unloading: bool,
 }
 impl StackRouterBuild {
+    pub fn visit_resource_refs(&self, visit: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        self.router.visit_resource_refs(visit);
+    }
+
     pub fn update(
         &mut self,
         config: &StackRouter,
@@ -63,7 +67,8 @@ impl StackRouterBuild {
             }
         }
         if self.unloading {
-            if let Some(item) = self.router.current {
+            if let Some(item) = self.router.current.clone() {
+            let item = &item;
                 let mut target = self.router.target(world, position, item_context);
                 while target.is_some()
                     && world.building(position).items.as_ref().unwrap().get(item) > 0
@@ -85,10 +90,10 @@ impl StackRouterBuild {
         }
         let items = world.building(position).items.as_ref().unwrap();
         if (self.router.current.is_none()
-            || self.router.current.is_some_and(|item| items.get(item) == 0))
+            || self.router.current.as_ref().is_some_and(|item| items.get(item) == 0))
             && items.total() > 0
         {
-            self.router.current = items.first();
+            self.router.current = items.first(world.items());
         }
         if items.total() == 0 {
             self.unloading = false;
@@ -101,11 +106,11 @@ impl StackRouterBuild {
         world: &impl ItemWorldView<K>,
         position: K,
         source: K,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
     ) -> bool {
         let build = world.building(position);
         !self.unloading
-            && (self.router.current.is_none() || self.router.current == Some(item))
+            && (self.router.current.is_none() || self.router.current.as_ref() == Some(item))
             && build.items.as_ref().unwrap().total() < world.block(&build.block).item_capacity
             && world.facing_direction(source, position) == build.rotation
     }

@@ -50,3 +50,5 @@ pub use unit_renderer::UnitRenderer;
 pub mod building_cache;
 pub mod block_shadow;
 pub use block_renderer::draw as block_draw;
+
+pub mod multi_packer;

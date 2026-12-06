@@ -370,12 +370,11 @@ impl FogControl {
         mut render_event: impl FnMut(FogEvent),
     ) -> Vec<crate::EntityId> {
         use crate::world::meta::BlockFlag;
-        let rules = &state.rules;
         let campaign = state.is_campaign();
         let current_buildings = current_building_events(world);
         self.fog
             .get_or_insert_with(|| Box::new(std::array::from_fn(|_| None)));
-        if rules.static_fog && !self.loaded_static {
+        if state.rules.borrow().static_fog && !self.loaded_static {
             for event in self.push_static_blocks(world) {
                 if player_team == Some(event.team()) {
                     render_event(event);
@@ -412,11 +411,12 @@ impl FogControl {
                 .teams
                 .get(event.team())
                 .map_or(0, |data| data.players.len());
-            if !Team::get(i32::from(event.team())).is_only_ai(rules, campaign, players) {
+            if !Team::get(i32::from(event.team())).is_only_ai(&state.rules.borrow(), campaign, players) {
                 self.ensure_team(event.team()).dynamic_updated = true;
+                let static_fog = state.rules.borrow().static_fog;
                 self.push_event(
                     event,
-                    rules.static_fog,
+                    static_fog,
                     false,
                     player_team,
                     &mut render_event,
@@ -450,7 +450,7 @@ impl FogControl {
                 let id = ids[index];
                 let build = &world.buildings[&id];
                 if !build.was_visible
-                    && !self.building_in_fog(build, viewer, world, rules, campaign)
+                    && !self.building_in_fog(build, viewer, world, &state.rules.borrow(), campaign)
                 {
                     let build = world.buildings.get_mut(&id).unwrap();
                     build.visible_flags |= 1i64.wrapping_shl(u32::from(viewer));
@@ -462,7 +462,7 @@ impl FogControl {
         let mut dynamic = Vec::new();
         for &team in &state.teams.present {
             let team_data = state.teams.get(team).unwrap();
-            if Team::get(i32::from(team)).is_only_ai(rules, campaign, team_data.players.len()) {
+            if Team::get(i32::from(team)).is_only_ai(&state.rules.borrow(), campaign, team_data.players.len()) {
                 continue;
             }
             self.ensure_team(team);
@@ -479,9 +479,10 @@ impl FogControl {
                 let event = FogEvent::new(x, y, radius as i32, team);
                 unit_events.push(event);
                 if unit.last_fog_pos != position {
+                    let static_fog = state.rules.borrow().static_fog;
                     self.push_event(
                         event,
-                        rules.static_fog,
+                        static_fog,
                         false,
                         player_team,
                         &mut render_event,
@@ -506,7 +507,7 @@ impl FogControl {
             self.update_dynamic();
             self.just_loaded = false;
         }
-        if rules.static_fog {
+        if state.rules.borrow().static_fog {
             self.update_static();
         }
         discovered

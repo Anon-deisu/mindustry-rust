@@ -131,7 +131,7 @@ pub fn update_keyboard_selection(
         if let Some(data) = state.teams.get(team) {
             for id in data.buildings().iter() {
                 let building = &world.buildings[id];
-                if is_commandable_building(world, building, &state.rules) {
+                if is_commandable_building(world, building, &state.rules.borrow()) {
                     desktop
                         .handler
                         .command_buildings

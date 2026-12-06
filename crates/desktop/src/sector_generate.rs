@@ -35,7 +35,7 @@ impl super::Application {
     ) -> Result<(), Box<dyn Error>> {
         self.ui.editor.editor.clear_op();
         self.ui.editor.editor.begin_load();
-        let preset = self.planets.all[key.planet as usize].sectors[key.id as usize].preset.take();
+        let preset = self.planets.all[key.planet as usize].sectors[key.id as usize].borrow_mut().preset.take();
         self.reset_logic()?;
         let params = WorldParams {
             seed_offset: seed,
@@ -57,9 +57,11 @@ impl super::Application {
                 &environment,
                 &mut |map, logic, registry, hooks, resources| {
                     hooks.with_runtime_services(logic, registry, resources, &mut |logic, services| {
-                        let default_team = logic.state.rules.default_team;
-                        let wave_team = logic.state.rules.wave_team;
+                        let default_team = logic.state.rules.borrow().default_team;
+                        let wave_team = logic.state.rules.borrow().wave_team;
                         let mut frame = UnitFrameContext {
+                            event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                            weather: &mut logic.weather,
                             detached_turrets: Vec::new(),
                             state: &mut logic.state,
                             paths: &mut logic.pathfinder,
@@ -76,7 +78,7 @@ impl super::Application {
                             registry, default_team, wave_team,
                             |filter, world, combat, access, frame| {
                                 mindustry::world::blocks::logic::runtime::LogicRuntime::run_map_filter(
-                                    filter, world, &mut *access.world, &logic.weather.definitions, combat, frame, 1.0,
+                                    filter, world, &mut *access.world, combat, frame, 1.0,
                                 ).map(|_| ()).map_err(|error| error.to_string())
                             },
                         ).map_err(io::Error::other)
@@ -86,9 +88,11 @@ impl super::Application {
         });
         self.native_campaign.loader = Some(loader);
         result?;
-        self.planets.all[key.planet as usize].sectors[key.id as usize].preset = preset;
+        self.planets.all[key.planet as usize].sectors[key.id as usize].borrow_mut().preset = preset;
         self.with_editor_simulation(|editor, logic, services| {
             let mut frame = UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
                 detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
@@ -105,7 +109,7 @@ impl super::Application {
                 &mut UnitCombatAccess::new(&mut logic.units),
                 &mut frame,
             )?;
-            frame.state.rules.sector = None;
+            frame.state.rules.borrow_mut().sector = None;
             editor.editor.tags.insert("genfilters".into(), "{}".into());
             editor.editor.end_load();
             Ok(())

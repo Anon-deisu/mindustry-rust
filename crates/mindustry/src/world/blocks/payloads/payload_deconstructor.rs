@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadDeconstructor.java
-use super::{Payload, PayloadBlock, PayloadBlockState, PayloadContent};
+use super::{Payload, PayloadRef, PayloadBlock, PayloadBlockState, PayloadContent};
 use crate::{
     arc::{
         graphics::Color,
@@ -77,7 +77,7 @@ pub struct PayloadDeconstructEvent {
 #[derive(Default)]
 pub struct PayloadDeconstructorState {
     pub base: PayloadBlockState,
-    pub deconstructing: Option<Payload>,
+    pub deconstructing: Option<PayloadRef>,
     pub accum: Option<Vec<f32>>,
     pub progress: f32,
     pub time: f32,
@@ -117,26 +117,49 @@ impl PayloadDeconstructorState {
             && unit.hit_size / TILE_SIZE <= block.max_payload_size
     }
 
-    pub fn handle_payload(
+    pub fn handle_payload_fields(
         &mut self,
         block: &PayloadDeconstructor,
         building: &Building,
         base: &Block,
         source_position: (f32, f32),
-        payload: Payload,
+        payload: PayloadRef,
+        payload_position: (f32, f32),
+        payload_rotation: f32,
+        unit_hit_size: Option<f32>,
     ) {
-        self.base
-            .handle_payload(building, base, &block.payload, source_position, payload);
-        self.accum = None;
+        self.base.handle_payload_fields(
+            building, base, &block.payload, source_position, payload,
+            payload_position, payload_rotation, unit_hit_size,
+        );
     }
     pub fn should_consume(&self, building: &Building) -> bool {
         self.deconstructing.is_some() && building.enabled
     }
-    pub fn sense_content(&self, content: &PayloadContent) -> Option<f64> {
-        self.deconstructing.as_ref().map(|payload| match (payload, content) {
-            (Payload::Build(value), PayloadContent::Block(reference)) => if &value.build.block == reference { 1.0 } else { 0.0 },
-            (Payload::Unit(value), PayloadContent::Unit(id)) => if value.unit.type_ref() == id { 1.0 } else { 0.0 },
-            _ => 0.0,
+    pub fn sense_content(
+        &self,
+        content: &PayloadContent,
+        world: &World,
+        units: &crate::entities::UnitWorld,
+    ) -> Option<f64> {
+        self.deconstructing.as_ref().map(|payload| {
+            let reference = match &*payload.borrow() {
+                Payload::Build(value) => Ok(value.build.clone()),
+                Payload::Unit(value) => Err(value.unit.clone()),
+            };
+            let target = match reference {
+                Ok(reference) => PayloadContent::Block(
+                    world.resolve_building_ref(units, &reference, None).block.clone(),
+                ),
+                Err(reference) => PayloadContent::Unit(
+                    units.resolve_ref(world, &reference, None).type_ref().clone(),
+                ),
+            };
+            match (&target, content) {
+                (PayloadContent::Block(a), PayloadContent::Block(b)) => if a == b { 1.0 } else { 0.0 },
+                (PayloadContent::Unit(a), PayloadContent::Unit(b)) => if a == b { 1.0 } else { 0.0 },
+                _ => 0.0,
+            }
         })
     }
 
@@ -153,31 +176,36 @@ impl PayloadDeconstructorState {
     ) {
         let base = world.resolve_block(&building.block);
         let (x, y) = (building.x, building.y);
-        sprite(draw, &regions.region(&base.name), x, y, 0.0);
-        for direction in 0..4 {
-            if super::render::blends(world, building, base, direction) {
-                sprite(
-                    draw,
-                    &block.region(base, "-in", regions),
-                    x,
-                    y,
-                    (direction * 90 - 180) as f32,
-                );
+        if renderer.phase() < 1 {
+            sprite(draw, &regions.region(&base.name), x, y, 0.0);
+            for direction in 0..4 {
+                if super::render::blends(world, building, base, direction) {
+                    sprite(
+                        draw,
+                        &block.region(base, "-in", regions),
+                        x,
+                        y,
+                        (direction * 90 - 180) as f32,
+                    );
+                }
+            }
+            draw.z = Layer::BLOCK_OVER;
+            renderer.resume_at(1);
+            if super::render::draw_block_payload(building, &mut self.base, draw, renderer) {
+                return;
             }
         }
-        draw.z = Layer::BLOCK_OVER;
-        super::render::draw_block_payload(building, &mut self.base, draw, renderer);
         if let Some(payload) = &mut self.deconstructing {
-            payload.set(
-                x + self.base.pay_vector.x,
-                y + self.base.pay_vector.y,
-                self.base.pay_rotation,
-            );
             let transform = super::render::PayloadTransform {
-                x: payload.x(),
-                y: payload.y(),
+                x: x + self.base.pay_vector.x,
+                y: y + self.base.pay_vector.y,
                 rotation: self.base.pay_rotation,
             };
+            if renderer.phase() < 2 {
+                renderer.resume_at(2);
+                renderer.set_payload(payload, transform, draw);
+                if renderer.yielded() { return; }
+            }
             draw.z = Layer::BLOCK_OVER;
             renderer.draw_payload_shadow(payload, transform, 1.0 - self.progress, draw);
             let icon = renderer.payload_icon(payload);
@@ -187,7 +215,7 @@ impl PayloadDeconstructorState {
                 y,
                 &icon,
                 Pal::REMOVE,
-                if matches!(payload, Payload::Build(_)) {
+                if matches!(&*payload.borrow(), Payload::Build(_)) {
                     0.0
                 } else {
                     self.base.pay_rotation - 90.0
@@ -223,7 +251,7 @@ impl PayloadDeconstructorState {
     pub fn write_extra(
         &self,
         output: &mut dyn Write,
-        write_payload: &mut dyn FnMut(&mut dyn Write, Option<&Payload>) -> io::Result<()>,
+        write_payload: &mut dyn FnMut(&mut dyn Write, Option<&PayloadRef>) -> io::Result<()>,
     ) -> io::Result<()> {
         output.write_all(&self.progress.to_be_bytes())?;
         output.write_all(&(self.accum.as_ref().map_or(0, Vec::len) as i16).to_be_bytes())?;
@@ -237,7 +265,7 @@ impl PayloadDeconstructorState {
     pub fn read_extra(
         &mut self,
         input: &mut dyn Read,
-        read_payload: &mut dyn FnMut(&mut dyn Read) -> io::Result<Option<Payload>>,
+        read_payload: &mut dyn FnMut(&mut dyn Read) -> io::Result<Option<PayloadRef>>,
     ) -> io::Result<()> {
         let mut number = [0; 4];
         input.read_exact(&mut number)?;

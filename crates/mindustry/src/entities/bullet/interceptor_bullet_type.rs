@@ -29,19 +29,19 @@ pub struct InterceptorBulletType {
     pub basic: BasicBulletType,
 }
 
-impl Default for InterceptorBulletType {
-    fn default() -> Self {
-        Self::new(1.0, 1.0)
+impl InterceptorBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(1.0, 1.0, registry)
     }
 }
 
 impl InterceptorBulletType {
-    pub fn new(speed: f32, damage: f32) -> Self {
-        Self::with_sprite(speed, damage, "bullet")
+    pub fn new(speed: f32, damage: f32, registry: &crate::content::ContentRegistry) -> Self {
+        Self::with_sprite(speed, damage, "bullet", registry)
     }
-    pub fn with_sprite(speed: f32, damage: f32, sprite: impl Into<String>) -> Self {
+    pub fn with_sprite(speed: f32, damage: f32, sprite: impl Into<String>, registry: &crate::content::ContentRegistry) -> Self {
         Self {
-            basic: BasicBulletType::with_sprite(speed, damage, sprite),
+            basic: BasicBulletType::with_sprite(speed, damage, sprite, registry),
         }
     }
 

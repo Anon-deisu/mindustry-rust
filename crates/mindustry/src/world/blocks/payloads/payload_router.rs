@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadRouter.java
 use super::{Payload, PayloadContent, PayloadConveyor, PayloadConveyorState};
-use crate::{game::Rules, type_::UnitType, world::Block};
+use crate::{core::World, entities::{Unit, UnitWorld}, game::Rules, type_::UnitType, world::{Block, Building}};
 #[derive(Clone, Debug)]
 pub struct PayloadRouter {
     pub conveyor: PayloadConveyor,
@@ -59,19 +59,33 @@ impl PayloadRouterState {
             control_time: -1.0,
         }
     }
-    pub fn check_match(&mut self, block: &PayloadRouter) {
-        self.matches = match (&self.conveyor.item, &self.sorted) {
-            (Some(Payload::Build(payload)), Some(PayloadContent::Block(reference))) => {
-                &payload.build.block == reference
+    pub fn check_match(
+        &self,
+        block: &PayloadRouter,
+        world: &World,
+        units: &UnitWorld,
+        detached_unit: Option<&Unit>,
+        detached_building: Option<&Building>,
+    ) -> bool {
+        let matches = self.conveyor.item.as_ref().is_some_and(|payload| {
+            let body = payload.borrow();
+            match (&*body, &self.sorted) {
+                (Payload::Build(payload), Some(PayloadContent::Block(sorted))) => {
+                    let reference = payload.build.clone();
+                    drop(body);
+                    &world.resolve_building_ref_with_detached(
+                        units, &reference, detached_building.as_slice(), detached_unit.as_slice(), &[],
+                    ).block == sorted
+                }
+                (Payload::Unit(payload), Some(PayloadContent::Unit(sorted))) => {
+                    let reference = payload.unit.clone();
+                    drop(body);
+                    units.resolve_ref(world, &reference, detached_unit).type_ref() == sorted
+                }
+                _ => false,
             }
-            (Some(Payload::Unit(payload)), Some(PayloadContent::Unit(id))) => {
-                payload.unit.type_ref() == id
-            }
-            _ => false,
-        };
-        if block.invert {
-            self.matches = !self.matches;
-        }
+        });
+        if block.invert { !matches } else { matches }
     }
     pub fn control_rotation(&mut self, building: &mut crate::world::Building, value: f64) -> bool {
         let previous = building.rotation;

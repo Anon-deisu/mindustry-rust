@@ -4,7 +4,8 @@
 //! The hover panel's real Bar actors. Content callbacks read the canonical
 //! building; only the UI animation state is retained between frames.
 use crate::{
-    ContentId, TeamId,
+    TeamId,
+    ctype::ContentRef,
     arc::{graphics::Color, math::Mathf},
     core::{Logic, World},
     entities::UnitWorld,
@@ -24,12 +25,12 @@ mod mining;
 mod heat;
 mod campaign;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum BarKind {
     Health,
     Power { buffered: bool, capacity: f32 },
     Items,
-    Liquid(ContentId),
+    Liquid(ContentRef),
     CurrentLiquid,
     Special(power::PowerBarKind),
     Crafter(crafters::CrafterBarKind),
@@ -40,12 +41,12 @@ enum BarKind {
 }
 
 impl BarKind {
-    fn liquid(self) -> Option<ContentId> {
+    fn liquid(self) -> Option<ContentRef> {
         match self {
             Self::Liquid(id) | Self::Special(power::PowerBarKind::OutputLiquid(id)) => Some(id),
-            Self::Crafter(kind) => kind.liquid(),
-            Self::Mining(kind) => kind.liquid(),
-            Self::Campaign(kind) => kind.liquid(),
+            Self::Crafter(kind) => kind.clone().liquid(),
+            Self::Mining(kind) => kind.clone().liquid(),
+            Self::Campaign(kind) => kind.clone().liquid(),
             _ => None,
         }
     }
@@ -114,14 +115,14 @@ impl BarKind {
                     total as f32 / block.item_capacity as f32)
             }
             Self::Liquid(id) => {
-                let liquid = &world.liquids[id as usize];
+                let liquid = world.liquids.resolve(&id);
                 Bar::new(&liquid.localized_name, liquid.bar_color(),
-                    building.liquids.as_ref().unwrap().get(id) / block.liquid_capacity)
+                    building.liquids.as_ref().unwrap().get(&id) / block.liquid_capacity)
             }
             Self::CurrentLiquid => {
                 let module = building.liquids.as_ref().unwrap();
-                let liquid = &world.liquids[module.current() as usize];
-                let amount = module.get(liquid.id);
+                let liquid = world.liquids.resolve(module.current());
+                let amount = module.get(module.current());
                 let name = if amount <= 0.001 {
                     bundle.get("bar.liquid").unwrap()
                 } else {
@@ -169,8 +170,8 @@ fn put(kinds: &mut Vec<(String, BarKind)>, key: String, kind: BarKind) {
     }
 }
 
-fn put_liquid(kinds: &mut Vec<(String, BarKind)>, world: &World, id: ContentId) {
-    put(kinds, format!("liquid-{}", world.liquids[id as usize].name), BarKind::Liquid(id));
+fn put_liquid(kinds: &mut Vec<(String, BarKind)>, world: &World, id: ContentRef) {
+    put(kinds, format!("liquid-{}", world.liquids.resolve(&id).name), BarKind::Liquid(id));
 }
 
 fn apply_overrides<T>(
@@ -204,17 +205,17 @@ fn kinds(world: &World, building: &Building, block: &Block) -> Vec<(String, BarK
             match &*consumer {
                 Consumer::Liquid(consumer) => {
                     added = true;
-                    put_liquid(&mut kinds, world, consumer.liquid);
+                    put_liquid(&mut kinds, world, consumer.liquid.as_ref().unwrap().clone());
                 }
                 Consumer::LandingPadLiquid(consumer) => {
                     added = true;
-                    put_liquid(&mut kinds, world, consumer.liquid.liquid);
+                    put_liquid(&mut kinds, world, consumer.liquid.liquid.as_ref().unwrap().clone());
                 }
                 Consumer::Liquids(consumer) => {
                     added = true;
                     for stack in consumer.liquids.borrow().iter() {
                         let stack = stack.borrow();
-                        put_liquid(&mut kinds, world, stack.liquid);
+                        put_liquid(&mut kinds, world, stack.liquid.clone());
                     }
                 }
                 _ => {}
@@ -286,15 +287,15 @@ impl BuildingBars {
         }
         let block = world.resolve_block(&building.block);
         for (_, kind) in kinds(world, building, block) {
-            if let Some(liquid) = kind.liquid() {
-                if !world.liquids[liquid as usize].unlocked_now_rules(
-                    logic.state.is_campaign(), logic.network_client, &logic.state.rules.researched,
+            if let Some(liquid) = kind.clone().liquid() {
+                if !world.liquids.resolve(&liquid).unlocked_now_rules(
+                    logic.state.is_campaign(), logic.network_client, &logic.state.rules.borrow().researched,
                 ) {
                     continue;
                 }
             }
-            let mut bar = kind.sample(world, &logic.units, building, block, bundle, logic.time.delta, &logic.state.env_attrs);
-            if kind.clamp_initial() {
+            let mut bar = kind.clone().sample(world, &logic.units, building, block, bundle, logic.time.delta, &logic.state.env_attrs);
+            if kind.clone().clamp_initial() {
                 bar.value = Mathf::clamp(bar.value);
                 bar.last_value = bar.value;
             }
@@ -327,7 +328,7 @@ impl BuildingBars {
                     diode::fraction(diode::Side::Front, world, units, building, block)
                 }
                 _ => {
-                    let sampled = kind.sample(world, units, building, block, bundle, delta, environment_attributes);
+                    let sampled = kind.clone().sample(world, units, building, block, bundle, delta, environment_attributes);
                     bar.name = sampled.name;
                     bar.color = sampled.color;
                     bar.blink_color = sampled.blink_color;

@@ -50,7 +50,7 @@ pub fn update_payload_ref(
             };
             building.update_time_scale(delta);
             let mut consumption = ConsumptionState::base(building);
-            consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
+            consumption.cheating = frame.state.rules.borrow().teams.get(building.team).cheat;
             building.update_consumption_with_multiplier(
                 block,
                 delta,

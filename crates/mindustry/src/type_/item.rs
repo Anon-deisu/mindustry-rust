@@ -7,7 +7,12 @@ use crate::{
     ctype::{ContentType, UnlockableContent},
 };
 
-#[derive(Clone, Debug)]
+/// The same original Content identity used by the canonical ItemStore.
+pub type ItemRef = crate::ctype::ContentRef;
+/// Original mutable ObjectFloatMap<Item>, shared by generators and their consumers.
+pub type ItemMultiplierMap = std::rc::Rc<std::cell::RefCell<std::collections::HashMap<ItemRef, f32>>>;
+
+#[derive(Debug)]
 pub struct Item {
     pub unlockable: UnlockableContent,
     pub color: Color,

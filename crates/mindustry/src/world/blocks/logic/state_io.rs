@@ -13,7 +13,7 @@ use crate::{
     ContentId, EntityId, TilePosition,
     core::World,
     ctype::ContentType,
-    game::Rules,
+    game::{Rules, RulesRef},
     io::data::{Reads, Writes},
     logic::{AssembleError, GlobalVars},
     world::{Block, Building, building_ref::BuildingRef},
@@ -55,7 +55,7 @@ impl LogicRuntime {
         &mut self,
         world: &mut World,
         units: &mut crate::entities::UnitWorld,
-        rules: &Rules,
+        rules: &RulesRef,
         references: &[crate::world::building_ref::BuildingRef],
         content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
     ) -> io::Result<()> {
@@ -78,7 +78,7 @@ impl LogicRuntime {
                                 &definition.borrow(),
                                 base,
                                 world,
-                                rules,
+                                &rules.borrow(),
                                 &self.globals,
                                 content,
                                 &|kind, id| content(kind, id).and_then(|id| match kind {
@@ -102,7 +102,7 @@ impl LogicRuntime {
                                 &definition.borrow(),
                                 &payload.build,
                                 world,
-                                rules,
+                                &rules.borrow(),
                                 &self.globals,
                                 content,
                                 &|kind, id| content(kind, id).and_then(|id| match kind {

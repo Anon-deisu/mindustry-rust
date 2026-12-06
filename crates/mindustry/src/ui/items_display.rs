@@ -6,13 +6,12 @@ use super::{
     format::format_amount,
 };
 use crate::{
-    ContentId,
     graphics::draw::{DrawList, FontKind, align},
     type_::{Item, ItemSeq},
 };
 
 pub struct DisplayRow {
-    pub item: ContentId,
+    pub item: crate::type_::ItemRef,
     pub amount: i32,
     pub shine_age: Option<f32>,
 }
@@ -47,7 +46,7 @@ impl ItemsDisplay {
             height,
         )
     }
-    pub fn rebuild(&mut self, content: &[Item], items: Option<&ItemSeq>, shine: Option<&[bool]>) {
+    pub fn rebuild(&mut self, content: &crate::type_::ItemStore, items: Option<&ItemSeq>, shine: Option<&[bool]>) {
         self.rows.clear();
         self.visible = items.is_some();
         self.openness = if self.collapsed { 0.0 } else { 1.0 };
@@ -55,7 +54,7 @@ impl ItemsDisplay {
             for view in content {
                 if items.has(view.id) {
                     self.rows.push(DisplayRow {
-                        item: view.id,
+                        item: view.reference(),
                         amount: items.get(view.id),
                         shine_age: shine.filter(|flags| flags[view.id as usize]).map(|_| 0.0),
                     });
@@ -84,7 +83,7 @@ impl ItemsDisplay {
         &self,
         list: &mut DrawList,
         bounds: Bounds,
-        items: &[Item],
+        items: &crate::type_::ItemStore,
         bundle: &Bundle,
         styles: &Styles,
         metrics: &impl TextMetrics,
@@ -145,10 +144,7 @@ impl ItemsDisplay {
             shown_height,
         ]);
         for (index, row) in self.rows.iter().enumerate() {
-            let view = items
-                .iter()
-                .find(|view| view.id == row.item)
-                .expect("Displayed items belong to the content registry");
+            let view = items.resolve(&row.item);
             let x = bounds.x + 12.0 * scale;
             let y = header.y - 4.0 * scale - row_height * (index as f32 + 0.5) + self.scroll_y;
             let color = match row.shine_age {

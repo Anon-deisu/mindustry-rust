@@ -53,13 +53,13 @@ impl World {
 /// then refreshes the same minimap pixmap used by the HUD and save previews.
 fn update_all_darkness(world: &World, frame: &mut UnitFrameContext<'_, '_>) -> io::Result<()> {
     if !frame.services.headless {
-        let rules = &frame.state.rules;
+        let rules = &frame.state.rules.borrow();
         let planets = &*frame.services.planets;
         let darkness = |world: &World, x, y| match rules.sector {
             Some(sector) => {
                 let planet = &planets[sector.planet as usize];
                 world.get_darkness_sector(
-                    x, y, rules, &planet.sectors[sector.id as usize], planet,
+                    x, y, rules, &planet.sectors[sector.id as usize].borrow(), planet,
                 )
             }
             None => world.get_darkness(x, y, rules),
@@ -91,15 +91,15 @@ pub fn check_map_area(
     let width = width.min(world.width());
     let height = height.min(world.height());
     let full = x == 0 && y == 0 && width == world.width() && height == world.height();
-    if frame.state.rules.limit_map_area {
-        let rules = &frame.state.rules;
-        if rules.limit_x == x && rules.limit_y == y
-            && rules.limit_width == width && rules.limit_height == height
-        {
+    let previous = {
+        let rules = frame.state.rules.borrow();
+        rules.limit_map_area.then_some((rules.limit_x, rules.limit_y, rules.limit_width, rules.limit_height))
+    };
+    if let Some(previous) = previous {
+        if previous == (x, y, width, height) {
             return Ok(true);
         } else if full && set {
-            let previous = (rules.limit_x, rules.limit_y, rules.limit_width, rules.limit_height);
-            frame.state.rules.limit_map_area = false;
+            frame.state.rules.borrow_mut().limit_map_area = false;
             update_all_darkness(world, frame)?;
             world.check_map_area(units, frame, previous.0, previous.1, previous.2, previous.3);
             return Ok(false);
@@ -108,17 +108,15 @@ pub fn check_map_area(
         return Ok(true);
     }
     if set {
-        let rules = &mut frame.state.rules;
-        let previous = if rules.limit_map_area {
-            (rules.limit_x, rules.limit_y, rules.limit_width, rules.limit_height)
-        } else {
-            (-1, -1, 0, 0)
-        };
-        rules.limit_map_area = true;
-        rules.limit_x = x;
-        rules.limit_y = y;
-        rules.limit_width = width;
-        rules.limit_height = height;
+        let previous = previous.unwrap_or((-1, -1, 0, 0));
+        {
+            let mut rules = frame.state.rules.borrow_mut();
+            rules.limit_map_area = true;
+            rules.limit_x = x;
+            rules.limit_y = y;
+            rules.limit_width = width;
+            rules.limit_height = height;
+        }
         world.check_map_area(units, frame, previous.0, previous.1, previous.2, previous.3);
         update_all_darkness(world, frame)?;
     }

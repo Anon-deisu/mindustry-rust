@@ -43,9 +43,9 @@ impl ProductionRuntime {
             .filter_map(|tile| {
                 let item = world
                     .resolve_block(&tile.overlay)
-                    .item_drop
-                    .or(world.resolve_block(&tile.floor).item_drop)?;
-                let content = &world.items[item as usize];
+                    .item_drop.clone()
+                    .or_else(|| world.resolve_block(&tile.floor).item_drop.clone())?;
+                let content = world.items.resolve(&item);
                 Some(super::OreSample {
                     item,
                     hardness: content.hardness,
@@ -55,7 +55,7 @@ impl ProductionRuntime {
             });
         if let Some((ore, _)) = drill.count_ore(samples).filter(|_| drill.draw_mine_item) {
             let alpha = draw.color.a;
-            draw.color = world.items[ore.item as usize].color;
+            draw.color = world.items.resolve(&ore.item).color;
             draw.color.a *= alpha;
             let item = format!("{}-item", block.name);
             let region = if regions.has_region(&item) {

@@ -63,7 +63,7 @@ impl CargoState {
     pub fn read(
         &mut self,
         input: &mut dyn Read,
-        map_item: &mut dyn FnMut(ContentId) -> Option<ContentId>,
+        map_item: &mut dyn FnMut(ContentId) -> Option<crate::ctype::ContentRef>,
     ) -> io::Result<()> {
         match self {
             Self::Loader(state) => state.read(input),
@@ -131,7 +131,7 @@ impl CargoRuntime {
         &self,
         building: &Building,
         input: &mut dyn Read,
-        map_item: &mut dyn FnMut(ContentId) -> Option<ContentId>,
+        map_item: &mut dyn FnMut(ContentId) -> Option<crate::ctype::ContentRef>,
     ) -> io::Result<bool> {
         if !self.definitions.contains_key(&building.block.object_id()) {
             return Ok(false);
@@ -164,7 +164,7 @@ impl CargoRuntime {
             CargoDefinition::UnloadPoint(config) => Some(base.has_items),
         }
     }
-    pub fn configure_ref(&self, reference: &BuildingRef, item: Option<ContentId>) {
+    pub fn configure_ref(&self, reference: &BuildingRef, item: Option<crate::ctype::ContentRef>) {
         let body = self.state_ref(reference);
         let mut body = body.borrow_mut();
         let CargoState::UnloadPoint(state) = &mut *body else {
@@ -302,7 +302,7 @@ impl CargoRuntime {
         use crate::world::consumers::{ConsumerContext, ConsumptionState};
         building.update_time_scale(delta);
         let mut consumption = ConsumptionState::base(building);
-        consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
+        consumption.cheating = frame.state.rules.borrow().teams.get(building.team).cheat;
         consumption.should_consume = body.borrow().should_consume(building);
         building.update_consumption(
             world.resolve_block(&building.block),
@@ -358,7 +358,7 @@ impl CargoRuntime {
         drop(access);
         if ready && !frame.services.net.client() {
             let mut created = units
-                .create_detached_ref(&unit_type, team, &frame.state.rules, world)
+                .create_detached_ref(&unit_type, team, &frame.state.rules.borrow(), world)
                 .map_err(CargoRuntimeError::Network)?;
             if created.unit.entity_kind == UnitEntityKind::BuildingTetherPayload {
                 created.unit.tether_building = Some(receiver.clone());

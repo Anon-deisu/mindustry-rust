@@ -20,7 +20,7 @@ pub fn hud_objective_texts<'a>(
     current_locale: &str,
     extra_localized_name: impl Fn(ContentKey) -> &'a str,
 ) -> Vec<String> {
-    let mut objectives = super::MapObjectives::from_membership(logic.state.rules.objectives.membership());
+    let mut objectives = super::MapObjectives::from_membership(logic.state.rules.borrow().objectives.membership());
     let context = ObjectiveTextContext {
         world: &logic.world,
         units: &logic.units,
@@ -68,10 +68,10 @@ pub struct ObjectiveTextContext<'a, F> {
 impl<'context, 'extra: 'context, F: Fn(ContentKey) -> &'extra str> MapObjectiveContext
     for ObjectiveTextContext<'context, F>
 {
-    fn core_items(&self, item: ContentId) -> i32 {
+    fn core_items(&self, item: &crate::type_::ItemRef) -> i32 {
         self.state
             .teams
-            .cores(self.state.rules.default_team)
+            .cores(self.state.rules.borrow().default_team)
             .first()
             .map_or(0, |core| {
                 self.world
@@ -88,11 +88,11 @@ impl<'context, 'extra: 'context, F: Fn(ContentKey) -> &'extra str> MapObjectiveC
     fn unit_count(&self, unit: ContentId) -> i32 {
         self.state
             .teams
-            .get(self.state.rules.default_team)
+            .get(self.state.rules.borrow().default_team)
             .map_or(0, |team| team.count_type(unit))
     }
     fn timer_multiplier(&self) -> f32 {
-        self.state.rules.objective_timer_multiplier
+        self.state.rules.borrow().objective_timer_multiplier
     }
     fn building_at(&self, x: i32, y: i32) -> Option<(TeamId, ContentRef)> {
         self.world
@@ -101,6 +101,9 @@ impl<'context, 'extra: 'context, F: Fn(ContentKey) -> &'extra str> MapObjectiveC
     }
     fn content_emoji(&self, content: &ContentValue) -> &str {
         let name = match content {
+            ContentValue::Item(reference) => &self.world.items.resolve(reference).name,
+            ContentValue::Liquid(reference) => &self.world.liquids.resolve(reference).name,
+            ContentValue::Status(reference) => &self.units.status_effects.resolve(reference).name,
             ContentValue::Block(reference) => &self.world.resolve_block(reference).name,
             ContentValue::Unit(reference) => reference.declared_name(),
             ContentValue::Weather(reference) => reference.declared_name(),
@@ -111,6 +114,9 @@ impl<'context, 'extra: 'context, F: Fn(ContentKey) -> &'extra str> MapObjectiveC
     }
     fn content_localized_name(&self, content: &ContentValue) -> &str {
         match content {
+            ContentValue::Item(reference) => &self.world.items.resolve(reference).localized_name,
+            ContentValue::Liquid(reference) => &self.world.liquids.resolve(reference).localized_name,
+            ContentValue::Status(reference) => &self.units.status_effects.resolve(reference).localized_name,
             ContentValue::Block(reference) => &self.world.resolve_block(reference).localized_name,
             ContentValue::Unit(reference) => &self.units.resolve_unit_type(reference).localized_name,
             ContentValue::Weather(reference) => &crate::type_::Weather::resolve(self.weather, reference).localized_name,

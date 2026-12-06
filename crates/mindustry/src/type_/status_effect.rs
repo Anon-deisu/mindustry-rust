@@ -3,9 +3,12 @@ use crate::world::meta::{Stat, StatUnit, StatValue, Stats};
 use crate::{
     ContentId,
     arc::graphics::Color,
-    ctype::{ContentType, UnlockableContent},
+    ctype::{ContentRef, ContentType, UnlockableContent},
 };
 use std::collections::{HashMap, HashSet};
+
+/// The original StatusEffect identity; loader ordinals are metadata, not equality.
+pub type StatusEffectRef = ContentRef;
 
 #[derive(Clone, Copy, Debug)]
 pub enum StatusDamage {
@@ -27,7 +30,7 @@ pub enum StatusTransition {
     ChangeExtend,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct StatusEffect {
     pub unlockable: UnlockableContent,
     pub damage_multiplier: f32,
@@ -54,10 +57,10 @@ pub struct StatusEffect {
     pub apply_extend: bool,
     pub apply_color: Color,
     pub parentize_apply_effect: bool,
-    pub affinities: HashSet<ContentId>,
-    pub opposites: HashSet<ContentId>,
+    pub affinities: HashSet<StatusEffectRef>,
+    pub opposites: HashSet<StatusEffectRef>,
     pub outline: bool,
-    pub transitions: HashMap<ContentId, StatusTransition>,
+    pub transitions: HashMap<StatusEffectRef, StatusTransition>,
 }
 impl StatusEffect {
     pub fn new(id: ContentId, name: impl Into<String>) -> Self {
@@ -103,8 +106,8 @@ impl StatusEffect {
     }
     pub fn compute_stats(
         &self,
-        statuses: &[StatusEffect],
-        emoji: impl Fn(ContentId) -> String,
+        statuses: &super::StatusEffectStore,
+        emoji: impl Fn(&StatusEffect) -> String,
         damage_label: &str,
     ) -> Stats {
         let mut stats = Stats::default();
@@ -133,26 +136,26 @@ impl StatusEffect {
                 StatUnit::PER_SECOND,
             );
         }
-        let mut opposites: Vec<_> = self.opposites.iter().copied().collect();
-        opposites.sort();
-        for id in opposites {
+        let mut opposites: Vec<_> = self.opposites.iter().cloned().collect();
+        opposites.sort_by_key(ContentRef::id);
+        for reference in opposites {
             stats.add(
                 Stat::OPPOSITES,
-                StatValue::Text(format!("{}{}", emoji(id), statuses[id as usize])),
+                StatValue::Text(format!("{}{}", emoji(statuses.resolve(&reference)), statuses.resolve(&reference))),
             );
         }
         let mut reacts = false;
         if self.reactive {
             if let Some(other) = statuses
                 .iter()
-                .find(|status| status.affinities.contains(&self.id))
+                .find(|status| status.affinities.contains(&self.reference()))
             {
                 if other.transition_damage > 0.0 {
                     stats.add(
                         Stat::REACTIVE,
                         StatValue::Text(format!(
                             "{}{} / [accent]{}[lightgray] {}",
-                            emoji(other.id),
+                            emoji(other),
                             other,
                             other.transition_damage as i32,
                             damage_label
@@ -163,12 +166,12 @@ impl StatusEffect {
             }
         }
         if !reacts {
-            let mut affinities: Vec<_> = self.affinities.iter().copied().collect();
-            affinities.sort();
-            for id in affinities {
+            let mut affinities: Vec<_> = self.affinities.iter().cloned().collect();
+            affinities.sort_by_key(ContentRef::id);
+            for reference in affinities {
                 stats.add(
                     Stat::AFFINITIES,
-                    StatValue::Text(format!("{}{}", emoji(id), statuses[id as usize])),
+                    StatValue::Text(format!("{}{}", emoji(statuses.resolve(&reference)), statuses.resolve(&reference))),
                 );
             }
             if !self.affinities.is_empty() && self.transition_damage != 0.0 {
@@ -183,10 +186,10 @@ impl StatusEffect {
         }
         stats
     }
-    pub fn reacts_with(&self, effect: ContentId) -> bool {
-        self.transitions.contains_key(&effect)
+    pub fn reacts_with(&self, effect: &StatusEffectRef) -> bool {
+        self.transitions.contains_key(effect)
     }
-    pub fn trans(&mut self, effect: ContentId, handler: StatusTransition) {
+    pub fn trans(&mut self, effect: StatusEffectRef, handler: StatusTransition) {
         self.transitions.insert(effect, handler);
     }
 
@@ -207,3 +210,4 @@ impl std::fmt::Display for StatusEffect {
         f.write_str(&self.localized_name)
     }
 }
+

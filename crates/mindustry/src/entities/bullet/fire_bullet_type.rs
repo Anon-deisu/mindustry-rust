@@ -27,14 +27,14 @@ pub struct FireBulletType {
     pub fire_effect_chance: f32,
     pub fire_effect_chance2: f32,
 }
-impl Default for FireBulletType {
-    fn default() -> Self {
-        Self::new(1.0, 1.0)
+impl FireBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(1.0, 1.0, registry)
     }
 }
 impl FireBulletType {
-    pub fn new(speed: f32, damage: f32) -> Self {
-        let mut base = BulletType::new(speed, damage);
+    pub fn new(speed: f32, damage: f32, registry: &crate::content::ContentRegistry) -> Self {
+        let mut base = BulletType::new(speed, damage, registry);
         base.pierce = true;
         base.collides_tiles = false;
         base.collides = false;

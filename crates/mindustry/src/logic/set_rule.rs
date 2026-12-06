@@ -23,17 +23,17 @@ pub fn run(
         LogicRule::CurrentWaveTime => {
             state.wavetime = Mathf::max(value.borrow().numf() * 60.0, 0.0);
         }
-        LogicRule::WaveTimer => state.rules.wave_timer = value.borrow().bool(),
-        LogicRule::Waves => state.rules.waves = value.borrow().bool(),
+        LogicRule::WaveTimer => state.rules.borrow_mut().wave_timer = value.borrow().bool(),
+        LogicRule::Waves => state.rules.borrow_mut().waves = value.borrow().bool(),
         LogicRule::Wave => state.wave = value.borrow().numi().max(1),
-        LogicRule::WaveSpacing => state.rules.wave_spacing = value.borrow().numf() * 60.0,
-        LogicRule::WaveSending => state.rules.wave_sending = value.borrow().bool(),
-        LogicRule::AttackMode => state.rules.attack_mode = value.borrow().bool(),
+        LogicRule::WaveSpacing => state.rules.borrow_mut().wave_spacing = value.borrow().numf() * 60.0,
+        LogicRule::WaveSending => state.rules.borrow_mut().wave_sending = value.borrow().bool(),
+        LogicRule::AttackMode => state.rules.borrow_mut().attack_mode = value.borrow().bool(),
         LogicRule::EnemyCoreBuildRadius => {
-            state.rules.enemy_core_build_radius = value.borrow().numf() * 8.0;
+            state.rules.borrow_mut().enemy_core_build_radius = value.borrow().numf() * 8.0;
         }
-        LogicRule::DropZoneRadius => state.rules.drop_zone_radius = value.borrow().numf() * 8.0,
-        LogicRule::UnitCap => state.rules.unit_cap = value.borrow().numi().max(0),
+        LogicRule::DropZoneRadius => state.rules.borrow_mut().drop_zone_radius = value.borrow().numf() * 8.0,
+        LogicRule::UnitCap => state.rules.borrow_mut().unit_cap = value.borrow().numi().max(0),
         LogicRule::MapArea => {
             let x = params[0].borrow().numi();
             let y = params[1].borrow().numi();
@@ -41,15 +41,15 @@ pub fn run(
             let height = params[3].borrow().numi();
             return SetRuleAction::MapArea { x, y, width, height };
         }
-        LogicRule::Lighting => state.rules.lighting = value.borrow().bool(),
-        LogicRule::CanGameOver => state.rules.can_game_over = value.borrow().bool(),
-        LogicRule::AmbientLight => state.rules.ambient_light = Color::from_double(value.borrow().num()),
-        LogicRule::UnitLight => state.rules.unit_light = value.borrow().bool(),
+        LogicRule::Lighting => state.rules.borrow_mut().lighting = value.borrow().bool(),
+        LogicRule::CanGameOver => state.rules.borrow_mut().can_game_over = value.borrow().bool(),
+        LogicRule::AmbientLight => state.rules.borrow_mut().ambient_light = Color::from_double(value.borrow().num()),
+        LogicRule::UnitLight => state.rules.borrow_mut().unit_light = value.borrow().bool(),
         LogicRule::SolarMultiplier => {
-            state.rules.solar_multiplier = Mathf::max(value.borrow().numf(), 0.0);
+            state.rules.borrow_mut().solar_multiplier = Mathf::max(value.borrow().numf(), 0.0);
         }
         LogicRule::DragMultiplier => {
-            state.rules.drag_multiplier = Mathf::max(value.borrow().numf(), 0.0);
+            state.rules.borrow_mut().drag_multiplier = Mathf::max(value.borrow().numf(), 0.0);
         }
         LogicRule::Ban => {
             // Cloning this value retains the original content handle. Release the
@@ -57,12 +57,12 @@ pub fn run(
             let content = value.borrow().obj().cloned();
             match content {
                 Some(LogicObject::Block(block)) => {
-                    if state.rules.banned_blocks.insert(block) {
+                    if state.rules.borrow_mut().banned_blocks.insert(block) {
                         return SetRuleAction::RebuildPlacement;
                     }
                 }
                 Some(LogicObject::UnitType(reference)) => {
-                    state.rules.banned_units.insert(reference);
+                    state.rules.borrow_mut().banned_units.insert(reference);
                 }
                 _ => {}
             }
@@ -71,18 +71,18 @@ pub fn run(
             let content = value.borrow().obj().cloned();
             match content {
                 Some(LogicObject::Block(block)) => {
-                    if state.rules.banned_blocks.remove(&block) {
+                    if state.rules.borrow_mut().banned_blocks.remove(&block) {
                         return SetRuleAction::RebuildPlacement;
                     }
                 }
                 Some(LogicObject::UnitType(reference)) => {
-                    state.rules.banned_units.remove(&reference);
+                    state.rules.borrow_mut().banned_units.remove(&reference);
                 }
                 _ => {}
             }
         }
-        LogicRule::PauseDisabled => state.rules.pause_disabled = value.borrow().bool(),
-        LogicRule::MusicVolume => state.rules.music_volume = Mathf::clamp(value.borrow().numf()),
+        LogicRule::PauseDisabled => state.rules.borrow_mut().pause_disabled = value.borrow().bool(),
+        LogicRule::MusicVolume => state.rules.borrow_mut().music_volume = Mathf::clamp(value.borrow().numf()),
         LogicRule::BuildSpeed => with_team(state, &params[0], value, |team, number| {
             team.build_speed_multiplier = Mathf::clamp_range(number, 0.001, 50.0);
         }),
@@ -126,6 +126,6 @@ fn with_team(
     let team = team.borrow().team();
     if let Some(team) = team {
         let number = value.borrow().numf();
-        apply(state.rules.teams.get_mut(team), number);
+        apply(state.rules.borrow_mut().teams.get_mut(team), number);
     }
 }

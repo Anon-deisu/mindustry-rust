@@ -55,12 +55,16 @@ pub struct ContainerStat {
 pub struct UnloaderBuild {
     pub unload_timer: f32,
     pub rotations: i32,
-    pub sort_item: Option<ContentId>,
+    pub sort_item: Option<crate::ctype::ContentRef>,
     pub dumping_from: Option<usize>,
     pub dumping_to: Option<usize>,
     pub possible_blocks: Vec<ContainerStat>,
 }
 impl UnloaderBuild {
+    pub fn visit_resource_refs(&self, visit: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        if let Some(reference) = &self.sort_item { visit(reference); }
+    }
+
     pub const VERSION: u8 = 1;
     pub fn on_proximity_update(
         &mut self,
@@ -135,7 +139,7 @@ impl UnloaderBuild {
         access: &UnitCombatAccess<'_>,
         frame: &UnitFrameContext<'_, '_>,
         receiver: &BuildingRef,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         detached_unit: Option<&Unit>,
         detached_building: Option<&Building>,
     ) -> bool {
@@ -190,13 +194,13 @@ impl UnloaderBuild {
         if self.unload_timer < config.speed || self.possible_blocks.len() < 2 {
             return Ok(());
         }
-        let item = if let Some(item) = self.sort_item {
+        let item = if let Some(item) = self.sort_item.clone() {
             self.possible_item(
                 world,
                 access,
                 frame,
                 receiver,
-                item,
+                &item,
                 detached_unit.as_deref(),
                 detached_building.as_deref(),
             )
@@ -204,13 +208,13 @@ impl UnloaderBuild {
         } else {
             let mut selected = None;
             for index in 0..world.item_count {
-                let item = ((self.rotations as usize + index + 1) % world.item_count) as ContentId;
+                let item = world.items.current_ref(((self.rotations as usize + index + 1) % world.item_count) as ContentId);
                 if self.possible_item(
                     world,
                     access,
                     frame,
                     receiver,
-                    item,
+                    &item,
                     detached_unit.as_deref(),
                     detached_building.as_deref(),
                 ) {
@@ -221,14 +225,14 @@ impl UnloaderBuild {
             selected
         };
         if let Some(item) = item {
-            self.rotations = item as i32;
+            self.rotations = item.id() as i32;
             for candidate in &mut self.possible_blocks {
                 candidate.load_factor = load_factor(
                     world,
                     access,
                     frame,
                     &candidate.building,
-                    item,
+                    &item,
                     detached_unit.as_deref(),
                     detached_building.as_deref(),
                 );
@@ -249,7 +253,7 @@ impl UnloaderBuild {
                 access,
                 frame,
                 receiver,
-                item,
+                &item,
                 detached_unit,
                 detached_building,
             )?;
@@ -266,7 +270,7 @@ impl UnloaderBuild {
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
         receiver: &BuildingRef,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         mut detached_unit: Option<&mut Unit>,
         mut detached_building: Option<&mut Building>,
     ) -> io::Result<()> {
@@ -358,9 +362,9 @@ impl UnloaderBuild {
         Ok(())
     }
     pub fn write(&self, out: &mut impl Write) -> io::Result<()> {
-        out.write_all(&self.sort_item.unwrap_or(-1).to_be_bytes())
+        out.write_all(&self.sort_item.as_ref().map_or(-1, crate::ctype::ContentRef::id).to_be_bytes())
     }
-    pub fn read(&mut self, input: &mut impl Read, revision: u8) -> io::Result<()> {
+    pub fn read(&mut self, input: &mut impl Read, revision: u8, map_item: &mut dyn FnMut(ContentId) -> Option<crate::ctype::ContentRef>) -> io::Result<()> {
         let id = if revision == 1 {
             let mut b = [0; 2];
             input.read_exact(&mut b)?;
@@ -370,7 +374,7 @@ impl UnloaderBuild {
             input.read_exact(&mut b)?;
             b[0] as i8 as i16
         };
-        self.sort_item = if id == -1 { None } else { Some(id) };
+        self.sort_item = if id == -1 { None } else { map_item(id) };
         Ok(())
     }
 }
@@ -379,7 +383,7 @@ fn can_provide(
     access: &UnitCombatAccess<'_>,
     frame: &UnitFrameContext<'_, '_>,
     reference: &BuildingRef,
-    item: ContentId,
+    item: &crate::ctype::ContentRef,
     detached_unit: Option<&Unit>,
     detached_building: Option<&Building>,
 ) -> bool {
@@ -400,7 +404,7 @@ fn load_factor(
     access: &UnitCombatAccess<'_>,
     frame: &UnitFrameContext<'_, '_>,
     reference: &BuildingRef,
-    item: ContentId,
+    item: &crate::ctype::ContentRef,
     detached_unit: Option<&Unit>,
     detached_building: Option<&Building>,
 ) -> f32 {

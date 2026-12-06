@@ -1,14 +1,15 @@
 // Source: core/src/mindustry/world/blocks/production/GenericCrafter.java
 use super::{BuildingLease, ProductionBlock, ProductionContext, ProductionEffect, approach, read_f32};
 use crate::{
-    type_::{ItemStack, LiquidStack},
+    type_::{ItemStackRef, ItemStackArrayRef, LiquidStack},
     world::{Block, Building, Definition},
 };
 use std::io::{Read, Write};
 
 pub struct GenericCrafter {
     pub drawer: crate::world::draw::Drawer,
-    pub output_items: Option<Vec<ItemStack>>,
+    pub output_item: Option<ItemStackRef>,
+    pub output_items: ItemStackArrayRef,
     pub output_liquids: Option<Vec<LiquidStack>>,
     pub liquid_output_directions: Vec<i32>,
     pub dump_extra_liquid: bool,
@@ -34,7 +35,8 @@ impl GenericCrafter {
         block.draw_arrow = false;
         Self {
             drawer: crate::world::draw::Drawer::default(),
-            output_items: None,
+            output_item: None,
+            output_items: ItemStackArrayRef::null(),
             output_liquids: None,
             liquid_output_directions: vec![-1],
             dump_extra_liquid: true,
@@ -52,16 +54,21 @@ impl GenericCrafter {
     pub fn init(
         &mut self,
         definition: &mut Block,
-        output_item: Option<ItemStack>,
+        output_item: Option<ItemStackRef>,
         output_liquid: Option<LiquidStack>,
     ) {
-        if self.output_items.is_none() {
-            self.output_items = output_item.map(|s| vec![s]);
+        if let Some(output_item) = output_item {
+            self.output_item = Some(output_item);
+        }
+        if self.output_items.is_null() {
+            if let Some(stack) = &self.output_item {
+                self.output_items = ItemStackArrayRef::from_stacks(vec![stack.clone()]);
+            }
         }
         if self.output_liquids.is_none() {
             self.output_liquids = output_liquid.map(|s| vec![s]);
         }
-        if self.output_items.is_some() {
+        if !self.output_items.is_null() {
             definition.has_items = true;
         }
         if self.output_liquids.is_some() {
@@ -71,7 +78,7 @@ impl GenericCrafter {
     }
 
     pub fn outputs_items(&self) -> bool {
-        self.output_items.is_some()
+        !self.output_items.is_null()
     }
 
     pub fn rotated_output(&self, to_conduit: bool, relative_direction: i32, rotation: i32) -> bool {
@@ -133,11 +140,12 @@ impl GenericCrafterBuild {
         definition: &Block,
         modifiers: CrafterModifiers,
     ) -> bool {
-        if let Some(outputs) = &block.output_items {
+        if !block.output_items.is_null() {
+            let outputs = &block.output_items;
             let items = base.items.as_ref().unwrap();
-            for output in outputs {
-                if items.get(output.item) as f32
-                    + output.amount as f32 * modifiers.output_multiplier
+            for output in outputs.iter() {
+                if items.get(output.borrow().item.as_ref().unwrap()) as f32
+                    + output.amount() as f32 * modifiers.output_multiplier
                     > definition.item_capacity as f32
                 {
                     return false;
@@ -149,7 +157,7 @@ impl GenericCrafterBuild {
                 let liquids = base.liquids.as_ref().unwrap();
                 let mut all_full = true;
                 for output in outputs {
-                    if liquids.get(output.liquid) >= definition.liquid_capacity - 0.001 {
+                    if liquids.get(&output.liquid) >= definition.liquid_capacity - 0.001 {
                         if !block.dump_extra_liquid {
                             return false;
                         }
@@ -183,7 +191,7 @@ impl GenericCrafterBuild {
             max = 0.0;
             let liquids = self.base.liquids.as_ref().unwrap();
             for output in outputs {
-                let value = (definition.liquid_capacity - liquids.get(output.liquid))
+                let value = (definition.liquid_capacity - liquids.get(&output.liquid))
                     / (output.amount * modifiers.output_multiplier * self.base.edelta(delta));
                 scaling = scaling.min(value);
                 max = max.max(value);
@@ -220,10 +228,10 @@ impl GenericCrafterBuild {
                 if let Some(outputs) = &block.output_liquids {
                     let inc = self.progress_increase(block, base, 1.0, delta, modifiers);
                     let liquids = self.base.liquids.as_mut().unwrap();
-                    for output in outputs {
+                    for output in outputs.iter() {
                         let amount = (output.amount * inc)
-                            .min(base.liquid_capacity - liquids.get(output.liquid));
-                        liquids.add(output.liquid, amount);
+                            .min(base.liquid_capacity - liquids.get(&output.liquid));
+                        liquids.add(&output.liquid, amount);
                     }
                 }
             }
@@ -257,7 +265,7 @@ impl GenericCrafterBuild {
         context: &mut impl ProductionContext,
     ) -> std::io::Result<()> {
         context.consume(&mut self.base);
-        let count = definition.borrow().crafter().unwrap().output_items.as_ref().map(Vec::len);
+        let count = { let config = definition.borrow(); let outputs = &config.crafter().unwrap().output_items; (!outputs.is_null()).then(|| outputs.len()) };
         if let Some(count) = count {
             if self.output_accumulator.len() != count {
                 self.output_accumulator = vec![0.0; count];
@@ -267,16 +275,17 @@ impl GenericCrafterBuild {
                 // The source indexed loop re-reads outputItems after offload.
                 let output = {
                     let config = definition.borrow();
-                    let outputs = config.crafter().unwrap().output_items.as_ref().unwrap();
+                    let outputs = &config.crafter().unwrap().output_items;
                     if index >= outputs.len() { break; }
-                    outputs[index]
+                    outputs.get(index).unwrap()
                 };
                 self.output_accumulator[index] +=
-                    output.amount as f32 * modifiers.output_multiplier;
+                    output.amount() as f32 * modifiers.output_multiplier;
                 let floored = self.output_accumulator[index].floor() as i32;
                 self.output_accumulator[index] -= floored as f32;
                 for _ in 0..floored {
-                    context.offload(&mut self.base, output.item)?;
+                    let item = output.borrow().item.as_ref().unwrap().clone();
+                    context.offload(&mut self.base, &item)?;
                 }
                 index += 1;
             }
@@ -294,20 +303,21 @@ impl GenericCrafterBuild {
         modifiers: CrafterModifiers,
         context: &mut impl ProductionContext,
     ) -> std::io::Result<()> {
-        let has_items = definition.borrow().crafter().unwrap().output_items.is_some();
+        let has_items = !definition.borrow().crafter().unwrap().output_items.is_null();
         if has_items {
             let interval = context.block(definition.content_ref()).dump_time as f32
                 / self.base.time_scale;
             if context.dump_timer(&self.base, interval) {
-                // ItemStack remains a value type in this Block-only migration.
+                // Retain the original output array and each original stack body.
                 // The source enhanced-for captures its output array once.
-                let outputs = definition.borrow().crafter().unwrap().output_items.as_ref().unwrap().clone();
-                for output in outputs {
+                let outputs = definition.borrow().crafter().unwrap().output_items.clone();
+                for output in outputs.iter() {
                     let amount =
-                        ((output.amount as f32 * modifiers.output_multiplier + 0.5).floor() as i32)
+                        ((output.amount() as f32 * modifiers.output_multiplier + 0.5).floor() as i32)
                             .max(1);
                     for _ in 0..amount {
-                        if !context.dump(&mut self.base, Some(output.item))? {
+                        let item = output.borrow().item.as_ref().unwrap().clone();
+                        if !context.dump(&mut self.base, Some(&item))? {
                             break;
                         }
                     }
@@ -328,7 +338,7 @@ impl GenericCrafterBuild {
                     } else {
                         -1
                     };
-                    (outputs[index].liquid, direction)
+                    (outputs[index].liquid.clone(), direction)
                 };
                 context.dump_liquid(&mut self.base, liquid, 2.0, direction)?;
                 index += 1;

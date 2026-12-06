@@ -6,7 +6,8 @@ use crate::ui::{
     element::{Bounds, WHITE},
 };
 use crate::{
-    ContentId, EntityId, TilePosition,
+    EntityId, TilePosition,
+    type_::ItemRef,
     core::{World, runtime_context::UnitFrameContext},
     entities::{UnitWorld, comp::Player, entity_pool::EntityHandle},
     game::GameState,
@@ -14,7 +15,7 @@ use crate::{
     input::InputHandler,
     world::TILE_SIZE,
 };
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 pub struct BlockInventoryFragment {
     pub build: Option<EntityId>,
@@ -24,15 +25,15 @@ pub struct BlockInventoryFragment {
     pub scale_x: f32,
     /// Call.requestBlockSnapshot positions to be sent by the actual networking owner when connected.
     pub snapshot_requests: Vec<TilePosition>,
-    items: Vec<ContentId>,
-    container: BTreeSet<ContentId>,
+    items: Vec<ItemRef>,
+    container: HashSet<ItemRef>,
     shrink_hold_times: Vec<f32>,
     hold_time: f32,
     empty_time: f32,
     holding: bool,
     held: bool,
-    last_item: Option<ContentId>,
-    pressed: Option<ContentId>,
+    last_item: Option<ItemRef>,
+    pressed: Option<ItemRef>,
     pointer: [f32; 2],
     bounds: Bounds,
     scale: f32,
@@ -50,7 +51,7 @@ impl Default for BlockInventoryFragment {
             scale_x: 1.0,
             snapshot_requests: Vec::new(),
             items: Vec::new(),
-            container: BTreeSet::new(),
+            container: HashSet::new(),
             shrink_hold_times: Vec::new(),
             hold_time: 0.0,
             empty_time: 0.0,
@@ -115,9 +116,9 @@ impl BlockInventoryFragment {
         if block.has_items {
             let inventory = build.items.as_ref().unwrap();
             for item in &world.items {
-                if inventory.has(item.id) {
-                    self.items.push(item.id);
-                    self.container.insert(item.id);
+                if inventory.has(&item.reference()) {
+                    self.items.push(item.reference());
+                    self.container.insert(item.reference());
                 }
             }
         }
@@ -130,7 +131,7 @@ impl BlockInventoryFragment {
     }
     fn can_pick(
         &self,
-        item: ContentId,
+        item: &ItemRef,
         world: &World,
         units: &UnitWorld,
         player: &Player,
@@ -151,7 +152,7 @@ impl BlockInventoryFragment {
     }
     fn valid_click(
         &self,
-        item: ContentId,
+        item: &ItemRef,
         world: &World,
         units: &UnitWorld,
         player: &Player,
@@ -179,10 +180,10 @@ impl BlockInventoryFragment {
         if !can_withdraw {
             return;
         }
-        let item = self.last_item.unwrap();
+        let item = self.last_item.as_ref().unwrap().clone();
         let player = frame.players.resolve_handle(player_handle);
         let unit = player.unit(world, units).unwrap();
-        let amount = requested.min(unit.max_accepted(item, units.resolve_unit_type(unit.type_ref())));
+        let amount = requested.min(unit.max_accepted(&item, units.resolve_unit_type(unit.type_ref())));
         if amount > 0 {
             handler.request_item_ref(
                 world,
@@ -310,8 +311,8 @@ impl BlockInventoryFragment {
             let mut dirty = false;
             let inventory = build.items.as_ref().unwrap();
             for item in &world.items {
-                let has = inventory.has(item.id);
-                let had = self.container.contains(&item.id);
+                let has = inventory.has(&item.reference());
+                let had = self.container.contains(&item.reference());
                 let time = &mut self.shrink_hold_times[item.id as usize];
                 if has {
                     *time = 0.0;
@@ -341,16 +342,16 @@ impl BlockInventoryFragment {
             40.0 * self.scale,
         )
     }
-    fn hit(&self) -> Option<ContentId> {
+    fn hit(&self) -> Option<ItemRef> {
         self.hit_at(self.pointer)
     }
-    fn hit_at(&self, point: [f32; 2]) -> Option<ContentId> {
+    fn hit_at(&self, point: [f32; 2]) -> Option<ItemRef> {
         let point = self.actor_point(point);
         self.items
             .iter()
             .enumerate()
             .find(|(index, _)| self.cell(*index).contains(point[0], point[1]))
-            .map(|(_, id)| *id)
+            .map(|(_, item)| item.clone())
     }
     pub fn has_mouse(&self, point: [f32; 2]) -> bool {
         let point = self.actor_point(point);
@@ -386,9 +387,9 @@ impl BlockInventoryFragment {
             UiInput::PointerDown => {
                 self.held = false;
                 self.pressed = self.hit();
-                if let Some(item) = self.pressed {
-                    if self.valid_click(item, world, units, frame.players.resolve_handle(player_handle), frame.state) {
-                        self.last_item = Some(item);
+                if let Some(item) = self.pressed.clone() {
+                    if self.valid_click(&item, world, units, frame.players.resolve_handle(player_handle), frame.state) {
+                        self.last_item = Some(item.clone());
                         self.holding = true;
                     }
                 }
@@ -397,13 +398,13 @@ impl BlockInventoryFragment {
                 let pressed = self.pressed.take();
                 if pressed == self.hit() {
                     if let Some(item) = pressed {
-                        if self.valid_click(item, world, units, frame.players.resolve_handle(player_handle), frame.state) && !self.held {
-                            self.last_item = Some(item);
+                        if self.valid_click(&item, world, units, frame.players.resolve_handle(player_handle), frame.state) && !self.held {
+                            self.last_item = Some(item.clone());
                             let requested = world.resolve_building_ref(units, self.target_ref.as_ref().unwrap(), None)
                                 .items
                                 .as_ref()
                                 .unwrap()
-                                .get(item);
+                                .get(&item);
                             self.take_item(
                                 requested,
                                 can_withdraw,
@@ -442,7 +443,7 @@ impl BlockInventoryFragment {
         list.color = WHITE;
         list.nine_patch("inventory", self.bounds.rect(), self.scale);
         for (index, id) in self.items.iter().enumerate() {
-            let item = &world.items[*id as usize];
+            let item = world.items.resolve(id);
             let icon = item
                 .ui_icon
                 .as_ref()
@@ -464,7 +465,7 @@ impl BlockInventoryFragment {
                 .filter(|build| {
                     world.building_is_valid(build)
                 }) {
-                Some(build) => Self::round(build.items.as_ref().unwrap().get(*id) as f32, bundle),
+                Some(build) => Self::round(build.items.as_ref().unwrap().get(id) as f32, bundle),
                 None => String::new(),
             };
             list.text(

@@ -68,7 +68,7 @@ impl DesktopInput {
         let state = &world.construction.states[&building.id];
         let block = world.resolve_block(&state.current);
         if block.is_placeable(
-            &environment.state.rules,
+            &environment.state.rules.borrow(),
             Some(environment.visibility),
             environment.advanced_launch_pad_unlocked,
         ) && player.is_builder(world, units)
@@ -257,7 +257,7 @@ impl DesktopInput {
                     continue;
                 };
                 if !found.insert(building.tile)
-                    || environment.state.rules.editor
+                    || environment.state.rules.borrow().editor
                     || player.team == DERELICT
                     || building.team != DERELICT
                 {
@@ -267,7 +267,7 @@ impl DesktopInput {
                 if !block.unlocked_now_rules(
                     environment.state.is_campaign(),
                     network_client,
-                    &environment.state.rules.researched,
+                    &environment.state.rules.borrow().researched,
                 ) || !Build::valid_place(
                     &environment.context(world, units),
                     &building.block,

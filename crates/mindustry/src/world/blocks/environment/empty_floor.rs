@@ -7,8 +7,8 @@ pub struct EmptyFloor {
     pub floor: Floor,
 }
 impl EmptyFloor {
-    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
-        let mut floor = Floor::new(block, air);
+    pub fn new(block: &mut Block, air: &ContentRef, registry: &crate::content::ContentRegistry) -> Self {
+        let mut floor = Floor::new(block, air, registry);
         block.variants = 0;
         floor.can_shadow = false;
         block.placeable_on = false;

@@ -282,6 +282,7 @@ pub struct Ui {
     pub mod_browser: dialogs::mod_browser_dialog::ModBrowserDialog,
     pub players: fragments::player_list_fragment::PlayerListFragment,
     pub chat: fragments::chat_fragment::ChatFragment,
+    pub console: fragments::console_fragment::ConsoleFragment,
     pub canvas: dialogs::canvas_edit_dialog::CanvasEditDialog,
     pub restart: dialogs::restart_dialog::RestartDialog,
     pub campaign_complete: dialogs::campaign_complete_dialog::CampaignCompleteDialog,
@@ -380,6 +381,8 @@ impl Ui {
         self.difficulty_guide.input(event, &self.bundle, metrics)
     }
     pub fn prepare(&mut self, metrics: &impl element::TextMetrics) {
+        self.console.set_margin_bottom(self.menu.platform.margin_bottom);
+        self.console.prepare(metrics);
         self.logic_dialog.prepare(metrics);
     }
     pub fn input_editor_maps(
@@ -956,6 +959,7 @@ impl Ui {
             mod_browser: dialogs::mod_browser_dialog::ModBrowserDialog::default(),
             players: fragments::player_list_fragment::PlayerListFragment::default(),
             chat: fragments::chat_fragment::ChatFragment::default(),
+            console: fragments::console_fragment::ConsoleFragment::default(),
             canvas: dialogs::canvas_edit_dialog::CanvasEditDialog::default(),
             restart: dialogs::restart_dialog::RestartDialog::default(),
             campaign_complete: dialogs::campaign_complete_dialog::CampaignCompleteDialog::default(),
@@ -1014,6 +1018,7 @@ impl Ui {
         self.mod_browser.resize(width, height, scale);
         self.players.resize(width, height, scale);
         self.chat.resize(width, height, scale);
+        self.console.resize(width, height, scale);
         self.restart.resize(width, height, scale);
         self.campaign_complete.resize(width, height, scale);
         self.full_text.resize(width, height, scale);
@@ -1125,7 +1130,7 @@ impl Ui {
         blocks: &crate::world::BlockStore,
         position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition, read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<(), String> {
-        let rules = state.rules.copy(registry, blocks, position, read)?;
+        let rules = state.rules.borrow().copy(registry, blocks, position, read)?;
         self.game_rules.in_game = state.is_game();
         self.game_rules.changed = false;
         self.game_rules.show(&rules);
@@ -1143,7 +1148,7 @@ impl Ui {
         read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<(), String> {
         if self.game_rules.shown {
-            let rules = state.rules.copy(registry, blocks, position, read)?;
+            let rules = state.rules.borrow().copy(registry, blocks, position, read)?;
             self.game_rules.reset_completed(&rules);
             self.game_rules_value = Some(rules);
             Ok(())
@@ -1853,11 +1858,12 @@ impl Ui {
         unlocked: bool,
         patched: bool,
         bullets: &mut [crate::entities::bullet::BulletDefinition],
+        status_none: &crate::type_::StatusEffectRef,
     ) {
         self.show_block_info(world, reference, unlocked, patched);
         world.defense.append_stats(
             &mut self.content_info.stats, world.resolve_block(reference), bullets,
-            &world.liquids, self.bundle.get("bar.strength").unwrap(),
+            &world.liquids, self.bundle.get("bar.strength").unwrap(), status_none,
         );
         world.blocks.resolve_mut(reference).stats = self.content_info.stats.clone();
     }
@@ -1882,7 +1888,7 @@ impl Ui {
         self.content_info.show(
             &unit.unlockable,
             &stats,
-            unit.unlocked_rules(network_client, &logic.state.rules.researched),
+            unit.unlocked_rules(network_client, &logic.state.rules.borrow().researched),
             patched,
             self.settings.settings.get_bool("console"),
             match unit.type_class() {
@@ -1904,16 +1910,17 @@ impl Ui {
     ) -> Result<(), String> {
         use crate::ctype::{ContentType, ContentValue};
         let patched = logic.state.is_game() && logic.state.data.borrow().is_patched(value);
-        let key = match value {
+        let (content, stats, class) = match value {
             ContentValue::Block(reference) => {
                 let unlocked = logic.world.resolve_block(reference)
-                    .unlocked_rules(logic.network_client, &logic.state.rules.researched);
+                    .unlocked_rules(logic.network_client, &logic.state.rules.borrow().researched);
                 self.show_block_info_with_bullets(
                     &mut logic.world,
                     reference,
                     unlocked,
                     patched,
                     &mut logic.combat.bullet_types,
+                    logic.units.status_none(),
                 );
                 return Ok(());
             }
@@ -1922,7 +1929,7 @@ impl Ui {
                 self.content_info.show(
                     &weather.unlockable,
                     &crate::world::meta::Stats::default(),
-                    weather.unlocked_rules(logic.network_client, &logic.state.rules.researched),
+                    weather.unlocked_rules(logic.network_client, &logic.state.rules.borrow().researched),
                     patched,
                     self.settings.settings.get_bool("console"),
                     "Weather",
@@ -1931,39 +1938,37 @@ impl Ui {
             }
             ContentValue::TeamEntry(reference) => {
                 let entry = logic.world.team_entries.resolve(reference);
-                self.show_team_info(entry, entry.unlocked_rules(logic.network_client, &logic.state.rules.researched), patched);
+                self.show_team_info(entry, entry.unlocked_rules(logic.network_client, &logic.state.rules.borrow().researched), patched);
                 return Ok(());
             }
             ContentValue::Unit(reference) => {
                 self.show_unit_info(logic, reference, logic.network_client, patched);
                 return Ok(());
             }
-            ContentValue::Other(key) => key,
-        };
-        let (content, stats, class) = match key.content_type {
-            ContentType::Item => {
-                let item = &mut logic.world.items[key.id as usize];
+            ContentValue::Item(reference) => {
+                let item = logic.world.items.resolve_mut(reference);
                 let stats = item.compute_stats().clone();
                 (&item.unlockable, stats, "Item")
             }
-            ContentType::Liquid => {
-                let liquid = &mut logic.world.liquids[key.id as usize];
+            ContentValue::Liquid(reference) => {
+                let liquid = logic.world.liquids.resolve_mut(reference);
                 let stats = liquid.compute_stats().clone();
                 (&liquid.unlockable, stats, "Liquid")
             }
-            ContentType::Status => {
-                let status = &logic.units.status_effects[key.id as usize];
+            ContentValue::Status(reference) => {
+                let status = logic.units.status_effects.resolve(reference);
                 let stats = status.compute_stats(
                     &logic.units.status_effects,
-                    |id| {
+                    |status| {
                         icons
-                            .unicode_str(&logic.units.status_effects[id as usize].name)
+                            .unicode_str(&status.name)
                             .to_owned()
                     },
                     self.bundle.get("stat.damage").unwrap(),
                 );
                 (&status.unlockable, stats, "StatusEffect")
             }
+            ContentValue::Other(key) => match key.content_type {
             ContentType::Weather => {
                 let weather = &logic.weather.definitions[key.id as usize];
                 (
@@ -1994,12 +1999,13 @@ impl Ui {
                     key.content_type, key.id
                 ));
             }
+            },
         };
         // Weather/Planet/SectorPreset inherit UnlockableContent.setStats, whose source body is empty.
         self.content_info.show(
             content,
             &stats,
-            content.unlocked_rules(logic.network_client, &logic.state.rules.researched),
+            content.unlocked_rules(logic.network_client, &logic.state.rules.borrow().researched),
             patched,
             self.settings.settings.get_bool("console"),
             class,

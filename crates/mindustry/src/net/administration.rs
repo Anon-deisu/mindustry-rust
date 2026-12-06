@@ -697,7 +697,7 @@ pub struct PlayerAction<'a> {
     pub item: Option<crate::ContentId>,
     pub item_amount: i32,
     pub unit: Option<EntityId>,
-    pub payload: Option<&'a crate::world::blocks::payloads::Payload>,
+    pub payload: Option<crate::world::blocks::payloads::PayloadRef>,
     pub plans: Option<&'a [i32]>,
     pub unit_ids: Option<&'a [i32]>,
     pub unit_command: Option<crate::ContentId>,

@@ -45,7 +45,7 @@ pub fn draw_building_plans(
         let definition = units.resolve_unit_type(unit.type_ref());
         if logic.state.is_paused()
             || unit.local
-            || !unit.actively_building(definition, world, &logic.state.rules, logic.state.is_editor())
+            || !unit.actively_building(definition, world, &logic.state.rules.borrow(), logic.state.is_editor())
             || Team::get(unit.team as i32).core(&logic.state.teams, world, units).is_none()
         {
             continue;
@@ -57,7 +57,7 @@ pub fn draw_building_plans(
             if world.resolve_block(&tile.block).subclass.as_deref() == Some("ConstructBlock")
                 || !unit.within(
                     plan.draw_x(world), plan.draw_y(world),
-                    if logic.state.rules.infinite_resources { f32::MAX } else { definition.build_range },
+                    if logic.state.rules.borrow().infinite_resources { f32::MAX } else { definition.build_range },
                 )
             {
                 continue;

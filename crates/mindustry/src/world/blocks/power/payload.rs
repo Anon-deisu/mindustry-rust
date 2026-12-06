@@ -109,11 +109,12 @@ impl LogisticsRuntime {
                         unreachable!("carried power block configuration matches its typed state")
                     };
                     let block = world.resolve_block(&build.block);
-                    if valid && !config.item_duration_multipliers.is_empty() {
+                    if valid && !config.item_duration_multipliers.borrow().is_empty() {
                         if let Some(filter) = &config.filter_item {
                             if let Some(item) = filter.consumed_item(build, &world.items) {
                                 state.item_duration_multiplier = config
                                     .item_duration_multipliers
+                                    .borrow()
                                     .get(&item)
                                     .copied()
                                     .unwrap_or(1.0);
@@ -141,15 +142,15 @@ impl LogisticsRuntime {
                 let LogisticsBlock::ConsumeGenerator(config) = &*config else {
                     unreachable!("carried power block configuration matches its typed state")
                 };
-                if let Some(output) = config.output_liquid {
+                if let Some(output) = &config.output_liquid {
                     let capacity = world.resolve_block(&build.block).liquid_capacity;
                     let added = (state.generator.production_efficiency
                         * build.delta(delta)
                         * output.amount)
-                        .min(capacity - build.liquids.as_ref().unwrap().get(output.liquid));
-                    build.liquids.as_mut().unwrap().add(output.liquid, added);
+                        .min(capacity - build.liquids.as_ref().unwrap().get(&output.liquid));
+                    build.liquids.as_mut().unwrap().add(&output.liquid, added);
                     if config.explode_on_full
-                        && build.liquids.as_ref().unwrap().get(output.liquid) >= capacity - 0.01
+                        && build.liquids.as_ref().unwrap().get(&output.liquid) >= capacity - 0.01
                     {
                         build.dead = true;
                         world

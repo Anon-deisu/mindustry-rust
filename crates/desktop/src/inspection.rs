@@ -148,12 +148,16 @@ pub fn trace_block(
         let requirements: Vec<_> = block
             .requirements
             .iter()
-            .map(|stack| (
-                stack.item,
-                world.items[stack.item as usize].name.as_str(),
-                content.name(ContentType::Item, stack.item),
-                stack.amount,
-            ))
+            .map(|stack| {
+                let stack = stack.borrow();
+                let item = world.items.resolve(stack.item.as_ref().unwrap());
+                (
+                    item.id,
+                    item.name.as_str(),
+                    content.name(ContentType::Item, item.id),
+                    stack.amount,
+                )
+            })
             .collect();
         eprintln!(
             "[BlockDefinitionTrace] frame={frame} requested={requested:?} id={} object={} name={:?} declared_subclass={:?} logistics={definition:?} requirements={requirements:?} health={} size={} category={:?} build_visibility={:?} always_unlocked={} has_items={} item_capacity={} has_liquids={} outputs_liquid={} liquid_capacity={} liquid_pressure={} timers={} flow_timer={flow_timer:?} display_flow={} building_cache_layer={:?} no_side_blend={} rotate={} update={} ambient_sound={:?} ambient_sound_volume={}",

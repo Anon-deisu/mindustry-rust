@@ -10,7 +10,7 @@ use crate::{
     core::World,
     entities::unit_world::UnitWorld,
     world::blocks::payloads::{
-        Payload, PayloadContent, PayloadDefinition, PayloadRuntimeError, PayloadState,
+        Payload, PayloadRef, PayloadContent, PayloadDefinition, PayloadRuntimeError, PayloadState,
     },
 };
 #[derive(Clone, Debug)]
@@ -31,6 +31,7 @@ impl UnitDefinition {
     pub fn assembler_unit_spawned(
         world: &mut World,
         units: &mut UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         tile: Option<crate::TilePosition>,
     ) -> Result<Option<UnitProductionEvent>, PayloadRuntimeError> {
@@ -43,7 +44,7 @@ impl UnitDefinition {
             return Ok(None);
         }
         let receiver = building.object_ref();
-        super::update_ref::spawn_assembler_ref(world, units, frame, &receiver, None).map(Some)
+        super::update_ref::spawn_assembler_ref(world, units, combat, frame, &receiver, None).map(Some)
     }
     pub fn assembler_drone_spawned(
         world: &mut World,
@@ -81,31 +82,28 @@ impl UnitDefinition {
         else {
             return;
         };
-        let payload = state.base_mut().payload.take();
+        state.base_mut().payload = None;
         state.spawned();
-        if let Some(payload) = payload {
-            units.retire_payload(world, payload);
-        }
     }
 }
 pub(super) fn add_assembled(
     world: &mut World,
     units: &mut UnitWorld,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    payload: Payload,
+    payload: PayloadRef,
 ) -> std::io::Result<()> {
     if frame.services.net.client() {
-        units.retire_payload(world, payload);
         return Ok(());
     }
-    let Payload::Unit(mut payload) = payload else {
-        unreachable!("assembler produces a unit");
+    let reference = {
+        let payload = payload.borrow();
+        let Payload::Unit(payload) = &*payload else {
+            unreachable!("assembler produces a unit");
+        };
+        payload.unit.clone()
     };
-    let reference = payload.unit.unit_ref();
-    let controller = payload.controller_state.take();
-    units.add(
-        *payload.unit,
-        controller,
+    units.add_retained(
+        &reference,
         &mut crate::entities::unit_creation::UnitCreateContext { world, frame },
     )?;
     if frame.services.net.server() {
@@ -113,7 +111,7 @@ pub(super) fn add_assembled(
             frame.services.net,
             world,
             units,
-            frame.state.rules.fog,
+            frame.state.rules.borrow().fog,
             &reference,
             frame.services.registry,
         )?;
@@ -136,9 +134,10 @@ pub(super) fn record_deposit(
         world, units, payload_owner, detached,
     )
     .payload()
-    .unwrap();
-    let x = payload.x();
-    let y = payload.y();
+    .unwrap()
+    .clone();
+    let x = payload.x(world, units);
+    let y = payload.y(world, units);
     let rotation = Angles::angle(target.x - x, target.y - y);
     frame.emit_plain_effect(
         &world.timers,
@@ -148,21 +147,23 @@ pub(super) fn record_deposit(
         rotation,
         Color::WHITE,
     );
-    let item = match payload {
+    let item = match &*payload.borrow() {
         Payload::Build(payload) => {
-            crate::entities::effect::PayloadEffectContent::Block(payload.build.block.clone())
+            crate::entities::effect::PayloadEffectContent::Block(
+                world.resolve_building_ref(units, &payload.build, None).block.clone(),
+            )
         }
         Payload::Unit(payload) => {
             crate::entities::effect::PayloadEffectContent::UnitType(
-                payload.unit.type_ref().clone(),
+                units.resolve_ref(world, &payload.unit, None).type_ref().clone(),
             )
         }
     };
     frame.emit_effect_data(
         &world.timers,
         "payloadDeposit",
-        payload.x(),
-        payload.y(),
+        payload.x(world, units),
+        payload.y(world, units),
         rotation,
         Color::WHITE,
         Some(std::rc::Rc::new(crate::entities::effect::PayloadDepositData {

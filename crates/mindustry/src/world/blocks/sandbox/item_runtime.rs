@@ -149,7 +149,7 @@ fn update_parts(
             unit.as_deref(),
             original.as_deref(),
         )
-        .output_item
+        .output_item.clone()
         .unwrap();
         resolve_building_mut(
             world,
@@ -161,14 +161,14 @@ fn update_parts(
         .items
         .as_mut()
         .unwrap()
-        .set(item, 1);
+        .set(&item, 1);
         transfer_refs::dump_item_ref(
             world,
             combat,
             access,
             frame,
             receiver,
-            Some(item),
+            Some(&item),
             unit.as_deref_mut(),
             building.as_deref_mut(),
         )?;
@@ -179,7 +179,7 @@ fn update_parts(
             unit.as_deref(),
             original.as_deref(),
         )
-        .output_item
+        .output_item.clone()
         .unwrap();
         crate::world::blocks::production::runtime::produced_ref(
             world,
@@ -187,7 +187,7 @@ fn update_parts(
             access,
             frame,
             receiver,
-            item,
+            &item,
             1,
             unit.as_deref_mut(),
             building.as_deref_mut(),
@@ -199,7 +199,7 @@ fn update_parts(
             unit.as_deref(),
             original.as_deref(),
         )
-        .output_item
+        .output_item.clone()
         .unwrap();
         resolve_building_mut(
             world,
@@ -211,7 +211,7 @@ fn update_parts(
         .items
         .as_mut()
         .unwrap()
-        .set(item, 0);
+        .set(&item, 0);
         state_mut(
             world,
             access,

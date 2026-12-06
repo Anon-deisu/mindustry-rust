@@ -102,14 +102,15 @@ impl super::Application {
         &mut self,
         action: impl FnOnce(&mut DesktopSaveRuntime<'_, '_, '_>) -> io::Result<R>,
     ) -> io::Result<R> {
+        let script_mouse_world = self.script_mouse_world();
         let mods = self.mods.mod_strings();
         let directory = self.ui.settings.settings.get_data_directory().join("maps");
         let sector_preset_name = self
             .logic
             .state
-            .rules
+            .rules.borrow()
             .sector
-            .and_then(|key| self.planets.all[key.planet as usize].sectors[key.id as usize].preset)
+            .and_then(|key| self.planets.all[key.planet as usize].sectors[key.id as usize].borrow().preset)
             .map(|id| self.sector_presets.all[id as usize].name.clone());
         let linear = self.ui.settings.settings.get_bool("linear");
         let effect_viewport = self.native.as_ref().map(|native| {
@@ -119,6 +120,7 @@ impl super::Application {
         let mut camera_position = Vec2::new(self.camera.x, self.camera.y);
         let audio = crate::native_audio_host::NativeAudioAccess::new(&mut self.audio, &self.disabled_music);
         let declared_sounds = self.logic.declared_sounds.clone();
+        let tech_tree = std::cell::RefCell::new(&mut self.tech_tree);
         let result = {
             let native = self.native.as_mut().unwrap();
             let mut native_assets = NativeAssetRuntime {
@@ -137,7 +139,9 @@ impl super::Application {
                 declared_sounds: declared_sounds.clone(),
                 planets: &mut self.planets,
                 presets: &mut self.sector_presets,
-                tech_tree: &self.tech_tree,
+                tech_tree: &tech_tree,
+                script_events: self.script_events.clone(),
+                script_mouse_world,
                 settings: &mut self.ui.settings.settings,
                 universe: &mut self.universe,
                 planet_renderer: &mut self.planet_renderer,
@@ -151,7 +155,7 @@ impl super::Application {
                 runtime_events: &self.simulation_events,
                 service: self.service.as_mut(),
                 achievement: mindustry::service::AchievementContext {
-                    console_shown: false,
+                    console_shown: self.ui.console.shown(),
                     username: &self.os_username,
                 },
                 blocks: &mut self.blocks,
@@ -311,9 +315,10 @@ impl super::Application {
     }
 
     pub(super) fn save_current_game(&mut self) -> io::Result<()> {
-        if let Some(sector) = self.logic.state.rules.sector {
+        let sector = self.logic.state.rules.borrow().sector;
+        if let Some(sector) = sector {
             let id = self.saves.prepare_sector_save(
-                &mut self.planets.all[sector.planet as usize].sectors[sector.id as usize],
+                &mut self.planets.all[sector.planet as usize].sectors[sector.id as usize].borrow_mut(),
                 &mut self.ui.settings.settings,
                 &self.content,
             );
@@ -334,8 +339,8 @@ impl super::Application {
         let request = self.saves.prepare_slot_load(id);
         let meta = self.with_save_runtime(|runtime| runtime.load(&request.file))?;
         self.saves.commit_slot_loaded(request.id, meta);
-        self.logic.state.rules.editor = false;
-        self.logic.state.rules.sector = None;
+        self.logic.state.rules.borrow_mut().editor = false;
+        self.logic.state.rules.borrow_mut().sector = None;
         self.with_simulation(|logic, services| logic.set_state(State::Playing, services))?;
         self.map_render_dirty = true;
         self.refresh_minimap()
@@ -377,6 +382,8 @@ impl super::Application {
             return self.with_editor_simulation(|editor, logic, services| {
                 let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
                 let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                    event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                    weather: &mut logic.weather,
                     detached_turrets: Vec::new(),
                     state: &mut logic.state,
                     paths: &mut logic.pathfinder,
@@ -387,7 +394,7 @@ impl super::Application {
                     unit_physics: &mut logic.physics,
                     services,
                 };
-                editor.resume_editing(&mut logic.world, &mut access, &mut frame)
+                editor.resume_editing(&mut logic.world, &mut access, &mut logic.combat, &mut frame)
             });
         }
         if self
@@ -471,9 +478,11 @@ impl super::Application {
             runtime.is_map = true;
             runtime.load_with_filter(path, &mut |_, logic, registry, hooks, resources| {
                 hooks.with_runtime_services(logic, registry, resources, &mut |logic, services| {
-                    let default_team = logic.state.rules.default_team;
-                    let wave_team = logic.state.rules.wave_team;
+                    let default_team = logic.state.rules.borrow().default_team;
+                    let wave_team = logic.state.rules.borrow().wave_team;
                     let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                        event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                        weather: &mut logic.weather,
                         detached_turrets: Vec::new(),
                         state: &mut logic.state,
                         paths: &mut logic.pathfinder,
@@ -497,8 +506,7 @@ impl super::Application {
                                 filter,
                                 world,
                                 &mut *access.world,
-                                &logic.weather.definitions,
-                                combat,
+                                                                combat,
                                 frame,
                                 1.0,
                             )
@@ -527,7 +535,7 @@ impl super::Application {
                             .logic
                             .state
                             .teams
-                            .get_active(&self.logic.state.rules)
+                            .get_active(&self.logic.state.rules.borrow())
                             .to_vec();
                         (active
                             .into_iter()
@@ -540,7 +548,7 @@ impl super::Application {
                             .logic
                             .state
                             .teams
-                            .cores(self.logic.state.rules.wave_team)
+                            .cores(self.logic.state.rules.borrow().wave_team)
                             .is_empty()
                     {
                         let team = Team::get(i32::from(rules.wave_team));
@@ -568,18 +576,20 @@ impl super::Application {
                 mindustry::entities::application_tasks::ApplicationTask::SetState(State::Menu),
             );
         }
-        let old_rules = std::mem::replace(&mut self.logic.state.rules, Rules::default());
-        rules.retain_content_fields(old_rules, |content| {
+        let old_rules = self.logic.state.rules.clone();
+        rules.retain_content_fields(&old_rules.borrow(), |content| {
             self.logic.state.data.borrow().is_patched(content)
         });
         rules.sector = None;
         rules.editor = false;
-        self.logic.state.rules = rules;
-        self.logic.world.default_team = self.logic.state.rules.default_team;
+        self.logic.state.rules = mindustry::game::RulesRef::new(rules);
+        self.logic.units.rules = self.logic.state.rules.clone();
+        self.logic.world.processors.rules = self.logic.state.rules.clone();
+        self.logic.world.default_team = self.logic.state.rules.borrow().default_team;
         self.with_save_runtime(|runtime| {
-            runtime
-                .hooks
-                .rules_load_event(runtime.logic, runtime.registry, false)
+            runtime.asset_runtime.with_map_resources(&mut |resources| {
+                runtime.hooks.rules_load_event(runtime.logic, runtime.registry, false, resources)
+            })
         })
     }
 
@@ -602,7 +612,7 @@ impl super::Application {
         let frame = SaveFrame::from(&self.logic.state);
         let change = self.saves.update_playtime(now, frame, self.ui.has_dialog());
         if frame.is_campaign {
-            let planet = self.logic.state.rules.sector.unwrap().planet;
+            let planet = self.logic.state.rules.borrow().sector.unwrap().planet;
             let stats_owner = self.planets.all[planet as usize]
                 .stat_parent
                 .unwrap_or(planet);
@@ -864,7 +874,8 @@ impl super::Application {
             for index in 0..count {
                 let planet = &mut self.planets.all[planet_id as usize];
                 let planet_name = &planet.unlockable.mappable.name;
-                let sector = &mut planet.sectors[index];
+                let mut sector_borrow = planet.sectors[index].borrow_mut();
+                let sector = &mut *sector_borrow;
                 sector.clear_info(
                     planet_name,
                     self.logic.world.items.len(),
@@ -872,10 +883,11 @@ impl super::Application {
                     self.content.block_reference(mindustry::content::Blocks::CORE_SHARD),
                 );
                 let slot = sector.save;
+                drop(sector_borrow);
                 if let Some(id) = slot {
                     any = true;
                     self.delete_game_save(id)?;
-                    self.planets.all[planet_id as usize].sectors[index].save = None;
+                    self.planets.all[planet_id as usize].sectors[index].borrow_mut().save = None;
                 }
             }
             if any {

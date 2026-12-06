@@ -85,7 +85,7 @@ fn scathe_wave(size_to: f32) -> WaveEffect {
 pub fn load_scathe_missile(
     ids: &BlockMissileIds,
     combat: &mut CombatWorld,
-    _registry: &ContentRegistry,
+    registry: &ContentRegistry,
 ) -> UnitType {
     let mut unit = MissileUnitType::new(ids.scathe_missile, "scathe-missile");
     let color = Pal::RED_LIGHT;
@@ -110,14 +110,14 @@ pub fn load_scathe_missile(
     unit.target_under_blocks = false;
     unit.fog_radius = 6.0;
     unit.health = 240.0;
-    let mut weapon = Weapon::new("");
+    let mut weapon = Weapon::new("", registry);
     weapon.shoot_cone = 360.0;
     weapon.mirror = false;
     weapon.reload = 1.0;
     unit.death_explosion_effect = "massiveExplosion".into();
     weapon.shoot_on_death = true;
     weapon.shake = 10.0;
-    let bullet_id = combat.allocate_definition(ExplosionBulletType::new(1000.0, 65.0).into());
+    let bullet_id = combat.allocate_definition(ExplosionBulletType::new(1000.0, 65.0, registry).into());
     {
         let bullet = &mut combat.bullet_types[bullet_id as usize];
         bullet.hit_color = color;
@@ -128,7 +128,7 @@ pub fn load_scathe_missile(
         bullet.frag_life_min = 0.1;
         bullet.frag_bullets = 7;
     }
-    let fragment_id = combat.allocate_definition(ArtilleryBulletType::new(3.4, 32.0).into());
+    let fragment_id = combat.allocate_definition(ArtilleryBulletType::new(3.4, 32.0, registry).into());
     {
         let BulletDefinition::Artillery(fragment) = &mut combat.bullet_types[fragment_id as usize]
         else {
@@ -176,7 +176,7 @@ pub fn load_scathe_missile(
 pub fn load_scathe_missile_phase(
     ids: &BlockMissileIds,
     combat: &mut CombatWorld,
-    _registry: &ContentRegistry,
+    registry: &ContentRegistry,
 ) -> UnitType {
     let mut unit = MissileUnitType::new(ids.scathe_missile_phase, "scathe-missile-phase");
     let color = Color::rgba8888(0xffd37fff);
@@ -211,14 +211,14 @@ pub fn load_scathe_missile_phase(
     unit.parts.push(part.into());
     unit.fog_radius = 6.0;
     unit.health = 500.0;
-    let mut weapon = Weapon::new("");
+    let mut weapon = Weapon::new("", registry);
     weapon.shoot_cone = 360.0;
     weapon.mirror = false;
     weapon.reload = 1.0;
     unit.death_explosion_effect = "massiveExplosion".into();
     weapon.shoot_on_death = true;
     weapon.shake = 10.0;
-    let bullet_id = combat.allocate_definition(ExplosionBulletType::new(320.0, 120.0).into());
+    let bullet_id = combat.allocate_definition(ExplosionBulletType::new(320.0, 120.0, registry).into());
     {
         let bullet = &mut combat.bullet_types[bullet_id as usize];
         bullet.reload_multiplier = 0.8;
@@ -230,7 +230,7 @@ pub fn load_scathe_missile_phase(
         bullet.frag_life_min = 0.1;
         bullet.frag_bullets = 7;
     }
-    let fragment_id = combat.allocate_definition(ArtilleryBulletType::new(3.4, 32.0).into());
+    let fragment_id = combat.allocate_definition(ArtilleryBulletType::new(3.4, 32.0, registry).into());
     {
         let BulletDefinition::Artillery(fragment) = &mut combat.bullet_types[fragment_id as usize]
         else {
@@ -285,7 +285,7 @@ pub fn load_scathe_missile_phase(
 pub fn load_scathe_missile_surge(
     ids: &BlockMissileIds,
     combat: &mut CombatWorld,
-    _registry: &ContentRegistry,
+    registry: &ContentRegistry,
 ) -> Vec<UnitType> {
     let color = Color::rgba8888(0xf7e97eff);
     let mut unit = MissileUnitType::new(ids.scathe_missile_surge, "scathe-missile-surge");
@@ -310,7 +310,7 @@ pub fn load_scathe_missile_surge(
     unit.target_under_blocks = false;
     unit.fog_radius = 6.0;
     unit.health = 300.0;
-    let mut weapon = Weapon::new("");
+    let mut weapon = Weapon::new("", registry);
     weapon.shoot_cone = 360.0;
     weapon.rotate = true;
     weapon.rotate_speed = 0.0;
@@ -319,7 +319,7 @@ pub fn load_scathe_missile_surge(
     unit.death_explosion_effect = "massiveExplosion".into();
     weapon.shoot_on_death = true;
     weapon.shake = 10.0;
-    let bullet_id = combat.allocate_definition(ExplosionBulletType::new(1800.0, 40.0).into());
+    let bullet_id = combat.allocate_definition(ExplosionBulletType::new(1800.0, 40.0, registry).into());
     {
         let bullet = &mut combat.bullet_types[bullet_id as usize];
         bullet.ammo_multiplier = 1.0;
@@ -336,7 +336,7 @@ pub fn load_scathe_missile_surge(
         bullet.frag_random_spread = 0.0;
         bullet.frag_spread = 20.0;
     }
-    let fragment_id = combat.allocate_definition(BulletType::default().into());
+    let fragment_id = combat.allocate_definition(BulletType::with_defaults(registry).into());
     {
         let fragment = &mut combat.bullet_types[fragment_id as usize];
         fragment.shoot_effect = "shootBig".into();
@@ -365,14 +365,14 @@ pub fn load_scathe_missile_surge(
     split.target_under_blocks = false;
     split.fog_radius = 6.0;
     split.health = 50.0;
-    let mut death = Weapon::new("");
+    let mut death = Weapon::new("", registry);
     death.shoot_cone = 360.0;
     death.mirror = false;
     death.reload = 1.0;
     split.death_explosion_effect = "massiveExplosion".into();
     death.shoot_on_death = true;
     death.shake = 10.0;
-    let explosion_id = combat.allocate_definition(ExplosionBulletType::new(180.0, 35.0).into());
+    let explosion_id = combat.allocate_definition(ExplosionBulletType::new(180.0, 35.0, registry).into());
     {
         let explosion = &mut combat.bullet_types[explosion_id as usize];
         explosion.lightning = 4;

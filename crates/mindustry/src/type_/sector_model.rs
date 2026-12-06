@@ -111,17 +111,17 @@ impl Sector {
     pub fn has_base(&self, state: &GameState) -> bool {
         self.save.is_some()
             && self.info.has_core
-            && !(state.is_game() && state.rules.sector == Some(self.key) && state.game_over)
+            && !(state.is_game() && state.rules.borrow().sector == Some(self.key) && state.game_over)
     }
     pub fn is_being_played(&self, state: &GameState, network_client: bool) -> bool {
         state.is_game()
-            && state.rules.sector == Some(self.key)
+            && state.rules.borrow().sector == Some(self.key)
             && !state.game_over
             && !network_client
     }
     pub fn is_attacked(&self, state: &GameState, network_client: bool) -> bool {
         if self.is_being_played(state, network_client) {
-            state.rules.waves || state.rules.attack_mode
+            state.rules.borrow().waves || state.rules.borrow().attack_mode
         } else {
             self.save.is_some() && (self.info.waves || self.info.attack) && self.info.has_core
         }
@@ -136,7 +136,7 @@ impl Sector {
     }
     pub fn is_captured(&self, state: &GameState, network_client: bool) -> bool {
         if self.is_being_played(state, network_client) {
-            !state.rules.waves && !state.rules.attack_mode
+            !state.rules.borrow().waves && !state.rules.borrow().attack_mode
         } else {
             self.save.is_some() && !self.info.waves && !self.info.attack
         }
@@ -227,23 +227,25 @@ impl Sector {
         settings: &mut Settings,
         registry: &ContentRegistry,
         blocks: &BlockStore,
+        item_defs: &super::ItemStore,
     ) -> io::Result<()> {
-        let value = self.info.to_json(registry, blocks).map_err(io::Error::other)?;
+        let value = self.info.to_json(registry, blocks, item_defs).map_err(io::Error::other)?;
         settings.put_json(&format!("{planet_name}-s-{}-info", self.id), &value)
     }
-    pub fn set_name(&mut self, name: String, planet_name: &str, settings: &mut Settings, registry: &ContentRegistry, blocks: &BlockStore) -> io::Result<()> {
+    pub fn set_name(&mut self, name: String, planet_name: &str, settings: &mut Settings, registry: &ContentRegistry, blocks: &BlockStore, item_defs: &super::ItemStore) -> io::Result<()> {
         self.info.name = Some(name);
-        self.save_info(planet_name, settings, registry, blocks)
+        self.save_info(planet_name, settings, registry, blocks, item_defs)
     }
     pub fn load_info(
         &mut self,
         planet_name: &str,
         settings: &Settings,
         registry: &ContentRegistry,
+        item_defs: &super::ItemStore,
     ) -> io::Result<()> {
         self.info = settings.get_json_with(
             &format!("{planet_name}-s-{}-info", self.id),
-            |value| SectorInfo::from_json(&value, registry),
+            |value| SectorInfo::from_json(&value, registry, item_defs),
             || SectorInfo::new(registry.count(ContentType::Item), registry.block_reference(Blocks::CORE_SHARD)),
         );
         let block_water = ContentValue::Block(registry.block_reference(Blocks::WATER));
@@ -254,10 +256,9 @@ impl Sector {
             .position(|content| content == &block_water)
         {
             self.info.resources.remove(index);
-            self.info.resources.push(ContentValue::Other(ContentKey {
-                content_type: ContentType::Liquid,
-                id: Liquids::WATER,
-            }));
+            self.info.resources.push(ContentValue::Liquid(
+                registry.liquid_builtin_reference(Liquids::WATER),
+            ));
         }
         Ok(())
     }
@@ -275,22 +276,24 @@ impl Sector {
         settings: &mut Settings,
         registry: &ContentRegistry,
         blocks: &BlockStore,
+        item_defs: &super::ItemStore,
     ) -> io::Result<()> {
         if self.is_being_played(state, network_client) {
             if let Some((storage, cap)) = live_core {
-                items.each(|item, amount| {
-                    storage.add(item, (cap - storage.get(item)).min(amount));
+                items.each(item_defs, |item, amount| {
+                    storage.add(&item, (cap - storage.get(&item)).min(amount));
                 });
             }
         } else if self.has_base(state) {
-            items.each(|item, amount| {
+            items.each(item_defs, |item, amount| {
+                let item = item_defs.resolve(&item).id;
                 self.info.items.add(
                     item,
                     (self.info.storage_capacity - self.info.items.get(item)).min(amount),
                 )
             });
             self.info.items.check_negative();
-            self.save_info(planet_name, settings, registry, blocks)?;
+            self.save_info(planet_name, settings, registry, blocks, item_defs)?;
         }
         Ok(())
     }
@@ -298,35 +301,30 @@ impl Sector {
         &self,
         state: &GameState,
         network_client: bool,
-        item_count: usize,
+        item_defs: &super::ItemStore,
         live_core: Option<&ItemModule>,
     ) -> ItemSeq {
-        let mut result = ItemSeq::new(item_count);
+        let mut result = ItemSeq::new(item_defs.len());
         if self.is_being_played(state, network_client) {
             if let Some(storage) = live_core {
-                for id in 0..item_count {
-                    let amount = storage.get(id as ContentId);
-                    if amount != 0 {
-                        result.add(id as ContentId, amount);
-                    }
-                }
+                result.add_module(storage, item_defs);
             }
         } else {
-            result.add_seq(&self.info.items);
+            result.add_seq(&self.info.items, item_defs);
         }
         result
     }
     pub fn remove_items(&mut self, items: &ItemSeq, state: &GameState, network_client: bool,
-        live_core: Option<(&mut ItemModule, i32)>, planet_name: &str, settings: &mut Settings, registry: &ContentRegistry, blocks: &BlockStore) -> io::Result<()> {
+        live_core: Option<(&mut ItemModule, i32)>, planet_name: &str, settings: &mut Settings, registry: &ContentRegistry, blocks: &BlockStore, item_defs: &super::ItemStore) -> io::Result<()> {
         let mut removed = items.copy();
-        for stack in items { removed.set(stack.item, stack.amount.wrapping_neg()); }
-        self.add_items(&removed, state, network_client, live_core, planet_name, settings, registry, blocks)
+        items.each(item_defs, |item, amount| removed.set(item_defs.resolve(&item).id, amount.wrapping_neg()));
+        self.add_items(&removed, state, network_client, live_core, planet_name, settings, registry, blocks, item_defs)
     }
-    pub fn remove_item(&mut self, item: ContentId, amount: i32, state: &GameState, network_client: bool,
-        live_core: Option<(&mut ItemModule, i32)>, planet_name: &str, settings: &mut Settings, registry: &ContentRegistry, blocks: &BlockStore) -> io::Result<()> {
+    pub fn remove_item(&mut self, item: &ContentRef, amount: i32, state: &GameState, network_client: bool,
+        live_core: Option<(&mut ItemModule, i32)>, planet_name: &str, settings: &mut Settings, registry: &ContentRegistry, blocks: &BlockStore, item_defs: &super::ItemStore) -> io::Result<()> {
         let mut removed = ItemSeq::new(registry.count(ContentType::Item));
-        removed.add(item, amount.wrapping_neg());
-        self.add_items(&removed, state, network_client, live_core, planet_name, settings, registry, blocks)
+        removed.add(item_defs.resolve(item).id, amount.wrapping_neg());
+        self.add_items(&removed, state, network_client, live_core, planet_name, settings, registry, blocks, item_defs)
     }
     fn make_rect(radius: f32, tile: &Ptile, grid: &PlanetGrid, plane: &mut Plane) -> SectorRect {
         let corners: Vec<_> = tile

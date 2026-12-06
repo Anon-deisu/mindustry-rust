@@ -76,7 +76,7 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
                 liquids: &self.common.world.liquids,
             });
             let liquid = building.liquids.as_ref().unwrap().current();
-            Some(self.common.world.liquids[liquid as usize].heat_capacity)
+            Some(self.common.world.liquids.resolve(liquid).heat_capacity)
         } else {
             None
         }

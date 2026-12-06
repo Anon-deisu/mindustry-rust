@@ -226,6 +226,7 @@ impl Schematics {
             &UnitFrameContext<'_, '_>,
         ) -> Result<(), E>,
     ) -> Result<(), E> {
+        let team = frame.state.rules.borrow().default_team;
         Self::place_loadout(
             &loadout.borrow(),
             world,
@@ -234,19 +235,20 @@ impl Schematics {
             frame,
             x,
             y,
-            frame.state.rules.default_team,
+            team,
             true,
             configure,
         )?;
-        let building = world
-            .build_mut(x, y)
-            .expect("No core at loadout coordinates!");
+        let mut storage = world
+            .build(x, y)
+            .expect("No core at loadout coordinates!")
+            .items.as_ref().unwrap().share();
         let resources = frame
             .services
             .universe
-            .get_launch_resources(frame.services.settings, frame.services.registry)
+            .get_launch_resources(frame.services.settings, &world.items)
             .map_err(std::io::Error::other)?;
-        resources.each(|item, amount| building.items.as_mut().unwrap().add(item, amount));
+        resources.each(&world.items, |item, amount| storage.add(&item, amount));
         Ok(())
     }
 }

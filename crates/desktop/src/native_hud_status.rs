@@ -2,12 +2,11 @@
 //! Live HUD notifications and the original wave/menu key bindings.
 use mindustry::{
     arc::events::EventListener,
-    content::StatusEffects,
     core::simulation_events::{SimulationEventContext, SimulationEvents},
     entities::application_tasks::ApplicationTask,
     game::event_type::{SectorCaptureEvent, SectorInvasionEvent, SectorLoseEvent, WaveEvent},
     input::{Binding, BindingValue},
-    type_::SectorId,
+    type_::SectorRef,
     ui::{announcements::{HudToastTask, ToastSchedule}, fonts::icon_code},
 };
 use std::{cell::RefCell, io, rc::Rc};
@@ -23,9 +22,10 @@ enum HudNotice {
     CurrentSectorCaptured,
 }
 
-fn sector_name(context: &SimulationEventContext<'_>, id: SectorId) -> String {
-    let planet = &context.planets[id.planet as usize];
-    let sector = &planet.sectors[id.id as usize];
+fn sector_name(context: &SimulationEventContext<'_>, reference: SectorRef) -> String {
+    let planet = &context.planets[reference.key().planet as usize];
+    let sector_borrow = reference.borrow();
+    let sector = &*sector_borrow;
     sector.name(planet, sector.preset.map(|preset| &context.presets[preset as usize]))
 }
 
@@ -38,14 +38,14 @@ impl super::Application {
         self.simulation_events.on(&EventListener::<SimulationEvents, WaveEvent>::new(
             move |_, context, _| {
                 let wave = context.state.wave;
-                let win_wave = if context.state.rules.win_wave > 0 {
-                    context.state.rules.win_wave
+                let win_wave = if context.state.rules.borrow().win_wave > 0 {
+                    context.state.rules.borrow().win_wave
                 } else {
                     i32::MAX
                 };
                 for index in wave.wrapping_sub(1)..=wave.wrapping_add(10).min(win_wave.wrapping_sub(2)) {
-                    for group in &context.state.rules.spawns {
-                        let boss = group.borrow().effect == Some(StatusEffects::BOSS);
+                    for group in &context.state.rules.borrow().spawns {
+                        let boss = group.borrow().effect.as_ref() == Some(&context.units.boss_status);
                         if boss && group.get_spawned(index) > 0 {
                             let waves = index.wrapping_add(2).wrapping_sub(wave);
                             if matches!(waves, 1 | 2 | 5 | 10) && !context.state.is_menu() {
@@ -65,13 +65,13 @@ impl super::Application {
         let notices = self.native_hud_status.notices.clone();
         self.simulation_events.on(&EventListener::<SimulationEvents, SectorCaptureEvent>::new(
             move |_, context, event| {
-                let sector = &context.planets[event.sector.planet as usize]
-                    .sectors[event.sector.id as usize];
+                let sector_reference = event.sector();
+                let sector = sector_reference.borrow();
                 if sector.is_being_played(context.state, context.net.client()) {
                     notices.borrow_mut().push(HudNotice::CurrentSectorCaptured);
                 } else if !context.state.is_menu() {
                     notices.borrow_mut().push(HudNotice::Sector {
-                        key: "sector.capture", name: sector_name(context, event.sector), warning: false,
+                        key: "sector.capture", name: sector_name(context, event.sector()), warning: false,
                     });
                 }
                 Ok(())
@@ -82,7 +82,7 @@ impl super::Application {
             move |_, context, event| {
                 if !context.state.is_menu() {
                     notices.borrow_mut().push(HudNotice::Sector {
-                        key: "sector.lost", name: sector_name(context, event.sector), warning: true,
+                        key: "sector.lost", name: sector_name(context, event.sector()), warning: true,
                     });
                 }
                 Ok(())
@@ -93,7 +93,7 @@ impl super::Application {
             move |_, context, event| {
                 if !context.state.is_menu() {
                     notices.borrow_mut().push(HudNotice::Sector {
-                        key: "sector.attacked", name: sector_name(context, event.sector), warning: true,
+                        key: "sector.attacked", name: sector_name(context, event.sector()), warning: true,
                     });
                 }
                 Ok(())

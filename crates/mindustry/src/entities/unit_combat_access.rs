@@ -145,7 +145,7 @@ impl<'a> UnitCombatAccess<'a> {
         let scaled = armor_multiplier.map_or(amount, |mult| {
             super::damage::apply_armor(amount, armor * mult)
         }) / unit.health_multiplier
-            / frame.state.rules.unit_health(unit.team);
+            / frame.state.rules.borrow().unit_health(unit.team);
         if unit.entity_kind == crate::type_::UnitEntityKind::TargetDummy {
             if let Some(building) = unit.target_dummy_building.clone() {
                 crate::world::building_ref::with_building_ref_detached(
@@ -285,7 +285,7 @@ impl<'a> UnitCombatAccess<'a> {
             team,
             check_target,
             unit_team,
-            &frame.state.rules,
+            &frame.state.rules.borrow(),
             frame.state.is_campaign(),
             time,
         );
@@ -347,7 +347,7 @@ impl<'a> UnitCombatAccess<'a> {
         world: &mut crate::core::World,
         combat: &mut crate::entities::CombatWorld,
         reference: &super::unit_ref::UnitRef,
-        effect: ContentId,
+        effect: &crate::type_::StatusEffectRef,
         duration: f32,
         wave_team: TeamId,
         detached: Option<&mut Unit>,
@@ -404,7 +404,7 @@ impl<'a> UnitCombatAccess<'a> {
     ) -> std::io::Result<super::UnitRef> {
         let mut detached =
             self.world
-                .create_detached_ref(type_ref, team, &context.frame.state.rules, context.world)?;
+                .create_detached_ref(type_ref, team, &context.frame.state.rules.borrow(), context.world)?;
         detached.unit.x = x;
         detached.unit.y = y;
         detached.unit.rotation = angle;
@@ -422,7 +422,7 @@ impl<'a> UnitCombatAccess<'a> {
             if let Some(reference) = shooter_building {
                 if let Some(unit) = crate::core::runtime_context::RuntimePlayerUnitResolver::new()
                     .control_block_unit_ref(
-                        context.world, self.world, reference, &context.frame.state.rules,
+                        context.world, self.world, reference, &context.frame.state.rules.borrow(),
                         detached_unit, detached_building,
                     )?
                 {
@@ -518,7 +518,7 @@ impl<'a> UnitCombatAccess<'a> {
     }
     pub fn apply_status(
         &mut self, world: &mut crate::core::World, combat: &mut crate::entities::CombatWorld,
-        id: EntityId, effect: ContentId, duration: f32,
+        id: EntityId, effect: &crate::type_::StatusEffectRef, duration: f32,
         wave_team: TeamId, frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
         let reference = self.world.units[&id].unit_ref();

@@ -1,10 +1,9 @@
 // Source: core/src/mindustry/game/SpawnGroup.java
 use crate::{
-    ContentId, TeamId, TilePosition, content::{ContentRegistry, UnitTypes}, ctype::{ContentRef, ContentType}, type_::ItemStack,
+    TeamId, TilePosition, content::{ContentRegistry, UnitTypes}, ctype::{ContentRef, ContentType}, type_::{ItemStackRef, StatusEffectRef},
 };
 use serde_json::{Map, Value};
 use std::{cell::RefCell, rc::Rc};
-use crate::world::consumers::RequirementRef;
 
 #[derive(Clone, Debug)]
 pub struct SpawnGroup {
@@ -21,8 +20,8 @@ pub struct SpawnGroup {
     pub spawn: TilePosition,
     /// SpawnGroup.copy is shallow: the optional original Seq remains shared.
     pub payloads: Option<Rc<RefCell<Vec<Option<ContentRef>>>>>,
-    pub effect: Option<ContentId>,
-    pub items: Option<RequirementRef<ItemStack>>,
+    pub effect: Option<StatusEffectRef>,
+    pub items: Option<ItemStackRef>,
     pub team: Option<TeamId>,
 }
 
@@ -107,11 +106,8 @@ impl SpawnGroup {
                 );
             }
         }
-        if let Some(effect) = self.effect {
-            out.insert(
-                "effect".into(),
-                content_name(registry, ContentType::Status, effect)?.into(),
-            );
+        if let Some(effect) = &self.effect {
+            out.insert("effect".into(), effect.declared_name().into());
         }
         if let Some(payloads) = &self.payloads {
             let payloads = payloads.borrow();
@@ -128,9 +124,8 @@ impl SpawnGroup {
             }
         }
         if let Some(items) = &self.items {
-            let items = items.borrow();
-            if items.amount > 0 {
-                out.insert("items".into(), items.to_json(registry)?);
+            if items.amount() > 0 {
+                out.insert("items".into(), items.to_json());
             }
         }
         if let Some(team) = self.team {
@@ -185,7 +180,7 @@ impl SpawnGroup {
             )));
         }
         if let Some(items) = object.get("items") {
-            out.items = Some(RequirementRef::new(ItemStack::from_json(items, registry)?));
+            out.items = Some(ItemStackRef::from_json(items, registry)?);
         }
         if let Some(team) = object.get("team") {
             let id: i32 = serde_json::from_value(team.clone()).map_err(|e| e.to_string())?;
@@ -193,10 +188,12 @@ impl SpawnGroup {
         }
         out.effect = match object.get("effect") {
             Some(Value::Number(number)) if number.as_i64() == Some(8) => {
-                registry.id(ContentType::Status, "boss")
+                Some(registry.status_builtin_reference(crate::content::StatusEffects::BOSS))
             }
-            Some(Value::String(name)) => registry.id(ContentType::Status, name),
-            _ => registry.id(ContentType::Status, "none"),
+            Some(Value::String(name)) => registry.id(ContentType::Status, name)
+                .map(|id| registry.status_reference(id)),
+            _ => registry.id(ContentType::Status, "none")
+                .map(|id| registry.status_reference(id)),
         };
         Ok(out)
     }
@@ -300,7 +297,7 @@ fn create_from(
         arc::graphics::Color,
         entities::unit_creation::DetachedUnit,
         type_::UnitEntityKind,
-        world::blocks::payloads::{Payload, UnitPayload},
+        world::blocks::payloads::{Payload, PayloadRef, UnitPayload},
     };
     let unit_type = source.unit_type_ref().unwrap();
     let mut reference = None;
@@ -319,16 +316,16 @@ fn create_from(
         },
     )?;
     let reference = reference.unwrap();
-    let effect = source.borrow().effect;
+    let effect = source.borrow().effect.clone();
     if let Some(effect) = effect {
-        let wave_team = context.frame.state.rules.wave_team;
-        units.apply_status_ref(context.world, combat, &reference, effect, 999999.0, wave_team, None, context.frame)?;
+        let wave_team = context.frame.state.rules.borrow().wave_team;
+        units.apply_status_ref(context.world, combat, &reference, &effect, 999999.0, wave_team, None, context.frame)?;
     }
     let items = source.borrow().items.clone();
     if let Some(items) = items {
         let (item, amount) = {
             let items = items.borrow();
-            (items.item, items.amount)
+            (items.item.as_ref().unwrap().clone(), items.amount)
         };
         units.with_unit_ref_mut_access(context.world, &reference, |unit, _, units| {
             let def = units.resolve_unit_type(unit.type_ref());
@@ -361,15 +358,15 @@ fn create_from(
             };
             let team = units.resolve_ref(context.world, &reference, None).team;
             let DetachedUnit { unit, controller } =
-                units.create_detached_ref(&payload, team, &context.frame.state.rules, context.world)?;
+                units.create_detached_ref(&payload, team, &context.frame.state.rules.borrow(), context.world)?;
             let child = unit.unit_ref();
             let (id, x, y) = (unit.id, unit.x, unit.y);
-            let mut payload = UnitPayload::new(unit);
-            payload.controller_state = Some(Box::new(controller));
+            units.retain_removed_with_controller(unit, Some(Box::new(controller)));
+            let payload = PayloadRef::new(Payload::Unit(UnitPayload::new(child.clone())));
             units
                 .resolve_ref_mut(context.world, &reference, None)
                 .payloads
-                .push(Payload::Unit(payload));
+                .push(payload);
             context.frame.emit_plain_effect(
                 &context.world.timers,
                 "unitPickup",
@@ -396,6 +393,7 @@ fn create_from(
             context.frame.fire_event(
                 context.world,
                 units,
+                combat,
                 &mut super::event_type::PickupEvent::new(reference.clone(), Some(child), None),
                 None,
                 None,
@@ -405,15 +403,6 @@ fn create_from(
     Ok(reference.id())
 }
 
-fn content_name(
-    registry: &ContentRegistry,
-    kind: ContentType,
-    id: ContentId,
-) -> Result<&str, String> {
-    registry
-        .name(kind, id)
-        .ok_or_else(|| format!("Unknown {kind:?} content ID {id}"))
-}
 fn read<T: serde::de::DeserializeOwned>(
     object: &Map<String, Value>,
     name: &str,
@@ -441,7 +430,7 @@ impl PartialEq for SpawnGroup {
             && self.effect == other.effect
             && match (&self.items, &other.items) {
                 (None, None) => true,
-                (Some(a), Some(b)) => *a.borrow() == *b.borrow(),
+                (Some(a), Some(b)) => a.equals(Some(b)),
                 _ => false,
             }
     }

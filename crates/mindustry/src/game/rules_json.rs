@@ -5,7 +5,7 @@ use crate::{
     ContentId,
     content::ContentRegistry,
     ctype::{ContentRef, ContentType, ContentValue},
-    type_::{ItemStack, SectorId, WeatherEntry},
+    type_::{ItemStackRef, ItemStackSeqRef, SectorId, WeatherEntry},
     world::{BlockStore, meta::AttributeRegistry},
 };
 use serde_json::{Map, Value};
@@ -174,12 +174,13 @@ impl Rules {
         );
         object.insert(
             "loadout".into(),
-            Value::Array(
-                self.loadout
-                    .iter()
-                    .map(|stack| stack.to_json(registry))
-                    .collect::<Result<_, _>>()?,
-            ),
+            if self.loadout.is_null() {
+                Value::Null
+            } else {
+                Value::Array(self.loadout.borrow().iter()
+                    .map(|stack| stack.as_ref().map_or(Value::Null, ItemStackRef::to_json))
+                    .collect())
+            },
         );
         object.insert(
             "weather".into(),
@@ -222,6 +223,9 @@ impl Rules {
                         ContentValue::Block(reference) => {
                             Ok(Value::from(blocks.resolve(reference).name.as_str()))
                         }
+                        ContentValue::Item(reference) => Ok(Value::from(reference.declared_name())),
+                        ContentValue::Liquid(reference) => Ok(Value::from(reference.declared_name())),
+                        ContentValue::Status(reference) => Ok(Value::from(reference.declared_name())),
                         ContentValue::Weather(reference) => Ok(Value::from(reference.declared_name())),
                         ContentValue::TeamEntry(reference) => Ok(Value::from(reference.declared_name())),
                         ContentValue::Unit(reference) => Ok(Value::from(registry.unit_name(reference))),
@@ -372,10 +376,14 @@ impl Rules {
             };
         }
         if let Some(value) = object.get("loadout") {
-            rules.loadout = array(value, "loadout")?
-                .iter()
-                .map(|value| ItemStack::from_json(value, registry))
-                .collect::<Result<_, _>>()?;
+            rules.loadout = if value.is_null() {
+                ItemStackSeqRef::null()
+            } else {
+                ItemStackSeqRef::from_entries(array(value, "loadout")?.iter()
+                    .map(|value| if value.is_null() { Ok(None) } else {
+                        ItemStackRef::from_json(value, registry).map(Some)
+                    }).collect::<Result<_, String>>()?)
+            };
         }
         if let Some(value) = object.get("weather") {
             rules.weather = array(value, "weather")?

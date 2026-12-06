@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/mod/Mods.java (loadModPatches)
 use super::{
-    data::PatchAsset,
+    data::{Asset, AssetRef, PatchAsset},
     data_patcher::{DataPatcher, PatchContext},
     mods::{ModLoadFailure, ModLoadReport, Mods},
 };
@@ -31,10 +31,10 @@ impl Mods {
                     .map(|file| {
                         fs::read(file)
                             .map(|bytes| {
-                                PatchAsset::new(
+                                AssetRef::new(Asset::Patch(PatchAsset::new(
                                     String::from_utf8_lossy(&bytes).into_owned(),
                                     crate::service::random_uuid,
-                                )
+                                )))
                             })
                             .map_err(|error| error.to_string())
                     })
@@ -44,6 +44,7 @@ impl Mods {
                 // DataPatcher catches individual patch errors itself. Keep its
                 // diagnostics observable even though these assets are temporary.
                 for patch in &patches {
+                    let patch = patch.patch();
                     if patch.error {
                         report.failures.push(ModLoadFailure {
                             file: directory.clone(),

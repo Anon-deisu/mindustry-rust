@@ -7,7 +7,7 @@ use crate::{
     },
     content::{Blocks, Liquids, Weathers},
     core::World,
-    ctype::{ContentKey, ContentRef, ContentType},
+    ctype::{ContentRef, ContentValue},
     game::{GameState, Rules},
     type_::{Planet, Sector, SectorId, SectorRect, Weather, WeatherEntry},
     world::{Tile, TileGen, WorldParams},
@@ -112,7 +112,7 @@ impl PlanetGenerator {
                 || sector
                     .near()
                     .iter()
-                    .any(|neighbor| planet.sectors[neighbor.id as usize].has_base(state)))
+                    .any(|neighbor| planet.sectors[neighbor.id as usize].borrow().has_base(state)))
     }
     pub fn get_locked_text(output: &mut String, mut bundle: impl FnMut(&str) -> String) {
         output.push_str("[gray]");
@@ -138,18 +138,19 @@ impl PlanetGenerator {
     ) -> Option<SectorId> {
         let selected = selected
             .filter(|key| key.planet == planet.id)
-            .map(|key| &planet.sectors[key.id as usize]);
+            .map(|key| planet.sectors[key.id as usize].borrow());
         let valid =
             |sector: &Sector| sector.has_base(state) && !sector.is_attacked(state, network_client);
         if let Some(required) = required_loadout {
             if let Some(selected) = selected {
-                if valid(selected) && items(selected).has_seq(required) {
+                if valid(&selected) && items(&selected).has_seq(required) {
                     return Some(selected.key);
                 }
             }
             let mut closest = None;
             let mut distance = f32::MAX;
             for sector in &planet.sectors {
+                let sector = &*sector.borrow();
                 if !valid(sector) || !items(sector).has_seq(required) {
                     continue;
                 }
@@ -162,7 +163,7 @@ impl PlanetGenerator {
             closest
         } else {
             let launch = selected.filter(|sector| valid(sector));
-            if launch.is_some_and(|sector| destination.near().contains(&sector.key)) {
+            if launch.as_ref().is_some_and(|sector| destination.near().contains(&sector.key)) {
                 return launch.map(|sector| sector.key);
             }
             if launch.is_none() || destination.preset.is_none() {
@@ -170,7 +171,7 @@ impl PlanetGenerator {
                     .near()
                     .iter()
                     .copied()
-                    .find(|key| valid(&planet.sectors[key.id as usize]));
+                    .find(|key| valid(&planet.sectors[key.id as usize].borrow()));
                 if neighbor.is_none() && destination.preset.is_some() {
                     if let Some(launch) = launch {
                         return Some(launch.key);
@@ -178,6 +179,7 @@ impl PlanetGenerator {
                     let mut closest = None;
                     let mut distance = f32::MAX;
                     for sector in &planet.sectors {
+                let sector = &*sector.borrow();
                         if !valid(sector) {
                             continue;
                         }
@@ -220,29 +222,20 @@ impl PlanetGenerator {
     ) -> Vec<ContentId> {
         let mut counts: HashMap<ContentRef, i32> = HashMap::new();
         let mut first_seen = Vec::new();
-        let mut content = HashSet::<ContentKey>::new();
+        let mut content = HashSet::<ContentValue>::new();
         for tile in &world.tiles {
             if darkness(world, tile.x as i32, tile.y as i32) >= 3.0 {
                 continue;
             }
             let floor = world.floor(&tile.floor).unwrap();
-            if let Some(item) = world.resolve_block(&tile.floor).item_drop {
-                content.insert(ContentKey {
-                    content_type: ContentType::Item,
-                    id: item,
-                });
+            if let Some(item) = &world.resolve_block(&tile.floor).item_drop {
+                content.insert(ContentValue::Item(item.clone()));
             }
-            if let Some(item) = world.resolve_block(&tile.overlay).item_drop {
-                content.insert(ContentKey {
-                    content_type: ContentType::Item,
-                    id: item,
-                });
+            if let Some(item) = &world.resolve_block(&tile.overlay).item_drop {
+                content.insert(ContentValue::Item(item.clone()));
             }
-            if let Some(liquid) = floor.liquid_drop {
-                content.insert(ContentKey {
-                    content_type: ContentType::Liquid,
-                    id: liquid,
-                });
+            if let Some(liquid) = &floor.liquid_drop {
+                content.insert(ContentValue::Liquid(liquid.clone()));
             }
             if !world.resolve_block(&tile.block).is_static() {
                 for block in [
@@ -267,10 +260,7 @@ impl PlanetGenerator {
         let name = &world.resolve_block(dominant).name;
         let snow = name.contains("ice") || name.contains("snow");
         let rain = !snow
-            && content.contains(&ContentKey {
-                content_type: ContentType::Liquid,
-                id: Liquids::WATER,
-            })
+            && content.contains(&ContentValue::Liquid(world.processors.registry.liquid_builtin_reference(Liquids::WATER)))
             && !name.contains("sand");
         let desert = !snow && !rain && dominant == &world.block_ref(Blocks::SAND);
         let spores = name.contains("spore") || name.contains("moss") || name.contains("tainted");

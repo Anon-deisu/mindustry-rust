@@ -107,7 +107,7 @@ impl CrawlComp {
                         });
                         if let Some(target) = target {
                             let damage = units.resolve_unit_type(unit.type_ref()).crush_damage
-                                * delta * frame.state.rules.unit_damage(unit.team);
+                                * delta * frame.state.rules.borrow().unit_damage(unit.team);
                             damage_building_ref(
                                 world,
                                 combat,

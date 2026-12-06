@@ -35,3 +35,11 @@ mod patch_weapons;
 
 pub use mod_listing::{ModListing, ModRelease};
 pub use mods::{LoadedMod, ModMeta, ModState, Mods, resolve_dependencies};
+
+pub mod console_host;
+mod console_content_host;
+pub mod script_host;
+
+mod console_build_classes;
+pub mod console_event_host;
+mod console_event_objects;

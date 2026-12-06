@@ -12,8 +12,8 @@ use crate::{
         units::{StatusEntryRef, unit_controller::UnitControllerKind, weapon_mount::{WeaponMountRef, WeaponMounts}},
     },
     game::Rules,
-    type_::{ItemStack, StatusEffect, UnitType},
-    world::blocks::payloads::{Payload, UnitPayload},
+    type_::{ItemStackRef, StatusEffect, UnitType},
+    world::blocks::payloads::PayloadSeq,
 };
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -140,9 +140,9 @@ pub struct Unit {
     pub is_rotate: bool,
     pub mounts: WeaponMounts,
     pub abilities: Vec<crate::entities::abilities::AbilityRef>,
-    pub stack: ItemStack,
+    pub stack: ItemStackRef,
     pub item_time: f32,
-    pub payloads: Vec<Payload>,
+    pub payloads: PayloadSeq,
     pub payload_power: Option<crate::world::blocks::power::PowerGraph>,
     pub statuses: Vec<StatusEntryRef>,
     pub applied: HashSet<ContentId>,
@@ -178,14 +178,15 @@ pub struct Unit {
     pub events: Vec<UnitEvent>,
 }
 impl Unit {
-    pub fn new(id: EntityId, def: &UnitType, team: TeamId) -> Self {
-        Self::new_loaded(id, def, team, def.constructor)
+    pub fn new(id: EntityId, def: &UnitType, team: TeamId, copper: &crate::ctype::ContentRef) -> Self {
+        Self::new_loaded(id, def, team, def.constructor, copper)
     }
     pub fn new_loaded(
         id: EntityId,
         def: &UnitType,
         team: TeamId,
         entity_kind: crate::type_::UnitEntityKind,
+        copper: &crate::ctype::ContentRef,
     ) -> Self {
         let object_id = NEXT_UNIT_OBJECT.fetch_add(1, Ordering::Relaxed);
         Self {
@@ -274,9 +275,9 @@ impl Unit {
                 .map(|(i, w)| WeaponMountRef::new(i, w.clone()))
                 .collect(),
             abilities: def.abilities.iter().cloned().map(crate::entities::abilities::AbilityRef::new).collect(),
-            stack: ItemStack::default(),
+            stack: ItemStackRef::serialization_default(copper),
             item_time: 0.0,
-            payloads: Vec::new(),
+            payloads: PayloadSeq::default(),
             payload_power: None,
             statuses: Vec::new(),
             applied: HashSet::new(),
@@ -404,9 +405,9 @@ impl Unit {
             is_rotate: false,
             mounts: WeaponMounts::default(),
             abilities: Vec::new(),
-            stack: ItemStack::new(crate::content::Items::COPPER, 0),
+            stack: ItemStackRef::serialization_default(&world.processors.registry.item_builtin_reference(crate::content::Items::COPPER)),
             item_time: 0.0,
-            payloads: Vec::new(),
+            payloads: PayloadSeq::default(),
             payload_power: None,
             statuses: Vec::new(),
             applied: HashSet::new(),
@@ -867,46 +868,31 @@ impl Unit {
             mount.borrow_mut().rotation = rotation;
         }
     }
-    pub fn has_item(&self) -> bool {
-        self.stack.amount > 0
+    pub fn has_item(&self) -> bool { self.stack.amount() > 0 }
+    pub fn clear_item(&mut self) { self.stack.borrow_mut().amount = 0; }
+    pub fn accepts_item(&self, item: &crate::ctype::ContentRef, def: &UnitType) -> bool {
+        let stack = self.stack.borrow();
+        stack.amount <= 0 || stack.item.as_ref() == Some(item) && stack.amount + 1 <= def.item_capacity
     }
-    pub fn clear_item(&mut self) {
-        self.stack.amount = 0;
+    pub fn add_item(&mut self, item: crate::ctype::ContentRef, amount: i32, def: &UnitType) {
+        let mut stack = self.stack.borrow_mut();
+        stack.amount = if stack.item.as_ref() == Some(&item) { stack.amount.wrapping_add(amount) } else { amount };
+        stack.item = Some(item);
+        stack.amount = stack.amount.clamp(0, def.item_capacity);
     }
-    pub fn accepts_item(&self, item: ContentId, def: &UnitType) -> bool {
-        !self.has_item() || self.stack.item == item && self.stack.amount + 1 <= def.item_capacity
-    }
-    pub fn add_item(&mut self, item: ContentId, amount: i32, def: &UnitType) {
-        self.stack.amount = if self.stack.item == item {
-            self.stack.amount + amount
-        } else {
-            amount
-        };
-        self.stack.item = item;
-        self.stack.amount = self.stack.amount.clamp(0, def.item_capacity);
-    }
-    pub fn max_accepted(&self, item: ContentId, def: &UnitType) -> i32 {
-        if self.stack.item != item && self.stack.amount > 0 {
-            0
-        } else {
-            def.item_capacity - self.stack.amount
-        }
+    pub fn max_accepted(&self, item: &crate::ctype::ContentRef, def: &UnitType) -> i32 {
+        let stack = self.stack.borrow();
+        if stack.item.as_ref() != Some(item) && stack.amount > 0 { 0 } else { def.item_capacity - stack.amount }
     }
     pub fn has_payload(&self) -> bool {
         !self.payloads.is_empty()
     }
-    pub fn payload_used(&self, blocks: &crate::world::BlockStore) -> f32 {
-        self.payloads.iter().map(|p| p.size(blocks).powi(2)).sum()
+    pub fn payload_used(&self, world: &crate::core::World, units: &crate::entities::UnitWorld) -> f32 {
+        self.payloads.iter().map(|payload| {
+            payload.size_with_detached(world, units, Some(self), None).powi(2)
+        }).sum()
     }
-    pub fn pickup_unit(&mut self, mut unit: Unit) {
-        unit.added = false;
-        let id = unit.id;
-        self.payloads.push(Payload::Unit(UnitPayload::new(unit)));
-        self.events.push(UnitEvent::Pickup {
-            carrier: self.id,
-            unit: id,
-        });
-    }
+
     pub fn damage(&mut self, amount: f32, def: &UnitType, rules: &Rules) -> ShieldDamage {
         let result = self.shield_comp.damage(
             &mut self.health_comp,
@@ -1027,7 +1013,7 @@ impl Unit {
         }
         self.events.push(UnitEvent::Unloaded(self.id));
     }
-    pub fn status_color(&self, statuses: &[StatusEffect]) -> Color {
+    pub fn status_color(&self, statuses: &crate::type_::StatusEffectStore) -> Color {
         if self.statuses.is_empty() {
             return Color::WHITE;
         }
@@ -1039,7 +1025,7 @@ impl Unit {
             } else {
                 1.0
             };
-            let color = statuses[entry.effect as usize].color;
+            let color = statuses.resolve(entry.effect.as_ref().unwrap()).color;
             r += color.r * intensity;
             g += color.g * intensity;
             b += color.b * intensity;

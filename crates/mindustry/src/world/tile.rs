@@ -56,8 +56,8 @@ impl crate::core::World {
         let block = self.resolve_block(&tile.block);
         if block.is_air() {
             return self.floor(&tile.floor).unwrap()
-                .liquid_drop
-                .map_or(0.0, |liquid| self.liquids[liquid as usize].flammability);
+                .liquid_drop.as_ref()
+                .map_or(0.0, |liquid| self.liquids.resolve(liquid).flammability);
         }
         let Some(building) = tile.build_id().and_then(|id| self.buildings.get(&id)) else {
             return 0.0;
@@ -68,14 +68,14 @@ impl crate::core::World {
                 .items
                 .as_ref()
                 .unwrap()
-                .sum(|item, amount| self.items[item as usize].flammability * amount as f32)
+                .sum(&self.items, |item, amount| self.items.resolve(&item).flammability * amount as f32)
                 / block.item_capacity.max(1) as f32
                 * (block.item_capacity as f32 / 2.4).clamp(1.0, 3.0);
         }
         if block.has_liquids {
             result +=
-                building.liquids.as_ref().unwrap().sum(|liquid, amount| {
-                    self.liquids[liquid as usize].flammability * amount / 1.6
+                building.liquids.as_ref().unwrap().sum(&self.liquids, |liquid, amount| {
+                    self.liquids.resolve(&liquid).flammability * amount / 1.6
                 }) / block.liquid_capacity.max(1.0)
                     * (block.liquid_capacity / 30.0).clamp(1.0, 2.0);
         }

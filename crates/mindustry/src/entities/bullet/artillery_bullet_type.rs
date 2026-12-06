@@ -7,17 +7,17 @@ pub struct ArtilleryBulletType {
     pub trail_mult: f32,
     pub trail_size: f32,
 }
-impl Default for ArtilleryBulletType {
-    fn default() -> Self {
-        Self::new(1.0, 1.0)
+impl ArtilleryBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(1.0, 1.0, registry)
     }
 }
 impl ArtilleryBulletType {
-    pub fn new(speed: f32, damage: f32) -> Self {
-        Self::with_sprite(speed, damage, "shell")
+    pub fn new(speed: f32, damage: f32, registry: &crate::content::ContentRegistry) -> Self {
+        Self::with_sprite(speed, damage, "shell", registry)
     }
-    pub fn with_sprite(speed: f32, damage: f32, sprite: impl Into<String>) -> Self {
-        let mut basic = BasicBulletType::with_sprite(speed, damage, sprite);
+    pub fn with_sprite(speed: f32, damage: f32, sprite: impl Into<String>, registry: &crate::content::ContentRegistry) -> Self {
+        let mut basic = BasicBulletType::with_sprite(speed, damage, sprite, registry);
         basic.collides_tiles = false;
         basic.collides = false;
         basic.collides_air = false;

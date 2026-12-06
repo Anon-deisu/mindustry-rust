@@ -104,6 +104,12 @@ impl EnvironmentBlock {
             _ => return None,
         })
     }
+    pub fn visit_resource_refs(&self, visitor: &mut dyn FnMut(&ContentRef)) {
+        if let Some(floor) = self.floor() {
+            if let Some(status) = &floor.status { visitor(status); }
+            if let Some(liquid) = &floor.liquid_drop { visitor(liquid); }
+        }
+    }
     pub fn visit_block_refs(&self, visitor: &mut dyn FnMut(&ContentRef)) {
         if let Some(floor) = self.floor() {
             visitor(&floor.blend_group);
@@ -522,7 +528,7 @@ impl EnvironmentRuntime {
         };
         // Release the actual config borrow before callbacks can reach the same object.
         match operation {
-            1 => RemoveOre::place_ended_on_tile(world, tile, access, frame, detached_unit)?,
+            1 => RemoveOre::place_ended_on_tile(world, tile, access, combat, frame, detached_unit)?,
             2 => {
                 RemoveWall::place_ended_on_tile(world, tile, combat, access, frame, detached_unit)?
             }

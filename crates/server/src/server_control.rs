@@ -318,7 +318,7 @@ impl ServerControl {
                         state.map.plain_name(),
                         state.wave
                     ));
-                    if state.rules.waves {
+                    if state.rules.borrow().waves {
                         output.push(format!(
                             "{} seconds until next wave.",
                             (state.wavetime / 60.0) as i32
@@ -369,7 +369,7 @@ impl ServerControl {
                 output.push(format!("Name: {}\nInternal Name: {}\nVersion: {}\nAuthor: {}\nPath: {}\nDescription: {}", loaded.meta.display_name.as_deref().unwrap_or("null"), loaded.name, loaded.meta.version.as_deref().unwrap_or("null"), loaded.meta.author.as_deref().unwrap_or("null"), loaded.file.display(), loaded.meta.description.as_deref().unwrap_or("null")));
             }
             "js" => {
-                output.push(self.runtime.scripts.run_console(args[0]));
+                output.push(self.runtime.run_script_console(args[0])?);
                 for log in self.runtime.scripts.take_logs().map_err(io::Error::other)? {
                     output.push(format!("[{}] {}: {}", log.level, log.source, log.message));
                 }
@@ -429,9 +429,8 @@ impl ServerControl {
                                 .map_err(io::Error::other)?;
                             let mut field = serde_json::Map::new();
                             field.insert(args[1].into(), value.clone());
-                            self.runtime.logic.state.rules =
-                                mindustry::game::Rules::from_json_base(
-                                    self.runtime.logic.state.rules.clone(),
+                            mindustry::io::json_io::ContextJson::read_fields(
+                                    &mut *self.runtime.logic.state.rules.borrow_mut(),
                                     &field.into(),
                                     &self.runtime.content,
                                     &mindustry::io::json_io::JsonReadContext { building: &|position| self.runtime.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Headless, unit_internal: &|reference| self.runtime.logic.units.resolve_unit_type(reference).internal },
@@ -515,7 +514,7 @@ impl ServerControl {
                             }
                         };
                         for item in &world.items {
-                            items.set(item.id, capacity);
+                            items.set(&item.reference(), capacity);
                         }
                     },
                 );
@@ -588,7 +587,7 @@ impl ServerControl {
                     files.first().ok_or_else(|| io::Error::other("No auto-saves found! Type `config autosave true` to enable auto-saves."))?.0.clone()
                 };
                 self.runtime.load_save(&file)?;
-                self.runtime.logic.state.rules.sector = None;
+                self.runtime.logic.state.rules.borrow_mut().sector = None;
                 self.runtime.set_state(State::Playing)?;
                 self.runtime.open_server(self.last_mode)?;
                 output.push("Save loaded.".into());
@@ -622,7 +621,8 @@ impl ServerControl {
             "gameover" => {
                 self.require_game()?;
                 self.in_game_over_wait = false;
-                self.game_over(self.runtime.logic.state.rules.wave_team)?;
+                let wave_team = self.runtime.logic.state.rules.borrow().wave_team;
+                self.game_over(wave_team)?;
             }
             "players" => {
                 for player in self.runtime.logic.players.iter_group() {
@@ -811,8 +811,8 @@ impl ServerControl {
                         .find(|connection| connection.uuid == args[1]),
                 };
                 let uuid =
-                    session.map_or_else(|| args[1].to_owned(), |session| session.uuid.clone());
-                let player = session.and_then(|session| session.player);
+                    session.as_ref().map_or_else(|| args[1].to_owned(), |session| session.uuid.clone());
+                let player = session.as_ref().and_then(|session| session.player);
                 let info = self
                     .runtime
                     .net_server
@@ -823,9 +823,10 @@ impl ServerControl {
                             "Nobody with that name or ID could be found. Use the player's UUID.",
                         )
                     })?;
-                let usid = session
+                let usid = session.as_ref()
                     .map(|session| session.usid.clone())
                     .or_else(|| info.admin_usid.clone());
+                drop(session);
                 match args[0] {
                     "add" => {
                         self.runtime.net_server.admins.admin_player(
@@ -1072,7 +1073,7 @@ impl ServerControl {
             &mut self.runtime.map_random,
         ) {
             self.log(&format!("Game over! Next map: {}.", map.plain_name()))?;
-            let header = if self.runtime.logic.state.rules.pvp {
+            let header = if self.runtime.logic.state.rules.borrow().pvp {
                 format!(
                     "[accent]The {} team is victorious![]\n",
                     Team::all()[winner as usize].colored_name(&Team::all()[winner as usize].name)

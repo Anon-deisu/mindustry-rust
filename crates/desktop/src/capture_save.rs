@@ -39,9 +39,9 @@ pub(super) struct CaptureSaveHost<'a, 'tree> {
 
 impl mindustry::core::campaign_capture::CampaignControlHost for CaptureSaveHost<'_, '_> {
     fn save(&mut self, logic: &mut Logic, services: &mut RuntimeServices<'_>) -> io::Result<()> {
-        let key = logic.state.rules.sector.unwrap();
+        let key = logic.state.rules.borrow().sector.unwrap();
         let id = self.saves.prepare_sector_save(
-            &mut services.planets[key.planet as usize].sectors[key.id as usize],
+            &mut services.planets[key.planet as usize].sectors[key.id as usize].borrow_mut(),
             services.settings,
             services.registry,
         );
@@ -69,9 +69,9 @@ impl mindustry::core::campaign_capture::CampaignControlHost for CaptureSaveHost<
                     });
                 }
                 let mods = self.mods.mod_strings();
-                let sector_preset_name = logic.state.rules.sector
+                let sector_preset_name = logic.state.rules.borrow().sector
                     .and_then(|sector| services.planets[sector.planet as usize]
-                        .sectors[sector.id as usize].preset)
+                        .sectors[sector.id as usize].borrow().preset)
                     .map(|id| services.presets[id as usize].name.as_str());
                 save_runtime::build_save_document(logic, &mut SaveWriteContext {
                     registry: services.registry,
@@ -144,6 +144,7 @@ impl crate::Application {
             &RefCell<&mut TechTree>,
         ) -> io::Result<R>,
     ) -> io::Result<R> {
+        let script_mouse_world = self.script_mouse_world();
         let size = self.native.as_ref().unwrap().window.inner_size();
         let effect_viewport = self.camera.view(size.width, size.height);
         self.native.as_mut().unwrap().renderer.with_marker_resources(|resources| {
@@ -153,6 +154,9 @@ impl crate::Application {
             &mut self.audio, &mut self.sound, &declared_sounds, &self.disabled_music,
         );
         let mut services = RuntimeServices {
+            script_events: self.script_events.clone(),
+            script_tech_tree: &tech_tree,
+            script_mouse_world,
             sound: Some(&mut sound),
             marker_textures: resources.marker_textures,
             logic_text: mindustry::logic::message_runtime::LogicText {
@@ -176,7 +180,7 @@ impl crate::Application {
             settings: &mut self.ui.settings.settings,
             service: self.service.as_mut(),
             achievement: mindustry::service::AchievementContext {
-                console_shown: false, username: &self.os_username,
+                console_shown: self.ui.console.shown(), username: &self.os_username,
             },
             regions: Some(resources.regions),
             blocks: Some(&mut self.blocks),

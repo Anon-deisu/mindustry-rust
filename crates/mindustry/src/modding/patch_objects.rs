@@ -47,14 +47,14 @@ impl PatchObject for Liquid {
             "coolant" => Field::Bool(&mut self.coolant),
             "moveThroughBlocks" => Field::Bool(&mut self.move_through_blocks),
             "incinerable" => Field::Bool(&mut self.incinerable),
-            "effect" => Field::Content(&mut self.effect, ContentType::Status),
+            "effect" => Field::RequiredContentRef(&mut self.effect, ContentType::Status),
             "particleEffect" => Field::EffectName(&mut self.particle_effect),
             "particleSpacing" => Field::F32(&mut self.particle_spacing),
             "boilPoint" => Field::F32(&mut self.boil_point),
             "capPuddles" => Field::Bool(&mut self.cap_puddles),
             "vaporEffect" => Field::EffectName(&mut self.vapor_effect),
             "hidden" => Field::Bool(&mut self.hidden),
-            "canStayOn" => Field::ContentSet(&mut self.can_stay_on, ContentType::Liquid),
+            "canStayOn" => Field::ContentRefSet(&mut self.can_stay_on, ContentType::Liquid),
             "colorFrom" | "colorTo" | "cells" | "spreadTarget" | "maxSpread"
             | "spreadConversion" | "spreadDamage" | "removeScaling" => {
                 return self
@@ -95,8 +95,8 @@ impl PatchObject for StatusEffect {
             "applyExtend" => Field::Bool(&mut self.apply_extend),
             "applyColor" => Field::Color(&mut self.apply_color),
             "parentizeApplyEffect" => Field::Bool(&mut self.parentize_apply_effect),
-            "affinities" => Field::ContentSet(&mut self.affinities, ContentType::Status),
-            "opposites" => Field::ContentSet(&mut self.opposites, ContentType::Status),
+            "affinities" => Field::ContentRefSet(&mut self.affinities, ContentType::Status),
+            "opposites" => Field::ContentRefSet(&mut self.opposites, ContentType::Status),
             "outline" => Field::Bool(&mut self.outline),
             _ => return unlockable_field(&mut self.unlockable, name),
         })
@@ -296,7 +296,7 @@ impl PatchObject for UnitType {
             "homingDelay" => Field::F32(&mut self.homing_delay),
             "weapons" => Field::Weapons(&mut self.weapons),
             "engines" => Field::Engines(&mut self.engines),
-            "immunities" => Field::ContentSet(&mut self.immunities, ContentType::Status),
+            "immunities" => Field::ContentRefSet(&mut self.immunities, ContentType::Status),
             "healColor" => Field::Color(&mut self.heal_color),
             "lightColor" => Field::Color(&mut self.light_color),
             "shieldColor" => Field::OptionalColor(&mut self.shield_color),
@@ -319,6 +319,7 @@ impl PatchObject for UnitType {
                 Field::OptionalContent(&mut self.default_command, ContentType::UnitCommand)
             }
             "stances" => Field::ContentVec(&mut self.stances, ContentType::UnitStance),
+            "mineItems" => Field::ContentRefVec(&mut self.mine_items, ContentType::Item),
             "outlineColor" => Field::Color(&mut self.outline_color),
             "mechLegColor" => Field::Color(&mut self.mech_leg_color),
             "segmentUnit" => Field::OptionalUnit(&mut self.segment_unit),
@@ -326,9 +327,9 @@ impl PatchObject for UnitType {
                 Field::OptionalUnit(&mut self.segment_end_unit)
             }
             "buildTime" => Field::F32Cell(&self.build_time),
-            "totalRequirements" => Field::OptionalItemStacks(self.total_requirements.get_mut()),
-            "cachedRequirements" => Field::OptionalItemStacks(self.cached_requirements.get_mut()),
-            "firstRequirements" => Field::OptionalItemStacks(self.first_requirements.get_mut()),
+            "totalRequirements" => Field::ItemStackArray(self.total_requirements.get_mut()),
+            "cachedRequirements" => Field::ItemStackArray(self.cached_requirements.get_mut()),
+            "firstRequirements" => Field::ItemStackArray(self.first_requirements.get_mut()),
             _ => return unlockable_field(&mut self.unlockable, name),
         })
     }
@@ -356,16 +357,16 @@ impl PatchObject for Block {
             "destroySound" => Field::BlockDestroySound(&mut self.destroy_sound, &mut self.destroy_sound_choices),
             "cacheLayer" => Field::I32(&mut self.cache_layer),
             "subclass" => Field::OptionalText(&mut self.subclass),
-            "requirements" => Field::ItemStacks(&mut self.requirements),
+            "requirements" => Field::ItemStackArray(&mut self.requirements),
             "researchCostMultipliers" => {
-                Field::ContentFloatMap(&mut self.research_cost_multipliers, ContentType::Item)
+                Field::ItemFloatMap(&mut self.research_cost_multipliers)
             }
-            "researchCost" => Field::OptionalItemStacks(&mut self.research_cost),
+            "researchCost" => Field::ItemStackArray(&mut self.research_cost),
             "consPower" => return Err("Field 'consPower' cannot be edited (@NoPatch)".into()),
             "consumers" => return Err("Field 'consumers' cannot be edited (@NoPatch)".into()),
             "itemFilter" => return Err("Field 'itemFilter' cannot be edited (@NoPatch)".into()),
             "liquidFilter" => return Err("Field 'liquidFilter' cannot be edited (@NoPatch)".into()),
-            "itemDrop" => Field::OptionalContent(&mut self.item_drop, ContentType::Item),
+            "itemDrop" => Field::OptionalContentRef(&mut self.item_drop, ContentType::Item),
             "attributes" => Field::Attributes(&mut self.attributes),
             "hasItems" => return Err("Field 'hasItems' cannot be edited (@NoPatch)".into()),
             "hasLiquids" => return Err("Field 'hasLiquids' cannot be edited (@NoPatch)".into()),
@@ -539,9 +540,9 @@ impl super::patch_blocks::BlockPatch for Floor {
             "walkSoundVolume" => Field::F32(&mut self.walk_sound_volume),
             "walkSoundPitchMin" => Field::F32(&mut self.walk_sound_pitch_min),
             "walkSoundPitchMax" => Field::F32(&mut self.walk_sound_pitch_max),
-            "status" => Field::OptionalContent(&mut self.status, ContentType::Status),
+            "status" => Field::OptionalContentRef(&mut self.status, ContentType::Status),
             "statusDuration" => Field::F32(&mut self.status_duration),
-            "liquidDrop" => Field::OptionalContent(&mut self.liquid_drop, ContentType::Liquid),
+            "liquidDrop" => Field::OptionalContentRef(&mut self.liquid_drop, ContentType::Liquid),
             "liquidMultiplier" => Field::F32(&mut self.liquid_multiplier),
             "isLiquid" => Field::Bool(&mut self.is_liquid),
             "overlayAlpha" => Field::F32(&mut self.overlay_alpha),
@@ -639,7 +640,7 @@ impl PatchObject for Weapon {
             "initialShootSound" => Field::SoundName(&mut self.initial_shoot_sound),
             "chargeSound" => Field::SoundName(&mut self.charge_sound),
             "heatColor" => Field::WeaponColor(&mut self.heat_color),
-            "shootStatus" => Field::Content(&mut self.shoot_status, ContentType::Status),
+            "shootStatus" => Field::OptionalContentRef(&mut self.shoot_status, ContentType::Status),
             "shootStatusDuration" => Field::F32(&mut self.shoot_status_duration),
             "shootOnDeath" => Field::Bool(&mut self.shoot_on_death),
             "shootOnDeathEffect" => Field::OptionalEffectName(&mut self.shoot_on_death_effect),
@@ -654,7 +655,7 @@ impl PatchObject for CellLiquid {
             "colorFrom" => Field::Color(&mut self.color_from),
             "colorTo" => Field::Color(&mut self.color_to),
             "cells" => Field::I32(&mut self.cells),
-            "spreadTarget" => Field::OptionalContent(&mut self.spread_target, ContentType::Liquid),
+            "spreadTarget" => Field::OptionalContentRef(&mut self.spread_target, ContentType::Liquid),
             "maxSpread" => Field::F32(&mut self.max_spread),
             "spreadConversion" => Field::F32(&mut self.spread_conversion),
             "spreadDamage" => Field::F32(&mut self.spread_damage),

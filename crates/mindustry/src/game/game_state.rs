@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/core/GameState.java
-use super::{GameStats, MapMarkers, Rules, Teams};
+use super::{GameStats, MapMarkers, RulesRef, Teams};
 use crate::{
     ContentId,
     maps::Map,
@@ -16,11 +16,7 @@ pub enum State {
     Menu = 2,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StateChangeEvent {
-    pub from: State,
-    pub to: State,
-}
+pub use super::event_type::StateChangeEvent;
 
 #[derive(Clone, Debug)]
 pub struct GameState {
@@ -33,7 +29,7 @@ pub struct GameState {
     pub won: bool,
     pub server_tps: i32,
     pub map: Map,
-    pub rules: Rules,
+    pub rules: RulesRef,
     pub stats: GameStats,
     pub markers: MapMarkers,
     pub map_locales: MapLocales,
@@ -57,7 +53,7 @@ impl Default for GameState {
             won: false,
             server_tps: -1,
             map: Map::empty(),
-            rules: Rules::default(),
+            rules: RulesRef::default(),
             stats: GameStats::default(),
             markers: MapMarkers::default(),
             map_locales: MapLocales::default(),
@@ -87,35 +83,32 @@ impl GameState {
             return;
         }
         fire(
-            StateChangeEvent {
-                from: self.state,
-                to: state,
-            },
+            StateChangeEvent::new(self.state, state),
             self,
         );
         self.state = state;
     }
     pub fn has_spawns(&self) -> bool {
-        self.rules.waves
-            && ((!self.teams.cores(self.rules.wave_team).is_empty() && self.rules.attack_mode)
-                || !self.rules.spawns.is_empty())
+        self.rules.borrow().waves
+            && ((!self.teams.cores(self.rules.borrow().wave_team).is_empty() && self.rules.borrow().attack_mode)
+                || !self.rules.borrow().spawns.is_empty())
     }
     pub fn is_campaign(&self) -> bool {
-        self.rules.sector.is_some()
+        self.rules.borrow().sector.is_some()
     }
     pub fn has_sector(&self) -> bool {
-        self.rules.sector.is_some()
+        self.rules.borrow().sector.is_some()
     }
     pub fn get_sector(&self) -> Option<SectorId> {
-        self.rules.sector
+        self.rules.borrow().sector
     }
     pub fn get_planet(&self) -> ContentId {
-        self.rules
+        self.rules.borrow()
             .sector
-            .map_or(self.rules.planet, |sector| sector.planet)
+            .map_or(self.rules.borrow().planet, |sector| sector.planet)
     }
     pub fn is_editor(&self) -> bool {
-        self.rules.editor
+        self.rules.borrow().editor
     }
     pub fn is_paused(&self) -> bool {
         self.state == State::Paused

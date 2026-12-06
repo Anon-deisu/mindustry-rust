@@ -38,7 +38,6 @@ use crate::{
         math::{Angles, Mathf, Vec2},
     },
     core::World,
-    ctype::ContentType,
     entities::units::BuildPlan,
     graphics::{DrawList, Drawf, Lod, draw::RegionSource},
     io::type_io::Object,
@@ -544,8 +543,8 @@ fn draw_plan_config_center(
             }
             return;
         }
-        Some(Object::Content(ContentType::Item, item)) => world.items[*item as usize].color,
-        Some(Object::Content(ContentType::Liquid, liquid)) => world.liquids[*liquid as usize].color,
+        Some(Object::Item(item)) => world.items.resolve(item).color,
+        Some(Object::Liquid(liquid)) => world.liquids.resolve(liquid).color,
         _ => return,
     };
     let alpha = draw.color.a;
@@ -575,6 +574,7 @@ fn item_bridge_top(
     let Some(Object::Point2(point)) = plan.config.as_deref() else {
         return;
     };
+    let point = point.borrow();
     if !(point.x.wrapping_abs() <= config.range
         && point.y.wrapping_abs() <= config.range
         && (point.x == 0 || point.y == 0))
@@ -745,7 +745,8 @@ fn power_node_top(
     let (laser, end) = crate::world::blocks::power::render::power_node_regions(
         &world.logistics.definitions[&block.reference().object_id()].borrow(), block, regions,
     );
-    for point in points {
+    for point in points.borrow().iter() {
+        let point = point.borrow();
         let target_x = plan.x.wrapping_add(point.x);
         let target_y = plan.y.wrapping_add(point.y);
         let other = plans.iter().copied().find(|other| {

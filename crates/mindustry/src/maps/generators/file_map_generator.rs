@@ -71,7 +71,7 @@ impl FileMapGenerator {
             .map
             .as_ref()
             .ok_or_else(|| io::Error::other("Generator has null map, cannot be used."))?;
-        let sector = runtime.logic.state.rules.sector;
+        let sector = runtime.logic.state.rules.borrow().sector;
         runtime.context_sector = sector;
         runtime.is_map = true;
         runtime.finish_map_load = false;
@@ -82,9 +82,9 @@ impl FileMapGenerator {
         let logic = &mut *runtime.logic;
         logic.world.set_generating(true);
         if sector.is_some() {
-            logic.state.rules.sector = sector;
+            logic.state.rules.borrow_mut().sector = sector;
         }
-        let default_team = logic.state.rules.default_team;
+        let default_team = logic.state.rules.borrow().default_team;
         let (core_type, allow_loadout, add_starting_items) = {
             let resources = runtime.hooks.campaign_resources();
             let preset = &resources.presets[self.preset as usize];
@@ -101,7 +101,8 @@ impl FileMapGenerator {
             };
             let allow_loadout = sector.is_some_and(|key| {
                 let planet = &resources.planets[key.planet as usize];
-                let sector = &planet.sectors[key.id as usize];
+                let sector_borrow = planet.sectors[key.id as usize].borrow();
+                let sector = &*sector_borrow;
                 sector.allow_launch_loadout(
                     planet,
                     sector.preset.map(|id| &resources.presets[id as usize]),
@@ -123,6 +124,8 @@ impl FileMapGenerator {
                     let combat = &mut logic.combat;
                     let mut access = UnitCombatAccess::new(&mut logic.units);
                     let mut frame = UnitFrameContext {
+                        event_owners: crate::core::simulation_events::EventOwners::default(),
+                        weather: &mut logic.weather,
                         detached_turrets: Vec::new(),
                         state: &mut logic.state,
                         paths: &mut logic.pathfinder,
@@ -156,6 +159,7 @@ impl FileMapGenerator {
                                                 &tile,
                                                 world.block_ref(Blocks::AIR),
                                                 &mut access,
+                                                combat,
                                                 &mut frame,
                                                 None,
                                             )?;
@@ -198,7 +202,10 @@ impl FileMapGenerator {
                                         .as_mut()
                                         .unwrap();
                                     items.clear();
-                                    items.add_stacks(&frame.state.rules.loadout);
+                                    for stack in &frame.state.rules.borrow().loadout {
+                                        let stack = stack.borrow();
+                                        items.add(stack.item.as_ref().unwrap(), stack.amount);
+                                    }
                                 }
                             } else if let Some(id) = world.resolve_tile(&tile).build_id() {
                                 let building = &world.buildings[&id];
@@ -250,7 +257,10 @@ impl FileMapGenerator {
                                         .as_mut()
                                         .unwrap();
                                     items.clear();
-                                    items.add_stacks(&frame.state.rules.loadout);
+                                    for stack in &frame.state.rules.borrow().loadout {
+                                        let stack = stack.borrow();
+                                        items.add(stack.item.as_ref().unwrap(), stack.amount);
+                                    }
                                 }
                             }
                         }

@@ -68,17 +68,17 @@ pub fn landed(
     else {
         unreachable!()
     };
-    let Some(item) = pad.config else {
+    let Some(item) = pad.config.clone() else {
         return Ok(());
     };
     pad.cooldown = 1.0;
-    pad.arriving = Some(item);
+    pad.arriving = Some(item.clone());
     pad.arriving_timer = 0.0;
     pad.liquid_removed = 0.0;
     frame.services.sound_at(&mut world.rng, &land_sound, x, y, 1.0, land_sound_volume);
-    if frame.state.is_campaign() && team == frame.state.rules.default_team {
-        let sector = frame.state.rules.sector.unwrap();
-        frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
+    if frame.state.is_campaign() && team == frame.state.rules.borrow().default_team {
+        let sector = frame.state.rules.borrow().sector.unwrap();
+        frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut()
             .info
             .import_cooldown_timers
             .insert(item, 0.0);
@@ -118,22 +118,24 @@ pub fn update_timers(
         return Ok(());
     }
     world.logistics.landing_queue.last_update_id = frame.state.update_id;
-    let sector = frame.state.rules.sector.unwrap();
+    let sector = frame.state.rules.borrow().sector.unwrap();
     SectorInfo::get_sector_import_rates(
         sector,
         frame.services.planets,
         frame.state,
         world.item_count,
     );
-    let info = &mut frame.services.planets[sector.planet as usize].sectors[sector.id as usize].info;
-    for item in &world.items {
-        let imported_per_frame = info.import_rate_cache.as_ref().unwrap()[item.id as usize] / 60.0;
-        if imported_per_frame > 0.0 {
-            let frames_between_arrival = item_capacity as f32 / imported_per_frame;
-            *info.import_cooldown_timers.entry(item.id).or_insert(0.0) +=
-                1.0 / frames_between_arrival * delta;
-        } else {
-            info.import_cooldown_timers.insert(item.id, 0.0);
+    {
+        let info = &mut frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut().info;
+        for item in &world.items {
+            let imported_per_frame = info.import_rate_cache.as_ref().unwrap()[item.id as usize] / 60.0;
+            if imported_per_frame > 0.0 {
+                let frames_between_arrival = item_capacity as f32 / imported_per_frame;
+                *info.import_cooldown_timers.entry(item.reference()).or_insert(0.0) +=
+                    1.0 / frames_between_arrival * delta;
+            } else {
+                info.import_cooldown_timers.insert(item.reference(), 0.0);
+            }
         }
     }
     let keys: Vec<_> = world
@@ -156,7 +158,7 @@ pub fn update_timers(
         );
         let mut index = 0;
         while index < pads.len() {
-            if state_for_ref(world, access.world, &pads[index]).config != Some(item.id()) {
+            if state_for_ref(world, access.world, &pads[index]).config.as_ref() != Some(&item) {
                 pads.swap_remove(index);
             } else {
                 index += 1;
@@ -264,7 +266,7 @@ pub fn update(
                 .liquids
                 .as_mut()
                 .unwrap()
-                .remove(config.consume_liquid, amount);
+                .remove(&config.consume_liquid, amount);
             pad.arriving_timer
         });
         let cooling_chance = definition(world, access.world, &source).cooling_effect_chance;
@@ -286,7 +288,7 @@ pub fn update(
         if arriving_timer >= 1.0 {
             let (x, y) = with_pad(world, access.world, &source, |building, pad, config| {
                 building.liquids.as_mut().unwrap().remove(
-                    config.consume_liquid,
+                    &config.consume_liquid,
                     config.consume_liquid_amount - pad.liquid_removed,
                 );
                 (building.x, building.y)
@@ -314,29 +316,29 @@ pub fn update(
                 world.resolve_block(&building.block).item_capacity
             };
             let arriving = with_pad(world, access.world, &source, |building, pad, _| {
-                let item = pad.arriving.unwrap();
-                building.items.as_mut().unwrap().set(item, capacity);
+                let item = pad.arriving.as_ref().unwrap().clone();
+                building.items.as_mut().unwrap().set(&item, capacity);
                 item
             });
             if !fake {
-                let sector = frame.state.rules.sector.unwrap();
-                frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
+                let sector = frame.state.rules.borrow().sector.unwrap();
+                frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut()
                     .info
-                    .handle_production(arriving, capacity, world.item_count);
+                    .handle_production(arriving.id(), capacity, world.item_count);
                 if !frame.services.net.client() {
-                    unlock_item(world, combat, access, frame, arriving)?;
+                    unlock_item(world, combat, access, frame, &arriving)?;
                 }
                 // produced() can synchronously change the campaign, item and
                 // old building state; the next source expression rereads them.
                 let arriving = state_for_ref(world, access.world, &source)
                     .arriving
-                    .unwrap();
+                    .as_ref().unwrap().clone();
                 let building = world.resolve_building_ref(access.world, &source, None);
                 let capacity = world.resolve_block(&building.block).item_capacity;
-                let sector = frame.state.rules.sector.unwrap();
-                frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
+                let sector = frame.state.rules.borrow().sector.unwrap();
+                frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut()
                     .info
-                    .handle_item_import(arriving, capacity);
+                    .handle_item_import(arriving.id(), capacity);
             }
             with_pad_state(world, access.world, &source, |pad| {
                 pad.arriving = None;
@@ -349,9 +351,9 @@ pub fn update(
     if items.total() > 0 {
         let item = state_for_ref(world, access.world, &source)
             .config
-            .filter(|&item| items.get(item) == items.total());
+            .as_ref().filter(|item| items.get(item) == items.total()).cloned();
         dump_accumulate_ref(
-            world, combat, access, frame, &source, item, delta, None, None,
+            world, combat, access, frame, &source, item.as_ref(), delta, None, None,
         )?;
     }
     with_pad(world, access.world, &source, |building, pad, config| {
@@ -361,7 +363,7 @@ pub fn update(
         }
     });
     let pad = state_for_ref(world, access.world, &source);
-    if let Some(item) = pad.config {
+    if let Some(item) = pad.config.as_ref() {
         let building = world.resolve_building_ref(access.world, &source, None);
         let fake = LandingPadBuild::is_fake(building, frame.state);
         if (fake
@@ -376,18 +378,18 @@ pub fn update(
             let available = if fake {
                 true
             } else {
-                let sector = frame.state.rules.sector.unwrap();
+                let sector = frame.state.rules.borrow().sector.unwrap();
                 SectorInfo::get_sector_import_rate(
                     sector,
                     frame.services.planets,
                     frame.state,
                     world.item_count,
-                    item,
+                    item.id(),
                 ) > 0.0
-                    && frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
+                    && frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow()
                         .info
                         .import_cooldown_timers
-                        .get(&item)
+                        .get(item)
                         .copied()
                         .unwrap_or(0.0)
                         >= 1.0
@@ -397,7 +399,7 @@ pub fn update(
                 if fake {
                     call_landed(world, combat, frame, Some(position))?;
                 } else {
-                    let item = world.items[item as usize].reference();
+                    let item = item.clone();
                     world
                         .logistics
                         .landing_queue
@@ -416,10 +418,10 @@ pub fn unlock_item(
     combat: &mut CombatWorld,
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
-    item: ContentId,
+    item: &crate::type_::ItemRef,
 ) -> io::Result<()> {
     let mut event = None;
-    world.items[item as usize].unlock(&mut RuntimeUnlockContext {
+    world.items.resolve_mut(item).unlock(&mut RuntimeUnlockContext {
         state: frame.state,
         network_client: frame.services.net.client(),
         settings: frame.services.settings,

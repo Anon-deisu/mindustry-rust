@@ -3,10 +3,9 @@ use super::{SpawnGroup, SpawnGroupRef, SpawnGroups};
 use crate::{
     ContentId,
     arc::math::{Mathf, Rand},
-    content::{ContentRegistry, UnitTypes},
+    content::{ContentRegistry, StatusEffects, UnitTypes},
     ctype::{ContentRef, ContentType},
-    type_::ItemStack,
-    world::consumers::RequirementRef,
+    type_::ItemStackRef,
 };
 
 #[derive(Clone, Debug)]
@@ -36,16 +35,16 @@ impl Waves {
                 group!(MACE, begin: 7, spacing: 3, unit_scaling: 2.0, end: 30),
                 group!(DAGGER, begin: 12, unit_scaling: 1.0, unit_amount: 4, spacing: 2, shield_scaling: 20.0, max: 14),
                 group!(MACE, begin: 28, spacing: 3, unit_scaling: 1.0, end: 40, shield_scaling: 20.0),
-                group!(SPIROCT, begin: 45, spacing: 3, unit_scaling: 1.0, max: 10, shield_scaling: 30.0, shields: 100.0, effect: Some(required(registry, ContentType::Status, "overdrive")?)),
-                group!(PULSAR, begin: 120, spacing: 2, unit_scaling: 3.0, unit_amount: 5, effect: Some(required(registry, ContentType::Status, "overdrive")?)),
+                group!(SPIROCT, begin: 45, spacing: 3, unit_scaling: 1.0, max: 10, shield_scaling: 30.0, shields: 100.0, effect: Some(registry.status_builtin_reference(StatusEffects::OVERDRIVE))),
+                group!(PULSAR, begin: 120, spacing: 2, unit_scaling: 3.0, unit_amount: 5, effect: Some(registry.status_builtin_reference(StatusEffects::OVERDRIVE))),
                 group!(FLARE, begin: 16, unit_scaling: 1.0, spacing: 2, shield_scaling: 20.0, max: 20),
-                group!(QUASAR, begin: 82, spacing: 3, unit_amount: 4, unit_scaling: 3.0, shield_scaling: 30.0, effect: Some(required(registry, ContentType::Status, "overdrive")?)),
+                group!(QUASAR, begin: 82, spacing: 3, unit_amount: 4, unit_scaling: 3.0, shield_scaling: 30.0, effect: Some(registry.status_builtin_reference(StatusEffects::OVERDRIVE))),
                 group!(PULSAR, begin: 41, spacing: 5, unit_amount: 1, unit_scaling: 3.0, shields: 640.0, max: 25),
                 group!(FORTRESS, begin: 40, spacing: 5, unit_amount: 2, unit_scaling: 2.0, max: 20, shield_scaling: 30.0),
-                group!(NOVA, begin: 35, spacing: 3, unit_amount: 4, effect: Some(required(registry, ContentType::Status, "overdrive")?), items: Some(RequirementRef::new(ItemStack::new(required(registry, ContentType::Item, "blast-compound")?, 60))), end: 60),
-                group!(DAGGER, begin: 42, spacing: 3, unit_amount: 4, effect: Some(required(registry, ContentType::Status, "overdrive")?), items: Some(RequirementRef::new(ItemStack::new(required(registry, ContentType::Item, "pyratite")?, 100))), end: 130, max: 30),
+                group!(NOVA, begin: 35, spacing: 3, unit_amount: 4, effect: Some(registry.status_builtin_reference(StatusEffects::OVERDRIVE)), items: Some(ItemStackRef::from_item(registry.item_reference(required(registry, ContentType::Item, "blast-compound")?), 60)), end: 60),
+                group!(DAGGER, begin: 42, spacing: 3, unit_amount: 4, effect: Some(registry.status_builtin_reference(StatusEffects::OVERDRIVE)), items: Some(ItemStackRef::from_item(registry.item_reference(required(registry, ContentType::Item, "pyratite")?), 100)), end: 130, max: 30),
                 group!(HORIZON, begin: 40, unit_amount: 2, spacing: 2, unit_scaling: 2.0, shield_scaling: 20.0),
-                group!(FLARE, begin: 50, unit_amount: 4, unit_scaling: 3.0, spacing: 5, shields: 100.0, shield_scaling: 10.0, effect: Some(required(registry, ContentType::Status, "overdrive")?), max: 20),
+                group!(FLARE, begin: 50, unit_amount: 4, unit_scaling: 3.0, spacing: 5, shields: 100.0, shield_scaling: 10.0, effect: Some(registry.status_builtin_reference(StatusEffects::OVERDRIVE)), max: 20),
                 group!(ZENITH, begin: 50, unit_amount: 2, unit_scaling: 3.0, spacing: 5, max: 16, shield_scaling: 30.0),
                 group!(NOVA, begin: 53, unit_amount: 2, unit_scaling: 3.0, spacing: 4, shield_scaling: 30.0),
                 group!(ATRAX, begin: 31, unit_amount: 4, unit_scaling: 1.0, spacing: 3, shield_scaling: 10.0),
@@ -173,7 +172,7 @@ impl Waves {
         let boss_spacing =
             (random.random_int(25, 40) as f32 * Mathf::lerp(1.0, 0.5, difficulty)) as i32;
         let boss_tier = if difficulty < 0.6 { 3 } else { 4 };
-        let boss_effect = Some(required(registry, ContentType::Status, "boss")?);
+        let boss_effect = Some(registry.status_builtin_reference(StatusEffects::BOSS));
         out.push(SpawnGroupRef::new(SpawnGroup {
             unit_amount: 1,
             begin: boss_wave,
@@ -182,7 +181,7 @@ impl Waves {
             max: 16,
             unit_scaling: boss_spacing as f32,
             shield_scaling: shields_per_wave,
-            effect: boss_effect,
+            effect: boss_effect.clone(),
             ..SpawnGroup::new(Some(
                 species[random.random_int_max(species.len() as i32 - 1) as usize][boss_tier].clone(),
             ))
@@ -198,7 +197,7 @@ impl Waves {
             max: 16,
             unit_scaling: boss_spacing as f32,
             shield_scaling: shields_per_wave,
-            effect: boss_effect,
+            effect: boss_effect.clone(),
             ..SpawnGroup::new(Some(alternate))
         }));
         let final_boss_start = 120 + random.random_int_max(30);
@@ -211,7 +210,7 @@ impl Waves {
                 unit_scaling: boss_spacing as f32,
                 shields: 500.0,
                 shield_scaling: shields_per_wave * 4.0,
-                effect: boss_effect,
+                effect: boss_effect.clone(),
                 ..SpawnGroup::new(Some(
                     species[random.random_int_max(species.len() as i32 - 1) as usize][boss_tier].clone(),
                 ))

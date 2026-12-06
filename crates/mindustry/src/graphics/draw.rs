@@ -343,6 +343,14 @@ pub struct PayloadTransferDraw {
     pub state: PayloadDrawState,
 }
 #[derive(Clone, Debug)]
+pub struct PayloadReferenceDraw {
+    pub payload: crate::world::blocks::payloads::PayloadRef,
+    pub transform: crate::world::blocks::payloads::render::PayloadTransform,
+    pub draw_body: bool,
+    pub command_index: usize,
+    pub state: PayloadDrawState,
+}
+#[derive(Clone, Debug)]
 pub struct PayloadHolderDraw {
     pub building: crate::world::BuildingRef,
     pub command_index: usize,
@@ -366,6 +374,7 @@ pub struct DrawList {
     pub builder_plans: Vec<BuilderPlanDraw>,
     pub payload_transfers: Vec<PayloadTransferDraw>,
     pub payload_holders: Vec<PayloadHolderDraw>,
+    pub payload_references: Vec<PayloadReferenceDraw>,
     pub z: f32,
     pub color: Color,
     pub mix: Color,
@@ -390,6 +399,7 @@ impl Default for DrawList {
             builder_plans: Vec::new(),
             payload_transfers: Vec::new(),
             payload_holders: Vec::new(),
+            payload_references: Vec::new(),
             z: 0.0,
             color: Color {
                 r: 1.0,
@@ -456,6 +466,17 @@ impl DrawList {
             z_transform: self.z_transform,
         });
     }
+    pub fn defer_payload(
+        &mut self,
+        payload: &crate::world::blocks::payloads::PayloadRef,
+        transform: crate::world::blocks::payloads::render::PayloadTransform,
+        draw_body: bool,
+    ) {
+        self.payload_references.push(PayloadReferenceDraw {
+            payload: payload.clone(), transform, draw_body,
+            command_index: self.commands.len(), state: PayloadDrawState::capture(self),
+        });
+    }
     pub fn defer_payload_transfer(
         &mut self,
         data: std::rc::Rc<crate::world::blocks::payloads::payload_mass_driver::PayloadMassDriverData>,
@@ -487,6 +508,12 @@ impl DrawList {
         }
         self.builder_plans.append(&mut submission.builder_plans);
         self.builder_plans.sort_by_key(|request| request.command_index);
+        for request in &mut self.payload_references {
+            if request.command_index > index { request.command_index += count; }
+        }
+        for request in &mut submission.payload_references { request.command_index += index; }
+        self.payload_references.append(&mut submission.payload_references);
+        self.payload_references.sort_by_key(|request| request.command_index);
         self.lights.append(&mut submission.lights);
         self.underwater_draw.append(&mut submission.underwater_draw);
         for request in &mut submission.world_requests { request.command_index += index; }

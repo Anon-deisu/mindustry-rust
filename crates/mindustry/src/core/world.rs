@@ -40,7 +40,7 @@ pub struct World {
     pub tiles: Tiles,
     pub buildings: BTreeMap<EntityId, Building>,
     /// Removed objects remain in their original complete state bundle while referenced.
-    pub retired_buildings: BTreeMap<u64, crate::world::blocks::payloads::BuildPayload>,
+    pub retired_buildings: BTreeMap<u64, crate::world::blocks::payloads::BuildingOwnedState>,
     pub block_indexer: crate::ai::BlockIndexer,
     /// Tile's original static tileSet/staleGraphs, shared by changeBuild and setTeams.
     pub team_change_scratch: crate::world::blocks::power::team_change::TeamChangeScratch,
@@ -57,8 +57,8 @@ pub struct World {
     pub item_count: usize,
     pub liquid_count: usize,
     pub team_entries: crate::type_::TeamEntryStore,
-    pub items: Vec<crate::type_::Item>,
-    pub liquids: Vec<crate::type_::Liquid>,
+    pub items: crate::type_::ItemStore,
+    pub liquids: crate::type_::LiquidStore,
     pub unit_commands: Vec<crate::ai::unit_command::UnitCommand>,
     pub unit_stances: crate::ai::unit_stance::UnitStances,
     pub rng: crate::arc::math::Rand,
@@ -86,14 +86,19 @@ pub struct World {
     generating: bool,
     invalid_map: bool,
     pub events: Vec<WorldEvent>,
+    pub(crate) tile_pre_change_event: crate::game::event_type::TilePreChangeEvent,
+    pub(crate) tile_change_event: crate::game::event_type::TileChangeEvent,
+    pub(crate) build_damage_event: crate::game::event_type::BuildDamageEvent,
+    pub(crate) build_team_change_event: crate::game::event_type::BuildTeamChangeEvent,
     floor_change_event: crate::game::event_type::TileFloorChangeEvent,
     overlay_change_event: crate::game::event_type::TileOverlayChangeEvent,
 }
 
 /// Tile.setBlock evaluates its supplier after the previous tile callbacks.
 enum BuildingSupplier {
-    Owned(crate::world::blocks::payloads::BuildPayload),
+    Owned(crate::world::blocks::payloads::BuildingOwnedState),
     Retained(crate::world::BuildingRef),
+    Payload(crate::world::blocks::payloads::PayloadRef),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -133,8 +138,8 @@ impl World {
             item_count,
             liquid_count,
             team_entries: crate::type_::TeamEntryStore::default(),
-            items: Vec::new(),
-            liquids: Vec::new(),
+            items: crate::type_::ItemStore::default(),
+            liquids: crate::type_::LiquidStore::default(),
             unit_commands: Vec::new(),
             unit_stances: crate::ai::unit_stance::UnitStances::default(),
             rng: crate::arc::math::Rand::new(
@@ -167,6 +172,10 @@ impl World {
             generating: false,
             invalid_map: false,
             events: Vec::new(),
+            tile_pre_change_event: crate::game::event_type::TilePreChangeEvent::default(),
+            tile_change_event: crate::game::event_type::TileChangeEvent::default(),
+            build_damage_event: crate::game::event_type::BuildDamageEvent::default(),
+            build_team_change_event: crate::game::event_type::BuildTeamChangeEvent::default(),
             floor_change_event: crate::game::event_type::TileFloorChangeEvent::default(),
             overlay_change_event: crate::game::event_type::TileOverlayChangeEvent::default(),
         }
@@ -464,7 +473,8 @@ impl World {
         frame.fire_event(
             self,
             access,
-            &mut crate::game::event_type::WorldLoadEndEvent,
+            combat,
+            &mut crate::game::event_type::WorldLoadEndEvent::new(),
             None,
             None,
         )?;
@@ -495,7 +505,8 @@ impl World {
         frame.fire_event(
             self,
             access,
-            &mut crate::game::event_type::WorldLoadEvent,
+            combat,
+            &mut crate::game::event_type::WorldLoadEvent::new(),
             None,
             None,
         )
@@ -592,7 +603,7 @@ impl World {
         block: ContentRef,
         team: TeamId,
         rotation: i32,
-        existing: Option<crate::world::blocks::payloads::BuildPayload>,
+        existing: Option<crate::world::blocks::payloads::BuildingOwnedState>,
         combat: &mut crate::entities::CombatWorld,
         access: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
@@ -618,6 +629,20 @@ impl World {
         self.change_block(
             x, y, block, team, rotation, Some(BuildingSupplier::Retained(reference.clone())),
             true, combat, access, frame, None,
+        )
+    }
+    /// Payload placement keeps the original receiver registered until its supplier runs.
+    pub fn set_block_from_payload(
+        &mut self, x: i32, y: i32, block: ContentRef, team: TeamId, rotation: i32,
+        payload: &crate::world::blocks::payloads::PayloadRef,
+        combat: &mut crate::entities::CombatWorld,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        detached_unit: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<Option<EntityId>> {
+        self.change_block(
+            x, y, block, team, rotation, Some(BuildingSupplier::Payload(payload.clone())),
+            true, combat, access, frame, detached_unit,
         )
     }
     fn change_block(
@@ -687,12 +712,12 @@ impl World {
         }
         let team = self.blocks.resolve(&block_ref).force_team.unwrap_or(team);
         if !self.generating && (!self.resolve_tile(&original_tile).is_editor_tile() || frame.state.is_game()) {
+            let mut event = self.tile_pre_change_event.clone();
             frame.fire_event(
                 self,
                 access,
-                &mut TilePreChangeEvent {
-                    tile: Some(original_tile.clone()),
-                },
+                combat,
+                event.set(original_tile.clone()),
                 detached_unit.as_deref_mut(),
                 None,
             )?;
@@ -714,14 +739,21 @@ impl World {
             let existing = existing.map(|supplier| match supplier {
                 BuildingSupplier::Owned(payload) => payload,
                 BuildingSupplier::Retained(reference) => {
-                    self.retired_buildings.remove(&reference.object_id()).unwrap()
+                    self.take_building_owned_state(&reference).0
+                }
+                BuildingSupplier::Payload(payload) => {
+                    let reference = match &*payload.borrow() {
+                        crate::world::blocks::payloads::Payload::Build(payload) => payload.build.clone(),
+                        crate::world::blocks::payloads::Payload::Unit(_) => unreachable!("BuildPayload.place supplier"),
+                    };
+                    self.take_building_owned_state(&reference).0
                 }
             });
             let mut restored_states = None;
             let block = self.blocks.resolve(&block_ref);
             let mut building = match existing {
                 Some(payload) => {
-                    let crate::world::blocks::payloads::BuildPayload {
+                    let crate::world::blocks::payloads::BuildingOwnedState {
                         build: mut building,
                         production,
                         defense,
@@ -740,7 +772,7 @@ impl World {
                 None => {
                     let id = crate::entities::entity_group::next_id();
                     let mut building =
-                        Building::new(block, team, (self.item_count, self.liquid_count), id);
+                        Building::new(block, team, (self.item_count, self.liquid_count), id, &self.liquids);
                     building.set_id(id);
                     building
                 }
@@ -796,6 +828,7 @@ impl World {
                     self.time,
                     &mut self.rng,
                     access.world,
+                    &self.processors.registry.item_builtin_reference(crate::content::Items::COPPER),
                     &self.declared_sounds,
                 );
                 self.payloads
@@ -838,7 +871,7 @@ impl World {
             if self.logistics.definitions.get(&building_block.object_id()).is_some_and(|definition| {
                 matches!(&*definition.borrow(), LogisticsBlock::Core(_))
             }) {
-                core_lifecycle::created(self, access, frame, &reference, detached_unit.as_deref_mut(), None)?;
+                core_lifecycle::created(self, access, combat, frame, &reference, detached_unit.as_deref_mut(), None)?;
             }
             // Java assigns Tile.build only after Building.init/created returns.
             self.resolve_tile_mut(&original_tile).build = Some(reference.clone());
@@ -853,7 +886,7 @@ impl World {
                 }
                 if has_liquids {
                     building.liquids =
-                        Some(crate::world::modules::LiquidModule::new(self.liquid_count));
+                        Some(crate::world::modules::LiquidModule::new(self.liquid_count, self.liquids.current_ref(0)));
                 }
                 if has_power {
                     let graph = crate::world::blocks::power::PowerGraph::new();
@@ -943,12 +976,12 @@ impl World {
             self.block_indexer = indexer;
             self.tile_changes = self.tile_changes.wrapping_add(1);
             self.events.push(WorldEvent::TileChanged(original_tile.pos()));
+            let mut event = self.tile_change_event.clone();
             frame.fire_event(
                 self,
                 access,
-                &mut TileChangeEvent {
-                    tile: Some(original_tile.clone()),
-                },
+                combat,
+                event.set(original_tile.clone()),
                 detached_unit.as_deref_mut(),
                 None,
             )?;
@@ -986,7 +1019,7 @@ impl World {
         access: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         detached_unit: Option<&mut crate::entities::Unit>,
-    ) -> std::io::Result<Option<crate::world::blocks::payloads::BuildPayload>> {
+    ) -> std::io::Result<Option<crate::world::blocks::payloads::BuildingOwnedState>> {
         self.take_building_bundle_with_context(id, combat, access, frame, detached_unit)
     }
     fn detach_building_bundle<E>(
@@ -995,10 +1028,10 @@ impl World {
         changing: Option<crate::world::TileRef>,
         units: &mut crate::entities::UnitCombatAccess<'_>,
         mut detached_unit: Option<&mut crate::entities::Unit>,
-        bullets: &[crate::entities::bullet::BulletDefinition],
+        combat: &mut crate::entities::CombatWorld,
         detached_turrets: &[crate::core::runtime_context::BorrowedTurretState<'_>],
-        mut observe: impl FnMut(&mut World, &mut crate::entities::UnitCombatAccess<'_>, Option<&mut crate::entities::Unit>, crate::world::blocks::defense::block_unit_world::BuildingRemovalStep) -> Result<(), E>,
-    ) -> Result<Option<crate::world::blocks::payloads::BuildPayload>, E> {
+        mut observe: impl FnMut(&mut World, &mut crate::entities::UnitCombatAccess<'_>, &mut crate::entities::CombatWorld, Option<&mut crate::entities::Unit>, crate::world::blocks::defense::block_unit_world::BuildingRemovalStep) -> Result<(), E>,
+    ) -> Result<Option<crate::world::blocks::payloads::BuildingOwnedState>, E> {
         use crate::world::blocks::defense::block_unit_world::{BuildingRemovalStep as Step, proximity_buildings};
         let Some(building) = self.buildings.get(&id) else { return Ok(None); };
         let position = building.tile;
@@ -1038,14 +1071,14 @@ impl World {
                 self, units, other_ref, detached_unit.as_deref_mut(), None,
             );
             other.proximity.retain(|other| other != &reference);
-            observe(self, units, detached_unit.as_deref_mut(), Step::ProximityUpdate(other_ref.clone()))?;
+            observe(self, units, combat, detached_unit.as_deref_mut(), Step::ProximityUpdate(other_ref.clone()))?;
         }
         self.buildings.get_mut(&id).unwrap().proximity.clear();
         if !self.generating {
             let mut indexer = std::mem::take(&mut self.block_indexer);
             indexer.remove_index_with(self, &BuildingIndexContext::new(self, units.world)
                 .with_detached(&[&self.buildings[&id]], detached_unit.as_deref().as_slice(), &[]), self.resolve_tile(&original_center),
-                bullets, detached_turrets);
+                &combat.bullet_types, detached_turrets);
             self.block_indexer = indexer;
         }
         // Tile.preChanged clears every linked non-target tile with its own
@@ -1054,13 +1087,13 @@ impl World {
             let Some(tile) = self.tile(x + dx + offset, y + dy + offset) else { continue; };
             let other_tile = tile.object_ref();
             if changing.as_ref() == Some(&other_tile) { continue; }
-            observe(self, units, detached_unit.as_deref_mut(), Step::BeforeTile(other_tile.clone()))?;
+            observe(self, units, combat, detached_unit.as_deref_mut(), Step::BeforeTile(other_tile.clone()))?;
             let air = self.block_ref(crate::content::Blocks::AIR);
             let tile = self.resolve_tile_mut(&other_tile);
             tile.block = air;
             tile.build = None;
             tile.data = 0;
-            observe(self, units, detached_unit.as_deref_mut(), Step::AfterTile(other_tile))?;
+            observe(self, units, combat, detached_unit.as_deref_mut(), Step::AfterTile(other_tile))?;
         }}
         let defense = Some(Box::new(self.defense.remove_state(&self.buildings[&id])));
         let production = self.production.detach_payload_state(id).map(Box::new);
@@ -1084,12 +1117,12 @@ impl World {
         let construction = self.construction.states.remove(&id).map(Box::new);
         let cargo = self.cargo.remove_state(&reference);
         let object_id = building.object_id;
-        self.retain_removed_building(crate::world::blocks::payloads::BuildPayload { build: building, production, defense, logistics, logic, payloads, construction, cargo });
+        self.retain_removed_building(crate::world::blocks::payloads::BuildingOwnedState { build: building, production, defense, logistics, logic, payloads, construction, cargo });
         let changed = changing.as_ref().unwrap_or(&original_center).pos();
         let (changed_x, changed_y) = ((changed >> 16) as i16 as i32, changed as i16 as i32);
         let iterator = self.begin_tile_edge_rebuild(changed_x, changed_y, size);
         while let Some(reference) = self.team_change_scratch.next_tile(iterator) {
-            observe(self, units, detached_unit.as_deref_mut(), Step::ProximityRebuild(reference))?;
+            observe(self, units, combat, detached_unit.as_deref_mut(), Step::ProximityRebuild(reference))?;
         }
         self.events.push(WorldEvent::BuildingRemoved(id));
         Ok(self.retired_buildings.remove(&object_id))
@@ -1103,7 +1136,7 @@ impl World {
         units: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         detached_unit: Option<&mut crate::entities::Unit>,
-    ) -> std::io::Result<Option<crate::world::blocks::payloads::BuildPayload>> {
+    ) -> std::io::Result<Option<crate::world::blocks::payloads::BuildingOwnedState>> {
         self.take_building_bundle_for_change_with_context(id, None, combat, units, frame, detached_unit)
     }
     fn take_building_bundle_for_change_with_context(
@@ -1114,14 +1147,20 @@ impl World {
         units: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         mut detached_unit: Option<&mut crate::entities::Unit>,
-    ) -> std::io::Result<Option<crate::world::blocks::payloads::BuildPayload>> {
+    ) -> std::io::Result<Option<crate::world::blocks::payloads::BuildingOwnedState>> {
         use crate::world::blocks::defense::block_unit_world::BuildingRemovalStep as Step;
         if !self.buildings.contains_key(&id) { return Ok(None); }
         let center_tile = self.buildings[&id].tile_ref().clone();
         let center = center_tile.pos();
         if changing.is_none() && !self.generating {
-            frame.fire_event(self, units, &mut crate::game::event_type::TilePreChangeEvent { tile: Some(center_tile.clone()) }, detached_unit.as_deref_mut(), None)?;
+            let mut event = self.tile_pre_change_event.clone();
+            frame.fire_event(self, units, combat, event.set(center_tile.clone()), detached_unit.as_deref_mut(), None)?;
         }
+        let removed_reference = self.buildings[&id].object_ref();
+        crate::world::blocks::payloads::removal::on_removed(
+            self, combat, units, frame, &removed_reference,
+            detached_unit.as_deref_mut(), None,
+        )?;
         self.defense.building_on_removed(&self.buildings[&id], &self.timers, frame);
         crate::world::blocks::units::UnitDefinition::removed_access(self, units, id, detached_unit.as_deref_mut());
         let position = self.buildings[&id].tile;
@@ -1134,27 +1173,28 @@ impl World {
             self.logistics.states.insert_for(&reference, position, runtime);
             self.buildings.insert(id, building);
         }
-        let bullets = &combat.bullet_types;
         // Copy only the reference directory so callbacks can reborrow the frame.
         let detached_turrets = frame.detached_turrets.clone();
-        let payload = self.detach_building_bundle(id, Some(changing.clone().unwrap_or_else(|| center_tile.clone())), units, detached_unit.as_deref_mut(), bullets, &detached_turrets, |world, units, mut detached_unit, step| {
+        let payload = self.detach_building_bundle(id, Some(changing.clone().unwrap_or_else(|| center_tile.clone())), units, detached_unit.as_deref_mut(), combat, &detached_turrets, |world, units, combat, mut detached_unit, step| {
             match step {
                 Step::ProximityUpdate(reference) => world.building_proximity_updated_ref(&reference, units, frame),
                 Step::ProximityRebuild(reference) => {
                     world.update_building_proximity_ref(&reference, units, frame);
                 }
                 Step::BeforeTile(position) if !world.generating => {
-                    frame.fire_event(world, units, &mut crate::game::event_type::TilePreChangeEvent { tile: Some(position.clone()) }, detached_unit.as_deref_mut(), None)?;
+                    let mut event = world.tile_pre_change_event.clone();
+                    frame.fire_event(world, units, combat, event.set(position.clone()), detached_unit.as_deref_mut(), None)?;
                 }
                 Step::AfterTile(position) if !world.generating => {
                     let mut indexer = std::mem::take(&mut world.block_indexer);
                     indexer.add_index(world, &BuildingIndexContext::new(world, units.world)
                         .with_detached(&[], detached_unit.as_deref().as_slice(), &[]), world.resolve_tile(&position),
-                        bullets, &detached_turrets);
+                        &combat.bullet_types, &detached_turrets);
                     world.block_indexer = indexer;
                     world.tile_changes = world.tile_changes.wrapping_add(1);
                     world.events.push(WorldEvent::TileChanged(position.pos()));
-                    frame.fire_event(world, units, &mut crate::game::event_type::TileChangeEvent { tile: Some(position.clone()) }, detached_unit.as_deref_mut(), None)?;
+                    let mut event = world.tile_change_event.clone();
+                    frame.fire_event(world, units, combat, event.set(position.clone()), detached_unit.as_deref_mut(), None)?;
                 }
                 Step::BeforeTile(_) | Step::AfterTile(_) => {}
             }
@@ -1168,7 +1208,8 @@ impl World {
         if changing.is_none() && !self.generating {
             self.tile_changes = self.tile_changes.wrapping_add(1);
             self.events.push(WorldEvent::TileChanged(center));
-            frame.fire_event(self, units, &mut crate::game::event_type::TileChangeEvent { tile: Some(center_tile.clone()) }, detached_unit, None)?;
+            let mut event = self.tile_change_event.clone();
+            frame.fire_event(self, units, combat, event.set(center_tile.clone()), detached_unit, None)?;
         }
         Ok(object.and_then(|object| self.retired_buildings.remove(&object)))
     }
@@ -1217,8 +1258,13 @@ impl World {
         let position = center_tile.pos();
         let reference = building.object_ref();
         if !self.generating {
-            frame.fire_event(self, units, &mut crate::game::event_type::TilePreChangeEvent { tile: Some(center_tile.clone()) }, detached_unit.as_deref_mut(), Some(building))?;
+            let mut event = self.tile_pre_change_event.clone();
+            frame.fire_event(self, units, combat, event.set(center_tile.clone()), detached_unit.as_deref_mut(), Some(building))?;
         }
+        crate::world::blocks::payloads::removal::on_removed(
+            self, combat, units, frame, &reference,
+            detached_unit.as_deref_mut(), Some(building),
+        )?;
         self.defense.building_on_removed(building, &self.timers, frame);
         crate::world::blocks::units::UnitDefinition::removed_ref_access(self, units, &building.object_ref(), detached_unit.as_deref_mut());
         if matches!(self.logistics.states.get_ref(&reference), Some(crate::world::blocks::distribution::runtime::LogisticsState::Core(_))) {
@@ -1227,26 +1273,28 @@ impl World {
             crate::world::blocks::storage::core_lifecycle::on_removed(self, units, frame.state, building, core);
             self.logistics.states.insert_for(&reference, position, runtime);
         }
-        let bullets = &combat.bullet_types;
         // The directory entries still borrow the original live turret states.
         let detached_turrets = frame.detached_turrets.clone();
-        self.remove_detached_building_inner(building, units, detached_unit.as_deref_mut(), bullets, &detached_turrets, |world, building, units, mut detached_unit, step| {
+        self.remove_detached_building_inner(building, units, detached_unit.as_deref_mut(), combat, &detached_turrets, |world, building, units, combat, mut detached_unit, step| {
             match step {
                 Step::ProximityUpdate(reference) => world.building_proximity_updated_ref(&reference, units, frame),
                 Step::ProximityRebuild(reference) => {
                     world.update_building_proximity_ref(&reference, units, frame);
                 }
-                Step::BeforeTile(position) if !world.generating => frame.fire_event(world, units,
-                    &mut crate::game::event_type::TilePreChangeEvent { tile: Some(position.clone()) }, detached_unit.as_deref_mut(), Some(building))?,
+                Step::BeforeTile(position) if !world.generating => {
+                    let mut event = world.tile_pre_change_event.clone();
+                    frame.fire_event(world, units, combat, event.set(position.clone()), detached_unit.as_deref_mut(), Some(building))?;
+                }
                 Step::AfterTile(position) if !world.generating => {
                     let mut indexer = std::mem::take(&mut world.block_indexer);
                     indexer.add_index(world, &BuildingIndexContext::new(world, units.world)
                         .with_detached(&[building], detached_unit.as_deref().as_slice(), &[]), world.resolve_tile(&position),
-                        bullets, &detached_turrets);
+                        &combat.bullet_types, &detached_turrets);
                     world.block_indexer = indexer;
                     world.tile_changes = world.tile_changes.wrapping_add(1);
                     world.events.push(WorldEvent::TileChanged(position.pos()));
-                    frame.fire_event(world, units, &mut crate::game::event_type::TileChangeEvent { tile: Some(position.clone()) }, detached_unit.as_deref_mut(), Some(building))?;
+                    let mut event = world.tile_change_event.clone();
+                    frame.fire_event(world, units, combat, event.set(position.clone()), detached_unit.as_deref_mut(), Some(building))?;
                 }
                 Step::BeforeTile(_) | Step::AfterTile(_) => {},
             }
@@ -1255,7 +1303,8 @@ impl World {
         if !self.generating {
             self.tile_changes = self.tile_changes.wrapping_add(1);
             self.events.push(WorldEvent::TileChanged(position));
-            frame.fire_event(self, units, &mut crate::game::event_type::TileChangeEvent { tile: Some(center_tile.clone()) }, detached_unit, Some(building))?;
+            let mut event = self.tile_change_event.clone();
+            frame.fire_event(self, units, combat, event.set(center_tile.clone()), detached_unit, Some(building))?;
         }
         Ok(())
     }
@@ -1263,9 +1312,9 @@ impl World {
         &mut self, building: &mut Building,
         units: &mut crate::entities::UnitCombatAccess<'_>,
         mut detached_unit: Option<&mut crate::entities::Unit>,
-        bullets: &[crate::entities::bullet::BulletDefinition],
+        combat: &mut crate::entities::CombatWorld,
         detached_turrets: &[crate::core::runtime_context::BorrowedTurretState<'_>],
-        mut observe: impl FnMut(&mut World, &mut Building, &mut crate::entities::UnitCombatAccess<'_>, Option<&mut crate::entities::Unit>, crate::world::blocks::defense::block_unit_world::BuildingRemovalStep) -> Result<(), E>,
+        mut observe: impl FnMut(&mut World, &mut Building, &mut crate::entities::UnitCombatAccess<'_>, &mut crate::entities::CombatWorld, Option<&mut crate::entities::Unit>, crate::world::blocks::defense::block_unit_world::BuildingRemovalStep) -> Result<(), E>,
     ) -> Result<(), E> {
         use crate::world::blocks::defense::block_unit_world::BuildingRemovalStep as Step;
         let id = building.id;
@@ -1303,25 +1352,25 @@ impl World {
                 self, units, other_ref, detached_unit.as_deref_mut(), None,
             );
             other.proximity.retain(|other| other != &reference);
-            observe(self, building, units, detached_unit.as_deref_mut(), Step::ProximityUpdate(other_ref.clone()))?;
+            observe(self, building, units, combat, detached_unit.as_deref_mut(), Step::ProximityUpdate(other_ref.clone()))?;
         }
         building.proximity.clear();
         if !self.generating {
             let mut indexer = std::mem::take(&mut self.block_indexer);
             indexer.remove_index_with(self, &BuildingIndexContext::new(self, units.world)
                 .with_detached(&[building], detached_unit.as_deref().as_slice(), &[]), self.resolve_tile(building.tile_ref()),
-                bullets, detached_turrets);
+                &combat.bullet_types, detached_turrets);
             self.block_indexer = indexer;
         }
         for dx in 0..size { for dy in 0..size {
             let Some(tile) = self.tile(x + dx + offset, y + dy + offset) else { continue; };
             let other_tile = tile.object_ref();
             if &other_tile == building.tile_ref() { continue; }
-            observe(self, building, units, detached_unit.as_deref_mut(), Step::BeforeTile(other_tile.clone()))?;
+            observe(self, building, units, combat, detached_unit.as_deref_mut(), Step::BeforeTile(other_tile.clone()))?;
             let air = self.block_ref(crate::content::Blocks::AIR);
             let tile = self.resolve_tile_mut(&other_tile);
             tile.block = air; tile.build = None; tile.data = 0;
-            observe(self, building, units, detached_unit.as_deref_mut(), Step::AfterTile(other_tile))?;
+            observe(self, building, units, combat, detached_unit.as_deref_mut(), Step::AfterTile(other_tile))?;
         }}
         if building.added {
             self.building_group.remove(id);
@@ -1337,7 +1386,7 @@ impl World {
         }
         let iterator = self.begin_tile_edge_rebuild(x, y, size);
         while let Some(reference) = self.team_change_scratch.next_tile(iterator) {
-            observe(self, building, units, detached_unit.as_deref_mut(), Step::ProximityRebuild(reference))?;
+            observe(self, building, units, combat, detached_unit.as_deref_mut(), Step::ProximityRebuild(reference))?;
         }
         self.events.push(WorldEvent::BuildingRemoved(id));
         Ok(())
@@ -1360,7 +1409,7 @@ impl World {
         let id = building.id;
         let position = building.tile;
         let reference = building.object_ref();
-        let payload = crate::world::blocks::payloads::BuildPayload {
+        let payload = crate::world::blocks::payloads::BuildingOwnedState {
             build: building,
             production: self.production.detach_payload_state(id).map(Box::new),
             defense: Some(Box::new(crate::world::blocks::defense::runtime::DefensePayloadState {
@@ -1380,21 +1429,24 @@ impl World {
     pub fn set_floor(
         &mut self, x: i32, y: i32, id: ContentId,
         access: &mut crate::entities::UnitCombatAccess<'_>,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
-        self.set_floor_ref(x, y, self.block_ref(id), access, frame)
+        self.set_floor_ref(x, y, self.block_ref(id), access, combat, frame)
     }
     pub fn set_floor_ref(
         &mut self, x: i32, y: i32, floor: ContentRef,
         access: &mut crate::entities::UnitCombatAccess<'_>,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
         let tile = self.tiles.getn(x, y).object_ref();
-        self.set_floor_on_tile(&tile, floor, access, frame, None)
+        self.set_floor_on_tile(&tile, floor, access, combat, frame, None)
     }
     pub fn set_floor_on_tile(
         &mut self, source: &crate::world::TileRef, floor: ContentRef,
         access: &mut crate::entities::UnitCombatAccess<'_>,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         mut detached_unit: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<()> {
@@ -1413,7 +1465,7 @@ impl World {
             self.building_proximity_updated_ref(&building, access, frame);
         }
         if !self.generating && !frame.state.is_editor() {
-            let status_damage = |id: ContentId| access.world.status_effects[id as usize].damage;
+            let status_damage = |reference: &crate::type_::StatusEffectRef| access.world.status_effects.resolve(reference).damage;
             let building_solid = |building: &Building| self.defense.check_solid(building)
                 .unwrap_or_else(|| building.check_solid());
             let adapter = crate::ai::WorldPathAdapter {
@@ -1429,7 +1481,7 @@ impl World {
             // Tile.floorChange is one reusable event, including across nested setters.
             let mut event = self.floor_change_event.clone();
             event.set(source.clone(), previous.clone(), floor);
-            frame.fire_event(self, access, &mut event, detached_unit.as_deref_mut(), None)?;
+            frame.fire_event(self, access, combat, &mut event, detached_unit.as_deref_mut(), None)?;
         }
         if self.resolve_tile(source).floor != previous {
             crate::world::blocks::environment::EnvironmentRuntime::floor_changed_on_tile(
@@ -1441,31 +1493,35 @@ impl World {
     pub fn set_overlay(
         &mut self, x: i32, y: i32, id: ContentId,
         access: &mut crate::entities::UnitCombatAccess<'_>,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
-        self.set_overlay_ref(x, y, self.block_ref(id), access, frame)
+        self.set_overlay_ref(x, y, self.block_ref(id), access, combat, frame)
     }
     pub fn set_overlay_ref(
         &mut self, x: i32, y: i32, overlay: ContentRef,
         access: &mut crate::entities::UnitCombatAccess<'_>,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
         let tile = self.tiles.getn(x, y).object_ref();
-        self.set_overlay_on_tile(&tile, overlay, access, frame, None)
+        self.set_overlay_on_tile(&tile, overlay, access, combat, frame, None)
     }
     pub fn set_overlay_on_tile(
         &mut self, source: &crate::world::TileRef, overlay: ContentRef,
         access: &mut crate::entities::UnitCombatAccess<'_>,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         detached_unit: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<()> {
-        self.set_overlay_on_tile_with_recache(source, overlay, access, frame, detached_unit, true)
+        self.set_overlay_on_tile_with_recache(source, overlay, access, combat, frame, detached_unit, true)
     }
     /// The same Tile.setOverlay body with EditorTile.recache's actual override.
     /// The editor passes false only in its normal, non-loading edit branch.
     pub fn set_overlay_on_tile_with_recache(
         &mut self, source: &crate::world::TileRef, overlay: ContentRef,
         access: &mut crate::entities::UnitCombatAccess<'_>,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         mut detached_unit: Option<&mut crate::entities::Unit>,
         recache: bool,
@@ -1482,7 +1538,7 @@ impl World {
         if !self.generating {
             let mut event = self.overlay_change_event.clone();
             event.set(source.clone(), previous, self.resolve_tile(source).overlay.clone());
-            frame.fire_event(self, access, &mut event, detached_unit.as_deref_mut(), None)?;
+            frame.fire_event(self, access, combat, &mut event, detached_unit.as_deref_mut(), None)?;
         }
         if !self.generating {
             if let Some(building) = self.resolve_tile(source).build.clone() {
@@ -1496,12 +1552,12 @@ impl World {
         frame: &crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> f32 {
         let tile = self.resolve_tile(source);
-        if let Some(sector_id) = frame.state.rules.sector {
+        if let Some(sector_id) = frame.state.rules.borrow().sector {
             let planet = frame.services.planets.iter().find(|planet| planet.id == sector_id.planet).unwrap();
-            self.get_darkness_sector(tile.x as i32, tile.y as i32, &frame.state.rules,
-                &planet.sectors[sector_id.id as usize], planet)
+            self.get_darkness_sector(tile.x as i32, tile.y as i32, &frame.state.rules.borrow(),
+                &planet.sectors[sector_id.id as usize].borrow(), planet)
         } else {
-            self.get_darkness(tile.x as i32, tile.y as i32, &frame.state.rules)
+            self.get_darkness(tile.x as i32, tile.y as i32, &frame.state.rules.borrow())
         }
     }
     fn recache_terrain_tile(

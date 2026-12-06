@@ -20,4 +20,5 @@ pub mod unit_hover_view;
 pub mod placement_flow;
 
 pub mod performance_fragment;
+pub mod console_fragment;
 pub mod hud_unit_info;

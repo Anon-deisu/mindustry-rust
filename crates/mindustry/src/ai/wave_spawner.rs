@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/ai/WaveSpawner.java
 
 use crate::{
-    ContentId, EntityId, TeamId, TilePosition,
+    EntityId, TeamId, TilePosition,
     arc::math::{Angles, Mathf, Vec2},
     core::World,
     ctype::ContentRef,
@@ -17,7 +17,7 @@ pub trait WaveSpawnHost {
     fn unit_world(&self) -> &UnitWorld;
     fn unit_flying(&self, unit_type: &ContentRef) -> bool;
     fn campaign_enemy_spawn_multiplier(&self, state: &GameState) -> f32;
-    fn boss_status(&self) -> ContentId;
+    fn boss_status(&self) -> crate::type_::StatusEffectRef;
     fn core_command_position(&self, world: &World, core: &Building) -> Option<CommandPositionRef>;
     fn shockwave(
         &mut self,
@@ -46,7 +46,7 @@ pub trait WaveSpawnHost {
 
 /// Unit access for the standard wave-spawn customization callback.
 pub trait WaveSpawnUnit {
-    fn apply_status(&mut self, effect: ContentId, duration: f32);
+    fn apply_status(&mut self, effect: &crate::type_::StatusEffectRef, duration: f32);
     fn unloaded(&mut self);
 }
 
@@ -149,8 +149,8 @@ impl WaveSpawner {
             && self.spawns.iter().any(|reference| {
                 let tile = world.resolve_tile(reference);
                 let (dx, dy) = (tile.worldx() - x, tile.worldy() - y);
-                Mathf::sqrt(dx * dx + dy * dy) < state.rules.drop_zone_radius
-                    && player_team != state.rules.wave_team
+                Mathf::sqrt(dx * dx + dy * dy) < state.rules.borrow().drop_zone_radius
+                    && player_team != state.rules.borrow().wave_team
             })
     }
 
@@ -176,14 +176,15 @@ impl WaveSpawner {
                 });
             }
         }
-        if state.rules.waves_spawn_at_cores
-            && state.rules.attack_mode
-            && state.teams.is_active(state.rules.wave_team, &state.rules)
-            && !state.teams.player_cores(&state.rules).is_empty()
+        if state.rules.borrow().waves_spawn_at_cores
+            && state.rules.borrow().attack_mode
+            && state.teams.is_active(state.rules.borrow().wave_team, &state.rules.borrow())
+            && !state.teams.player_cores(&state.rules.borrow()).is_empty()
         {
             let first =
-                world.resolve_building_ref(units, &state.teams.player_cores(&state.rules)[0], None);
-            for reference in state.teams.cores(state.rules.wave_team) {
+                world.resolve_building_ref(units, &state.teams.player_cores(&state.rules.borrow())[0], None);
+            let wave_team = state.rules.borrow().wave_team;
+            for reference in state.teams.cores(wave_team) {
                 let core = world.resolve_building_ref(units, reference, None);
                 if filter != -1 && filter != core.tile {
                     continue;
@@ -251,7 +252,7 @@ impl WaveSpawner {
                 continue;
             }
             let tile = world.resolve_tile(reference);
-            if !state.rules.air_use_spawns {
+            if !state.rules.borrow().air_use_spawns {
                 let angle = Angles::angle_between(
                     world.width() as f32 / 2.0,
                     world.height() as f32 / 2.0,
@@ -269,11 +270,12 @@ impl WaveSpawner {
                 result.push(Vec2::new(tile.worldx(), tile.worldy()));
             }
         }
-        if state.rules.waves_spawn_at_cores
-            && state.rules.attack_mode
-            && state.teams.is_active(state.rules.wave_team, &state.rules)
+        if state.rules.borrow().waves_spawn_at_cores
+            && state.rules.borrow().attack_mode
+            && state.teams.is_active(state.rules.borrow().wave_team, &state.rules.borrow())
         {
-            for reference in state.teams.cores(state.rules.wave_team) {
+            let wave_team = state.rules.borrow().wave_team;
+            for reference in state.teams.cores(wave_team) {
                 let core = world.resolve_building_ref(units, reference, None);
                 if filter != -1 && filter != core.tile {
                     continue;
@@ -326,13 +328,13 @@ impl WaveSpawner {
             while index < self.spawns.len() {
                 let spawn = world.resolve_tile(&self.spawns[index]);
                 let (x, y) = (spawn.worldx(), spawn.worldy());
-                let team = state.rules.wave_team;
-                let radius = state.rules.drop_zone_radius;
+                let team = state.rules.borrow().wave_team;
+                let radius = state.rules.borrow().drop_zone_radius;
                 host.shockwave(world, state, self, team, x, y, radius, 99_999_999.0)?;
                 index += 1;
             }
         }
-        let groups = state.rules.spawns.clone();
+        let groups = state.rules.borrow().spawns.clone();
         for group in groups.iter() {
             if group.borrow().unit_type_ref().is_none() {
                 continue;
@@ -404,7 +406,7 @@ impl WaveSpawner {
         y: f32,
         host: &mut H,
     ) -> std::io::Result<EntityId> {
-        let team = group.borrow().team.unwrap_or(state.rules.wave_team);
+        let team = group.borrow().team.unwrap_or(state.rules.borrow().wave_team);
         let rotation = Angles::angle_between(
             x,
             y,
@@ -419,8 +421,8 @@ impl WaveSpawner {
     /// callback, preserving the server-side spawnEffect order.
     pub fn spawn_effect<U: WaveSpawnUnit>(
         unit: &mut U,
-        unmoving: ContentId,
-        invincible: ContentId,
+        unmoving: &crate::type_::StatusEffectRef,
+        invincible: &crate::type_::StatusEffectRef,
         fire_spawn_event: impl FnOnce(&mut U),
         send_spawn_effect: impl FnOnce(&U),
     ) {

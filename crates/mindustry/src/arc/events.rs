@@ -9,7 +9,7 @@ use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     marker::PhantomData,
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 /// A lifetime family keeps listeners stored independently of the canonical state
@@ -38,7 +38,24 @@ impl<C: EventContext, E: 'static> Clone for EventListener<C, E> {
     }
 }
 
+/// A removal handle is weak: only the registered bus and an in-flight backing
+/// array keep a native listener alive. Native Events.clear releases JS roots.
+pub struct WeakEventListener<C: EventContext, E: 'static> {
+    callback: Weak<Callback<C>>,
+    event: PhantomData<fn() -> E>,
+}
+impl<C: EventContext, E: 'static> Clone for WeakEventListener<C, E> {
+    fn clone(&self) -> Self { Self { callback: self.callback.clone(), event: PhantomData } }
+}
+impl<C: EventContext, E: 'static> WeakEventListener<C, E> {
+    pub fn upgrade(&self) -> Option<EventListener<C, E>> {
+        self.callback.upgrade().map(|callback| EventListener { callback, event: PhantomData })
+    }
+}
 impl<C: EventContext, E: 'static> EventListener<C, E> {
+    pub fn downgrade(&self) -> WeakEventListener<C, E> {
+        WeakEventListener { callback: Rc::downgrade(&self.callback), event: PhantomData }
+    }
     pub fn new(
         listener: impl for<'a> Fn(&Events<C>, &mut C::Context<'a>, &mut E) -> Result<(), C::Error> + 'static,
     ) -> Self {
@@ -206,6 +223,17 @@ impl<C: EventContext> Events<C> {
         self.dispatch(&EventKey::Class(TypeId::of::<Class>()), context, event)
     }
 
+    /// Runtime class lookup used by the script host for Events.fire(Class, T).
+    /// The payload is still the caller's original event handle, not a copy of
+    /// its fields; each listener performs the same typed cast as fire_as.
+    pub fn fire_erased_class<'a>(
+        &self,
+        class: TypeId,
+        context: &mut C::Context<'a>,
+        event: &mut dyn Any,
+    ) -> Result<(), C::Error> {
+        self.dispatch(&EventKey::Class(class), context, event)
+    }
     pub fn fire_trigger<'a, T: Clone + Eq + Hash + 'static>(
         &self,
         context: &mut C::Context<'a>,

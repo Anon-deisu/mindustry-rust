@@ -123,7 +123,7 @@ pub fn build_metadata(
         ),
         (
             "rules",
-            serde_json::to_string(&state.rules.to_json(registry, blocks, building_position).map_err(invalid)?)
+            serde_json::to_string(&state.rules.borrow().to_json(registry, blocks, building_position).map_err(invalid)?)
                 .map_err(invalid)?,
         ),
         (
@@ -150,7 +150,7 @@ pub fn build_metadata(
             "nocores",
             state
                 .teams
-                .cores(state.rules.default_team)
+                .cores(state.rules.borrow().default_team)
                 .is_empty()
                 .to_string(),
         ),
@@ -158,7 +158,7 @@ pub fn build_metadata(
             "playerteam",
             context
                 .player
-                .map_or(state.rules.default_team, |player| player.team)
+                .map_or(state.rules.borrow().default_team, |player| player.team)
                 .to_string(),
         ),
         ("hasExternalAssets", context.has_external_assets.to_string()),
@@ -198,16 +198,16 @@ impl PendingRules {
         let Some(text) = &self.rule_string else {
             return Ok(());
         };
-        state.rules = super::json_io::read(text, registry, read).map_err(invalid)?;
-        if state.rules.spawns.is_empty() {
-            state.rules.spawns = waves.get(registry).map_err(invalid)?;
+        state.rules = crate::game::RulesRef::new(super::json_io::read(text, registry, read).map_err(invalid)?);
+        if state.rules.borrow().spawns.is_empty() {
+            state.rules.borrow_mut().spawns = waves.get(registry).map_err(invalid)?;
         }
         if let Some(sector) = context_sector {
-            state.rules.sector = Some(sector);
-            apply_planet_rules(sector, &mut state.rules)?;
+            state.rules.borrow_mut().sector = Some(sector);
+            apply_planet_rules(sector, &mut state.rules.borrow_mut())?;
         }
-        if state.rules.planet == Planets::SERPULO && state.rules.has_env(env::SCORCHING) {
-            state.rules.planet = Planets::EREKIR;
+        if state.rules.borrow().planet == Planets::SERPULO && state.rules.borrow().has_env(env::SCORCHING) {
+            state.rules.borrow_mut().planet = Planets::EREKIR;
         }
         Ok(())
     }
@@ -251,7 +251,7 @@ pub fn apply_metadata(
 textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
 ) -> io::Result<PendingRules> {
     state.wave = integer(tags, "wave", 0);
-    state.wavetime = float(tags, "wavetime", state.rules.wave_spacing);
+    state.wavetime = float(tags, "wavetime", state.rules.borrow().wave_spacing);
     // The source reads a float even though GameState.tick is a double.
     state.tick = f64::from(float(tags, "tick", 0.0));
     state.stats = GameStats::from_json(
@@ -275,6 +275,8 @@ textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
             apply_planet_rules,
             &crate::io::json_io::JsonReadContext { building: &|position| world.current_build_ref(position), marker_textures: textures, unit_internal: &|reference| units.resolve_unit_type(reference).internal },
         )?;
+        units.rules = state.rules.clone();
+        world.processors.rules = state.rules.clone();
     }
     if let Some(client) = client {
         // Vec2.tryFromString resets to zero on malformed or missing input in the fixed Arc source.
@@ -289,7 +291,7 @@ textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
             ContentType::Unit,
             tags.get("controlledType").map_or("<none>", String::as_str),
         ).map(|id| registry.unit_reference(id));
-        let team = integer(tags, "playerteam", i32::from(state.rules.default_team)) as u8;
+        let team = integer(tags, "playerteam", i32::from(state.rules.borrow().default_team)) as u8;
         if !client.network_client && team != DERELICT {
             client.player.set_team(team, world, units);
         }

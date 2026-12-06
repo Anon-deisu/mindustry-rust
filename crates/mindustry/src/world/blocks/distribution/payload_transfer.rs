@@ -9,7 +9,7 @@ use super::{
     conveyor::{CAPACITY, ITEM_SPACE},
     runtime::{LogisticsBlock, LogisticsState},
 };
-use crate::{ContentId, core::World, world::Building};
+use crate::{core::World, type_::ItemRef, world::Building};
 
 impl LogisticsState {
     /// PayloadLoader calls acceptItem(build, item), not acceptItem(loader, item).
@@ -18,7 +18,7 @@ impl LogisticsState {
         &self,
         world: &World,
         build: &Building,
-        item: ContentId,
+        item: &ItemRef,
         _item_context: ItemContext<'_>,
     ) -> Result<bool, &'static str> {
         let block = world.resolve_block(&build.block);
@@ -36,7 +36,7 @@ impl LogisticsState {
         let LogisticsBlock::Accelerator(config) = &*definition_body else {
                     unreachable!()
                 };
-                state.accept_item(config, world.resolve_block(&config.launch_block), build, item)
+                state.accept_item(config, world.resolve_block(&config.launch_block), build, item, &world.items)
             }
             Self::MassDriver(state) => {
                 let definition = world.logistics.definitions[&build.block.object_id()].clone();
@@ -53,7 +53,7 @@ impl LogisticsState {
         let LogisticsBlock::LaunchPad(config) = &*definition_body else {
                     unreachable!("LaunchPadBuild owns LaunchPad");
                 };
-                state.accept_item(config, block, build, item)
+                state.accept_item(config, block, build, item, &world.items)
             }
             Self::Storage { linked_core: None } => {
                 build.items.as_ref().unwrap().get(item) < block.item_capacity
@@ -131,7 +131,7 @@ impl LogisticsState {
         &mut self,
         world: &mut World,
         build: &mut Building,
-        item: ContentId,
+        item: &ItemRef,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> Result<(), &'static str> {
         match self {
@@ -160,35 +160,35 @@ impl LogisticsState {
                 state.add(index);
                 state.xs[index] = x;
                 state.ys[index] = if angle.abs() == 0 { 0.0 } else { 0.5 };
-                state.ids[index] = item;
+                state.ids[index] = Some(item.clone());
             }
             Self::Router(state) => {
                 build.handle_item(item);
-                state.last_item = Some(item);
+                state.last_item = Some(item.clone());
                 state.time = 0.0;
                 state.last_input = Some(build.tile);
             }
             Self::Duct(state) => {
-                state.current = Some(item);
+                state.current = Some(item.clone());
                 state.progress = -1.0;
                 state.received_direction = -1;
                 build.handle_item(item);
                 build.no_sleep();
             }
             Self::DuctRouter(state) => {
-                state.current = Some(item);
+                state.current = Some(item.clone());
                 state.progress = -1.0;
                 build.handle_item(item);
                 build.no_sleep();
             }
             Self::StackRouter(state) => {
-                state.router.current = Some(item);
+                state.router.current = Some(item.clone());
                 state.router.progress = -1.0;
                 build.handle_item(item);
                 build.no_sleep();
             }
             Self::OverflowDuct(state) => {
-                state.current = Some(item);
+                state.current = Some(item.clone());
                 state.progress = -1.0;
                 build.handle_item(item);
                 build.no_sleep();
@@ -246,7 +246,7 @@ impl LogisticsState {
         &self,
         world: &World,
         build: &mut Building,
-        liquid: ContentId,
+        liquid: &crate::ctype::ContentRef,
     ) -> Result<bool, &'static str> {
         Ok(match self {
             Self::LiquidVoid => build.enabled,
@@ -309,14 +309,14 @@ impl LogisticsState {
         })
     }
 
-    pub fn payload_handle_liquid(&mut self, build: &mut Building, liquid: ContentId, amount: f32) {
+    pub fn payload_handle_liquid(&mut self, build: &mut Building, liquid: &crate::ctype::ContentRef, amount: f32) {
         if matches!(self,Self::LiquidVoid) {crate::world::blocks::sandbox::LiquidVoid::handle_liquid(build,liquid,amount);}else{build.handle_liquid(liquid, amount);}
     }
     pub fn payload_remove_stack(
         &mut self,
         world: &mut World,
         build: &mut Building,
-        item: ContentId,
+        item: &ItemRef,
         amount: i32,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> Result<i32, &'static str> {

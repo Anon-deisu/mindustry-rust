@@ -5,7 +5,6 @@ use super::{UnitWorld, comp::weather_comp::WeatherState, weather_entities::Weath
 use crate::{
     ContentId, EntityId, TeamId,
     arc::{math::{Mathf, Vec2}, util::noise::Noise},
-    content::StatusEffects,
     core::{World, runtime_context::UnitFrameContext},
     ctype::ContentRef,
     type_::{Weather, weather::WeatherKind},
@@ -71,7 +70,6 @@ impl WeatherWorld {
         }
     }
     pub fn update_ref(
-        &mut self,
         world: &mut World,
         combat: &mut super::CombatWorld,
         units: &mut UnitWorld,
@@ -89,7 +87,7 @@ impl WeatherWorld {
             state.update_lifetime(delta);
         }
         let weather = world.weather_entities.resolve(identity).weather.as_ref().unwrap().clone();
-        let definition = self.definition(&weather);
+        let definition = frame.weather.definition(&weather);
         if let WeatherKind::Particle(particle) = &definition.kind {
             let state = world.weather_entities.resolve(identity);
             let speed = particle.force * state.intensity * delta;
@@ -107,26 +105,36 @@ impl WeatherWorld {
         // Weather.updateEffect is a second virtual invocation on the receiver
         // currently retained by the same original WeatherState.
         let weather = world.weather_entities.resolve(identity).weather.as_ref().unwrap().clone();
-        let definition = self.definition(&weather);
-        if definition.status != StatusEffects::NONE {
+        let status = {
+            let definition = frame.weather.definition(&weather);
+            definition.status.clone()
+        };
+        if status.as_ref() != Some(units.status_none()) {
             if world.weather_entities.resolve(identity).effect_timer <= 0.0 {
-                world.weather_entities.resolve_mut(identity).effect_timer = definition.status_duration - 5.0;
+                world.weather_entities.resolve_mut(identity).effect_timer = frame.weather.definition(&weather).status_duration - 5.0;
                 let group = units.unit_group.clone();
                 group.begin_update();
                 while let Some(reference) = group.next_update() {
+                    let (status, status_duration, status_air, status_ground) = {
+                        let definition = frame.weather.definition(&weather);
+                        (definition.status.clone(), definition.status_duration, definition.status_air, definition.status_ground)
+                    };
                     if units.resolve_ref(world, &reference, None)
-                        .check_target(definition.status_air, definition.status_ground)
+                        .check_target(status_air, status_ground)
                     {
-                        units.apply_status_ref(
-                            world, combat, &reference, definition.status, definition.status_duration,
-                            wave_team, None, frame,
-                        )?;
+                        if let Some(effect) = status.as_ref() {
+                            units.apply_status_ref(
+                                world, combat, &reference, effect, status_duration,
+                                wave_team, None, frame,
+                            )?;
+                        }
                     }
                 }
             } else {
                 world.weather_entities.resolve_mut(identity).effect_timer -= delta;
             }
         }
+        let definition = frame.weather.definition(&weather);
         if !headless && definition.sound != "none" {
             let noise = if definition.sound_vol_osc_mag > 0.0 {
                 Noise::raw_noise((world.time / definition.sound_vol_osc_scl) as f64).abs() as f32

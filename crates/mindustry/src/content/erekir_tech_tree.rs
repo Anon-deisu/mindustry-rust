@@ -15,12 +15,12 @@ impl ErekirTechTree {
     ) -> super::TechNodeId {
         let mut costs = std::collections::HashMap::new();
         for item in item_ids {
-            costs.insert(item, 0.9);
+            costs.insert(context.item_reference(item), 0.9);
         }
-        costs.insert(Items::OXIDE, 0.5);
-        costs.insert(Items::SURGE_ALLOY, 0.7);
-        costs.insert(Items::CARBIDE, 0.3);
-        costs.insert(Items::PHASE_FABRIC, 0.2);
+        costs.insert(context.item_reference(Items::OXIDE), 0.5);
+        costs.insert(context.item_reference(Items::SURGE_ALLOY), 0.7);
+        costs.insert(context.item_reference(Items::CARBIDE), 0.3);
+        costs.insert(context.item_reference(Items::PHASE_FABRIC), 0.2);
         let cost_multipliers = std::rc::Rc::new(std::cell::RefCell::new(costs));
         let content = context.bind_content(ContentKey { content_type: ContentType::Block, id: Blocks::CORE_BASTION });
         let root = tree.node_root(context, "erekir", content, true, |tree, context| {

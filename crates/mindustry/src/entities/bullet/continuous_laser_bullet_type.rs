@@ -26,21 +26,21 @@ pub struct ContinuousLaserBulletType {
     pub osc_mag: f32,
 }
 
-impl Default for ContinuousLaserBulletType {
-    fn default() -> Self {
-        Self::new(1.0)
+impl ContinuousLaserBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(1.0, registry)
     }
 }
 
 impl ContinuousLaserBulletType {
-    pub fn new(damage: f32) -> Self {
+    pub fn new(damage: f32, registry: &crate::content::ContentRegistry) -> Self {
         let colors = vec![
             Color::rgba8888(0xec745855),
             Color::rgba8888(0xec7458aa),
             Color::rgba8888(0xff9c5aff),
             Color::WHITE,
         ];
-        let mut continuous = ContinuousBulletType::new();
+        let mut continuous = ContinuousBulletType::new(registry);
         continuous.shake = 1.0;
         continuous.large_hit = true;
         continuous.hit_effect = "hitBeam".into();

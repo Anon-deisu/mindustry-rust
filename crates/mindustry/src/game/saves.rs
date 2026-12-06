@@ -291,6 +291,7 @@ impl Saves {
         planets: &mut [Planet],
         presets: &[SectorPreset],
         blocks: &crate::world::BlockStore,
+        item_defs: &crate::type_::ItemStore,
         read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> io::Result<SaveLoadReport> {
         for slot in self.saves.drain(..) {
@@ -368,7 +369,7 @@ impl Saves {
             let slot = self.slot(id);
             let key = slot.sector().unwrap();
             let name = registry.name(ContentType::Planet, key.planet).unwrap();
-            planets[key.planet as usize].sectors[key.id as usize].clear_info(
+            planets[key.planet as usize].sectors[key.id as usize].borrow_mut().clear_info(
                 name,
                 registry.count(ContentType::Item),
                 settings,
@@ -433,7 +434,7 @@ impl Saves {
                     let source_name = registry.name(ContentType::Planet, source.planet).unwrap();
                     let info = settings.get_json_with(
                         &format!("{source_name}-s-{}-info", source.id),
-                        |value| super::SectorInfo::from_json(&value, registry),
+                        |value| super::SectorInfo::from_json(&value, registry, item_defs),
                         || {
                             super::SectorInfo::new(
                                 registry.count(ContentType::Item),
@@ -459,11 +460,11 @@ impl Saves {
                         Err(error) => report.failures.push((slot.file.clone(), error.to_string())),
                     }
                 }
-                planets[destination.planet as usize].sectors[destination.id as usize].save =
+                planets[destination.planet as usize].sectors[destination.id as usize].borrow_mut().save =
                     Some(slot.id);
                 slot.meta.as_mut().unwrap().rules.sector = Some(destination);
             } else {
-                planets[source.planet as usize].sectors[source.id as usize].save = Some(slot.id);
+                planets[source.planet as usize].sectors[source.id as usize].borrow_mut().save = Some(slot.id);
             }
         }
         for remap in remaps {
@@ -475,12 +476,14 @@ impl Saves {
                 .unwrap();
             settings.put_json(
                 &format!("{name}-s-{}-info", remap.destination.id),
-                &remap.info.to_json(registry, blocks).map_err(io::Error::other)?,
+                &remap.info.to_json(registry, blocks, item_defs).map_err(io::Error::other)?,
             )?;
-            let target = &mut planets[remap.destination.planet as usize].sectors
-                [remap.destination.id as usize];
-            target.load_info(name, settings, registry)?;
+            let mut target_borrow = planets[remap.destination.planet as usize].sectors
+                [remap.destination.id as usize].borrow_mut();
+            let target = &mut *target_borrow;
+            target.load_info(name, settings, registry, item_defs)?;
             target.save = Some(remap.slot);
+            drop(target_borrow);
             match fs::rename(&remap.temp, &remap.file) {
                 Ok(()) => self.slot_mut(remap.slot).file = remap.file,
                 Err(error) => report.failures.push((remap.temp, error.to_string())),
@@ -489,7 +492,7 @@ impl Saves {
                 let name = registry
                     .name(ContentType::Planet, remap.source.planet)
                     .unwrap();
-                planets[remap.source.planet as usize].sectors[remap.source.id as usize].clear_info(
+                planets[remap.source.planet as usize].sectors[remap.source.id as usize].borrow_mut().clear_info(
                     name,
                     registry.count(ContentType::Item),
                     settings,

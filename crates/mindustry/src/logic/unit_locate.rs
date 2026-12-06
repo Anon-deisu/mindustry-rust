@@ -50,7 +50,7 @@ impl UnitLocateInstruction {
         bound: Option<&UnitRef>,
         access: LogicAccess,
     ) {
-        if !access.privileged && !state.rules.logic_unit_control {
+        if !access.privileged && !state.rules.borrow().logic_unit_control {
             return;
         }
         let Some(reference) = bound else {
@@ -94,8 +94,8 @@ impl UnitLocateInstruction {
             let mut building_result = false;
             let result = match self.locate {
                 LLocate::Ore => match self.ore.borrow().obj() {
-                    Some(LogicObject::Content { kind: 0, id }) => {
-                        world.block_indexer.find_closest_ore(world, x, y, *id)
+                    Some(LogicObject::Item(item)) => {
+                        world.block_indexer.find_closest_ore(world, x, y, item)
                             .map(|position| world.tile_at(position).unwrap().object_ref())
                     }
                     _ => None,

@@ -1,8 +1,8 @@
 // Source: core/src/mindustry/world/consumers/ConsumeItemDynamic.java
-use super::{Consume, ConsumeItems, ConsumptionInputs, RequirementArray};
+use super::{Consume, ConsumeItems, ConsumptionInputs};
 use crate::{
     ctype::ContentRef,
-    type_::ItemStack,
+    type_::ItemStackArrayRef,
     world::{Block, Building},
 };
 use std::{fmt::Debug, rc::Rc};
@@ -10,7 +10,7 @@ use std::{fmt::Debug, rc::Rc};
 /// The original Func<Building, ItemStack[]> object. Its result is read at each
 /// Java call site; neither the consumer nor its runtime stores a selected plan.
 pub trait ItemRequirements: Debug {
-    fn get(&self, build: &Building, inputs: &ConsumptionInputs<'_>) -> RequirementArray<ItemStack>;
+    fn get(&self, build: &Building, inputs: &ConsumptionInputs<'_>) -> ItemStackArrayRef;
     fn visit_content_refs(&self, visitor: &mut dyn FnMut(&ContentRef));
     fn visit_consumer_refs(&self, visitor: &mut dyn FnMut(&super::ConsumerRef));
 }
@@ -19,7 +19,7 @@ pub trait ItemRequirements: Debug {
 pub struct BuildingItemRequirements;
 
 impl ItemRequirements for BuildingItemRequirements {
-    fn get(&self, build: &Building, inputs: &ConsumptionInputs<'_>) -> RequirementArray<ItemStack> {
+    fn get(&self, build: &Building, inputs: &ConsumptionInputs<'_>) -> ItemStackArrayRef {
         inputs.items(build)
     }
 
@@ -65,10 +65,10 @@ impl ConsumeItemDynamic {
         let multiplier = multiplier(build);
         let length = array.len();
         for index in 0..length {
-            let reference = array.borrow()[index].clone();
+            let reference = array.get(index).unwrap();
             let stack = reference.borrow();
-            if i32::from(stack.item) >= inventory.length() as i32
-                || !inventory.has_amount(stack.item, ConsumeItems::required_amount(stack.amount, multiplier))
+            if i32::from(stack.item.as_ref().unwrap().id()) >= inventory.length() as i32
+                || !inventory.has_amount(stack.item.as_ref().unwrap(), ConsumeItems::required_amount(stack.amount, multiplier))
             {
                 return 0.0;
             }
@@ -85,14 +85,14 @@ impl ConsumeItemDynamic {
         let array = items.get(build, inputs);
         let length = array.len();
         for index in 0..length {
-            let reference = array.borrow()[index].clone();
+            let reference = array.get(index).unwrap();
             let mut inventory = build.items.as_ref().unwrap().share();
             let (item, amount) = {
                 let stack = reference.borrow();
-                (stack.item, stack.amount)
+                (stack.item.clone(), stack.amount)
             };
             let amount = ConsumeItems::required_amount(amount, multiplier(build));
-            inventory.remove(item, amount);
+            inventory.remove(item.as_ref().unwrap(), amount);
         }
     }
 }

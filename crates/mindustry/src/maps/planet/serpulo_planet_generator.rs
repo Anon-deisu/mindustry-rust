@@ -415,7 +415,7 @@ impl SerpuloPlanetGenerator {
             visual_only,
             planet
                 .sectors
-                .iter()
+                .iter().map(crate::type_::SectorRef::borrow)
                 .filter(|sector| {
                     sector.has_enemy_base(state, sector.preset.map(|id| &presets[id as usize]))
                 })
@@ -519,7 +519,7 @@ impl SerpuloPlanetGenerator {
                 || sector.is_being_played(state, network_client)
                     && state
                         .teams
-                        .cores(state.rules.default_team)
+                        .cores(state.rules.borrow().default_team)
                         .iter()
                         .any(|reference| {
                             let building = world.resolve_building_ref(units, reference, None);
@@ -538,7 +538,7 @@ impl SerpuloPlanetGenerator {
             && (sector.has_base(state)
                 || sector.near().iter().any(|neighbor| {
                     Self::allow_numbered_launch(
-                        &planet.sectors[neighbor.id as usize],
+                        &planet.sectors[neighbor.id as usize].borrow(),
                         state,
                         network_client,
                         world,
@@ -556,7 +556,8 @@ impl SerpuloPlanetGenerator {
         units: &UnitWorld,
     ) -> Option<SectorId> {
         if let Some(selected) = selected.filter(|key| key.planet == planet.id) {
-            let sector = &planet.sectors[selected.id as usize];
+            let sector_borrow = planet.sectors[selected.id as usize].borrow();
+            let sector = &*sector_borrow;
             if sector.is_near(destination)
                 && Self::allow_numbered_launch(sector, state, network_client, world, units)
             {
@@ -565,7 +566,7 @@ impl SerpuloPlanetGenerator {
         }
         destination.near().iter().copied().find(|key| {
             Self::allow_numbered_launch(
-                &planet.sectors[key.id as usize],
+                &planet.sectors[key.id as usize].borrow(),
                 state,
                 network_client,
                 world,
@@ -624,7 +625,7 @@ impl SerpuloPlanetGenerator {
             && hovered
                 .near()
                 .iter()
-                .any(|neighbor| planet.sectors[neighbor.id as usize].has_base(state))
+                .any(|neighbor| planet.sectors[neighbor.id as usize].borrow().has_base(state))
         {
             output.push_str("[red]");
             if hovered.is_shielded(state, network_client, preset, is_captured) {
@@ -656,8 +657,8 @@ impl SerpuloPlanetGenerator {
             output,
             planet
                 .sectors
-                .iter()
-                .map(|sector| Self::visual_sector(sector, state, network_client, presets)),
+                .iter().map(crate::type_::SectorRef::borrow)
+                .map(|sector| Self::visual_sector(&sector, state, network_client, presets)),
         );
     }
 
@@ -698,8 +699,8 @@ impl SerpuloPlanetGenerator {
             },
             sectors: planet
                 .sectors
-                .iter()
-                .map(|sector| Self::visual_sector(sector, state, network_client, presets))
+                .iter().map(crate::type_::SectorRef::borrow)
+                .map(|sector| Self::visual_sector(&sector, state, network_client, presets))
                 .collect(),
             colors: world
                 .blocks
@@ -923,7 +924,7 @@ impl Room {
                                     Blocks::DARKSAND_TAINTED_WATER
                                 },
                             );
-                            world.set_floor_on_tile(&other, target, access, frame, None)?;
+                            world.set_floor_on_tile(&other, target, access, combat, frame, None)?;
                         }
                     }
                 }
@@ -1025,10 +1026,12 @@ impl SerpuloPlanetGenerator {
         ) -> io::Result<()>,
         count_ground_spawns: impl Fn(&World, &UnitCombatAccess<'_>, &UnitFrameContext<'_, '_>) -> usize,
     ) -> io::Result<()> {
-        let sector = &frame.services.planets[key.planet as usize].sectors[key.id as usize];
+        let sector_borrow = frame.services.planets[key.planet as usize].sectors[key.id as usize].borrow();
+        let sector = &*sector_borrow;
         self.base.prepare(sector, params);
         let (width, height) = (world.width(), world.height());
         let mut rect = sector.rect.clone();
+        drop(sector_borrow);
         let mut generated = TileGen::new(&world.blocks);
         for y in 0..height {
             for x in 0..width {
@@ -1076,7 +1079,7 @@ impl SerpuloPlanetGenerator {
             ));
         }
         let mut enemies = Vec::new();
-        let threat = frame.services.planets[key.planet as usize].sectors[key.id as usize].threat;
+        let threat = frame.services.planets[key.planet as usize].sectors[key.id as usize].borrow().threat;
         let enemy_spawns = self.base.rand.random_int(1, ((threat * 4.0) as i32).max(1));
         let offset = self.base.rand.next_int_bound(360);
         let length = width as f32 / 2.55 - self.base.rand.random_int(13, 23) as f32;
@@ -1170,7 +1173,7 @@ impl SerpuloPlanetGenerator {
         for tile in &world.tiles {
             if tile.block == world.block_ref(Blocks::AIR) {
                 total += 1;
-                if world.floor(&tile.floor).unwrap().liquid_drop == Some(Liquids::WATER) {
+                if world.floor(&tile.floor).unwrap().liquid_drop.as_ref() == Some(&world.processors.registry.liquid_builtin_reference(Liquids::WATER)) {
                     waters += 1;
                 }
             }
@@ -1334,7 +1337,7 @@ impl SerpuloPlanetGenerator {
             world.block_ref(Blocks::ORE_LEAD),
         ];
         let sector_position =
-            frame.services.planets[key.planet as usize].sectors[key.id as usize].tile.v;
+            frame.services.planets[key.planet as usize].sectors[key.id as usize].borrow().tile.v;
         let poles = sector_position.y.abs();
         let v = sector_position;
         if Simplex::noise3d(seed, 2.0, 0.5, 1.0, v.x as f64, v.y as f64, v.z as f64) * 0.5 + poles
@@ -1573,7 +1576,7 @@ impl SerpuloPlanetGenerator {
             },
         )?;
 
-        let difficulty = frame.services.planets[key.planet as usize].sectors[key.id as usize].threat;
+        let difficulty = frame.services.planets[key.planet as usize].sectors[key.id as usize].borrow().threat;
         self.generate_ruins(
             world,
             combat,
@@ -1594,7 +1597,7 @@ impl SerpuloPlanetGenerator {
                     .unwrap()
                     .has_surface(world.resolve_block(&tile.floor))
             {
-                world.set_overlay(tile.x as i32, tile.y as i32, Blocks::AIR, access, frame)?;
+                world.set_overlay(tile.x as i32, tile.y as i32, Blocks::AIR, access, combat, frame)?;
             }
         }
         place_launch_loadout(spawn.x, spawn.y, world, combat, access, frame)?;
@@ -1603,17 +1606,18 @@ impl SerpuloPlanetGenerator {
             .map(|&index| (rooms[index].x, rooms[index].y))
             .collect();
         for &(x, y) in &enemy_positions {
-            world.set_overlay(x, y, Blocks::SPAWN, access, frame)?;
+            world.set_overlay(x, y, Blocks::SPAWN, access, combat, frame)?;
         }
         let has_enemy_base = {
-            let sector = &frame.services.planets[key.planet as usize].sectors[key.id as usize];
+            let sector_borrow = frame.services.planets[key.planet as usize].sectors[key.id as usize].borrow();
+            let sector = &*sector_borrow;
             sector.has_enemy_base(
                 frame.state,
                 sector.preset.map(|id| &frame.services.presets[id as usize]),
             )
         };
         if has_enemy_base {
-            let wave_team = frame.state.rules.wave_team;
+            let wave_team = frame.state.rules.borrow().wave_team;
             self.basegen.generate(
                 world,
                 combat,
@@ -1629,29 +1633,30 @@ impl SerpuloPlanetGenerator {
                 darkness,
                 callbacks,
             )?;
-            frame.state.rules.attack_mode = true;
-            frame.services.planets[key.planet as usize].sectors[key.id as usize]
+            frame.state.rules.borrow_mut().attack_mode = true;
+            frame.services.planets[key.planet as usize].sectors[key.id as usize].borrow_mut()
                 .info
                 .attack = true;
         } else {
-            frame.state.rules.win_wave = 10 + 5 * (difficulty * 10.0).max(1.0) as i32;
-            frame.services.planets[key.planet as usize].sectors[key.id as usize]
+            frame.state.rules.borrow_mut().win_wave = 10 + 5 * (difficulty * 10.0).max(1.0) as i32;
+            frame.services.planets[key.planet as usize].sectors[key.id as usize].borrow_mut()
                 .info
-                .win_wave = frame.state.rules.win_wave;
+                .win_wave = frame.state.rules.borrow().win_wave;
         }
-        frame.state.rules.wave_spacing = Mathf::lerp(
+        frame.state.rules.borrow_mut().wave_spacing = Mathf::lerp(
             (60 * 65 * 2) as f32,
             60.0 * 60.0,
             (difficulty - 0.4).max(0.0),
         );
-        frame.state.rules.waves = true;
-        frame.state.rules.env = frame.services.planets[key.planet as usize].default_env;
-        frame.state.rules.enemy_core_build_radius = 600.0;
-        frame.state.rules.spawns = Waves::generate(
+        frame.state.rules.borrow_mut().waves = true;
+        frame.state.rules.borrow_mut().env = frame.services.planets[key.planet as usize].default_env;
+        frame.state.rules.borrow_mut().enemy_core_build_radius = 600.0;
+        let attack_mode = frame.state.rules.borrow().attack_mode;
+        frame.state.rules.borrow_mut().spawns = Waves::generate(
             difficulty,
             &mut Rand::new(key.id as i64),
-            frame.state.rules.attack_mode,
-            frame.state.rules.attack_mode && count_ground_spawns(world, access, frame) == 0,
+            attack_mode,
+            attack_mode && count_ground_spawns(world, access, frame) == 0,
             naval,
             registry,
             |id| unit_flags(id, access),
@@ -1673,7 +1678,7 @@ impl SerpuloPlanetGenerator {
         darkness: &impl Fn(&World, i32, i32) -> f32,
         callbacks: &mut BaseGeneratorCallbacks<'_, io::Error>,
     ) -> io::Result<()> {
-        use crate::ctype::{ContentKey, ContentType};
+        use crate::ctype::ContentValue;
         let ruin_count = self.base.rand.random_int(-2, 4);
         if ruin_count <= 0 {
             return Ok(());
@@ -1685,9 +1690,9 @@ impl SerpuloPlanetGenerator {
                 let drop = if tile.overlay == world.block_ref(Blocks::AIR)
                     || world.resolve_block(&tile.overlay).item_drop.is_none()
                 {
-                    world.resolve_block(&tile.floor).item_drop
+                    world.resolve_block(&tile.floor).item_drop.clone()
                 } else {
-                    world.resolve_block(&tile.overlay).item_drop
+                    world.resolve_block(&tile.overlay).item_drop.clone()
                 };
                 if !world.solid(x, y)
                     && (drop.is_some() || world.floor(&tile.floor).unwrap().liquid_drop.is_some())
@@ -1710,25 +1715,19 @@ impl SerpuloPlanetGenerator {
             }
             let fraction = difficulty + self.base.rand.random_max(0.4);
             let tile = world.tiles.getn(x, y);
-            let part = if let Some(item) = world.resolve_block(&tile.overlay).item_drop {
+            let part = if let Some(item) = &world.resolve_block(&tile.overlay).item_drop {
                 part_fraction(
-                    bases.for_resource(ContentKey {
-                        content_type: ContentType::Item,
-                        id: item,
-                    }),
+                    bases.for_resource(ContentValue::Item(item.clone())),
                     fraction,
                 )
             } else if let Some(liquid) = world
                 .floor(&tile.floor)
                 .unwrap()
-                .liquid_drop
+                .liquid_drop.as_ref()
                 .filter(|_| self.base.rand.chance(0.05))
             {
                 part_fraction(
-                    bases.for_resource(ContentKey {
-                        content_type: ContentType::Liquid,
-                        id: liquid,
-                    }),
+                    bases.for_resource(ContentValue::Liquid(liquid.clone())),
                     fraction,
                 )
             } else if self.base.rand.chance(0.05) {
@@ -1744,6 +1743,7 @@ impl SerpuloPlanetGenerator {
                      cx: i32,
                      cy: i32,
                      access: &mut UnitCombatAccess<'_>,
+                     combat: &mut CombatWorld,
                      frame: &mut UnitFrameContext<'_, '_>| -> io::Result<()> {
                         let floor = world.tiles.getn(cx, cy).floor.clone();
                         if world
@@ -1751,7 +1751,7 @@ impl SerpuloPlanetGenerator {
                             .unwrap()
                             .has_surface(world.resolve_block(&floor))
                         {
-                            world.set_overlay(cx, cy, Blocks::ORE_SCRAP, access, frame)?;
+                            world.set_overlay(cx, cy, Blocks::ORE_SCRAP, access, combat, frame)?;
                             for distance in 1..=2 {
                                 for point in Geometry::D8 {
                                     let (x, y) = (cx + point.x * distance, cy + point.y * distance);
@@ -1763,7 +1763,7 @@ impl SerpuloPlanetGenerator {
                                     }) && random
                                         .chance(world, if distance == 1 { 0.4 } else { 0.2 })
                                     {
-                                        world.set_overlay(x, y, Blocks::ORE_SCRAP, access, frame)?;
+                                        world.set_overlay(x, y, Blocks::ORE_SCRAP, access, combat, frame)?;
                                     }
                                 }
                             }
@@ -1842,24 +1842,30 @@ impl SerpuloPlanetGenerator {
         unit_flags: impl Fn(&crate::ctype::ContentRef, &UnitCombatAccess<'_>) -> (bool, bool),
         count_ground_spawns: impl Fn(&World, &UnitCombatAccess<'_>, &UnitFrameContext<'_, '_>) -> usize,
     ) -> io::Result<()> {
-        let sector = &frame.services.planets[key.planet as usize].sectors[key.id as usize];
-        if sector.has_enemy_base(
+        let sector_borrow = frame.services.planets[key.planet as usize].sectors[key.id as usize].borrow();
+        let sector = &*sector_borrow;
+        let has_enemy_base = sector.has_enemy_base(
             frame.state,
             sector.preset.map(|id| &frame.services.presets[id as usize]),
-        ) {
+        );
+        drop(sector_borrow);
+        if has_enemy_base {
             self.basegen
                 .post_generate(world, combat, access, frame)?;
             if count_ground_spawns(world, access, frame) == 0 {
-                frame.state.rules.spawns = Waves::generate(
-                    frame.services.planets[key.planet as usize].sectors[key.id as usize].threat,
+                let attack_mode = frame.state.rules.borrow().attack_mode;
+                let threat = frame.services.planets[key.planet as usize].sectors[key.id as usize].borrow().threat;
+                let spawns = Waves::generate(
+                    threat,
                     &mut Rand::new(key.id as i64),
-                    frame.state.rules.attack_mode,
+                    attack_mode,
                     true,
                     false,
                     registry,
                     |id| unit_flags(id, access),
                 )
                 .map_err(io::Error::other)?;
+                frame.state.rules.borrow_mut().spawns = spawns;
             }
         }
         Ok(())

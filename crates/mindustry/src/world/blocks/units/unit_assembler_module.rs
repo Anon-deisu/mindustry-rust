@@ -137,9 +137,9 @@ pub(super) fn assembler_state<'a>(
 }
 pub(super) fn assembler_state_with_detached<'a>(
     world: &'a World,
-    units: &'a UnitWorld,
+    _units: &'a UnitWorld,
     reference: &BuildingRef,
-    detached: Option<&'a crate::entities::Unit>,
+    _detached: Option<&'a crate::entities::Unit>,
 ) -> (&'a Building, &'a UnitAssemblerBuild) {
     if let Some(building) = world
         .buildings
@@ -152,10 +152,7 @@ pub(super) fn assembler_state_with_detached<'a>(
         };
         return (building, state);
     }
-    let payload = detached
-        .and_then(|unit| crate::world::building_ref::find_in_unit(unit, reference))
-        .or_else(|| world.building_ref_parts(units).find_payload(reference))
-        .unwrap();
+    let payload = world.building_owned_state(reference).unwrap();
     let PayloadState::Units(UnitState::Assembler(state)) = payload.payloads.as_deref().unwrap()
     else {
         unreachable!("assembler reference points to assembler");

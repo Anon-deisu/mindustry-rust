@@ -34,9 +34,9 @@ pub(super) fn conquer(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     unit.rotate_speed = 0.8;
     unit.floor_multiplier = 0.3;
     unit.immunities
-        .insert(registry.id(ContentType::Status, "burning").unwrap());
+        .insert(registry.status_builtin_reference(crate::content::StatusEffects::BURNING));
     unit.immunities
-        .insert(registry.id(ContentType::Status, "melting").unwrap());
+        .insert(registry.status_builtin_reference(crate::content::StatusEffects::MELTING));
     unit.tank_move_volume *= 1.5;
     unit.tank_move_sound = "tankMoveHeavy".into();
     unit.crush_fragile = true;
@@ -48,7 +48,7 @@ pub(super) fn conquer(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
         Rect::new(59.0 - xo, 18.0 - 9.0 - yo, 39.0, 19.0),
     ];
 
-    let mut weapon = Weapon::new("conquer-weapon");
+    let mut weapon = Weapon::new("conquer-weapon", registry);
     weapon.shoot_sound = "shootConquer".into();
     weapon.layer_offset = 0.1;
     weapon.reload = 100.0;
@@ -127,7 +127,7 @@ pub(super) fn conquer(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
         weapon.parts.push(blade);
     }
 
-    let mut bullet = BasicBulletType::new(8.0, 360.0);
+    let mut bullet = BasicBulletType::new(8.0, 360.0, registry);
     bullet.sprite = "missile-large".into();
     bullet.width = 12.0;
     bullet.height = 20.0;
@@ -154,7 +154,7 @@ pub(super) fn conquer(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
         for sign in [-1.0, 1.0] {
             let fin = 0.05 + (j + 1) as f32 / count as f32;
             let life = bullet.lifetime / Mathf::lerp(fin, 1.0, 0.5);
-            let mut spawn = BasicBulletType::new(bullet.speed * fin, 60.0);
+            let mut spawn = BasicBulletType::new(bullet.speed * fin, 60.0, registry);
             spawn.drag = 0.002;
             spawn.width = 12.0;
             spawn.height = 11.0;

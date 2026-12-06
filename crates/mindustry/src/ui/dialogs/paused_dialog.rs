@@ -114,8 +114,8 @@ impl PausedDialog {
         self.campaign = state.is_campaign();
         self.editor = state.is_editor();
         self.game_over = state.game_over;
-        self.allow_edit_rules = state.rules.allow_edit_rules;
-        self.has_sector = state.rules.sector.is_some();
+        self.allow_edit_rules = state.rules.borrow().allow_edit_rules;
+        self.has_sector = state.rules.borrow().sector.is_some();
         self.playtesting = state.playtesting_map.is_some();
         if self.menu {
             self.shown = false;

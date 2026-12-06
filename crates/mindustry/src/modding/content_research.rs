@@ -4,7 +4,7 @@ use super::{
     patch_fields::{Field, string},
 };
 use crate::{
-    content::{ContentRegistry, TechNode, TechNodeId, TechTree, TechTreeContext},
+    content::{ContentRegistry, TechNodeId, TechTree, TechTreeContext},
     ctype::{ContentKey, ContentType, ContentValue},
     game::Objective,
     io::json_reader::Jval,
@@ -38,12 +38,12 @@ impl PendingResearch {
                 .transpose()?,
             _ => return Err("Research must be a parent name or an object".into()),
         };
-        let mut requirements = Vec::new();
+        let mut requirements = crate::type_::ItemStackArrayRef::empty();
         let custom_requirements = property(&self.value, "requirements").is_some();
         if let Some(value) = property(&self.value, "requirements") {
             let mut lookup = registry.clone();
             lookup.set_current_mod(Some(self.run.mod_name.clone()));
-            Field::ItemStacks(&mut requirements).assign(value, &lookup)?;
+            Field::ItemStackArray(&mut requirements).assign(value, &lookup)?;
         }
         if let Some(previous) = tree
             .all
@@ -95,12 +95,7 @@ impl ResearchNode {
         }
         if !self.custom_requirements {
             let requirements = context.research_requirements(&self.pending.content);
-            let content = tree.get(self.node).content.clone();
-            let finished_requirements =
-                TechNode::finished_requirements_for(&content, &requirements, context);
-            let mut node = tree.get_mut(self.node);
-            node.finished_requirements = finished_requirements;
-            node.requirements = requirements;
+            tree.get_mut(self.node).setup_requirements(requirements, context);
         }
         if let Some(planet) = property(value, "planet") {
             tree.get_mut(self.node).planet = Some(find(
@@ -202,17 +197,7 @@ fn find_unlockable(
             .id(kind, name)
             .or_else(|| registry.id(kind, &format!("{prefix}-{name}")))
         {
-            return Ok(if kind == ContentType::Block {
-                ContentValue::Block(registry.block_reference(id))
-            } else if kind == ContentType::Weather {
-                ContentValue::Weather(registry.weather_reference(id))
-            } else if kind == ContentType::Team {
-                ContentValue::TeamEntry(registry.team_entry_reference(id))
-            } else if kind == ContentType::Unit {
-                ContentValue::Unit(registry.unit_reference(id))
-            } else {
-                ContentValue::Other(ContentKey { content_type: kind, id })
-            });
+            return Ok(registry.value(ContentKey { content_type: kind, id }));
         }
     }
     Err(format!("Unknown objective content: {name}"))

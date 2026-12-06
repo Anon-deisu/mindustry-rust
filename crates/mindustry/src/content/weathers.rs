@@ -23,6 +23,7 @@ impl Weathers {
         let mut snow = ParticleWeather::new(
             registry.register(ContentType::Weather, "snowing")?,
             "snowing",
+            registry,
         );
         if let WeatherKind::Particle(p) = &mut snow.kind {
             p.particle_region = "particle".into();
@@ -36,15 +37,16 @@ impl Weathers {
         snow.sound_vol_osc_mag = 1.5;
         snow.sound_vol_osc_scl = 1100.0;
         snow.sound_vol_min = 0.02;
-        let mut rain = RainWeather::new(registry.register(ContentType::Weather, "rain")?, "rain");
+        let mut rain = RainWeather::new(registry.register(ContentType::Weather, "rain")?, "rain", registry);
         rain.attrs.set(Attribute::LIGHT, -0.2);
         rain.attrs.set(Attribute::WATER, 0.2);
-        rain.status = StatusEffects::WET;
+        rain.status = Some(registry.status_builtin_reference(StatusEffects::WET));
         rain.sound = "rain".into();
         rain.sound_vol = 0.25;
         let mut sandstorm = ParticleWeather::new(
             registry.register(ContentType::Weather, "sandstorm")?,
             "sandstorm",
+            registry,
         );
         if let WeatherKind::Particle(p) = &mut sandstorm.kind {
             p.color = Color::rgba8888(0xf7cba4ff);
@@ -69,6 +71,7 @@ impl Weathers {
         let mut sporestorm = ParticleWeather::new(
             registry.register(ContentType::Weather, "sporestorm")?,
             "sporestorm",
+            registry,
         );
         if let WeatherKind::Particle(p) = &mut sporestorm.kind {
             p.color = Color::rgba8888(0x7457ceff);
@@ -87,12 +90,12 @@ impl Weathers {
         sporestorm.status_ground = false;
         sporestorm.attrs.set(Attribute::SPORES, 1.0);
         sporestorm.attrs.set(Attribute::LIGHT, -0.15);
-        sporestorm.status = StatusEffects::SPORE_SLOWED;
+        sporestorm.status = Some(registry.status_builtin_reference(StatusEffects::SPORE_SLOWED));
         sporestorm.opacity_multiplier = 0.5;
         sporestorm.sound = "wind".into();
         sporestorm.sound_vol = 0.7;
         sporestorm.duration = 7.0 * 60.0 * 60.0;
-        let mut fog = ParticleWeather::new(registry.register(ContentType::Weather, "fog")?, "fog");
+        let mut fog = ParticleWeather::new(registry.register(ContentType::Weather, "fog")?, "fog", registry);
         fog.duration = 15.0 * 60.0 * 60.0;
         if let WeatherKind::Particle(p) = &mut fog.kind {
             p.noise_layers = 3;
@@ -116,6 +119,7 @@ impl Weathers {
         let mut suspend = ParticleWeather::new(
             registry.register(ContentType::Weather, "suspend-particles")?,
             "suspend-particles",
+            registry,
         );
         if let WeatherKind::Particle(p) = &mut suspend.kind {
             p.color = Color::rgba8888(0xa7c1faff);

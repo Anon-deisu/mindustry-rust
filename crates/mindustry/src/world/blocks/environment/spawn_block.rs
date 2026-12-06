@@ -7,8 +7,8 @@ pub struct SpawnBlock {
     pub overlay: OverlayFloor,
 }
 impl SpawnBlock {
-    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
-        let mut overlay = OverlayFloor::new(block, air);
+    pub fn new(block: &mut Block, air: &ContentRef, registry: &crate::content::ContentRegistry) -> Self {
+        let mut overlay = OverlayFloor::new(block, air, registry);
         block.variants = 0;
         overlay.floor.needs_surface = false;
         Self { overlay }

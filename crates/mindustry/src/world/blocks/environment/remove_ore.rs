@@ -7,8 +7,8 @@ pub struct RemoveOre {
     pub overlay: OverlayFloor,
 }
 impl RemoveOre {
-    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
-        let overlay = OverlayFloor::new(block, air);
+    pub fn new(block: &mut Block, air: &ContentRef, registry: &crate::content::ContentRegistry) -> Self {
+        let overlay = OverlayFloor::new(block, air, registry);
         block.allow_rectangle_placement = true;
         block.instant_build = true;
         block.ignore_build_darkness = true;
@@ -29,19 +29,21 @@ impl RemoveOre {
         x: i32,
         y: i32,
         access: &mut crate::entities::UnitCombatAccess<'_>,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
         let tile = world.tiles.getn(x, y).object_ref();
-        Self::place_ended_on_tile(world, &tile, access, frame, None)
+        Self::place_ended_on_tile(world, &tile, access, combat, frame, None)
     }
     pub fn place_ended_on_tile(
         world: &mut World,
         tile: &crate::world::TileRef,
         access: &mut crate::entities::UnitCombatAccess<'_>,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         detached_unit: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<()> {
         let air = world.block_ref(crate::content::Blocks::AIR);
-        world.set_overlay_on_tile(tile, air, access, frame, detached_unit)
+        world.set_overlay_on_tile(tile, air, access, combat, frame, detached_unit)
     }
 }

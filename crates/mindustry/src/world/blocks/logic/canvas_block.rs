@@ -159,7 +159,7 @@ impl CanvasBlock {
             return None;
         };
         let mut pixmap = CanvasPixmap::new(self.canvas_size, self.canvas_size);
-        self.make_pixmap(data, &mut pixmap);
+        self.make_pixmap(&data.borrow(), &mut pixmap);
         let blending = self.plan_blending(block, plan, plans);
         let x = plan.x as f32 * TILE_SIZE + block.offset;
         let y = plan.y as f32 * TILE_SIZE + block.offset;
@@ -241,7 +241,7 @@ impl std::ops::DerefMut for CanvasTexture {
 #[derive(Clone, Debug)]
 pub struct CanvasBuild {
     pub texture: Option<CanvasTexture>,
-    pub data: Vec<u8>,
+    pub data: crate::io::type_io::ObjectArrayRef<u8>,
     pub blending: u8,
     pub invalidated: bool,
 }
@@ -250,19 +250,22 @@ impl CanvasBuild {
     pub fn new(definition: &CanvasBlock) -> Self {
         Self {
             texture: None,
-            data: vec![0; definition.data_length()],
+            data: vec![0; definition.data_length()].into(),
             blending: 0,
             invalidated: false,
         }
     }
-    pub fn configure(&mut self, bytes: &[u8]) {
+    pub fn configure(&mut self, bytes: &crate::io::type_io::ObjectArrayRef<u8>) {
         if self.data.len() == bytes.len() {
-            self.data.copy_from_slice(bytes);
+            // System.arraycopy with the identical source/destination is a no-op.
+            if !self.data.ptr_eq(bytes) {
+                self.data.borrow_mut().copy_from_slice(&bytes.borrow());
+            }
             self.invalidated = true;
         }
     }
-    pub fn config(&self) -> &[u8] {
-        &self.data
+    pub fn config(&self) -> crate::io::type_io::ObjectArrayRef<u8> {
+        self.data.clone()
     }
     pub fn set_pixel(&mut self, definition: &CanvasBlock, position: i32, index: i32) {
         if position >= 0
@@ -271,7 +274,7 @@ impl CanvasBuild {
             && (index as usize) < definition.palette.len()
         {
             definition.set_byte(
-                &mut self.data,
+                &mut self.data.borrow_mut(),
                 position as usize * definition.bits_per_pixel,
                 index,
             );
@@ -280,7 +283,7 @@ impl CanvasBuild {
     }
     pub fn get_pixel(&self, definition: &CanvasBlock, position: i32) -> f64 {
         if position >= 0 && position < definition.canvas_size * definition.canvas_size {
-            definition.get_byte(&self.data, position as usize * definition.bits_per_pixel) as f64
+            definition.get_byte(&self.data.borrow(), position as usize * definition.bits_per_pixel) as f64
         } else {
             f64::NAN
         }
@@ -293,7 +296,7 @@ impl CanvasBuild {
         let pixmap = self.texture.get_or_insert_with(|| {
             CanvasTexture::new(definition.canvas_size, definition.canvas_size)
         });
-        definition.make_pixmap(&self.data, pixmap);
+        definition.make_pixmap(&self.data.borrow(), pixmap);
         self.invalidated = false;
         true
     }
@@ -398,12 +401,12 @@ impl CanvasBuild {
     }
     pub fn write_saved<W: Write>(&self, output: &mut Writes<W>) -> io::Result<()> {
         output.write_i32(self.data.len() as i32)?;
-        output.write_all(&self.data)
+        output.write_all(&self.data.borrow())
     }
     pub fn read_saved<R: Read>(&mut self, input: &mut Reads<R>) -> io::Result<()> {
         let length = input.read_i32()?;
         if length == self.data.len() as i32 {
-            input.read_exact(&mut self.data)?;
+            input.read_exact(&mut self.data.borrow_mut())?;
         } else if length > 0 {
             input.skip_bytes(length as usize)?;
         }

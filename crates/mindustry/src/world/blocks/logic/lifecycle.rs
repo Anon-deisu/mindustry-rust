@@ -37,7 +37,7 @@ impl LogicRuntime {
         access: &mut crate::entities::UnitCombatAccess<'_>,
         reference: &crate::world::BuildingRef,
         detached_unit: Option<&mut crate::entities::Unit>,
-        detached_payload: Option<&mut crate::world::blocks::payloads::BuildPayload>,
+        detached_payload: Option<&mut crate::world::blocks::payloads::BuildingOwnedState>,
     ) {
         Self::proximity_update_ref_with_building(world, access, reference, detached_unit, detached_payload, None);
     }
@@ -46,7 +46,7 @@ impl LogicRuntime {
         access: &mut crate::entities::UnitCombatAccess<'_>,
         reference: &crate::world::BuildingRef,
         detached_unit: Option<&mut crate::entities::Unit>,
-        detached_payload: Option<&mut crate::world::blocks::payloads::BuildPayload>,
+        detached_payload: Option<&mut crate::world::blocks::payloads::BuildingOwnedState>,
         detached_building: Option<&Building>,
     ) {
         let detached_units: Vec<_> = detached_unit.as_deref().into_iter().collect();
@@ -83,7 +83,7 @@ impl LogicRuntime {
         access: &mut crate::entities::UnitCombatAccess<'_>,
         reference: &crate::world::BuildingRef,
         mut detached_unit: Option<&mut crate::entities::Unit>,
-        mut detached_payload: Option<&mut crate::world::blocks::payloads::BuildPayload>,
+        mut detached_payload: Option<&mut crate::world::blocks::payloads::BuildingOwnedState>,
     ) {
         let detached_units: Vec<_> = detached_unit.as_deref().into_iter().collect();
         let detached_payloads: Vec<_> = detached_payload.as_deref().into_iter().collect();
@@ -145,7 +145,7 @@ impl LogicRuntime {
         access: &mut crate::entities::UnitCombatAccess<'_>,
         x: i32, y: i32, block: crate::ctype::ContentRef, team: crate::TeamId,
         mut detached_unit: Option<&mut crate::entities::Unit>,
-        mut detached_payload: Option<&mut crate::world::blocks::payloads::BuildPayload>,
+        mut detached_payload: Option<&mut crate::world::blocks::payloads::BuildingOwnedState>,
         detached_building: Option<&Building>,
     ) {
         // updateOthers reads each current-world tile immediately before that
@@ -187,20 +187,13 @@ impl LogicRuntime {
 
 pub(super) fn state_for_reference<'a>(
     world: &'a mut World,
-    units: &'a mut crate::entities::UnitWorld,
+    _units: &'a mut crate::entities::UnitWorld,
     reference: &crate::world::BuildingRef,
-    detached_unit: Option<&'a mut crate::entities::Unit>,
-    detached_payload: Option<&'a mut crate::world::blocks::payloads::BuildPayload>,
+    _detached_unit: Option<&'a mut crate::entities::Unit>,
+    detached_payload: Option<&'a mut crate::world::blocks::payloads::BuildingOwnedState>,
 ) -> &'a mut LogicState {
     if let Some(payload) = detached_payload {
-        if let Some(payload) =
-            crate::world::building_ref::find_in_build_payload_mut(payload, reference)
-        {
-            return payload.logic.as_deref_mut().unwrap();
-        }
-    }
-    if let Some(unit) = detached_unit {
-        if let Some(payload) = crate::world::building_ref::find_in_unit_mut(unit, reference) {
+        if payload.build.reference == *reference {
             return payload.logic.as_deref_mut().unwrap();
         }
     }
@@ -216,8 +209,7 @@ pub(super) fn state_for_reference<'a>(
             .unwrap();
     }
     world
-        .building_ref_parts_mut(units)
-        .find_payload(reference, None, None)
+        .building_owned_state_mut(reference)
         .unwrap()
         .logic
         .as_deref_mut()

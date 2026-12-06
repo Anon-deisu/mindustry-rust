@@ -40,10 +40,15 @@ impl DuctJunction {
 }
 #[derive(Clone, Debug, Default)]
 pub struct DuctJunctionBuild {
-    pub item_data: [Option<ContentId>; 4],
+    pub item_data: [Option<crate::ctype::ContentRef>; 4],
     pub times: [f32; 4],
 }
 impl DuctJunctionBuild {
+    /// Java object-array references include slots beyond the active sequence length.
+    pub fn visit_resource_refs(&self, visit: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        for reference in self.item_data.iter().flatten() { visit(reference); }
+    }
+
     pub fn update(
         &mut self,
         config: &DuctJunction,
@@ -54,7 +59,8 @@ impl DuctJunctionBuild {
     ) {
         let increment = world.building(position).edelta(delta) / config.speed * 2.0;
         for direction in 0..4 {
-            if let Some(item) = self.item_data[direction] {
+            if let Some(item) = self.item_data[direction].clone() {
+                let item = &item;
                 self.times[direction] += increment;
                 if self.times[direction] >= 1.0 - 1.0 / config.speed {
                     if let Some(next) = world.nearby(position, direction as i32) {
@@ -83,7 +89,7 @@ impl DuctJunctionBuild {
         world: &mut impl ItemWorld<K>,
         position: K,
         source: K,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
     ) {
         let relative = world.relative_direction(source, position);
         self.handle_item_building(world.building_mut(position), relative, item);
@@ -92,12 +98,12 @@ impl DuctJunctionBuild {
         &mut self,
         building: &mut crate::world::Building,
         relative: i32,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
     ) {
         if relative == -1 {
             return;
         }
-        self.item_data[relative as usize] = Some(item);
+        self.item_data[relative as usize] = Some(item.clone());
         self.times[relative as usize] = -1.0;
         building.items.as_mut().unwrap().add(item, 1);
     }
@@ -119,7 +125,7 @@ impl DuctJunctionBuild {
         &mut self,
         world: &mut impl ItemWorld,
         position: TilePosition,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         amount: i32,
     ) -> i32 {
         self.remove_stack_from_building(world.building_mut(position), item, amount)
@@ -127,7 +133,7 @@ impl DuctJunctionBuild {
     pub fn remove_stack_from_building(
         &mut self,
         building: &mut crate::world::Building,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         mut amount: i32,
     ) -> i32 {
         let mut removed = 0;
@@ -135,7 +141,7 @@ impl DuctJunctionBuild {
             if amount <= 0 {
                 break;
             }
-            if *slot == Some(item) {
+            if slot.as_ref() == Some(item) {
                 amount -= 1;
                 removed += 1;
                 *slot = None;
@@ -157,11 +163,11 @@ impl DuctJunctionBuild {
     pub fn write(&self, output: &mut impl Write) -> io::Result<()> {
         for i in 0..4 {
             output.write_all(&self.times[i].to_be_bytes())?;
-            output.write_all(&self.item_data[i].unwrap_or(-1).to_be_bytes())?;
+            output.write_all(&self.item_data[i].as_ref().map_or(-1, crate::ctype::ContentRef::id).to_be_bytes())?;
         }
         Ok(())
     }
-    pub fn read(&mut self, input: &mut impl Read) -> io::Result<()> {
+    pub fn read(&mut self, input: &mut impl Read, map_item: &mut dyn FnMut(ContentId) -> Option<crate::ctype::ContentRef>) -> io::Result<()> {
         for i in 0..4 {
             let mut time = [0; 4];
             input.read_exact(&mut time)?;
@@ -169,7 +175,7 @@ impl DuctJunctionBuild {
             let mut item = [0; 2];
             input.read_exact(&mut item)?;
             let item = i16::from_be_bytes(item);
-            self.item_data[i] = if item == -1 { None } else { Some(item) };
+            self.item_data[i] = if item == -1 { None } else { map_item(item) };
         }
         Ok(())
     }

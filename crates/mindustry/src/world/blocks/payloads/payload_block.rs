@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadBlock.java
-use super::Payload;
+use super::PayloadRef;
 use crate::{
     arc::math::{Angles, Vec2},
     world::{
@@ -54,7 +54,7 @@ impl PayloadBlock {
     }
 }
 pub struct PayloadBlockState {
-    pub payload: Option<Payload>,
+    pub payload: Option<PayloadRef>,
     pub pay_vector: Vec2,
     pub pay_rotation: f32,
     pub carried: bool,
@@ -76,45 +76,42 @@ impl PayloadBlockState {
     pub fn accept_payload(&self) -> bool {
         self.payload.is_none()
     }
-    pub fn handle_payload(
+    /// Payload getters are evaluated from the same wrapper immediately before this field phase.
+    /// The caller applies payload_transform through PayloadRef.set after this borrow ends.
+    pub fn handle_payload_fields(
         &mut self,
         building: &Building,
         base: &Block,
         block: &PayloadBlock,
         source_position: (f32, f32),
-        payload: Payload,
+        payload: PayloadRef,
+        payload_position: (f32, f32),
+        payload_rotation: f32,
+        unit_hit_size: Option<f32>,
     ) {
-        let (x, y, extent) = match &payload {
-            Payload::Unit(unit) => (
-                unit.unit.x,
-                unit.unit.y,
-                base.size as f32 * TILE_SIZE * 0.7 + unit.unit.hit_size / 2.0,
-            ),
-            Payload::Build(_) => (
-                source_position.0,
-                source_position.1,
-                base.size as f32 * TILE_SIZE / 2.0,
-            ),
+        let (x, y, extent) = if let Some(hit_size) = unit_hit_size {
+            (payload_position.0, payload_position.1, base.size as f32 * TILE_SIZE * 0.7 + hit_size / 2.0)
+        } else {
+            (source_position.0, source_position.1, base.size as f32 * TILE_SIZE / 2.0)
         };
         self.pay_vector = Vec2::new(
             (x - building.x).clamp(-extent, extent),
             (y - building.y).clamp(-extent, extent),
         );
-        self.pay_rotation = payload.rotation();
         self.payload = Some(payload);
-        self.update_payload(building);
+        self.pay_rotation = payload_rotation;
     }
-    pub fn handle_unit_payload(
+    pub fn handle_unit_payload_fields(
         &mut self,
         building: &Building,
         base: &Block,
         block: &PayloadBlock,
-        payload: Payload,
+        payload: PayloadRef,
+        payload_position: (f32, f32),
+        rotation: f32,
     ) {
-        let position = (payload.x(), payload.y());
-        let rotation = payload.rotation();
         self.payload = Some(payload);
-        self.finish_unit_payload(building, base, position, rotation);
+        self.finish_unit_payload(building, base, payload_position, rotation);
     }
     pub fn finish_unit_payload(
         &mut self,
@@ -130,19 +127,20 @@ impl PayloadBlockState {
         );
         self.pay_rotation = rotation;
     }
-    pub fn update_payload(&mut self, building: &Building) {
-        if let Some(payload) = &mut self.payload {
-            payload.set(
-                building.x + self.pay_vector.x,
-                building.y + self.pay_vector.y,
-                self.pay_rotation,
-            );
-        }
+    /// Immediate Payload.set arguments; this clones the wrapper reference, not its body.
+    pub fn payload_transform(&self, building: &Building) -> Option<(PayloadRef, f32, f32, f32)> {
+        self.payload.as_ref().map(|payload| (
+            payload.clone(),
+            building.x + self.pay_vector.x,
+            building.y + self.pay_vector.y,
+            self.pay_rotation,
+        ))
     }
     pub fn has_arrived(&self) -> bool {
         self.pay_vector.x.abs() < 0.01 && self.pay_vector.y.abs() < 0.01
     }
-    pub fn move_in_payload(
+    /// The caller has applied payload_transform before entering this field phase.
+    pub fn move_in_payload_after_update(
         &mut self,
         building: &Building,
         base: &Block,
@@ -153,7 +151,6 @@ impl PayloadBlockState {
         if self.payload.is_none() {
             return false;
         }
-        self.update_payload(building);
         if rotate {
             self.pay_rotation = Angles::move_toward(
                 self.pay_rotation,
@@ -172,14 +169,14 @@ impl PayloadBlockState {
         );
         self.has_arrived()
     }
-    pub fn approach_out(
+    /// The caller has applied payload_transform before entering this field phase.
+    pub fn approach_out_after_update(
         &mut self,
         building: &Building,
         base: &Block,
         block: &PayloadBlock,
         delta: f32,
     ) -> (Vec2, bool) {
-        self.update_payload(building);
         let angle = building.rotation as f32 * 90.0;
         let extent = base.size as f32 * TILE_SIZE / 2.0;
         let dest = Vec2::new(

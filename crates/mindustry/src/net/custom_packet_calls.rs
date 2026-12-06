@@ -71,10 +71,11 @@ pub fn read_server_packet(
     };
     // Generated handled() decodes first; handleServer then checks the current
     // connection and takes its actual player before invoking the method body.
-    let session = &services.net.connections[&connection];
+    let session = services.net.connections.get(&connection).unwrap();
     let Some(player_id) = session.player.filter(|_| !session.kicked) else {
         return Ok(());
     };
+    drop(session);
     let player = logic.players.player(player_id).reference.clone();
     match packet {
         ServerPacket::Text(packet_type, contents) => NetServer::server_packet(

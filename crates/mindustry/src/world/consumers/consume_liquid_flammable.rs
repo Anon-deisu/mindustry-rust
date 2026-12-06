@@ -4,8 +4,8 @@ use super::{
     consume_liquid_filter::{apply_filter, filter_efficiency, get_consumed, update_filter},
 };
 use crate::{
-    ContentId,
-    type_::Liquid,
+    type_::LiquidRef,
+    type_::{Liquid, LiquidStore},
     world::{Block, Building},
 };
 #[derive(Clone, Debug)]
@@ -33,24 +33,24 @@ impl ConsumeLiquidFlammable {
     pub fn consumes(&self, liquid: &Liquid) -> bool {
         liquid.flammability >= self.min_flammability
     }
-    pub fn apply(&self, block: &mut Block, liquids: &[Liquid]) {
+    pub fn apply(&self, block: &mut Block, liquids: &LiquidStore) {
         apply_filter(block, liquids, |l| self.consumes(l));
     }
-    pub fn get_consumed(&self, build: &Building, liquids: &[Liquid]) -> Option<ContentId> {
+    pub fn get_consumed(&self, build: &Building, liquids: &LiquidStore) -> Option<LiquidRef> {
         get_consumed(build, liquids, |l| self.consumes(l))
     }
-    pub fn update(&self, build: &mut Building, delta: f32, liquids: &[Liquid]) {
+    pub fn update(&self, build: &mut Building, delta: f32, liquids: &LiquidStore) {
         update_filter(&self.base, self.amount, build, delta, liquids, |l| {
             self.consumes(l)
         });
     }
-    pub fn efficiency(&self, build: &Building, delta: f32, liquids: &[Liquid]) -> f32 {
+    pub fn efficiency(&self, build: &Building, delta: f32, liquids: &LiquidStore) -> f32 {
         filter_efficiency(&self.base, self.amount, build, delta, liquids, |l| {
             self.consumes(l)
         })
     }
-    pub fn efficiency_multiplier(&self, build: &Building, liquids: &[Liquid]) -> f32 {
+    pub fn efficiency_multiplier(&self, build: &Building, liquids: &LiquidStore) -> f32 {
         self.get_consumed(build, liquids)
-            .map_or(0.0, |id| liquids[id as usize].flammability)
+            .map_or(0.0, |reference| liquids.resolve(&reference).flammability)
     }
 }

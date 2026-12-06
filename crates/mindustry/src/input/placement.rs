@@ -322,7 +322,7 @@ impl Placement {
             || !context.world.resolve_block(&bridge.block).unlocked_now_rules(
                 context.state.is_campaign(),
                 context.units.network_client,
-                &context.state.rules.researched,
+                &context.state.rules.borrow().researched,
             )
         {
             return;

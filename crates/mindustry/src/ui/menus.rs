@@ -169,7 +169,7 @@ impl Menus {
         let images = self.current_images.clone();
         EventListener::new(move |_, _, event: &mut TextureStreamEvent| {
             for dialog in images.borrow().values() {
-                dialog.texture_streamed(&event.name);
+                dialog.texture_streamed(&event.name());
             }
             Ok(())
         })

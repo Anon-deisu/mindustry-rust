@@ -113,7 +113,7 @@ pub fn height(
             height += world
                 .items
                 .iter()
-                .filter(|item| items.has_flow_item(item.id))
+                .filter(|item| items.has_flow_item(&item.reference()))
                 .map(|item| {
                     (item.ui_icon.as_ref().unwrap().height * scale)
                         .max(metrics.line_height(FontKind::Default, scale))
@@ -124,7 +124,7 @@ pub fn height(
             height += world
                 .liquids
                 .iter()
-                .filter(|liquid| liquids.has_flow_liquid(liquid.id))
+                .filter(|liquid| liquids.has_flow_liquid(&liquid.reference()))
                 .count() as f32
                 * (32.0 * scale).max(metrics.line_height(FontKind::Default, scale));
         }
@@ -216,7 +216,7 @@ pub fn draw(
         let row_height = (32.0 * scale).max(metrics.line_height(FontKind::Default, scale));
         if let Some(items) = flow_items(world, units, reference) {
             for item in &world.items {
-                if items.has_flow_item(item.id) {
+                if items.has_flow_item(&item.reference()) {
                     let region = item.ui_icon.as_ref().unwrap();
                     let item_height =
                         (region.height * scale).max(metrics.line_height(FontKind::Default, scale));
@@ -231,7 +231,7 @@ pub fn draw(
                     );
                     list.color = rgba(0xbfbfbfff);
                     list.text(
-                        rate_label(items.get_flow_rate(item.id), suffix),
+                        rate_label(items.get_flow_rate(&item.reference()), suffix),
                         [x + (region.width + 3.0) * scale, y - item_height * 0.5],
                         scale,
                         0.0,
@@ -244,11 +244,11 @@ pub fn draw(
         }
         if let Some(liquids) = &building.liquids {
             for liquid in &world.liquids {
-                if liquids.has_flow_liquid(liquid.id) {
+                if liquids.has_flow_liquid(&liquid.reference()) {
                     icon(list, liquid.ui_icon.as_ref().unwrap(), x, y, 32.0 * scale);
                     list.color = rgba(0xbfbfbfff);
                     list.text(
-                        rate_label(liquids.get_flow_rate(liquid.id), suffix),
+                        rate_label(liquids.get_flow_rate(&liquid.reference()), suffix),
                         [x + 35.0 * scale, y - row_height * 0.5],
                         scale,
                         0.0,

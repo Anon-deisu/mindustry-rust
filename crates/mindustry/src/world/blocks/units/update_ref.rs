@@ -6,7 +6,7 @@ use super::{
     Reconstructor, UnitAssembler, UnitAssemblerModule, UnitDefinition, UnitFactory,
     UnitProductionEvent, UnitState,
     assembler_update::{add_assembled, record_deposit},
-    runtime::{create_unit_payload, create_unit_payload_base},
+    runtime::{create_unit_payload, create_unit_payload_base, configure_created_unit},
     unit_assembler::payload_key,
 };
 use crate::{
@@ -21,7 +21,7 @@ use crate::{
     world::{
         Block, Building, BuildingRef, Definition, TILE_SIZE,
         blocks::payloads::{
-            Payload, PayloadDefinition, PayloadRuntime, PayloadRuntimeError, PayloadState,
+            Payload, PayloadRef, UnitPayload, PayloadDefinition, PayloadRuntime, PayloadRuntimeError, PayloadState,
             runtime::PayloadAcceptance,
             update::{payload_state, resolve_payload_build, with_payload_state_base},
         },
@@ -160,7 +160,7 @@ fn consume_ref(
     units: &mut UnitWorld,
     receiver: &BuildingRef,
     definition: &Definition<PayloadDefinition>,
-    rules: &crate::game::Rules,
+    rules: &crate::game::RulesRef,
     detached: Option<&mut Unit>,
 ) {
     // trigger has no world callback. Borrow the original plan and base only for
@@ -190,6 +190,7 @@ fn consume_ref(
 fn fire_created(
     world: &mut World,
     units: &mut UnitWorld,
+    combat: &mut crate::entities::CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     event: &UnitProductionEvent,
     block: crate::ContentId,
@@ -197,7 +198,7 @@ fn fire_created(
 ) -> Result<(), PayloadRuntimeError> {
     let mut created = UnitCreateEvent::new(event.unit.clone(), Some(event.building.clone()), None);
     frame
-        .fire_event(world, units, &mut created, detached, None)
+        .fire_event(world, units, combat, &mut created, detached, None)
         .map_err(|error| PayloadRuntimeError::Event {
             block,
             error: error.to_string(),
@@ -225,7 +226,7 @@ fn update_factory_ref(
                 let UnitState::Factory(state) = state else {
                     unreachable!()
                 };
-                state.advance(&config, base, building, &frame.state.rules, delta);
+                state.advance(&config, base, building, &frame.state.rules.borrow(), delta);
             },
         );
     }
@@ -260,7 +261,7 @@ fn update_factory_ref(
         return Ok(None);
     };
     let output = factory(definition).plans[plan_index].unit.clone();
-    if frame.state.rules.is_unit_banned(&output) {
+    if frame.state.rules.borrow().is_unit_banned(&output) {
         with_state(
             world,
             units,
@@ -304,14 +305,14 @@ fn update_factory_ref(
         let payload = create_unit_payload(
             world,
             units,
-            &frame.state.rules,
+            &frame.state.rules.borrow(),
             definition.content_ref().id(),
             &output,
             team,
             receiver,
             detached.as_deref(),
         )?;
-        let unit = payload.unit.unit_ref();
+        let unit = payload.clone();
         let pitch = 1.0 + world.rng.range(0.06);
         {
             let config = factory(definition);
@@ -328,7 +329,7 @@ fn update_factory_ref(
                 let UnitState::Factory(state) = state else {
                     unreachable!()
                 };
-                state.unit.payload.payload = Some(Payload::Unit(payload));
+                state.unit.payload.payload = Some(PayloadRef::new(Payload::Unit(UnitPayload::new(payload))));
                 state.unit.payload.pay_vector = Vec2::new(0.0, 0.0);
             },
         );
@@ -359,6 +360,7 @@ fn update_factory_ref(
         fire_created(
             world,
             units,
+            combat,
             frame,
             &event,
             definition.content_ref().id(),
@@ -400,12 +402,13 @@ fn update_reconstructor_ref(
             unreachable!()
         };
         (
-            state.is_constructing(&config, building.team, units, &frame.state),
+            state.is_constructing(&config, building.team, world, units, &frame.state),
             state.unit.payload.payload.as_ref().map(|payload| {
-                let Payload::Unit(payload) = payload else {
-                    unreachable!()
+                let reference = match &*payload.borrow() {
+                    Payload::Unit(payload) => payload.unit.clone(),
+                    _ => unreachable!(),
                 };
-                config.has_upgrade(payload.unit.type_ref(), building.team, units, &frame.state)
+                config.has_upgrade(units.resolve_ref(world, &reference, None).type_ref(), building.team, units, &frame.state)
             }),
         )
     };
@@ -435,84 +438,44 @@ fn update_reconstructor_ref(
             detached.as_deref_mut(),
         )?;
     } else if upgrade == Some(true) {
-        let ready = {
+        let arrived = PayloadRuntime::move_in_payload_ref(
+            world, units, receiver, definition, delta, true, detached.as_deref_mut(),
+        );
+        let ready = if arrived {
             let config = reconstructor(definition);
-            with_state(
-                world,
-                units,
-                receiver,
-                detached.as_deref_mut(),
-                |building, state, base| {
-                    let UnitState::Reconstructor(state) = state else {
-                        unreachable!()
-                    };
-                    if !state.unit.payload.move_in_payload(
-                        building,
-                        base,
-                        &config.unit.payload,
-                        delta,
-                        true,
-                    ) {
-                        return None;
-                    }
-                    if building.efficiency > 0.0 {
-                        valid = true;
-                        state.unit.progress += building.edelta(delta)
-                            * frame.state.rules.unit_build_speed(building.team);
-                    }
-                    if state.unit.progress >= config.construct_time {
-                        let Payload::Unit(payload) = state.unit.payload.payload.as_ref().unwrap()
-                        else {
-                            unreachable!()
-                        };
-                        Some((
-                            config.upgrade(payload.unit.type_ref()).unwrap(),
-                            payload.unit.team,
-                        ))
-                    } else {
-                        None
-                    }
-                },
-            )
-        };
-        if let Some((output, team)) = ready {
-            let produced = create_unit_payload(
-                world,
-                units,
-                &frame.state.rules,
-                definition.content_ref().id(),
-                &output,
-                team,
-                receiver,
-                detached.as_deref(),
+            let payload = with_state(world, units, receiver, detached.as_deref_mut(), |building, state, _| {
+                let UnitState::Reconstructor(state) = state else { unreachable!() };
+                if building.efficiency > 0.0 {
+                    valid = true;
+                    state.unit.progress += building.edelta(delta)
+                        * frame.state.rules.borrow().unit_build_speed(building.team);
+                }
+                (state.unit.progress >= config.construct_time)
+                    .then(|| state.unit.payload.payload.as_ref().unwrap().clone())
+            });
+            payload.map(|payload| {
+                let reference = match &*payload.borrow() {
+                    Payload::Unit(payload) => payload.unit.clone(),
+                    _ => unreachable!(),
+                };
+                let unit = units.resolve_ref(world, &reference, None);
+                (config.upgrade(unit.type_ref()).unwrap(), unit.team, payload)
+            })
+        } else { None };
+        if let Some((output, team, original_payload)) = ready {
+            let produced = create_unit_payload_base(
+                world, units, &frame.state.rules.borrow(), definition.content_ref().id(), &output, team,
             )?;
-            let unit = produced.unit.unit_ref();
-            let (previous, controller, x, y, rotation) = with_state(
-                world,
-                units,
-                receiver,
-                detached.as_deref_mut(),
-                |building, state, _| {
-                    let UnitState::Reconstructor(state) = state else {
-                        unreachable!()
-                    };
-                    let Payload::Unit(payload) = state.unit.payload.payload.as_mut().unwrap()
-                    else {
-                        unreachable!()
-                    };
-                    let previous = std::mem::replace(&mut payload.unit, produced.unit);
-                    let controller =
-                        std::mem::replace(&mut payload.controller_state, produced.controller_state);
-                    (
-                        previous,
-                        controller,
-                        building.x,
-                        building.y,
-                        building.rotation as f32 * 90.0,
-                    )
-                },
-            );
-            units.retain_removed_with_controller(*previous, controller);
+            let unit = produced.clone();
+            {
+                let mut payload = original_payload.borrow_mut();
+                let Payload::Unit(payload) = &mut *payload else { unreachable!() };
+                // Assign the wrapper captured before the create RHS, as Java does.
+                payload.unit = produced;
+            }
+            configure_created_unit(world, units, &unit, receiver, detached.as_deref());
+            let building = resolve_payload_build(world, units, receiver, detached.as_deref());
+            let (x, y, rotation) = (building.x, building.y, building.rotation as f32 * 90.0);
             let pitch = 1.0 + world.rng.range(0.06);
             {
                 let config = reconstructor(definition);
@@ -553,6 +516,7 @@ fn update_reconstructor_ref(
             fire_created(
                 world,
                 units,
+                combat,
                 frame,
                 &created,
                 definition.content_ref().id(),
@@ -573,7 +537,7 @@ fn update_reconstructor_ref(
         );
         state.unit.time += building.edelta(delta)
             * state.unit.speed_scale
-            * frame.state.rules.unit_build_speed(building.team);
+            * frame.state.rules.borrow().unit_build_speed(building.team);
     });
     Ok(event)
 }
@@ -694,16 +658,16 @@ fn update_assembler_ref(
     let building = resolve_payload_build(world, units, receiver, detached.as_deref());
     let base = world.resolve_block(&building.block);
     let allowed = building.team != 0
-        && base.supports_env(frame.state.rules.env)
+        && base.supports_env(frame.state.rules.borrow().env)
         && (world.resolve_tile(&building.tile_ref()).is_editor_tile()
             || base.privileged
-            || !frame.state.rules.limit_map_area
-            || !frame.state.rules.disable_outside_area
-            || (building.tile_x() >= frame.state.rules.limit_x
-                && building.tile_y() >= frame.state.rules.limit_y
-                && building.tile_x() <= frame.state.rules.limit_x + frame.state.rules.limit_width
+            || !frame.state.rules.borrow().limit_map_area
+            || !frame.state.rules.borrow().disable_outside_area
+            || (building.tile_x() >= frame.state.rules.borrow().limit_x
+                && building.tile_y() >= frame.state.rules.borrow().limit_y
+                && building.tile_x() <= frame.state.rules.borrow().limit_x + frame.state.rules.borrow().limit_width
                 && building.tile_y()
-                    <= frame.state.rules.limit_y + frame.state.rules.limit_height));
+                    <= frame.state.rules.borrow().limit_y + frame.state.rules.borrow().limit_height));
     if !allowed {
         with_assembler(
             world,
@@ -775,7 +739,7 @@ fn update_assembler_ref(
                 state.total_drone_progress += state.drone_warmup * building.delta(delta);
                 if (state.units.len() as i32) < config.drones_created && building.enabled {
                     state.drone_progress += building.delta(delta)
-                        * frame.state.rules.unit_build_speed(building.team)
+                        * frame.state.rules.borrow().unit_build_speed(building.team)
                         * power
                         / config.drone_construct_time;
                     state.drone_progress >= 1.0
@@ -789,33 +753,29 @@ fn update_assembler_ref(
         let building = resolve_payload_build(world, units, receiver, detached.as_deref());
         let (team, x, y) = (building.team, building.x, building.y);
         let drone_type = assembler(definition).drone_type.clone();
-        let mut payload = create_unit_payload_base(
+        let payload = create_unit_payload_base(
             world,
             units,
-            &frame.state.rules,
+            &frame.state.rules.borrow(),
             definition.content_ref().id(),
             &drone_type,
             team,
         )?;
-        if matches!(
-            payload.controller_state.as_deref(),
-            Some(ControllerState::Assembler(_))
-        ) {
-            if payload.unit.entity_kind == crate::type_::UnitEntityKind::BuildingTetherPayload {
-                payload.unit.tether_building = Some(receiver.clone());
+        let reference = payload;
+        if matches!(units.controller_ref(world, &reference), Some(ControllerState::Assembler(_))) {
+            let unit = units.resolve_ref_mut(world, &reference, None);
+            if unit.entity_kind == crate::type_::UnitEntityKind::BuildingTetherPayload {
+                unit.tether_building = Some(receiver.clone());
             }
-            payload.set(x, y, 90.0);
-            let drone = payload.unit.id;
-            let added = units.add(
-                *payload.unit,
-                payload.controller_state.take(),
+            unit.x = x;
+            unit.y = y;
+            unit.rotation = 90.0;
+            let drone = reference.id();
+            units.add_retained(&reference,
                 &mut crate::entities::unit_creation::UnitCreateContext { world, frame },
-            );
-            added.map_err(|error| PayloadRuntimeError::Event {
-                block: definition.content_ref().id(),
-                error: error.to_string(),
+            ).map_err(|error| PayloadRuntimeError::Event {
+                block: definition.content_ref().id(), error: error.to_string(),
             })?;
-            let reference = units.unit_ref(drone).unwrap();
             let tile = with_assembler(
                 world,
                 units,
@@ -854,7 +814,6 @@ fn update_assembler_ref(
                 detached.as_deref_mut(),
                 |_, state, _| state.drone_progress = 0.0,
             );
-            units.retire_payload(world, Payload::Unit(payload));
         }
     }
     with_assembler(
@@ -871,28 +830,18 @@ fn update_assembler_ref(
     let building = resolve_payload_build(world, units, receiver, detached.as_deref());
     let spawn =
         assembler(definition).spawn_position(world.resolve_block(&building.block), building);
-    let deposited = {
-        let config = assembler(definition);
-        with_assembler(
-            world,
-            units,
-            receiver,
-            detached.as_deref_mut(),
-            |building, state, base| {
-                if state
-                    .payload
-                    .move_in_payload(building, base, &config.payload, delta, true)
-                    && !state.was_occupied
-                {
-                    let payload = state.payload.payload.as_ref().unwrap();
-                    state.blocks.add_one(payload_key(payload));
-                    Some((building.id, Vec2::new(building.x, building.y)))
-                } else {
-                    None
-                }
-            },
-        )
-    };
+    let arrived = PayloadRuntime::move_in_payload_ref(
+        world, units, receiver, definition, delta, true, detached.as_deref_mut(),
+    );
+    let deposited = if arrived && !assembler_state(world, units, receiver, detached.as_deref()).was_occupied {
+        let payload = assembler_state(world, units, receiver, detached.as_deref())
+            .payload.payload.as_ref().unwrap().clone();
+        let content = payload_key(&payload, world, units);
+        Some(with_assembler(world, units, receiver, detached.as_deref_mut(), |building, state, _| {
+            state.blocks.add_one(content);
+            (building.id, Vec2::new(building.x, building.y))
+        }))
+    } else { None };
     if let Some((id, sound_position)) = deposited {
         record_deposit(
             world, units, frame, id, receiver, spawn, sound_position, detached.as_deref(),
@@ -904,7 +853,7 @@ fn update_assembler_ref(
             detached.as_deref_mut(),
             |_, state, _| state.payload.payload.take().unwrap(),
         );
-        units.retire_payload(world, payload);
+        drop(payload);
     }
     let mut index = 0;
     while index
@@ -974,7 +923,7 @@ fn update_assembler_ref(
                 if !state.was_occupied && building.efficiency > 0.0 && can_create {
                     state.warmup = Mathf::lerp_delta(state.warmup, building.efficiency, 0.1, delta);
                     state.progress += building.edelta(delta)
-                        * frame.state.rules.unit_build_speed(building.team)
+                        * frame.state.rules.borrow().unit_build_speed(building.team)
                         * efficiency
                         / state.plan(&config).time;
                     state.progress >= 1.0
@@ -1012,6 +961,7 @@ fn update_assembler_ref(
             event = Some(spawn_assembler_ref(
                 world,
                 units,
+                combat,
                 frame,
                 &target,
                 detached.as_deref_mut(),
@@ -1039,6 +989,7 @@ fn update_assembler_ref(
 pub(super) fn spawn_assembler_ref(
     world: &mut World,
     units: &mut UnitWorld,
+    combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     receiver: &BuildingRef,
     mut detached: Option<&mut Unit>,
@@ -1063,10 +1014,10 @@ pub(super) fn spawn_assembler_ref(
         &frame.state.rules,
         detached.as_deref_mut(),
     );
-    let mut payload = create_unit_payload_base(
+    let payload = create_unit_payload_base(
         world,
         units,
-        &frame.state.rules,
+        &frame.state.rules.borrow(),
         definition.content_ref().id(),
         &output,
         team,
@@ -1074,42 +1025,37 @@ pub(super) fn spawn_assembler_ref(
     let command_position = assembler_state(world, units, receiver, detached.as_deref())
         .command_position
         .clone();
-    if let (Some(position), Some(ControllerState::Command(ai))) =
-        (command_position, payload.controller_state.as_deref_mut())
-    {
-        let position = *position.borrow();
-        ai.command_position_forwarded_world(position, &payload.unit, world, &world.unit_commands);
+    let reference = payload;
+    if let Some(position) = command_position {
+        let mut controller = units.take_controller_ref(world, &reference).unwrap();
+        if let ControllerState::Command(ai) = controller.as_mut() {
+            let position = *position.borrow();
+            ai.command_position_forwarded_world(
+                position, units.resolve_ref(world, &reference, None), world, &world.unit_commands,
+            );
+        }
+        units.put_controller_ref(world, &reference, controller);
     }
-    payload.set(
-        spawn.x + world.rng.range(0.001),
-        spawn.y + world.rng.range(0.001),
-        rotation,
-    );
-    let reference = payload.unit.unit_ref();
-    let target = world
-        .build_world(payload.unit.x, payload.unit.y)
-        .filter(|building| building.team == team)
-        .map(|building| building.object_ref());
-    let mut payload = Payload::Unit(payload);
+    let x = spawn.x + world.rng.range(0.001);
+    let y = spawn.y + world.rng.range(0.001);
+    let payload = PayloadRef::new(Payload::Unit(UnitPayload::new(reference.clone())));
+    payload.set(world, units, x, y, rotation, detached.as_deref_mut(), None);
+    let unit = units.resolve_ref(world, &reference, None);
+    let target = world.build_world(unit.x, unit.y)
+        .filter(|building| building.team == team).map(|building| building.object_ref());
     let accepted = if let Some(target) = &target {
         accept_assembled_ref(
             world,
             units,
+            combat,
             frame,
             target,
-            &mut payload,
+            &payload,
             detached.as_deref_mut(),
         )
     } else {
         Ok(false)
-    };
-    let accepted = match accepted {
-        Ok(accepted) => accepted,
-        Err(error) => {
-            units.retire_payload(world, payload);
-            return Err(error);
-        }
-    };
+    }?;
     if accepted {
         let target = target.as_ref().unwrap();
         world.handle_payload_ref(target, target, payload, units, detached.as_deref_mut())?;
@@ -1176,6 +1122,7 @@ pub(super) fn spawn_assembler_ref(
     fire_created(
         world,
         units,
+        combat,
         frame,
         &event,
         definition.content_ref().id(),
@@ -1187,9 +1134,10 @@ pub(super) fn spawn_assembler_ref(
 fn accept_assembled_ref(
     world: &mut World,
     units: &mut UnitWorld,
+    combat: &mut crate::entities::CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     target: &BuildingRef,
-    payload: &mut Payload,
+    payload: &PayloadRef,
     mut detached: Option<&mut Unit>,
 ) -> Result<bool, PayloadRuntimeError> {
     let (decision, overlay) = world.check_payload_accept_readonly_ref(
@@ -1200,33 +1148,22 @@ fn accept_assembled_ref(
         &frame.state,
         detached.as_deref(),
     )?;
-    let Payload::Unit(payload) = payload else {
-        unreachable!()
-    };
     if let Some(overlay) = overlay {
+        let payload = payload.borrow();
+        let Payload::Unit(payload) = &*payload else { unreachable!() };
         payload.show_overlay(overlay);
     }
     if let PayloadAcceptance::CannotUpgrade { receiver, .. } = &decision {
-        let block = resolve_payload_build(world, units, receiver, detached.as_deref())
-            .block
-            .id();
-        let mut roots = vec![payload.unit.as_mut()];
-        if let Some(carrier) = detached.as_deref_mut() {
-            roots.push(carrier);
-        }
-        frame
-            .fire_trigger_with_detached_units(world, units, Trigger::CannotUpgrade, roots, None)
-            .map_err(|error| PayloadRuntimeError::Event {
-                block,
-                error: error.to_string(),
-            })?;
+        let block = resolve_payload_build(world, units, receiver, detached.as_deref()).block.id();
+        frame.fire_trigger_with_detached_units(
+            world, units, combat, Trigger::CannotUpgrade, detached.as_deref_mut().into_iter().collect(), None,
+        ).map_err(|error| PayloadRuntimeError::Event { block, error: error.to_string() })?;
     }
-    let mut roots = vec![payload.unit.as_ref()];
-    if let Some(carrier) = detached.as_deref() {
-        roots.push(carrier);
-    }
+    let roots: Vec<&Unit> = detached.as_deref().into_iter().collect();
     let (accepted, cancel) = world.finish_payload_accept(&decision, units, &frame.state, &roots);
     if cancel {
+        let payload = payload.borrow();
+        let Payload::Unit(payload) = &*payload else { unreachable!() };
         payload.show_overlay("cancel");
     }
     Ok(accepted)
@@ -1315,23 +1252,9 @@ fn update_module_ref(
             );
         }
     }
-    let arrived = {
-        let config = module(definition);
-        with_state(
-            world,
-            units,
-            receiver,
-            detached.as_deref_mut(),
-            |building, state, base| {
-                let UnitState::AssemblerModule(state) = state else {
-                    unreachable!()
-                };
-                state
-                    .payload
-                    .move_in_payload(building, base, &config.payload, delta, true)
-            },
-        )
-    };
+    let arrived = PayloadRuntime::move_in_payload_ref(
+        world, units, receiver, definition, delta, true, detached.as_deref_mut(),
+    );
     if !arrived {
         return Ok(());
     }
@@ -1361,9 +1284,11 @@ fn update_module_ref(
             && target.accept_content(
                 &assembler,
                 linked,
-                &payload_key(payload),
+                &payload_key(payload, world, units),
                 true,
-                &frame.state.rules,
+                &frame.state.rules.borrow(),
+                world,
+                units,
             )
             && building.efficiency > 0.0
         {
@@ -1383,6 +1308,8 @@ fn update_module_ref(
                 .payload
                 .as_ref()
                 .unwrap(),
+            world,
+            units,
         );
         with_assembler(
             world,
@@ -1406,7 +1333,7 @@ fn update_module_ref(
                 state.payload.payload.take().unwrap()
             },
         );
-        units.retire_payload(world, payload);
+        drop(payload);
     }
     Ok(())
 }

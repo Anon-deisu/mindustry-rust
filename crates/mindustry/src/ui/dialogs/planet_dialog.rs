@@ -268,6 +268,7 @@ impl PlanetDialog {
         self.required_loadouts.clear();
         for planet in &view.planets.all {
             for sector in &planet.sectors {
+                let sector = &*sector.borrow();
                 let preset = sector.preset.map(|id| &view.presets.all[id as usize]);
                 if let Some(required) = PlanetGeneratorRuntime::required_loadout(
                     planet,
@@ -311,7 +312,7 @@ impl PlanetDialog {
         self.state.planet = view
             .logic
             .state
-            .rules
+            .rules.borrow()
             .sector
             .map(|sector| sector.planet)
             .unwrap_or_else(|| {
@@ -329,7 +330,7 @@ impl PlanetDialog {
         self.launch_sector = if view.logic.state.game_over {
             None
         } else {
-            view.logic.state.rules.sector
+            view.logic.state.rules.borrow().sector
         };
         self.launching = false;
         self.state.other_cam_pos = None;
@@ -355,7 +356,7 @@ impl PlanetDialog {
             })
             .filter_map(|preset| {
                 let key = preset.sector?;
-                let sector = view.sector(key);
+                let sector = &*view.sector(key);
                 (sector.preset == Some(preset.id)
                     && !sector.info.shown
                     && !sector.has_base(&view.logic.state))
@@ -367,7 +368,7 @@ impl PlanetDialog {
             if !self.new_presets.is_empty() {
                 self.new_presets.push(last.key);
             }
-            self.look_at(last, view);
+            self.look_at(&last, view);
         }
         self.new_presets.reverse();
         self.shown = true;
@@ -375,7 +376,7 @@ impl PlanetDialog {
             && !view.planets.all.iter().any(|planet| {
                 planet
                     .sectors
-                    .iter()
+                    .iter().map(crate::type_::SectorRef::borrow)
                     .any(|sector| sector.has_base(&view.logic.state))
             });
         self.choice = None;
@@ -393,7 +394,7 @@ impl PlanetDialog {
         self.hovered = None;
         self.campaign_choice = false;
         self.new_presets.clear();
-        self.look_at(view.sector(launch), view);
+        self.look_at(&view.sector(launch), view);
         self.zoom = 1.0;
         self.state.zoom = 1.0;
         self.state.ui_alpha = 0.0;
@@ -433,7 +434,7 @@ impl PlanetDialog {
                     network_client: view.logic.network_client,
                     settings,
                     unlocked_event: |content| {
-                        unlocks.push(crate::game::event_type::UnlockEvent { content })
+                        unlocks.push(crate::game::event_type::UnlockEvent::new(content))
                     },
                 });
             }
@@ -459,7 +460,7 @@ impl PlanetDialog {
                 (planet.always_unlocked && planet.is_landable())
                     || planet
                         .sectors
-                        .iter()
+                        .iter().map(crate::type_::SectorRef::borrow)
                         .any(|sector| sector.has_base(&view.logic.state))
             }
         }
@@ -565,7 +566,7 @@ impl PlanetDialog {
         !self.is_locked(sector, view) && !self.has_no_candidate(sector, view)
     }
     fn name(&self, key: SectorId, view: &CampaignView<'_>) -> String {
-        let sector = view.sector(key);
+        let sector = &*view.sector(key);
         sector.name(
             &view.planets.all[key.planet as usize],
             sector.preset.map(|id| &view.presets.all[id as usize]),
@@ -631,7 +632,7 @@ impl PlanetDialog {
             * (1.0 - 0.9_f32.powf(delta));
         if let Some(key) = self.new_presets.last().copied() {
             self.preset_show += delta;
-            let sector = view.sector(key);
+            let sector = &*view.sector(key);
             let mut direction = sector.tile.v;
             direction
                 .rotate(
@@ -661,7 +662,7 @@ impl PlanetDialog {
         }
         let planet = &view.planets.all[self.state.planet as usize];
         if !planet.has_grid() && planet.is_landable() {
-            self.hovered = Some(planet.sectors[0].key);
+            self.hovered = Some(planet.sectors[0].borrow().key);
             self.selected = self.hovered;
         }
         None
@@ -672,6 +673,7 @@ impl PlanetDialog {
             return;
         }
         for sector in &planet.sectors {
+                let sector = &*sector.borrow();
             if self.selected == Some(sector.key) {
                 continue;
             }
@@ -731,7 +733,7 @@ impl PlanetDialog {
             a: 0.5 * self.state.ui_alpha,
             ..rgba(0xffd37fff)
         };
-        if let Some(current) = view.logic.state.rules.sector.filter(|key| {
+        if let Some(current) = view.logic.state.rules.borrow().sector.filter(|key| {
             key.planet == planet.id
                 && view
                     .sector(*key)
@@ -739,13 +741,13 @@ impl PlanetDialog {
         }) {
             scene.add_overlay(
                 planet,
-                PlanetRenderer::fill(planet, view.sector(current), hover_color, -0.001),
+                PlanetRenderer::fill(planet, &view.sector(current), hover_color, -0.001),
                 true,
             );
         }
         for key in [self.hovered, self.selected] {
             if let Some(key) = key {
-                let sector = view.sector(key);
+                let sector = &*view.sector(key);
                 if Some(key) == self.selected {
                     scene.add_overlay(
                         planet,
@@ -785,7 +787,7 @@ impl PlanetDialog {
             }
         }
         if let Some(to) = self.hovered.or(self.selected) {
-            let destination = view.sector(to);
+            let destination = &*view.sector(to);
             if !destination.has_base(&view.logic.state) && self.can_select(destination, view) {
                 if let Some(from) = self
                     .find_launcher(destination, view)
@@ -811,6 +813,7 @@ impl PlanetDialog {
             }
         }
         for sector in &planet.sectors {
+                let sector = &*sector.borrow();
             if let Some(target) = sector.shield_target.filter(|target| {
                 !sector.is_captured(&view.logic.state, view.logic.network_client)
                     && !view
@@ -818,7 +821,7 @@ impl PlanetDialog {
                         .is_captured(&view.logic.state, view.logic.network_client)
             }) {
                 let kind = planet.generator.as_ref().unwrap();
-                if [sector, view.sector(target)].iter().any(|sector| {
+                if [sector, &*view.sector(target)].iter().any(|sector| {
                     PlanetGeneratorRuntime::allow_landing_kind(
                         kind,
                         planet,
@@ -859,6 +862,7 @@ impl PlanetDialog {
             }
             if planet.campaign_rules.sector_invasion {
                 for enemy in sector.near().iter().map(|key| view.sector(*key)) {
+                    let enemy = &*enemy;
                     let preset = enemy.preset.map(|id| &view.presets.all[id as usize]);
                     if enemy.has_enemy_base(&view.logic.state, preset)
                         && preset.is_none_or(|preset| !preset.require_unlock)
@@ -889,7 +893,7 @@ impl PlanetDialog {
                 .selected
                 .filter(|key| *key != sector.key && view.sector(*key).has_base(&view.logic.state))
             {
-                let selected = view.sector(selected);
+                let selected = &*view.sector(selected);
                 if sector.info.destination == Some(selected.key) && sector.info.any_exports() {
                     scene.add_over_projection(
                         planet,
@@ -952,6 +956,7 @@ impl PlanetDialog {
             return;
         }
         for sector in &planet.sectors {
+                let sector = &*sector.borrow();
             let preset = sector.preset.map(|id| &view.presets.all[id as usize]);
             let preferred = sector
                 .info
@@ -1022,7 +1027,7 @@ impl PlanetDialog {
         content_icons: &crate::ui::fonts::ContentIcons,
     ) {
         if let Some(key) = self.hovered {
-            let sector = view.sector(key);
+            let sector = &*view.sector(key);
             let p = scene.project_sector(&view.planets.all[key.planet as usize], sector);
             let planet = &view.planets.all[key.planet as usize];
             let text = if self.can_select(sector, view) {
@@ -1110,10 +1115,10 @@ impl PlanetDialog {
             60.0 * self.scale,
         )
     }
-    fn sectors<'a>(&self, view: &'a CampaignView<'_>, saves: &Saves) -> Vec<&'a Sector> {
+    fn sectors<'a>(&self, view: &'a CampaignView<'_>, saves: &Saves) -> Vec<std::cell::Ref<'a, Sector>> {
         let mut all: Vec<_> = view.planets.all[self.state.planet as usize]
             .sectors
-            .iter()
+            .iter().map(crate::type_::SectorRef::borrow)
             .filter(|sector| {
                 sector.has_base(&view.logic.state)
                     && self
@@ -1146,7 +1151,7 @@ impl PlanetDialog {
         )
     }
     fn panel(&self, view: &CampaignView<'_>) -> Bounds {
-        let sector = view.sector(self.selected.unwrap());
+        let sector = &*view.sector(self.selected.unwrap());
         let lines = self.selection_lines(sector, view).len();
         let h = (106.0
             + lines as f32 * 28.0
@@ -1201,7 +1206,7 @@ impl PlanetDialog {
         } else if sector.has_base(&view.logic.state)
             && planet.campaign_rules.sector_invasion
             && sector.near().iter().any(|key| {
-                let other = view.sector(*key);
+                let other = &*view.sector(*key);
                 let preset = other.preset.map(|id| &view.presets.all[id as usize]);
                 other.has_enemy_base(&view.logic.state, preset)
                     && preset.is_none_or(|preset| !preset.require_unlock)
@@ -1272,7 +1277,7 @@ impl PlanetDialog {
         }
         for block in view.logic.world.blocks.active() {
             if !block.is_hidden(
-                &view.logic.state.rules,
+                &view.logic.state.rules.borrow(),
                 Some(&view.logic.build_visibility()),
                 view.logic.advanced_launch_pad_unlocked(),
             ) && view.unlocked(&block.content_value())
@@ -1285,7 +1290,7 @@ impl PlanetDialog {
                 icons.push(SectorIcon::Content(unit.content_value()));
             }
         }
-        for status in &view.logic.units.status_effects {
+        for status in view.logic.units.status_effects.active() {
             if !status.is_hidden() && view.unlocked(&status.content_value()) {
                 icons.push(SectorIcon::Content(status.content_value()));
             }
@@ -1382,7 +1387,7 @@ impl PlanetDialog {
         if self.mode != PlanetMode::PlanetLaunch
             && planet
                 .sectors
-                .iter()
+                .iter().map(crate::type_::SectorRef::borrow)
                 .any(|sector| sector.has_base(&view.logic.state))
         {
             if self.list_button().contains(x, y) {
@@ -1402,7 +1407,7 @@ impl PlanetDialog {
             }
         }
         if let Some(key) = self.selected {
-            let sector = view.sector(key);
+            let sector = &*view.sector(key);
             let p = self.panel(view);
             if p.contains(x, y) {
                 if y < p.y + 54.0 * self.scale && self.can_play(sector, view) {
@@ -1430,7 +1435,7 @@ impl PlanetDialog {
     }
     fn play_selected(&mut self, view: &CampaignView<'_>) -> Option<PlanetCommand> {
         let key = self.selected?;
-        let sector = view.sector(key);
+        let sector = &*view.sector(key);
         if !self.can_play(sector, view) {
             return None;
         }
@@ -1443,7 +1448,7 @@ impl PlanetDialog {
         }
         if !sector.has_base(&view.logic.state) {
             if let Some(from) = self.find_launcher(sector, view) {
-                let source = view.sector(from);
+                let source = &*view.sector(from);
                 let planet = &view.planets.all[from.planet as usize];
                 let core = if sector.allow_launch_schematics(
                     &view.planets.all[key.planet as usize],
@@ -1527,7 +1532,7 @@ impl PlanetDialog {
                         Some(Hit::Expand) => self.sectors_shown = !self.sectors_shown,
                         Some(Hit::Sector(key)) => {
                             self.selected = Some(key);
-                            self.look_at(view.sector(key), view);
+                            self.look_at(&view.sector(key), view);
                         }
                         Some(Hit::Play) => return self.play_selected(view),
                         Some(Hit::Stats) => {
@@ -1548,7 +1553,7 @@ impl PlanetDialog {
                             self.view_planet(id, view);
                             let start = view.planets.all[id as usize].get_start_sector().unwrap();
                             self.selected = Some(start.key);
-                            self.look_at(start, view);
+                            self.look_at(&start, view);
                             return Some(PlanetCommand::CampaignChosen(id));
                         }
                         Some(Hit::AcceptRename) => {
@@ -1596,13 +1601,13 @@ impl PlanetDialog {
                         {
                             if let Some(key) = self
                                 .hovered
-                                .filter(|key| self.can_select(view.sector(*key), view))
+                                .filter(|key| self.can_select(&view.sector(*key), view))
                             {
                                 if self.selected == Some(key)
                                     && self.last_click.is_some_and(|(previous, time)| {
                                         previous == key && self.interaction_time - time <= 0.4
                                     })
-                                    && self.can_play(view.sector(key), view)
+                                    && self.can_play(&view.sector(key), view)
                                 {
                                     self.last_click = None;
                                     return self.play_selected(view);
@@ -1767,12 +1772,12 @@ impl PlanetDialog {
         if self.mode != PlanetMode::PlanetLaunch
             && planet
                 .sectors
-                .iter()
+                .iter().map(crate::type_::SectorRef::borrow)
                 .any(|sector| sector.has_base(&view.logic.state))
         {
             let attacked = planet
                 .sectors
-                .iter()
+                .iter().map(crate::type_::SectorRef::borrow)
                 .filter(|sector| sector.is_attacked(&view.logic.state, view.logic.network_client))
                 .count();
             let title = if attacked == 0 {
@@ -1834,7 +1839,7 @@ impl PlanetDialog {
             }
         }
         if let Some(key) = self.selected {
-            let sector = view.sector(key);
+            let sector = &*view.sector(key);
             let p = self.panel(view);
             styles.drawables["black6"].draw(list, p, self.scale, 1.0);
             list.color = rgba(0xffd37fff);
@@ -2120,7 +2125,7 @@ impl PlanetDialog {
         saves: &Saves,
         styles: &Styles,
     ) {
-        let sector = view.sector(key);
+        let sector = &*view.sector(key);
         let p = self.popup();
         styles.drawables["black9"].draw(
             list,
@@ -2194,13 +2199,13 @@ impl PlanetDialog {
         let items = view.sector_items(sector);
         if items.total > 0 {
             lines.push(view.bundle.resolve("@sectors.stored").into());
-            for stack in &items {
+            items.each(&view.logic.world.items, |item, amount| {
                 lines.push(format!(
                     "  {} [lightgray]{}",
-                    view.logic.world.items[stack.item as usize].localized_name,
-                    crate::ui::format::format_amount(stack.amount.max(0) as i64, view.bundle)
+                    view.logic.world.items.resolve(&item).localized_name,
+                    crate::ui::format::format_amount(amount.max(0) as i64, view.bundle)
                 ));
-            }
+            });
         }
         list.push_clip(p.rect());
         let mut y = p.y + p.height - 16.0 * self.scale + self.stats_scroll;

@@ -1,15 +1,15 @@
 // Source: core/src/mindustry/maps/filters/RandomItemFilter.java
-use crate::{core::World, ctype::ContentRef, entities::UnitWorld, type_::ItemStack};
+use crate::{core::World, ctype::ContentRef, entities::UnitWorld, type_::ItemStackSeqRef};
 
 #[derive(Clone, Debug)]
 pub struct RandomItemFilter {
-    pub drops: Vec<ItemStack>,
+    pub drops: ItemStackSeqRef,
     pub chance: f32,
 }
 impl Default for RandomItemFilter {
     fn default() -> Self {
         Self {
-            drops: Vec::new(),
+            drops: ItemStackSeqRef::new(),
             chance: 0.3,
         }
     }
@@ -34,7 +34,7 @@ impl RandomItemFilter {
                 let building = tile.build.as_ref().unwrap().clone();
                 for stack in &self.drops {
                     if self.chance >= 1.0 || world.rng.next_float() < self.chance {
-                        let random = world.rng.random_int_max(stack.amount);
+                        let random = world.rng.random_int_max(stack.amount());
                         let capacity = world.resolve_block(&block).item_capacity;
                         let amount = random.min(capacity);
                         world
@@ -42,7 +42,7 @@ impl RandomItemFilter {
                             .items
                             .as_mut()
                             .unwrap()
-                            .add(stack.item, amount);
+                            .add(stack.borrow().item.as_ref().unwrap(), amount);
                     }
                 }
             }

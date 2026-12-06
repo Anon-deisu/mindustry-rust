@@ -36,8 +36,8 @@ impl WeaponRef {
             let mut mount = mount_ref.borrow_mut();
             let unit_type = units.world.resolve_unit_type(unit.type_ref());
             match &weapon.behavior {
-                WeaponBehavior::Mine(config) => config.before_update(&weapon, unit, &mut mount, world, unit_type, &frame.state.rules, frame.state.rules.editor),
-                WeaponBehavior::Build(config) => config.before_update(&weapon, unit, &mut mount, world, unit_type, &frame.state.rules, frame.state.rules.editor),
+                WeaponBehavior::Mine(config) => config.before_update(&weapon, unit, &mut mount, world, unit_type, &frame.state.rules.borrow(), frame.state.rules.borrow().editor),
+                WeaponBehavior::Build(config) => config.before_update(&weapon, unit, &mut mount, world, unit_type, &frame.state.rules.borrow(), frame.state.rules.borrow().editor),
                 _ => {},
             }
         let bullet = &combat.bullet_types[weapon.bullet as usize];
@@ -325,10 +325,14 @@ impl WeaponRef {
         Ok(())
     }
     fn apply_shoot_status(&self, unit: &mut Unit, world: &mut World, combat: &mut CombatWorld, units: &mut UnitCombatAccess<'_>, frame: &mut UnitFrameContext<'_, '_>) -> std::io::Result<()> {
-        let effect = self.read(|weapon| weapon.shoot_status);
+        let effect = self.read(|weapon| weapon.shoot_status.clone());
         let duration = self.read(|weapon| weapon.shoot_status_duration);
-        let reference = unit.unit_ref();
-        units.apply_status_ref(world, combat, &reference, effect, duration, frame.state.rules.wave_team, Some(unit), frame)
+        if let Some(effect) = effect {
+            let reference = unit.unit_ref();
+            let wave_team = frame.state.rules.borrow().wave_team;
+            units.apply_status_ref(world, combat, &reference, &effect, duration, wave_team, Some(unit), frame)?;
+        }
+        Ok(())
     }
     fn shoot_mount(
         &self, unit: &mut Unit, mount: &WeaponMountRef,
@@ -413,7 +417,7 @@ impl WeaponRef {
         spawn.shooter_unit = unit.projectile_shooter();
         spawn.shooter = spawn.shooter_unit.as_ref().map(|reference| reference.current_id());
         spawn.owner_velocity = Some(unit.vel);
-        spawn.damage_multiplier = unit.damage_multiplier * frame.state.rules.unit_damage(unit.team);
+        spawn.damage_multiplier = unit.damage_multiplier * frame.state.rules.borrow().unit_damage(unit.team);
         let velocity_rnd = self.read(|weapon| weapon.velocity_rnd);
         spawn.velocity_scale = (1.0 - velocity_rnd) + world.rng.random_max(self.read(|weapon| weapon.velocity_rnd)) + self.read(|weapon| weapon.extra_velocity);
         spawn.lifetime_scale = life_scale;

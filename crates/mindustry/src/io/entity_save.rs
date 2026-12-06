@@ -27,10 +27,10 @@ use crate::{
             unit_controller::UnitControllerKind,
         },
     },
-    type_::{ControllerFactory, ItemStack, UnitEntityKind, UnitType},
+    type_::{ControllerFactory, UnitEntityKind, UnitType},
     world::{
         BuildingRef,
-        blocks::payloads::{BuildPayload, Payload, UnitPayload},
+        blocks::payloads::{BuildPayload, BuildingOwnedState, Payload, PayloadRef, PayloadSeq, UnitPayload},
     },
 };
 use std::{
@@ -41,13 +41,15 @@ use std::{
 /// Borrowed definitions used by entity field writers; this is not an entity store.
 pub trait EntityWriteUnits {
     fn resolve_unit_type(&self, reference: &crate::ctype::ContentRef) -> &UnitType;
-    fn status_effect(&self, id: ContentId) -> &crate::type_::StatusEffect;
+    fn status_effect(&self, reference: &crate::type_::StatusEffectRef) -> &crate::type_::StatusEffect;
     fn unit<'a>(&'a self, world: &'a World, reference: &crate::entities::UnitRef) -> &'a Unit;
     fn building<'a>(
         &'a self,
         world: &'a World,
         reference: &crate::world::building_ref::BuildingRef,
     ) -> &'a crate::world::Building;
+    fn controller<'a>(&'a self, world: &'a World, reference: &crate::entities::UnitRef, detached: Option<&'a Unit>) -> Option<&'a ControllerState>;
+    fn building_owned_state<'a>(&'a self, world: &'a World, reference: &BuildingRef) -> Option<&'a BuildingOwnedState>;
 }
 impl EntityWriteUnits for UnitWorld {
     fn unit<'a>(&'a self, world: &'a World, reference: &crate::entities::UnitRef) -> &'a Unit {
@@ -56,8 +58,8 @@ impl EntityWriteUnits for UnitWorld {
     fn resolve_unit_type(&self, reference: &crate::ctype::ContentRef) -> &UnitType {
         UnitWorld::resolve_unit_type(self, reference)
     }
-    fn status_effect(&self, id: ContentId) -> &crate::type_::StatusEffect {
-        &self.status_effects[id as usize]
+    fn status_effect(&self, reference: &crate::type_::StatusEffectRef) -> &crate::type_::StatusEffect {
+        self.status_effects.resolve(reference)
     }
     fn building<'a>(
         &'a self,
@@ -65,6 +67,12 @@ impl EntityWriteUnits for UnitWorld {
         reference: &crate::world::building_ref::BuildingRef,
     ) -> &'a crate::world::Building {
         world.resolve_building_ref(self, reference, None)
+    }
+    fn controller<'a>(&'a self, world: &'a World, reference: &crate::entities::UnitRef, detached: Option<&'a Unit>) -> Option<&'a ControllerState> {
+        self.controller_ref_with_detached(world, reference, detached)
+    }
+    fn building_owned_state<'a>(&'a self, world: &'a World, reference: &BuildingRef) -> Option<&'a BuildingOwnedState> {
+        world.building_owned_state(reference)
     }
 }
 impl EntityWriteUnits for crate::entities::UnitCombatAccess<'_> {
@@ -74,8 +82,8 @@ impl EntityWriteUnits for crate::entities::UnitCombatAccess<'_> {
     fn resolve_unit_type(&self, reference: &crate::ctype::ContentRef) -> &UnitType {
         self.world.resolve_unit_type(reference)
     }
-    fn status_effect(&self, id: ContentId) -> &crate::type_::StatusEffect {
-        &self.status_effects[id as usize]
+    fn status_effect(&self, reference: &crate::type_::StatusEffectRef) -> &crate::type_::StatusEffect {
+        self.status_effects.resolve(reference)
     }
     fn building<'a>(
         &'a self,
@@ -84,13 +92,20 @@ impl EntityWriteUnits for crate::entities::UnitCombatAccess<'_> {
     ) -> &'a crate::world::Building {
         world.resolve_building_ref(self.world, reference, None)
     }
+    fn controller<'a>(&'a self, world: &'a World, reference: &crate::entities::UnitRef, detached: Option<&'a Unit>) -> Option<&'a ControllerState> {
+        self.world.controller_ref_with_detached(world, reference, detached)
+    }
+    fn building_owned_state<'a>(&'a self, world: &'a World, reference: &BuildingRef) -> Option<&'a BuildingOwnedState> {
+        world.building_owned_state(reference)
+    }
 }
 /// The borrowed serialization root includes all original sibling and ancestor
 /// payload bodies, including when this root is temporarily outside World.
 #[derive(Clone, Copy)]
 pub(crate) enum EntityWriteScope<'a> {
     Unit(&'a Unit),
-    BuildPayload(&'a BuildPayload),
+    BuildingOwnedState(&'a BuildingOwnedState),
+    Canonical,
 }
 pub struct EntityWriter<'a> {
     pub world: &'a World,
@@ -101,15 +116,14 @@ pub struct EntityWriter<'a> {
 /// The original synchronous application services used by generated afterRead.
 /// The reader borrows this same frame; no temporary PlayerWorld or queued event exists.
 pub trait EntityReadLifecycle {
-    fn rules(&self) -> &crate::game::Rules;
+    fn rules(&self) -> &crate::game::RulesRef;
     fn tech_node(
         &self,
         blocks: &crate::world::BlockStore,
         team_entries: &crate::type_::TeamEntryStore,
-        items: &[crate::type_::Item],
-        liquids: &[crate::type_::Liquid],
+        items: &crate::type_::ItemStore,
+        liquids: &crate::type_::LiquidStore,
         units: &UnitWorld,
-        weathers: &[crate::type_::Weather],
         key: crate::ctype::ContentKey,
     ) -> io::Result<Option<crate::content::TechNodeRef>>;
     fn player_controller(&self, id: EntityId) -> Option<crate::entities::entity_pool::EntityHandle>;
@@ -117,24 +131,24 @@ pub trait EntityReadLifecycle {
         &mut self,
         world: &mut World,
         units: &mut UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
         player: &crate::entities::entity_pool::EntityHandle,
         unit: &mut Unit,
     ) -> io::Result<()>;
 }
 impl EntityReadLifecycle for crate::core::runtime_context::UnitFrameContext<'_, '_> {
-    fn rules(&self) -> &crate::game::Rules { &self.state.rules }
+    fn rules(&self) -> &crate::game::RulesRef { &self.state.rules }
     fn tech_node(
         &self,
         blocks: &crate::world::BlockStore,
         team_entries: &crate::type_::TeamEntryStore,
-        items: &[crate::type_::Item],
-        liquids: &[crate::type_::Liquid],
+        items: &crate::type_::ItemStore,
+        liquids: &crate::type_::LiquidStore,
         units: &UnitWorld,
-        weathers: &[crate::type_::Weather],
         key: crate::ctype::ContentKey,
     ) -> io::Result<Option<crate::content::TechNodeRef>> {
         crate::content::runtime_context::read_tech_node_parts(
-            blocks, team_entries, items, liquids, units, weathers,
+            blocks, team_entries, items, liquids, units, &self.weather.definitions,
             &*self.services.planets, self.services.presets, key,
         )
     }
@@ -145,21 +159,22 @@ impl EntityReadLifecycle for crate::core::runtime_context::UnitFrameContext<'_, 
         &mut self,
         world: &mut World,
         units: &mut UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
         player: &crate::entities::entity_pool::EntityHandle,
         unit: &mut Unit,
     ) -> io::Result<()> {
-        self.set_player_unit_with_detached(world, units, player, Some(unit.unit_ref()), Some(unit))
+        self.set_player_unit_with_detached(world, units, combat, player, Some(unit.unit_ref()), Some(unit))
     }
 }
 
 pub struct EntityReader<'a> {
     pub world: &'a mut World,
     pub lifecycle: &'a mut dyn EntityReadLifecycle,
-    pub weathers: &'a [crate::type_::Weather],
     /// Original graphs constructed while the reader borrows content immutably.
     /// The owning read entry transfers these bodies to World before returning.
     pub power_graphs: &'a mut Vec<crate::world::blocks::power::PowerGraph>,
     pub units: &'a mut UnitWorld,
+    pub combat: &'a mut crate::entities::CombatWorld,
     pub registry: &'a ContentRegistry,
     pub header: &'a ContentHeader,
     pub time: f32,
@@ -246,18 +261,12 @@ impl EntityWriter<'_> {
         reference: &BuildingRef,
         scope: EntityWriteScope<'_>,
     ) -> crate::TilePosition {
-        let payload = match scope {
-            EntityWriteScope::Unit(unit) => {
-                crate::world::building_ref::find_in_unit(unit, reference)
+        if let EntityWriteScope::BuildingOwnedState(state) = scope {
+            if state.build.reference == *reference {
+                return state.build.pos();
             }
-            EntityWriteScope::BuildPayload(payload) => {
-                crate::world::building_ref::find_in_build_payload(payload, reference)
-            }
-        };
-        match payload {
-            Some(payload) => payload.build.pos(),
-            None => self.units.building(self.world, reference).pos(),
         }
+        self.units.building(self.world, reference).pos()
     }
     pub fn class_id(&self, unit: &Unit) -> io::Result<u8> {
         match unit.generated_class {
@@ -337,7 +346,7 @@ impl EntityWriter<'_> {
                 Field::Payloads => {
                     out.write_i32(unit.payloads.len() as i32)?;
                     for payload in &unit.payloads {
-                        self.write_payload_scoped(&mut out, Some(payload), scope)?;
+                        self.write_payload_scoped(&mut out, Some(&payload), scope)?;
                     }
                 }
                 Field::Plans => {
@@ -351,7 +360,7 @@ impl EntityWriter<'_> {
                 Field::Rotation => out.write_f32(unit.rotation)?,
                 Field::Shield => out.write_f32(unit.shield_comp.shield)?,
                 Field::SpawnedByCore => out.write_bool(unit.spawned_by_core)?,
-                Field::Stack => type_io::write_items(&mut out, &unit.stack)?,
+                Field::Stack => type_io::write_items(&mut out, &unit.stack, |item| self.world.items.resolve(item).id)?,
                 Field::Statuses => {
                     out.write_i32(unit.statuses.len() as i32)?;
                     for reference in &unit.statuses {
@@ -359,7 +368,7 @@ impl EntityWriter<'_> {
                         write_status(
                             &mut out,
                             &status,
-                            self.units.status_effect(status.effect).dynamic,
+                            self.units.status_effect(status.effect.as_ref().unwrap()).dynamic,
                         )?;
                     }
                 }
@@ -479,43 +488,44 @@ impl EntityWriter<'_> {
     pub fn write_payload(
         &self,
         output: &mut dyn Write,
-        payload: Option<&Payload>,
+        payload: Option<&PayloadRef>,
     ) -> io::Result<()> {
-        match payload {
-            Some(Payload::Unit(root)) => {
-                self.write_payload_scoped(output, payload, EntityWriteScope::Unit(&root.unit))
-            }
-            Some(Payload::Build(root)) => {
-                self.write_payload_scoped(output, payload, EntityWriteScope::BuildPayload(root))
-            }
-            None => Writes::new(output).write_bool(false),
-        }
+        self.write_payload_scoped(output, payload, EntityWriteScope::Canonical)
     }
     pub(crate) fn write_payload_scoped(
         &self,
         output: &mut dyn Write,
-        payload: Option<&Payload>,
+        payload: Option<&PayloadRef>,
         scope: EntityWriteScope<'_>,
     ) -> io::Result<()> {
         let mut out = Writes::new(output);
         out.write_bool(payload.is_some())?;
-        match payload {
-            None => Ok(()),
-            Some(Payload::Unit(payload)) => {
-                out.write_u8(0)?;
-                out.write_u8(self.class_id(&payload.unit)?)?;
-                self.write_unit_scoped(
-                    &mut out,
-                    &payload.unit,
-                    payload.controller_state.as_deref(),
-                    scope,
-                )
-            }
-            Some(Payload::Build(payload)) => {
-                out.write_u8(1)?;
-                out.write_i16(payload.build.block.id())?;
-                super::building_save::write_payload_scoped(self, &mut out, payload, scope)
-            }
+        let Some(payload) = payload else { return Ok(()) };
+        // Retain the selected original reference, not a borrow of its wrapper,
+        // while recursively writing entity fields and nested payload wrappers.
+        let (unit, building) = match &*payload.borrow() {
+            Payload::Unit(payload) => (Some(payload.unit.clone()), None),
+            Payload::Build(payload) => (None, Some(payload.build.clone())),
+        };
+        if let Some(reference) = unit {
+            let unit = match scope {
+                EntityWriteScope::Unit(unit) if unit.unit_ref() == reference => unit,
+                _ => self.units.unit(self.world, &reference),
+            };
+            out.write_u8(0)?;
+            out.write_u8(self.class_id(unit)?)?;
+            self.write_unit_scoped(
+                &mut out, unit, self.units.controller(self.world, &reference, Some(unit)), scope,
+            )
+        } else {
+            let reference = building.unwrap();
+            let building = match scope {
+                EntityWriteScope::BuildingOwnedState(state) if state.build.reference == reference => &state.build,
+                _ => self.units.building(self.world, &reference),
+            };
+            out.write_u8(1)?;
+            out.write_i16(building.block.id())?;
+            super::building_save::write_payload_scoped(self, &mut out, &reference, scope)
         }
     }
 }
@@ -531,12 +541,12 @@ struct UnitFields {
     is_shooting: bool,
     lifetime: f32,
     mine_tile: i32,
-    payloads: Vec<Payload>,
+    payloads: PayloadSeq,
     plans: VecDeque<BuildPlanRef>,
     rotation: f32,
     shield: f32,
     spawned_by_core: bool,
-    stack: ItemStack,
+    stack: Option<(Option<crate::ctype::ContentRef>, i32)>,
     statuses: Vec<StatusEntryRef>,
     team: u8,
     time: f32,
@@ -559,12 +569,12 @@ impl Default for UnitFields {
             is_shooting: false,
             lifetime: 0.0,
             mine_tile: -1,
-            payloads: Vec::new(),
+            payloads: PayloadSeq::default(),
             plans: VecDeque::new(),
             rotation: 0.0,
             shield: 0.0,
             spawned_by_core: false,
-            stack: ItemStack::new(-1, 0),
+            stack: None,
             statuses: Vec::new(),
             team: 0,
             time: 0.0,
@@ -655,8 +665,9 @@ impl EntityReader<'_> {
                 Field::Shield => value.shield = input.read_f32()?,
                 Field::SpawnedByCore => value.spawned_by_core = input.read_bool()?,
                 Field::Stack => {
-                    value.stack = type_io::read_items(&mut input)?;
-                    value.stack.item = self.map(ContentType::Item, value.stack.item).unwrap_or(-1);
+                    let item = self.map(ContentType::Item, input.read_i16()?)
+                        .map(|id| self.registry.item_reference(id));
+                    value.stack = Some((item, input.read_i32()?));
                 }
                 Field::Statuses => {
                     for _ in 0..type_io::array_length(input.read_i32()?)? {
@@ -677,7 +688,7 @@ impl EntityReader<'_> {
         }
         let type_ref = value.type_ref.unwrap();
         let def = self.units.resolve_unit_type(&type_ref);
-        let mut unit = Unit::new_loaded(id, def, value.team, class_kind(class)?);
+        let mut unit = Unit::new_loaded(id, def, value.team, class_kind(class)?, &self.registry.item_builtin_reference(crate::content::Items::COPPER));
         unit.generated_class = Some(class);
         unit.resupply_time = resupply_time;
         unit.base_rotation = value.base_rotation;
@@ -696,7 +707,7 @@ impl EntityReader<'_> {
         unit.rotation = value.rotation;
         unit.shield_comp.shield = value.shield;
         unit.spawned_by_core = value.spawned_by_core;
-        unit.stack = value.stack;
+        if let Some((item, amount)) = value.stack { unit.stack.set(item, amount); }
         unit.statuses = value.statuses;
         unit.time = value.time;
         unit.update_building = value.update_building;
@@ -719,22 +730,22 @@ impl EntityReader<'_> {
                 .map(|build| build.object_ref());
         }
         unit.after_read(def);
-        unit.rule_health_multiplier = self.units.rules.unit_health(unit.team);
+        unit.rule_health_multiplier = self.units.rules.borrow().unit_health(unit.team);
         self.restore_controller(unit, &type_ref, value.controller)
     }
-    pub fn read_payload(&mut self, input: &mut dyn Read) -> io::Result<Option<Payload>> {
+    pub fn read_payload(&mut self, input: &mut dyn Read) -> io::Result<Option<PayloadRef>> {
         let mut input = Reads::new(input);
         if !input.read_bool()? {
             return Ok(None);
         }
-        Ok(Some(match input.read_u8()? {
+        Ok(Some(PayloadRef::new(match input.read_u8()? {
             0 => {
                 let class = input.read_u8()?;
                 let (unit, controller) =
                     self.read_unit(&mut input, class, crate::entities::entity_group::next_id())?;
-                let mut payload = UnitPayload::new(unit);
-                payload.controller_state = controller.map(Box::new);
-                Payload::Unit(payload)
+                let reference = unit.unit_ref();
+                self.units.retain_removed_with_controller(unit, controller.map(Box::new));
+                Payload::Unit(UnitPayload::new(reference))
             }
             1 => {
                 let block = self.required(ContentType::Block, input.read_i16()?)?;
@@ -746,7 +757,7 @@ impl EntityReader<'_> {
                     format!("unknown payload type {kind}"),
                 ));
             }
-        }))
+        })))
     }
     fn read_controller(
         &mut self,
@@ -859,7 +870,7 @@ impl EntityReader<'_> {
         if let SavedController::Player(Some(player)) = &saved {
             // TypeIO captured Groups.player's original object while reading the field.
             unit.controller = UnitControllerKind::Player(player.clone());
-            self.lifecycle.bind_player_unit(self.world, self.units, player, &mut unit)?;
+            self.lifecycle.bind_player_unit(self.world, self.units, self.combat, player, &mut unit)?;
             // UnitChangeEvent may synchronously change the controller or UnitType.
             let reference = unit.unit_ref();
             let controller = self.units.take_controller_ref_with_detached(self.world, &reference, Some(&mut unit));
@@ -869,14 +880,14 @@ impl EntityReader<'_> {
             let current = unit.type_ref().clone();
             let definition = self.units.resolve_unit_type(&current);
             let controller = crate::ai::types::AiRuntime::loaded_controller(
-                &mut unit, definition, self.lifecycle.rules(), self.time, &mut self.world.rng,
+                &mut unit, definition, &self.lifecycle.rules().borrow(), self.time, &mut self.world.rng,
             ).map_err(io::Error::other)?;
             return Ok((unit, Some(controller)));
         }
         let def = self.units.resolve_unit_type(type_ref);
         // UnitComp.afterRead resets non-keepState controllers to the type's normal factory.
         unit.controller =
-            crate::entities::units::unit_controller::assign_kind(def, unit.team, self.lifecycle.rules());
+            crate::entities::units::unit_controller::assign_kind(def, unit.team, &self.lifecycle.rules().borrow());
         let controller = match saved {
             SavedController::Command {
                 base,
@@ -911,7 +922,7 @@ impl EntityReader<'_> {
                 crate::ai::types::AiRuntime::loaded_controller(
                     &mut unit,
                     def,
-                    self.lifecycle.rules(),
+                    &self.lifecycle.rules().borrow(),
                     self.time,
                     &mut self.world.rng,
                 )
@@ -923,7 +934,7 @@ impl EntityReader<'_> {
                 let controller = crate::ai::types::AiRuntime::loaded_controller(
                     &mut unit,
                     def,
-                    self.lifecycle.rules(),
+                    &self.lifecycle.rules().borrow(),
                     self.time,
                     &mut self.world.rng,
                 )
@@ -938,7 +949,7 @@ impl EntityReader<'_> {
                         crate::ai::types::AiRuntime::loaded_controller(
                             &mut unit,
                             def,
-                            self.lifecycle.rules(),
+                            &self.lifecycle.rules().borrow(),
                             self.time,
                             &mut self.world.rng,
                         )
@@ -956,18 +967,19 @@ impl EntityReader<'_> {
             input, self.world, self.units, self.header, self.registry,
             &|key| self.lifecycle.tech_node(
                 &self.world.blocks, &self.world.team_entries, &self.world.items,
-                &self.world.liquids, self.units, self.weathers, key,
+                &self.world.liquids, self.units, key,
             ),
         )
     }
     pub fn read_status(&self, input: &mut Reads<&mut dyn Read>) -> io::Result<StatusEntryRef> {
-        let effect = self.required(ContentType::Status, input.read_i16()?)?;
+        let effect = self.map(ContentType::Status, input.read_i16()?)
+            .map(|id| self.registry.status_reference(id));
         let mut status = StatusEntry {
             effect,
             time: input.read_f32()?,
             ..StatusEntry::default()
         };
-        if self.units.status_effects[effect as usize].dynamic {
+        if self.units.status_effects.resolve(status.effect.as_ref().unwrap()).dynamic {
             let flags = input.read_u8()?;
             for (bit, field) in [
                 &mut status.damage_multiplier,
@@ -994,7 +1006,7 @@ pub fn write_status<W: Write>(
     status: &StatusEntry,
     dynamic: bool,
 ) -> io::Result<()> {
-    out.write_i16(status.effect)?;
+    out.write_i16(status.effect.as_ref().unwrap().id())?;
     out.write_f32(status.time)?;
     if dynamic {
         let values = [
@@ -1023,10 +1035,18 @@ pub fn write_status<W: Write>(
 }
 
 impl crate::world::blocks::payloads::state_io::PayloadReadContext for EntityReader<'_> {
-    fn read_payload(&mut self, input: &mut dyn Read) -> io::Result<Option<Payload>> {
+    fn read_payload(&mut self, input: &mut dyn Read) -> io::Result<Option<PayloadRef>> {
         EntityReader::read_payload(self, input)
     }
     fn map_content(&mut self, kind: ContentType, id: ContentId) -> Option<crate::world::blocks::payloads::PayloadContent> {
         super::building_save::decode_payload_content(&self.world.blocks, self.header, self.registry, kind, id)
+    }
+    fn payload_content(&mut self, payload: &PayloadRef) -> crate::world::blocks::payloads::PayloadContent {
+        use crate::world::blocks::payloads::{Payload, PayloadContent};
+        let content = payload.content_ref(self.world, self.units);
+        match &*payload.borrow() {
+            Payload::Build(_) => PayloadContent::Block(content),
+            Payload::Unit(_) => PayloadContent::Unit(content),
+        }
     }
 }

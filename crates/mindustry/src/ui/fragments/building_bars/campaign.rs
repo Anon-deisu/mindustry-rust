@@ -2,7 +2,7 @@
 // Source: core/src/mindustry/world/blocks/campaign/LandingPad.java (setBars)
 // Source: core/src/mindustry/world/blocks/campaign/Accelerator.java (setBars)
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     core::World,
     entities::UnitWorld,
     graphics::Pal,
@@ -13,17 +13,17 @@ use crate::{
     },
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum CampaignBarKind {
     Items,
-    Liquid(ContentId),
+    Liquid(ContentRef),
     LaunchProgress,
     LandingCooldown,
     AcceleratorPower,
 }
 
 impl CampaignBarKind {
-    pub(super) fn liquid(self) -> Option<ContentId> {
+    pub(super) fn liquid(self) -> Option<ContentRef> {
         match self {
             Self::Liquid(id) => Some(id),
             _ => None,
@@ -49,8 +49,8 @@ pub(super) fn overrides(
         ],
         LogisticsBlock::LandingPad(config) => vec![
             (
-                format!("liquid-{}", world.liquids[config.consume_liquid as usize].name),
-                Some(CampaignBarKind::Liquid(config.consume_liquid)),
+                format!("liquid-{}", world.liquids.resolve(&config.consume_liquid).name),
+                Some(CampaignBarKind::Liquid(config.consume_liquid.clone())),
             ),
             ("cooldown".into(), Some(CampaignBarKind::LandingCooldown)),
         ],
@@ -93,11 +93,11 @@ pub(super) fn sample(
             )
         }
         CampaignBarKind::Liquid(id) => {
-            let liquid = &world.liquids[id as usize];
+            let liquid = world.liquids.resolve(&id);
             Bar::new(
                 &liquid.localized_name,
                 liquid.bar_color(),
-                building.liquids.as_ref().unwrap().get(id) / block.liquid_capacity,
+                building.liquids.as_ref().unwrap().get(&id) / block.liquid_capacity,
             )
         }
         CampaignBarKind::LaunchProgress => {

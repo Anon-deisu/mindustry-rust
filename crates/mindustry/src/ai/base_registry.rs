@@ -1,10 +1,9 @@
 // Source: core/src/mindustry/ai/BaseRegistry.java
 use crate::{
-    ContentId,
     arc::math::{Mathf, Vec2},
     content::{ContentRegistry, TechNodeRef},
     core::World,
-    ctype::{ContentKey, ContentRef, ContentType},
+    ctype::{ContentKey, ContentRef, ContentType, ContentValue},
     game::{SchematicHandle, Schematics, schematics::SchematicBlockKind},
     io::type_io::Object,
     world::{BlockKind, TILE_SIZE, meta::BuildVisibility},
@@ -16,7 +15,7 @@ pub struct BasePart {
     pub schematic: SchematicHandle,
     pub center_x: i32,
     pub center_y: i32,
-    pub required: Option<ContentKey>,
+    pub required: Option<ContentValue>,
     pub core: Option<ContentRef>,
     pub tier: f32,
 }
@@ -56,9 +55,9 @@ impl BasePart {
 pub struct BaseRegistry {
     pub cores: Vec<Rc<BasePart>>,
     pub parts: Vec<Rc<BasePart>>,
-    pub req_parts: HashMap<ContentKey, Vec<Rc<BasePart>>>,
-    pub ores: HashMap<ContentId, ContentRef>,
-    pub ore_floors: HashMap<ContentId, ContentRef>,
+    pub req_parts: HashMap<ContentValue, Vec<Rc<BasePart>>>,
+    pub ores: HashMap<ContentRef, ContentRef>,
+    pub ore_floors: HashMap<ContentRef, ContentRef>,
 }
 
 impl BaseRegistry {
@@ -66,7 +65,7 @@ impl BaseRegistry {
         Self::default()
     }
 
-    pub fn for_resource(&mut self, content: ContentKey) -> &mut Vec<Rc<BasePart>> {
+    pub fn for_resource(&mut self, content: ContentValue) -> &mut Vec<Rc<BasePart>> {
         self.req_parts.entry(content).or_default()
     }
 
@@ -89,12 +88,12 @@ impl BaseRegistry {
             if block.kind == BlockKind::OreBlock
                 && block.item_drop.is_some()
                 && !world.floor(&block.reference()).unwrap().wall_ore
-                && !self.ores.contains_key(&block.item_drop.unwrap())
+                && !self.ores.contains_key(block.item_drop.as_ref().unwrap())
             {
-                self.ores.insert(block.item_drop.unwrap(), block.reference());
+                self.ores.insert(block.item_drop.as_ref().unwrap().clone(), block.reference());
             } else if block.is_floor() {
-                if let Some(item) = block.item_drop {
-                    self.ore_floors.entry(item).or_insert_with(|| block.reference());
+                if let Some(item) = &block.item_drop {
+                    self.ore_floors.entry(item.clone()).or_insert_with(|| block.reference());
                 }
             }
         }
@@ -172,9 +171,9 @@ impl BaseRegistry {
             let part = Rc::new(part);
             if part.core.is_some() {
                 self.cores.push(Rc::clone(&part));
-            } else if let Some(required) = part.required {
+            } else if let Some(required) = &part.required {
                 self.req_parts
-                    .entry(required)
+                    .entry(required.clone())
                     .or_default()
                     .push(Rc::clone(&part));
             } else {
@@ -190,12 +189,10 @@ impl BaseRegistry {
     }
 }
 
-fn resource_config(config: &Object, expected: ContentType) -> io::Result<ContentKey> {
-    match config {
-        Object::Content(content_type, id) if *content_type == expected => Ok(ContentKey {
-            content_type: *content_type,
-            id: *id,
-        }),
+fn resource_config(config: &Object, expected: ContentType) -> io::Result<ContentValue> {
+    match (config, expected) {
+        (Object::Item(reference), ContentType::Item) => Ok(ContentValue::Item(reference.clone())),
+        (Object::Liquid(reference), ContentType::Liquid) => Ok(ContentValue::Liquid(reference.clone())),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("Base source config is not a {expected:?}"),

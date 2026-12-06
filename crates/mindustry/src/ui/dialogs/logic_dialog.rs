@@ -305,9 +305,9 @@ impl LogicDialog {
         self.executor_vars = processor.executor.vars.clone();
         self.has_executor = !processor.executor.vars.is_empty();
         self.tag = processor.tag.clone().unwrap_or_default();
-        self.logic_unit_control = world.processors.rules.logic_unit_control;
-        self.canvas.logic_unit_build = world.processors.rules.logic_unit_build;
-        self.canvas.logic_unit_deconstruct = world.processors.rules.logic_unit_deconstruct;
+        self.logic_unit_control = world.processors.rules.borrow().logic_unit_control;
+        self.canvas.logic_unit_build = world.processors.rules.borrow().logic_unit_build;
+        self.canvas.logic_unit_deconstruct = world.processors.rules.borrow().logic_unit_deconstruct;
         self.globals = global_entries::official_entries(&world.processors.globals);
         result
     }
@@ -356,7 +356,7 @@ impl LogicDialog {
         let links = processor.relative_connections(building);
         Ok(Some((
             id,
-            Object::Bytes(LogicBlock::compress(code.as_bytes(), &links)?),
+            Object::Bytes(LogicBlock::compress(code.as_bytes(), &links)?.into()),
         )))
     }
     pub fn pending_configuration_ref(
@@ -374,7 +374,7 @@ impl LogicDialog {
         let links = LogicRuntime::processor_links_for_reference(world, units, reference);
         Ok(Some((
             reference.clone(),
-            Object::Bytes(LogicBlock::compress(code.as_bytes(), &links)?),
+            Object::Bytes(LogicBlock::compress(code.as_bytes(), &links)?.into()),
         )))
     }
     pub fn apply_to_processor(
@@ -1180,7 +1180,7 @@ pub fn type_name(variable: &LVar) -> &'static str {
     match &variable.objval {
         None => "null",
         Some(LogicObject::String(_)) => "string",
-        Some(LogicObject::Block(_) | LogicObject::UnitType(_) | LogicObject::Weather(_) | LogicObject::TeamEntry(_) | LogicObject::Content { .. }) => "content",
+        Some(LogicObject::Item(_) | LogicObject::Liquid(_) | LogicObject::Status(_) | LogicObject::Block(_) | LogicObject::UnitType(_) | LogicObject::Weather(_) | LogicObject::TeamEntry(_) | LogicObject::Content { .. }) => "content",
         Some(LogicObject::Building(_)) => "building",
         Some(LogicObject::Team(_)) => "team",
         Some(LogicObject::Unit(_)) => "unit",

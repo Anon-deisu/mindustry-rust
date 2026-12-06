@@ -8,54 +8,34 @@ use crate::{
     world::{
         Building, BuildingRef,
         blocks::defense::block_unit_world,
-        building_ref::{BuildingRefParts, BuildingRefPartsMut, find_in_unit},
     },
 };
 
 pub fn state<'a>(
     world: &'a World,
-    access: &'a UnitCombatAccess<'_>,
+    _access: &'a UnitCombatAccess<'_>,
     reference: &BuildingRef,
-    detached_unit: Option<&'a Unit>,
+    _detached_unit: Option<&'a Unit>,
     _detached_building: Option<&'a Building>,
 ) -> Option<&'a LogisticsState> {
     if let Some(state) = world.logistics.states.get_ref(reference) {
         return Some(state);
     }
-    let parts = BuildingRefParts {
-        buildings: &world.buildings,
-        retired_buildings: &world.retired_buildings,
-        payloads: &world.payloads.states,
-        units: &access.units,
-        block_units: &access.block_units,
-        retired_units: &access.retired_units,
-    };
-    detached_unit
-        .and_then(|unit| find_in_unit(unit, reference))
-        .or_else(|| parts.find_payload(reference))
+    world.building_owned_state(reference)
         .and_then(|payload| payload.logistics.as_deref())
 }
 pub fn state_mut<'a>(
     world: &'a mut World,
-    access: &'a mut UnitCombatAccess<'_>,
+    _access: &'a mut UnitCombatAccess<'_>,
     reference: &BuildingRef,
-    detached_unit: Option<&'a mut Unit>,
+    _detached_unit: Option<&'a mut Unit>,
     _detached_building: Option<&'a mut Building>,
 ) -> Option<&'a mut LogisticsState> {
     if world.logistics.states.get_ref(reference).is_some() {
         return world.logistics.states.get_ref_mut(reference);
     }
-    let units = &mut *access.world;
-    BuildingRefPartsMut {
-        buildings: &mut world.buildings,
-        retired_buildings: &mut world.retired_buildings,
-        payloads: &mut world.payloads.states,
-        units: &mut units.units,
-        block_units: &mut units.block_units,
-        retired_units: &mut units.retired_units,
-    }
-    .find_payload(reference, detached_unit, None)
-    .and_then(|payload| payload.logistics.as_deref_mut())
+    world.building_owned_state_mut(reference)
+        .and_then(|payload| payload.logistics.as_deref_mut())
 }
 
 pub fn incinerate_effect(
@@ -113,7 +93,7 @@ pub fn handle_core_item(
     frame: &mut UnitFrameContext<'_, '_>,
     destination: &BuildingRef,
     source: &BuildingRef,
-    item: ContentId,
+    item: &crate::type_::ItemRef,
     mut detached_unit: Option<&mut Unit>,
     mut detached_building: Option<&mut Building>,
 ) {
@@ -129,11 +109,11 @@ pub fn handle_core_item(
         let LogisticsBlock::Core(config) = &*definition_body else {
         unreachable!()
     };
-    let incinerate = config.incinerate_non_buildable && !world.items[item as usize].buildable;
+    let incinerate = config.incinerate_non_buildable && !world.items.resolve(item).buildable;
     drop(definition_body);
     let team = building.team;
-    if team == frame.state.rules.default_team {
-        *frame.state.stats.core_item_count.entry(item).or_insert(0) += 1;
+    if team == frame.state.rules.borrow().default_team {
+        *frame.state.stats.core_item_count.entry(item.clone()).or_insert(0) += 1;
     }
     let LogisticsState::Core(core) = state(
         world,
@@ -148,11 +128,11 @@ pub fn handle_core_item(
     let full = building.items.as_ref().unwrap().get(item) >= core.storage_capacity;
     let no_effect = core.no_effect;
     if frame.services.net.server() || !frame.services.net.active() {
-        if team == frame.state.rules.default_team && frame.state.is_campaign() && !incinerate {
-            let sector = frame.state.rules.sector.unwrap();
-            frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
+        if team == frame.state.rules.borrow().default_team && frame.state.is_campaign() && !incinerate {
+            let sector = frame.state.rules.borrow().sector.unwrap();
+            frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut()
                 .info
-                .handle_core_item(item, 1, world.item_count);
+                .handle_core_item(item.id(), 1, world.item_count);
         }
         if full || incinerate {
             if !no_effect {
@@ -187,7 +167,7 @@ pub fn handle_core_item(
             )
             .handle_item(item);
         }
-    } else if ((frame.state.rules.core_incinerates && full) || incinerate) && !no_effect {
+    } else if ((frame.state.rules.borrow().core_incinerates && full) || incinerate) && !no_effect {
         incinerate_effect(
             world,
             access,
@@ -227,14 +207,14 @@ fn core_account(
     world: &World,
     frame: &mut UnitFrameContext<'_, '_>,
     team: crate::TeamId,
-    item: ContentId,
+    item: &crate::type_::ItemRef,
     amount: i32,
 ) {
-    if team == frame.state.rules.default_team && frame.state.is_campaign() {
-        let sector = frame.state.rules.sector.unwrap();
-        frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
+    if team == frame.state.rules.borrow().default_team && frame.state.is_campaign() {
+        let sector = frame.state.rules.borrow().sector.unwrap();
+        frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut()
             .info
-            .handle_core_item(item, amount, world.item_count);
+            .handle_core_item(item.id(), amount, world.item_count);
     }
 }
 
@@ -243,7 +223,7 @@ pub fn handle_core_stack(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     reference: &BuildingRef,
-    item: ContentId,
+    item: &crate::type_::ItemRef,
     amount: i32,
     mut detached_unit: Option<&mut Unit>,
     mut detached_building: Option<&mut Building>,
@@ -260,7 +240,7 @@ pub fn handle_core_stack(
         let LogisticsBlock::Core(config) = &*definition_body else {
         unreachable!()
     };
-    let incinerate = config.incinerate_non_buildable && !world.items[item as usize].buildable;
+    let incinerate = config.incinerate_non_buildable && !world.items.resolve(item).buildable;
     drop(definition_body);
     let LogisticsState::Core(core) = state(
         world,
@@ -288,7 +268,7 @@ pub fn handle_core_stack(
     let team = block_unit_world::resolve_building(
         world, access, reference, detached_unit.as_deref(), detached_building.as_deref(),
     ).team;
-    if team == frame.state.rules.default_team && frame.state.is_campaign() {
+    if team == frame.state.rules.borrow().default_team && frame.state.is_campaign() {
         if !incinerate {
             core_account(world, frame, team, item, amount);
         }
@@ -308,7 +288,7 @@ pub fn remove_core_stack(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     reference: &BuildingRef,
-    item: ContentId,
+    item: &crate::type_::ItemRef,
     amount: i32,
     mut detached_unit: Option<&mut Unit>,
     mut detached_building: Option<&mut Building>,
@@ -331,7 +311,7 @@ pub fn core_item_taken(
     access: &UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     reference: &BuildingRef,
-    item: ContentId,
+    item: &crate::type_::ItemRef,
     detached_unit: Option<&Unit>,
     detached_building: Option<&Building>,
 ) {
@@ -350,9 +330,9 @@ pub fn core_item_taken(
 /// Synchronous transfers/events run after this borrow ends and re-resolve the reference.
 pub fn with_build_state<R>(
     world: &mut World,
-    access: &mut UnitCombatAccess<'_>,
+    _access: &mut UnitCombatAccess<'_>,
     reference: &BuildingRef,
-    detached_unit: Option<&mut Unit>,
+    _detached_unit: Option<&mut Unit>,
     detached_building: Option<&mut Building>,
     visit: impl FnOnce(&mut Building, Option<&mut LogisticsState>) -> R,
 ) -> R {
@@ -370,16 +350,6 @@ pub fn with_build_state<R>(
             world.logistics.states.get_ref_mut(reference),
         );
     }
-    let units = &mut *access.world;
-    let payload = BuildingRefPartsMut {
-        buildings: &mut world.buildings,
-        retired_buildings: &mut world.retired_buildings,
-        payloads: &mut world.payloads.states,
-        units: &mut units.units,
-        block_units: &mut units.block_units,
-        retired_units: &mut units.retired_units,
-    }
-    .find_payload(reference, detached_unit, None)
-    .unwrap();
+    let payload = world.building_owned_state_mut(reference).unwrap();
     visit(&mut payload.build, payload.logistics.as_deref_mut())
 }

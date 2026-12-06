@@ -448,7 +448,7 @@ impl DatabaseDialog {
             let center = [b.x + b.width / 2.0, b.y + b.height / 2.0];
             let planet_icon = match value {
                 ContentValue::Other(key) => context.planet_icon(*key),
-                ContentValue::Block(_) | ContentValue::Unit(_) | ContentValue::Weather(_) | ContentValue::TeamEntry(_) => None,
+                ContentValue::Item(_) | ContentValue::Liquid(_) | ContentValue::Status(_) | ContentValue::Block(_) | ContentValue::Unit(_) | ContentValue::Weather(_) | ContentValue::TeamEntry(_) => None,
             };
             if value == &ContentValue::Other(context.sun()) {
                 list.color = WHITE;

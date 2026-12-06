@@ -15,8 +15,8 @@ pub struct RuneOverlay {
 impl RuneOverlay {
     pub const CHARACTERS: u32 = 109;
     pub const UNICODE_OFFSET: u32 = 0x142b;
-    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
-        let overlay = OverlayFloor::new(block, air);
+    pub fn new(block: &mut Block, air: &ContentRef, registry: &crate::content::ContentRegistry) -> Self {
+        let overlay = OverlayFloor::new(block, air, registry);
         block.save_data = true;
         block.variants = 0;
         block.save_config = true;

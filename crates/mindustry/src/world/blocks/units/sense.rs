@@ -28,7 +28,7 @@ impl UnitDefinition {
                 Some(Mathf::clamp(state.fraction(config)) as f64)
             }
             (Self::Factory(_) | Self::Reconstructor(_), _, LAccess::ItemCapacity) => Some(
-                (block.item_capacity as f32 * game.rules.unit_cost(building.team) + 0.5).floor()
+                (block.item_capacity as f32 * game.rules.borrow().unit_cost(building.team) + 0.5).floor()
                     as i32 as f64,
             ),
             (Self::Assembler(_), UnitState::Assembler(state), LAccess::Progress) => {
@@ -41,6 +41,7 @@ impl UnitDefinition {
         &self,
         state: &UnitState,
         building: &Building,
+        world: &World,
         units: &UnitWorld,
         game: &GameState,
         access: LAccess,
@@ -50,7 +51,7 @@ impl UnitDefinition {
                 state.unit_type(config)
             }
             (Self::Reconstructor(config), UnitState::Reconstructor(state), LAccess::Config) => {
-                state.output_unit(config, building.team, units, game)
+                state.output_unit(config, building.team, world, units, game)
             }
             _ => return SensedObject::NoSensed,
         };
@@ -64,7 +65,7 @@ impl UnitDefinition {
         game: &GameState,
     ) -> BlockStatus {
         if !matches!(state, UnitState::AssemblerModule(_))
-            && !(game.tick >= f64::from(game.rules.unit_activation_delay(building.team)))
+            && !(game.tick >= f64::from(game.rules.borrow().unit_activation_delay(building.team)))
         {
             return BlockStatus::InactiveUnitFactory;
         }

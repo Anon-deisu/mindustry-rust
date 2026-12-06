@@ -62,12 +62,12 @@ impl GroundAI {
         if core.is_none_or(|core| !unit.within(core.x, core.y, definition.range * 0.5)) {
             let mut do_move = true;
             let spawner = context.closest_spawner(unit.x, unit.y);
-            if context.state.rules.waves && unit.team == context.state.rules.default_team {
+            if context.state.rules.borrow().waves && unit.team == context.state.rules.borrow().default_team {
                 if spawner.is_some_and(|position| {
                     unit.within(
                         position.x,
                         position.y,
-                        context.state.rules.drop_zone_radius + 120.0,
+                        context.state.rules.borrow().drop_zone_radius + 120.0,
                     )
                 }) {
                     do_move = false;
@@ -76,7 +76,7 @@ impl GroundAI {
                     do_move = false;
                 }
             }
-            if core.is_none() && (!context.state.rules.waves || spawner.is_none()) {
+            if core.is_none() && (!context.state.rules.borrow().waves || spawner.is_none()) {
                 do_move = false;
             }
             moved = do_move;

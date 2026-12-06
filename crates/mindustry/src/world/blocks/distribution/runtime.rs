@@ -201,19 +201,19 @@ pub enum LogisticsState {
     DirectionalUnloader(DirectionalUnloaderBuild),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum LiquidEvent {
     PuddleDeposit {
         source: TilePosition,
         destination: TilePosition,
-        liquid: ContentId,
+        liquid: crate::ctype::ContentRef,
         amount: f32,
     },
     Contact {
         source: TilePosition,
         destination: TilePosition,
-        liquid: ContentId,
-        other: ContentId,
+        liquid: crate::ctype::ContentRef,
+        other: crate::ctype::ContentRef,
     },
 }
 
@@ -245,7 +245,7 @@ pub struct LogisticsRuntime {
     pub allow_core_unloaders: bool,
     /// CoreBlock.itemTaken requires the campaign SectorInfo service; its
     /// synchronous consumer is part of the campaign runtime context wiring.
-    pub item_taken_events: Vec<(TilePosition, ContentId)>,
+    pub item_taken_events: Vec<(TilePosition, crate::ctype::ContentRef)>,
 }
 
 impl LogisticsRuntime {
@@ -280,12 +280,14 @@ impl LogisticsRuntime {
         block: &crate::ctype::ContentRef,
         input: &mut R,
         revision: i8,
+        map_item: &mut dyn FnMut(ContentId) -> Option<crate::ctype::ContentRef>,
+        map_liquid: &mut dyn FnMut(ContentId) -> Option<crate::ctype::ContentRef>,
     ) -> io::Result<bool> {
         if !self.definitions.contains_key(&block.object_id()) {
             return Ok(false);
         }
         let state = self.states.get_ref_mut(reference).unwrap();
-        state.read_saved(input, revision as u8)?;
+        state.read_saved(input, revision as u8, map_item, map_liquid)?;
         if matches!(state, LogisticsState::OverflowGate) {
             self.clear_items_after_read.insert(reference.object_id());
         }
@@ -642,7 +644,7 @@ impl LogisticsBlock {
 impl World {
     pub fn finish_logistics_read_for(&mut self, reference: &crate::world::BuildingRef) {
         if matches!(self.logistics.states.get_ref(reference), Some(LogisticsState::Duct(_))) {
-            let current = world_power_building(self, reference).items.as_ref().unwrap().first();
+            let current = world_power_building(self, reference).items.as_ref().unwrap().first(&self.items);
             let Some(LogisticsState::Duct(state)) = self.logistics.states.get_ref_mut(reference) else { unreachable!() };
             state.current = current;
         }
@@ -657,7 +659,7 @@ impl World {
             config.init(
                 self.blocks.resolve_mut(reference),
                 &requirements,
-                self.item_count,
+                &self.items,
             );
         }
         definition.init(self.blocks.resolve_mut(reference));
@@ -914,7 +916,7 @@ impl World {
                 | LogisticsBlockKind::PowerSource | LogisticsBlockKind::PowerVoid => return Ok(()),
             LogisticsBlockKind::LiquidSource => {
                 let LogisticsState::LiquidSource(state) = self.logistics.states.get_ref(&receiver).unwrap() else { unreachable!() };
-                let source = state.source;
+                let source = state.source.clone();
                 return crate::world::blocks::sandbox::LiquidSource::update(self, combat, access, frame, &receiver, source, None, None);
             }
             LogisticsBlockKind::LongPowerNode => {
@@ -969,7 +971,7 @@ impl World {
             LogisticsBlockKind::Core => {
                 let LogisticsState::Core(state) = self.logistics.states.get_ref_mut(&receiver).unwrap() else { unreachable!() };
                 state.update(delta);
-                self.blocks.resolve_mut(&id).configurable = frame.state.rules.core_build_and_config;
+                self.blocks.resolve_mut(&id).configurable = frame.state.rules.borrow().core_build_and_config;
             }
             LogisticsBlockKind::SolarGenerator => {
                 let enabled = b.enabled;
@@ -988,7 +990,7 @@ impl World {
         &mut self,
         source: TilePosition,
         destination: TilePosition,
-        liquid: ContentId,
+        liquid: &crate::ctype::ContentRef,
         amount: f32,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> f32 {
@@ -1023,7 +1025,7 @@ impl World {
         &mut self,
         source: TilePosition,
         destination: TilePosition,
-        liquid: ContentId,
+        liquid: &crate::ctype::ContentRef,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> f32 {
         let destination = LiquidWorldView::liquid_destination(self, destination, source, liquid);
@@ -1063,11 +1065,11 @@ impl World {
                 && b.liquids.as_ref().unwrap().current_amount() / bb.liquid_capacity > 0.1
                 && fraction > 0.1
             {
-                let other = b.liquids.as_ref().unwrap().current();
+                let other = b.liquids.as_ref().unwrap().current().clone();
                 self.logistics.liquid_events.push(LiquidEvent::Contact {
                     source,
                     destination,
-                    liquid,
+                    liquid: liquid.clone(),
                     other,
                 });
             }
@@ -1168,7 +1170,7 @@ impl LiquidWorldView for World {
         &self,
         destination: TilePosition,
         source: TilePosition,
-        liquid: ContentId,
+        liquid: &crate::ctype::ContentRef,
     ) -> bool {
         let b = self.build_at(destination).unwrap();
         if let Some(accepted) = self.defense.accept_liquid(b, liquid) {
@@ -1227,7 +1229,7 @@ impl LiquidWorldView for World {
         &self,
         destination: TilePosition,
         source: TilePosition,
-        liquid: ContentId,
+        liquid: &crate::ctype::ContentRef,
     ) -> TilePosition {
         if matches!(
             self.logistics.states.get(&destination),
@@ -1244,7 +1246,7 @@ impl LiquidWorld for World {
     fn building_mut(&mut self, position: TilePosition) -> &mut Building {
         self.build_at_mut(position).unwrap()
     }
-    fn move_liquid_forward(&mut self, position: TilePosition, leaks: bool, liquid: ContentId, frame: &mut UnitFrameContext<'_, '_>) {
+    fn move_liquid_forward(&mut self, position: TilePosition, leaks: bool, liquid: &crate::ctype::ContentRef, frame: &mut UnitFrameContext<'_, '_>) {
         let b = self.build_at(position).unwrap();
         let direction = b.rotation;
         let (dx, dy) = match direction.rem_euclid(4) {
@@ -1267,7 +1269,7 @@ impl LiquidWorld for World {
                 .push(LiquidEvent::PuddleDeposit {
                     source: position,
                     destination,
-                    liquid,
+                    liquid: liquid.clone(),
                     amount,
                 });
             self.build_at_mut(position)
@@ -1287,16 +1289,13 @@ impl LiquidWorld for World {
     }
 }
 
-/// Canonical body lookup for power operations whose owners are in World.
-/// Unit-carried graph updates use the actual UnitCombatAccess adapter instead.
+/// Canonical retained body lookup; carrier fields retain only PayloadRef handles.
+/// Live building bodies and subtype states remain in their ordinary World maps.
 pub(crate) fn world_power_payload<'a>(
     world: &'a World,
     reference: &crate::world::BuildingRef,
-) -> Option<&'a crate::world::blocks::payloads::BuildPayload> {
-    use crate::world::building_ref::{find_in_build_payload, find_in_state};
-    world.retired_buildings.values()
-        .find_map(|payload| find_in_build_payload(payload, reference))
-        .or_else(|| world.payloads.states.values().find_map(|state| find_in_state(state, reference)))
+) -> Option<&'a crate::world::blocks::payloads::BuildingOwnedState> {
+    world.building_owned_state(reference)
 }
 
 pub(crate) fn world_power_building<'a>(
@@ -1313,16 +1312,10 @@ pub(crate) fn world_power_building_mut<'a>(
     world: &'a mut World,
     reference: &crate::world::BuildingRef,
 ) -> &'a mut Building {
-    use crate::world::building_ref::{find_in_build_payload_mut, find_in_state_mut};
     if world.buildings.get(&reference.id()).is_some_and(|build| build.reference == *reference) {
         return world.buildings.get_mut(&reference.id()).unwrap();
     }
-    if let Some(payload) = world.retired_buildings.values_mut()
-        .find_map(|payload| find_in_build_payload_mut(payload, reference)) {
-        return &mut payload.build;
-    }
-    &mut world.payloads.states.values_mut()
-        .find_map(|state| find_in_state_mut(state, reference)).unwrap().build
+    &mut world.building_owned_state_mut(reference).unwrap().build
 }
 
 pub(crate) fn world_power_logistics<'a>(world: &'a World, reference: &crate::world::BuildingRef) -> Option<&'a LogisticsState> {
@@ -1393,7 +1386,7 @@ pub(crate) fn requested_power_of(world: &World, building: &Building) -> f32 {
             .requested_power(building, body.borrow().should_consume(building));
     }
     if world.payloads.definitions.contains_key(&building.block.object_id()) {
-        if let Some(requested) = world.payloads.payload_requested_power(building, world_power_payload_state(world, building), &world.blocks) {
+        if let Some(requested) = world.payloads.payload_requested_power(building, world_power_payload_state(world, building), world) {
             return requested;
         }
     }
@@ -1447,5 +1440,59 @@ impl PowerWorld for DetachedPowerWorld<'_> {
     fn cheating(&self, reference: &crate::world::BuildingRef) -> bool { self.world.logistics.cheating_teams.contains(&self.building(reference).team) }
     fn power_connections(&self, reference: &crate::world::BuildingRef) -> Vec<crate::world::BuildingRef> {
         power_connections_of(self.world, self.building(reference), Some(self.building))
+    }
+}
+
+impl LogisticsState {
+    /// References retained in the original transport-state body, including inactive buildings.
+    pub(crate) fn visit_resource_refs(&self, visit: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        match self {
+            Self::ItemSource(state) => { if let Some(item) = &state.output_item { visit(item); } }
+            Self::LiquidSource(state) => { if let Some(liquid) = &state.source { visit(liquid); } }
+            Self::StackConveyor(state) => { if let Some(item) = &state.last_item { visit(item); } }
+            Self::Conveyor(state) => {
+                for item in state.ids.iter().flatten() { visit(item); }
+            }
+            Self::Router(state) => { if let Some(item) = &state.last_item { visit(item); } }
+            Self::Sorter(state) => { if let Some(item) = &state.sort_item { visit(item); } }
+            Self::Duct(state) => { if let Some(item) = &state.current { visit(item); } }
+            Self::DuctRouter(state) => {
+                if let Some(item) = &state.current { visit(item); }
+                if let Some(item) = &state.sort_item { visit(item); }
+            }
+            Self::StackRouter(state) => {
+                if let Some(item) = &state.router.current { visit(item); }
+                if let Some(item) = &state.router.sort_item { visit(item); }
+            }
+            Self::OverflowDuct(state) => { if let Some(item) = &state.current { visit(item); } }
+            Self::DuctJunction(state) => {
+                for item in state.item_data.iter().flatten() { visit(item); }
+            }
+            Self::Unloader(state) => { if let Some(item) = &state.sort_item { visit(item); } }
+            Self::DirectionalUnloader(state) => { if let Some(item) = &state.unload_item { visit(item); } }
+            _ => {}
+        }
+    }
+}
+
+impl LogisticsBlock {
+    /// Direct resource edges in the one original subclass definition.
+    pub(crate) fn visit_resource_refs(&self, visit: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        let generator = match self {
+            Self::LandingPad(value) => { visit(&value.consume_liquid); None },
+            Self::Battery(value) => { if let Some(drawer) = &value.drawer { drawer.visit_resource_refs(visit); } None },
+            Self::SolarGenerator(value) => Some(&value.generator),
+            Self::ThermalGenerator(value) => { for output in &value.output_liquid { visit(&output.liquid); } Some(&value.generator) },
+            Self::ConsumeGenerator(value) => { for output in &value.output_liquid { visit(&output.liquid); } Some(&value.generator) },
+            Self::HeaterGenerator(value) => { for output in &value.consumer.output_liquid { visit(&output.liquid); } Some(&value.consumer.generator) },
+            Self::NuclearReactor(value) => { visit(&value.fuel_item); Some(&value.generator) },
+            Self::ImpactReactor(value) => Some(&value.generator),
+            Self::VariableReactor(value) => Some(&value.generator),
+            _ => None,
+        };
+        if let Some(generator) = generator {
+            for liquid in &generator.explosion_puddle_liquid { visit(liquid); }
+            generator.drawer.visit_resource_refs(visit);
+        }
     }
 }

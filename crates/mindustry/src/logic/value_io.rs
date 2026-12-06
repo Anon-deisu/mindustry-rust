@@ -115,6 +115,9 @@ fn resolve_object(
         Object::Team(id) => LogicObject::Team(*id),
         Object::Block(id) => return reference(ContentType::Block, *id).map(LogicObject::Block),
         Object::Content(kind, id) => {
+            if *kind == ContentType::Item { return reference(*kind, *id).map(LogicObject::Item); }
+            if *kind == ContentType::Liquid { return reference(*kind, *id).map(LogicObject::Liquid); }
+            if *kind == ContentType::Status { return reference(*kind, *id).map(LogicObject::Status); }
             if *kind == ContentType::Weather {
                 return reference(*kind, *id).map(LogicObject::Weather);
             }
@@ -143,6 +146,9 @@ fn resolve_object(
         }
         Object::TeamEntry(reference) => LogicObject::TeamEntry(reference.clone()),
         Object::Weather(reference) => LogicObject::Weather(reference.clone()),
+        Object::Item(reference) => LogicObject::Item(reference.clone()),
+        Object::Liquid(reference) => LogicObject::Liquid(reference.clone()),
+        Object::Status(reference) => LogicObject::Status(reference.clone()),
         Object::UnitType(reference) => LogicObject::UnitType(reference.clone()),
         object => LogicObject::Data(Rc::new(LogicData(resolve_data_content(
             object.clone().map_blocks(&mut |id| reference(ContentType::Block, id)),
@@ -154,23 +160,39 @@ fn resolve_data_content(
     mut object: Object<ContentRef, TilePosition>,
     reference: &impl Fn(ContentType, ContentId) -> Option<ContentRef>,
 ) -> Object<ContentRef, TilePosition> {
-    match &mut object {
+    resolve_data_content_in_place(&mut object, reference);
+    object
+}
+fn resolve_data_content_in_place(
+    object: &mut Object<ContentRef, TilePosition>,
+    reference: &impl Fn(ContentType, ContentId) -> Option<ContentRef>,
+) {
+    match object {
         Object::Content(ContentType::Team, id) => {
-            object = reference(ContentType::Team, *id).map_or(Object::Null, Object::TeamEntry);
+            *object = reference(ContentType::Team, *id).map_or(Object::Null, Object::TeamEntry);
+        }
+        Object::Content(ContentType::Item, id) => {
+            *object = reference(ContentType::Item, *id).map_or(Object::Null, Object::Item);
+        }
+        Object::Content(ContentType::Liquid, id) => {
+            *object = reference(ContentType::Liquid, *id).map_or(Object::Null, Object::Liquid);
+        }
+        Object::Content(ContentType::Status, id) => {
+            *object = reference(ContentType::Status, *id).map_or(Object::Null, Object::Status);
         }
         Object::Content(ContentType::Unit, id) => {
-            object = reference(ContentType::Unit, *id).map_or(Object::Null, Object::UnitType);
+            *object = reference(ContentType::Unit, *id).map_or(Object::Null, Object::UnitType);
         }
         Object::Content(ContentType::Weather, id) => {
-            object = reference(ContentType::Weather, *id).map_or(Object::Null, Object::Weather);
+            *object = reference(ContentType::Weather, *id).map_or(Object::Null, Object::Weather);
         }
         Object::Objects(values) => {
-            let old = std::mem::take(values);
-            *values = old.into_iter().map(|value| resolve_data_content(value, reference)).collect();
+            for value in values.borrow_mut().iter_mut() {
+                resolve_data_content_in_place(value, reference);
+            }
         }
         _ => {}
     }
-    object
 }
 /// Captures the actual argument value, not LVar.num()'s object conversion.
 pub fn capture_value(value: &LVar) -> ResolvedValue {
@@ -235,6 +257,9 @@ fn bind_runtime_object(
         Object::Block(reference) => LogicObject::Block(reference),
         Object::Weather(reference) => LogicObject::Weather(reference),
         Object::TeamEntry(reference) => LogicObject::TeamEntry(reference),
+        Object::Item(reference) => LogicObject::Item(reference),
+        Object::Liquid(reference) => LogicObject::Liquid(reference),
+        Object::Status(reference) => LogicObject::Status(reference),
         Object::UnitType(reference) => LogicObject::UnitType(reference),
         Object::Content(kind, id) => LogicObject::Content { kind: kind as u8, id },
         Object::UnitCommand(id) => LogicObject::Content {
@@ -243,7 +268,7 @@ fn bind_runtime_object(
         Object::LAccess(id) => LogicObject::Access(LAccess::ALL[id as usize]),
         Object::Boolean(value) => LogicObject::Boolean(value),
         Object::Objects(values) => LogicObject::Array(Rc::new(super::l_var::LogicArray {
-            items: std::cell::RefCell::new(values.into_iter()
+            items: std::cell::RefCell::new(values.borrow().iter().cloned()
                 .map(|value| bind_runtime_object(value, world, units)).collect()),
         })),
         // The remaining types contain no entity fields. Preserve their original
@@ -332,6 +357,21 @@ pub fn write_object<W: Write>(
         Some(LogicObject::Weather(reference)) => {
             output.write_u8(5)?;
             output.write_u8(ContentType::Weather as u8)?;
+            output.write_i16(reference.id())
+        }
+        Some(LogicObject::Item(reference)) => {
+            output.write_u8(5)?;
+            output.write_u8(ContentType::Item as u8)?;
+            output.write_i16(reference.id())
+        }
+        Some(LogicObject::Liquid(reference)) => {
+            output.write_u8(5)?;
+            output.write_u8(ContentType::Liquid as u8)?;
+            output.write_i16(reference.id())
+        }
+        Some(LogicObject::Status(reference)) => {
+            output.write_u8(5)?;
+            output.write_u8(ContentType::Status as u8)?;
             output.write_i16(reference.id())
         }
         Some(LogicObject::UnitType(reference)) => {

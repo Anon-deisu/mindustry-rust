@@ -7,9 +7,9 @@ pub struct AirBlock {
     pub floor: Floor,
 }
 impl AirBlock {
-    pub fn new(block: &mut Block) -> Self {
+    pub fn new(block: &mut Block, registry: &crate::content::ContentRegistry) -> Self {
         let air = block.reference();
-        let mut floor = Floor::new(block, &air);
+        let mut floor = Floor::new(block, &air, registry);
         block.always_replace = true;
         block.has_shadow = false;
         block.use_color = false;

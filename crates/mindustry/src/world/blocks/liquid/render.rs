@@ -67,7 +67,7 @@ impl LogisticsRuntime {
                         build.x,
                         build.y,
                         liquids.current_amount() / block.liquid_capacity,
-                        world.liquids[liquids.current() as usize].color,
+                        world.liquids.resolve(liquids.current()).color,
                         0.0,
                     );
                 }
@@ -79,8 +79,8 @@ impl LogisticsRuntime {
                 // source-bottom, fluid/cross and final foreground region.
                 crate::graphics::BlockRenderer::draw_building_default(build, block, regions, draw);
                 sprite(regions, draw, "source-bottom", build.x, build.y, 0.0);
-                if let Some(source) = state.source {
-                    let liquid = &world.liquids[source as usize];
+                if let Some(source) = &state.source {
+                    let liquid = world.liquids.resolve(source);
                     let region = fluid(world, source, regions);
                     draw.color = liquid.color;
                     draw.color.a = 1.0;
@@ -190,7 +190,7 @@ impl LogisticsRuntime {
                 );
                 let module = build.liquids.as_ref().unwrap();
                 if module.current_amount() > 0.001 {
-                    let liquid = &world.liquids[module.current() as usize];
+                    let liquid = world.liquids.resolve(module.current());
                     let region = fluid(world, module.current(), regions);
                     draw.color = liquid.color;
                     draw.color.a = module.current_amount() / block.liquid_capacity;
@@ -224,8 +224,8 @@ impl crate::world::blocks::sandbox::LiquidSourceBuild {
     /// BuildingComp.drawItemSelection; the common selected-building overlay
     /// dispatch is responsible for invoking the inherited drawSelect first.
     pub fn draw_item_selection(&self, world: &World, building: &Building, draw: &mut DrawList) {
-        if let Some(source) = self.source {
-            let icon = world.liquids[source as usize].unlockable.full_icon.as_ref().unwrap();
+        if let Some(source) = &self.source {
+            let icon = world.liquids.resolve(source).unlockable.full_icon.as_ref().unwrap();
             let half = world.resolve_block(&building.block).size as f32 * TILE_SIZE / 2.0;
             let x = building.x - half;
             let y = building.y + half;
@@ -239,8 +239,8 @@ impl crate::world::blocks::sandbox::LiquidSourceBuild {
     }
 }
 
-fn fluid(world: &World, id: i16, regions: &impl RegionSource) -> TextureRegion {
-    let liquid = &world.liquids[id as usize];
+fn fluid(world: &World, id: &crate::ctype::ContentRef, regions: &impl RegionSource) -> TextureRegion {
+    let liquid = world.liquids.resolve(id);
     regions.region(&format!(
         "fluid-{}-{}",
         if liquid.gas { "gas" } else { "liquid" },
@@ -281,7 +281,7 @@ fn conduit_at(
         );
     } else {
         let current = build.liquids.as_ref().unwrap().current();
-        let liquid = &world.liquids[current as usize];
+        let liquid = world.liquids.resolve(current);
         let region = fluid(world, current, regions);
         let wrapped = (rotation + if state.y_scale == -1 { 3 } else { 0 }).rem_euclid(4) as usize;
         let mut crop = [0.0, 0.0, region.width, region.height];

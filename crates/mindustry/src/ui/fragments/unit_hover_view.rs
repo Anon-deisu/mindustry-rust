@@ -35,16 +35,16 @@ impl BarKind {
                 let Ability::ForceField(ability) = &**reference else {
                     unreachable!("a ForceField display bar retains its ability kind")
                 };
-                unit.shield_comp.shield / (ability.max * logic.state.rules.unit_health(unit.team))
+                unit.shield_comp.shield / (ability.max * logic.state.rules.borrow().unit_health(unit.team))
             }
             Self::ShieldArc(reference) => {
                 let Ability::ShieldArc(ability) = &**reference else {
                     unreachable!("a ShieldArc display bar retains its ability kind")
                 };
-                ability.base.data.get() / (ability.max * logic.state.rules.unit_health(unit.team))
+                ability.base.data.get() / (ability.max * logic.state.rules.borrow().unit_health(unit.team))
             }
             Self::Payload => {
-                unit.payload_used(&logic.world.blocks)
+                unit.payload_used(&logic.world, &logic.units)
                     / display_type.payload_capacity
             }
         }

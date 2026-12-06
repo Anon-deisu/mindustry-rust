@@ -64,7 +64,7 @@ impl UnitWorld {
         world: &mut World,
     ) -> io::Result<DetachedUnit> {
         let definition = self.resolve_unit_type(type_ref);
-        let mut unit = Unit::new(super::entity_group::next_id(), definition, team);
+        let mut unit = Unit::new(super::entity_group::next_id(), definition, team, &world.processors.registry.item_builtin_reference(crate::content::Items::COPPER));
         unit.generated_class = Some(crate::io::entity_save::unit_class(definition)?);
         unit.initialize_move_components(world);
         // These constructor fields are assigned by UnitType.create only after created().
@@ -102,18 +102,11 @@ impl UnitWorld {
         self.add(detached.unit, Some(Box::new(detached.controller)), context)
     }
 
-    /// Generated group insertion precedes component hooks. An RPC error leaves the
-    /// already-added object in its live owning slot, exactly at the failing source call.
-    pub fn add(
-        &mut self,
-        mut unit: Unit,
-        controller: Option<Box<ControllerState>>,
-        context: &mut UnitCreateContext<'_, '_, '_>,
-    ) -> io::Result<EntityId> {
+    /// Installs an original Unit body without performing generated add hooks.
+    /// Replacing an ID lookup retains the previous object and its controller.
+    fn install_add_owner(&mut self, unit: Unit, controller: Option<Box<ControllerState>>) {
         let id = unit.id;
         if let Some(previous) = self.units.remove(&id) {
-            // Replacing an ID lookup does not remove the previous object from
-            // its reference groups or invalidate existing UnitRef values.
             self.retain_removed(previous);
         }
         if let Some(controller) = controller {
@@ -124,26 +117,86 @@ impl UnitWorld {
                 self.retired_controllers.insert(object, Box::new(previous));
             }
         }
+        self.store_group_unit(unit);
+    }
+
+    /// By-value construction and reference re-add share the same generated add body.
+    pub fn add(
+        &mut self,
+        unit: Unit,
+        controller: Option<Box<ControllerState>>,
+        context: &mut UnitCreateContext<'_, '_, '_>,
+    ) -> io::Result<EntityId> {
+        let reference = unit.unit_ref();
+        self.install_add_owner(unit, controller);
+        self.add_ref(&reference, context, None)
+    }
+
+    /// Generated Unit.add on the original object, including an object temporarily
+    /// borrowed by its owner during a payload callback. Group membership changes
+    /// independently from ownership; a matching detached body is never moved.
+    pub fn add_ref(
+        &mut self,
+        reference: &UnitRef,
+        context: &mut UnitCreateContext<'_, '_, '_>,
+        mut detached: Option<&mut Unit>,
+    ) -> io::Result<EntityId> {
+        let unit = self.resolve_ref(context.world, reference, detached.as_deref());
+        let id = unit.id;
         if unit.added {
-            self.store_group_unit(unit);
             return Ok(id);
         }
-        let reference = unit.unit_ref();
+        let detached_receiver = detached.as_deref()
+            .is_some_and(|unit| unit.reference == *reference);
+        if !detached_receiver {
+            let live_key = self.units.iter().find_map(|(&key, unit)| {
+                (unit.reference == *reference).then_some(key)
+            });
+            if live_key != Some(id) {
+                let unit = if let Some(key) = live_key {
+                    self.units.remove(&key).unwrap()
+                } else {
+                    self.retired_units.remove(&reference.object_id()).unwrap()
+                };
+                let controller = self.retired_controllers.remove(&reference.object_id())
+                    .or_else(|| {
+                        let key = self.ai.controllers.iter().find_map(|(&key, controller)| {
+                            (controller.bound_unit_object() == Some(reference.object_id())).then_some(key)
+                        });
+                        key.map(|key| Box::new(self.ai.controllers.remove(&key).unwrap()))
+                    });
+                self.install_add_owner(unit, controller);
+            }
+        }
         self.unit_group.add(reference.clone());
         self.sync_entities
             .add(super::sync_group::SyncEntity::Unit(reference.clone()));
         self.draw_entities
             .add(super::draw_group::DrawEntity::Unit(reference.clone()));
-        if let Some(crawl) = &mut unit.crawl {
-            crawl.add(unit.rotation);
+        {
+            let unit = self.resolve_ref_mut(context.world, reference, detached.as_deref_mut());
+            if let Some(crawl) = &mut unit.crawl {
+                crawl.add(unit.rotation);
+            }
+            unit.added = true;
+            unit.hitbox.update_last_position(unit.x, unit.y);
+            unit.delta_x = unit.hitbox.delta_x;
+            unit.delta_y = unit.hitbox.delta_y;
         }
-        unit.added = true;
-        unit.hitbox.update_last_position(unit.x, unit.y);
-        unit.delta_x = unit.hitbox.delta_x;
-        unit.delta_y = unit.hitbox.delta_y;
-        if let Some(legs) = &mut unit.legs {
-            let definition = self.resolve_unit_type(unit.type_ref.as_ref().unwrap());
-            legs.reset(
+        if self.resolve_ref(context.world, reference, detached.as_deref()).legs.is_some() {
+            let type_ref = self.resolve_ref(context.world, reference, detached.as_deref())
+                .type_ref().clone();
+            let definition = self.unit_types.resolve(&type_ref);
+            let unit = super::unit_ref::resolve_parts_mut(
+                &mut self.units,
+                &mut self.block_units,
+                &mut self.retired_units,
+                &mut context.world.payloads.states,
+                &mut context.world.retired_buildings,
+                reference,
+                detached.as_deref_mut(),
+            );
+            unit.legs.as_mut().unwrap().reset(
                 unit.x,
                 unit.y,
                 unit.rotation,
@@ -152,20 +205,20 @@ impl UnitWorld {
                 &mut context.world.rng,
             );
         }
+        let unit = self.resolve_ref(context.world, reference, detached.as_deref());
         let (team, type_ref) = (unit.team, unit.type_ref().clone());
         let type_id = type_ref.id();
-        self.store_group_unit(unit);
         self.update_count(team, type_id, 1);
-        let unit = &self.units[&id];
+        let unit = self.resolve_ref(context.world, reference, detached.as_deref());
         if self.resolve_unit_type(&type_ref).use_unit_cap
             && self.count_type(team, type_id)
                 > self.unit_payload_cap(context.frame.state, team) as usize
             && !unit.spawned_by_core
             && !unit.dead
-            && !context.frame.state.rules.editor
+            && !context.frame.state.rules.borrow().editor
         {
-            self.call_unit_cap_death(&reference, context)?;
-            let unit = self.resolve_ref(context.world, &reference, None);
+            self.call_unit_cap_death_with_detached(reference, context, detached.as_deref_mut())?;
+            let unit = self.resolve_ref(context.world, reference, detached.as_deref());
             self.update_count(unit.team, unit.type_id(), -1);
         }
         context.frame.unit_physics.add(
@@ -173,12 +226,12 @@ impl UnitWorld {
             &mut UnitPhysicsContext {
                 units: self,
                 world: context.world,
-                detached: None,
+                detached: detached.as_deref_mut(),
                 network_client: context.frame.services.net.client(),
             },
         );
         if let Some(water_move) = &mut self
-            .resolve_ref_mut(context.world, &reference, None)
+            .resolve_ref_mut(context.world, reference, detached.as_deref_mut())
             .water_move
         {
             water_move.add();
@@ -192,13 +245,7 @@ impl UnitWorld {
         reference: &UnitRef,
         context: &mut UnitCreateContext<'_, '_, '_>,
     ) -> io::Result<EntityId> {
-        let unit = self.resolve_ref(context.world, reference, None);
-        if unit.added {
-            return Ok(unit.id);
-        }
-        let unit = self.retired_units.remove(&reference.object_id()).unwrap();
-        let controller = self.retired_controllers.remove(&reference.object_id());
-        self.add(unit, controller, context)
+        self.add_ref(reference, context, None)
     }
 
     /// The local body of Units.unitCapDeath; the application task retains the Unit object.
@@ -225,13 +272,25 @@ impl UnitWorld {
         reference: &UnitRef,
         context: &mut UnitCreateContext<'_, '_, '_>,
     ) -> io::Result<()> {
+        self.call_unit_cap_death_with_detached(reference, context, None)
+    }
+
+    /// Call.unitCapDeath resolves and serializes the same temporarily detached Unit.
+    pub fn call_unit_cap_death_with_detached(
+        &mut self,
+        reference: &UnitRef,
+        context: &mut UnitCreateContext<'_, '_, '_>,
+        mut detached: Option<&mut Unit>,
+    ) -> io::Result<()> {
         if context
             .frame
             .services
             .net
             .invokes_locally(RpcId::UnitCapDeath)
         {
-            self.unit_cap_death_ref(context.world, context.frame, reference, None);
+            self.unit_cap_death_ref(
+                context.world, context.frame, reference, detached.as_deref_mut(),
+            );
         }
         if context.frame.services.net.transmits(RpcId::UnitCapDeath) {
             let packet = RpcPacket::new(RpcId::UnitCapDeath, |out| {
@@ -241,7 +300,7 @@ impl UnitWorld {
                     context.world,
                     self,
                     context.frame.services.player_units,
-                    None,
+                    detached.as_deref(),
                 )
             })?;
             context.frame.services.net.send_rpc(&packet)?;
@@ -351,7 +410,7 @@ impl UnitWorld {
             Vec2::ZERO
         };
         let mut detached =
-            self.create_detached_ref(type_ref, team, &context.frame.state.rules, context.world)?;
+            self.create_detached_ref(type_ref, team, &context.frame.state.rules.borrow(), context.world)?;
         detached.unit.rotation = rotation;
         detached.unit.x = x + offset.x;
         detached.unit.y = y + offset.y;
@@ -379,7 +438,7 @@ impl UnitWorld {
                 let mut next = self.create_detached_ref(
                     &next_type,
                     team,
-                    &context.frame.state.rules,
+                    &context.frame.state.rules.borrow(),
                     context.world,
                 )?;
                 let spacing = self.resolve_unit_type(type_ref).segment_spacing;

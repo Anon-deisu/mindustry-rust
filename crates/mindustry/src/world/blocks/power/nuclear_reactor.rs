@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/power/NuclearReactor.java
 use super::power_generator::{GeneratorBuild, PowerGenerator};
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     arc::{
         graphics::Color,
         math::{Mathf, Rand},
@@ -37,7 +37,7 @@ pub struct NuclearReactor {
     pub smoke_threshold: f32,
     pub flash_threshold: f32,
     pub coolant_power: f32,
-    pub fuel_item: ContentId,
+    pub fuel_item: ContentRef,
 }
 
 impl Default for NuclearReactor {
@@ -65,7 +65,7 @@ impl Default for NuclearReactor {
             smoke_threshold: 0.3,
             flash_threshold: 0.46,
             coolant_power: 0.5,
-            fuel_item: Items::THORIUM,
+            fuel_item: Items::thorium_reference(),
         }
     }
 }
@@ -175,7 +175,7 @@ impl NuclearReactorBuild {
         delta: f32,
         random: &mut Rand,
     ) -> Option<[f32; 2]> {
-        let fuel = building.items.as_ref().unwrap().get(config.fuel_item);
+        let fuel = building.items.as_ref().unwrap().get(&config.fuel_item);
         let fullness = fuel as f32 / block.item_capacity as f32;
         self.generator.production_efficiency = fullness;
         let local_delta = building.delta(delta);
@@ -202,7 +202,8 @@ impl NuclearReactorBuild {
             let liquids = building.liquids.as_mut().unwrap();
             let max_used = Mathf::min(liquids.current_amount(), self.heat / config.coolant_power);
             self.heat -= max_used * config.coolant_power;
-            liquids.remove(liquids.current(), max_used);
+            let current = liquids.current().clone();
+            liquids.remove(&current, max_used);
         }
 
         let mut smoke_position = None;
@@ -265,7 +266,7 @@ impl NuclearReactorBuild {
     pub fn should_explode(&self, config: &NuclearReactor, building: &Building) -> bool {
         self.generator
             .should_explode(&config.generator, building.enabled)
-            && (building.items.as_ref().unwrap().get(config.fuel_item) >= 5 || self.heat >= 0.5)
+            && (building.items.as_ref().unwrap().get(&config.fuel_item) >= 5 || self.heat >= 0.5)
     }
 
     pub fn heat_bar(&self, bundle: &Bundle) -> Bar {
@@ -282,7 +283,7 @@ impl NuclearReactorBuild {
         config: &NuclearReactor,
         building: &Building,
         block: &Block,
-        liquids: &[Liquid],
+        liquids: &crate::type_::LiquidStore,
         regions: &impl RegionSource,
         draw: &mut DrawList,
         delta: f32,
@@ -293,7 +294,7 @@ impl NuclearReactorBuild {
         draw.rect(building.x - size / 2.0, building.y - size / 2.0, size, size);
 
         let module = building.liquids.as_ref().unwrap();
-        draw.color = liquids[module.current() as usize].color;
+        draw.color = liquids.resolve(module.current()).color;
         draw.color.a = module.current_amount() / block.liquid_capacity;
         let top = regions.region(&format!("{}-top", block.name));
         draw.sprite(

@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/input/InputHandler.java (takeItems, transferItemTo)
 // Source: annotations/src/main/java/mindustry/annotations/remote/CallGenerator.java
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     core::{World, runtime_context::UnitFrameContext},
     entities::{
         CombatWorld, Unit, UnitCombatAccess, UnitRef, UnitWorld, comp::miner_comp::MiningTask,
@@ -22,7 +22,7 @@ fn take_body(
     units: &mut UnitWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     building: Option<&BuildingRef>,
-    item: Option<ContentId>,
+    item: Option<ContentRef>,
     amount: i32,
     to: Option<&UnitRef>,
     mut detached: Option<&mut Unit>,
@@ -34,13 +34,13 @@ fn take_body(
     let item = item.unwrap();
     let target = units.resolve_ref(world, to, detached.as_deref());
     let definition = units.resolve_unit_type(target.type_ref());
-    let amount = target.max_accepted(item, &definition).min(amount);
+    let amount = target.max_accepted(&item, &definition).min(amount);
     let removed = stack_refs::remove_stack_ref(
         world,
         &mut UnitCombatAccess::new(units),
         frame,
         building,
-        item,
+        &item,
         amount,
         detached.as_deref_mut(),
         None,
@@ -49,7 +49,7 @@ fn take_body(
         return;
     }
     units.with_unit_type_mut(world, to, detached.as_deref_mut(), |target, definition| {
-        target.add_item(item, removed, definition);
+        target.add_item(item.clone(), removed, definition);
     });
     for index in 0..(removed / 3).clamp(1, 8) {
         world.timers.run(
@@ -57,7 +57,7 @@ fn take_body(
             SimulationTask::Mining(MiningTask::TakeEffect {
                 building: building.clone(),
                 unit: to.clone(),
-                item,
+                item: item.clone(),
             }),
         );
     }
@@ -69,7 +69,7 @@ fn transfer_body(
     combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     unit: Option<&UnitRef>,
-    item: Option<ContentId>,
+    item: Option<ContentRef>,
     amount: i32,
     x: f32,
     y: f32,
@@ -97,8 +97,9 @@ fn transfer_body(
     };
     let source_team = unit.map(|reference| {
         let source = units.resolve_ref_mut(world, reference, detached.as_deref_mut());
-        if source.stack.item == item {
-            source.stack.amount = (source.stack.amount - amount).max(0);
+        if source.stack.borrow().item.as_ref() == Some(&item) {
+            let mut stack = source.stack.borrow_mut();
+            stack.amount = (stack.amount - amount).max(0);
         }
         source.team
     });
@@ -107,7 +108,7 @@ fn transfer_body(
             index as f32 * 3.0,
             SimulationTask::Mining(MiningTask::DepositEffect {
                 building: building.clone(),
-                item,
+                item: item.clone(),
                 amount,
                 x,
                 y,
@@ -121,7 +122,7 @@ fn transfer_body(
             &mut UnitCombatAccess::new(units),
             frame,
             building,
-            item,
+            &item,
             amount,
             source_team,
             detached,
@@ -138,7 +139,7 @@ pub fn take_items(
     _combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     building: &BuildingRef,
-    item: ContentId,
+    item: ContentRef,
     amount: i32,
     unit: &mut Unit,
 ) -> io::Result<()> {
@@ -149,7 +150,7 @@ pub fn take_items(
             units,
             frame,
             Some(building),
-            Some(item),
+            Some(item.clone()),
             amount,
             Some(&reference),
             Some(&mut *unit),
@@ -162,7 +163,7 @@ pub fn take_items(
                     .resolve_building_ref_with_detached(units, building, &[], &[&*unit], &[])
                     .tile,
             )?;
-            output.write_i16(item)?;
+            output.write_i16(world.items.resolve(&item).id)?;
             output.write_i32(amount)?;
             player_serialization::write_unit_reference_with_detached(
                 output,
@@ -184,7 +185,7 @@ pub fn transfer_item_to(
     combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     unit: &mut Unit,
-    item: ContentId,
+    item: ContentRef,
     amount: i32,
     x: f32,
     y: f32,
@@ -198,7 +199,7 @@ pub fn transfer_item_to(
             combat,
             frame,
             Some(&reference),
-            Some(item),
+            Some(item.clone()),
             amount,
             x,
             y,
@@ -216,7 +217,7 @@ pub fn transfer_item_to(
                 frame.services.player_units,
                 Some(&*unit),
             )?;
-            output.write_i16(item)?;
+            output.write_i16(world.items.resolve(&item).id)?;
             output.write_i32(amount)?;
             output.write_f32(x)?;
             output.write_f32(y)?;
@@ -248,13 +249,13 @@ pub fn read_call(
                 let item = world
                     .items
                     .get(input.read_i16()? as usize)
-                    .map(|item| item.id);
+                    .map(|item| item.reference());
                 let amount = input.read_i32()?;
                 let unit = player_serialization::read_unit_reference(
                     input,
                     world,
                     units,
-                    &frame.state.rules,
+                    &frame.state.rules.borrow(),
                     frame.services.player_units,
                 )?;
                 Ok((building, item, amount, unit))
@@ -277,13 +278,13 @@ pub fn read_call(
                     input,
                     world,
                     units,
-                    &frame.state.rules,
+                    &frame.state.rules.borrow(),
                     frame.services.player_units,
                 )?;
                 let item = world
                     .items
                     .get(input.read_i16()? as usize)
-                    .map(|item| item.id);
+                    .map(|item| item.reference());
                 let amount = input.read_i32()?;
                 let x = input.read_f32()?;
                 let y = input.read_f32()?;

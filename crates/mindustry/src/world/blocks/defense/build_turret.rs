@@ -134,10 +134,10 @@ pub struct BuildTurretBuild {
     pub warmup: f32,
 }
 impl BuildTurretBuild {
-    pub fn create(block: &BuildTurret, building: &Building, base: &Block, units: &mut crate::entities::UnitWorld) -> Self {
+    pub fn create(block: &BuildTurret, building: &Building, base: &Block, units: &mut crate::entities::UnitWorld, copper: &crate::ctype::ContentRef) -> Self {
         let id = crate::entities::entity_group::next_id();
         let mut proxy = crate::entities::comp::block_unit_comp::BlockUnitComp::new(
-            id, units.resolve_unit_type(block.unit_type.as_ref().unwrap()), building.team,
+            id, units.resolve_unit_type(block.unit_type.as_ref().unwrap()), building.team, copper,
         );
         proxy.tile(building, base);
         proxy.unit.rotation = 90.0;

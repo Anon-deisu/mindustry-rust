@@ -67,7 +67,7 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
         unit.actively_building(
             self.core.units.resolve_unit_type(unit.type_ref()),
             self.core.world,
-            &self.core.frame.state.rules,
+            &self.core.frame.state.rules.borrow(),
             self.core.frame.state.is_editor(),
         )
     }
@@ -159,10 +159,10 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
         )
     }
     fn valid_break(&self, team: TeamId, x: i32, y: i32) -> bool {
-        Build::valid_break_with_rules(self.core.world, &self.core.frame.state.rules, team, x, y)
+        Build::valid_break_with_rules(self.core.world, &self.core.frame.state.rules.borrow(), team, x, y)
     }
     fn can_afford(&self, team: TeamId, block: &ContentRef) -> bool {
-        let rules = &self.core.frame.state.rules;
+        let rules = &self.core.frame.state.rules.borrow();
         if rules.is_infinite_resources(team) {
             return true;
         }
@@ -248,7 +248,7 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
                 if !unit.actively_building(
                     self.core.units.resolve_unit_type(unit.type_ref()),
                     self.core.world,
-                    &self.core.frame.state.rules,
+                    &self.core.frame.state.rules.borrow(),
                     self.core.frame.state.is_editor(),
                 ) {
                     return false;

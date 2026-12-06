@@ -104,7 +104,7 @@ pub struct BulletSpawn {
     pub aim: Vec2,
     pub aim_tile: Option<TilePosition>,
     pub mover: Option<Mover>,
-    pub data_liquid: Option<ContentId>,
+    pub data_liquid: Option<crate::ctype::ContentRef>,
     pub data_bullet: Option<super::entity_pool::EntityHandle>,
     pub driver_data: Option<
         std::rc::Rc<
@@ -172,6 +172,10 @@ pub struct CombatWorld {
     pub bullet_types: Vec<BulletDefinition>,
     pub events: Vec<CombatEvent>,
     pub tile_damage_scratch: crate::arc::structs::IntFloatMap,
+    // BulletType and Damage own distinct original reusable UnitDamageEvent instances.
+    pub(crate) bullet_damage_event: crate::game::event_type::UnitDamageEvent,
+    pub(crate) area_damage_event: crate::game::event_type::UnitDamageEvent,
+    pub(crate) bullet_create_event: crate::game::event_type::BulletCreateEvent,
     pub headless: bool,
     pub special_bullets: Option<crate::content::bullets::Bullets>,
     pub environment: CombatEnvironment,
@@ -189,6 +193,9 @@ impl Default for CombatWorld {
             bullet_types: Vec::new(),
             events: Vec::new(),
             tile_damage_scratch: crate::arc::structs::IntFloatMap::new(),
+            bullet_damage_event: crate::game::event_type::UnitDamageEvent::default(),
+            area_damage_event: crate::game::event_type::UnitDamageEvent::default(),
+            bullet_create_event: crate::game::event_type::BulletCreateEvent::default(),
             headless: false,
             special_bullets: None,
             environment: CombatEnvironment::default(),
@@ -534,123 +541,134 @@ impl CombatWorld {
         delta: f32,
         network_client: bool,
     ) {
-        self.set_environment(&state.rules, network_client);
+        self.set_environment(&state.rules.borrow(), network_client);
         self.environment.heat = state.env_attrs.get(crate::world::meta::Attribute::HEAT);
         self.environment.delta = delta;
     }
-    pub fn register_liquid(&mut self, definition: super::bullet::LiquidBulletType) -> ContentId {
-        self.register_definition(definition.into())
+    pub fn register_liquid(&mut self, definition: super::bullet::LiquidBulletType, registry: &crate::content::ContentRegistry) -> ContentId {
+        self.register_definition(definition.into(), registry)
     }
     pub fn register_shrapnel(
         &mut self,
         definition: super::bullet::ShrapnelBulletType,
+        registry: &crate::content::ContentRegistry,
     ) -> ContentId {
-        self.register_definition(definition.into())
+        self.register_definition(definition.into(), registry)
     }
     pub fn register_continuous(
         &mut self,
         definition: super::bullet::ContinuousBulletType,
+        registry: &crate::content::ContentRegistry,
     ) -> ContentId {
-        self.register_definition(definition.into())
+        self.register_definition(definition.into(), registry)
     }
     pub fn register_continuous_laser(
         &mut self,
         definition: super::bullet::ContinuousLaserBulletType,
+        registry: &crate::content::ContentRegistry,
     ) -> ContentId {
-        self.register_definition(definition.into())
+        self.register_definition(definition.into(), registry)
     }
     pub fn register_continuous_flame(
         &mut self,
         definition: super::bullet::ContinuousFlameBulletType,
+        registry: &crate::content::ContentRegistry,
     ) -> ContentId {
-        self.register_definition(definition.into())
+        self.register_definition(definition.into(), registry)
     }
-    pub fn register_empty(&mut self, definition: super::bullet::EmptyBulletType) -> ContentId {
-        self.register_definition(definition.into())
+    pub fn register_empty(&mut self, definition: super::bullet::EmptyBulletType, registry: &crate::content::ContentRegistry) -> ContentId {
+        self.register_definition(definition.into(), registry)
     }
     pub fn register_interceptor(
         &mut self,
         definition: super::bullet::InterceptorBulletType,
+        registry: &crate::content::ContentRegistry,
     ) -> ContentId {
-        self.register_definition(definition.into())
+        self.register_definition(definition.into(), registry)
     }
-    pub fn register_point(&mut self, definition: super::bullet::PointBulletType) -> ContentId {
-        self.register_definition(definition.into())
+    pub fn register_point(&mut self, definition: super::bullet::PointBulletType, registry: &crate::content::ContentRegistry) -> ContentId {
+        self.register_definition(definition.into(), registry)
     }
     pub fn register_point_laser(
         &mut self,
         definition: super::bullet::PointLaserBulletType,
+        registry: &crate::content::ContentRegistry,
     ) -> ContentId {
-        self.register_definition(definition.into())
+        self.register_definition(definition.into(), registry)
     }
-    pub fn register_multi(&mut self, definition: super::bullet::MultiBulletType) -> ContentId {
-        self.register_definition(definition.into())
+    pub fn register_multi(&mut self, definition: super::bullet::MultiBulletType, registry: &crate::content::ContentRegistry) -> ContentId {
+        self.register_definition(definition.into(), registry)
     }
-    pub fn register_sap(&mut self, definition: super::bullet::SapBulletType) -> ContentId {
-        self.register_definition(definition.into())
+    pub fn register_sap(&mut self, definition: super::bullet::SapBulletType, registry: &crate::content::ContentRegistry) -> ContentId {
+        self.register_definition(definition.into(), registry)
     }
-    pub fn register_emp(&mut self, definition: super::bullet::EmpBulletType) -> ContentId {
-        self.register_definition(definition.into())
+    pub fn register_emp(&mut self, definition: super::bullet::EmpBulletType, registry: &crate::content::ContentRegistry) -> ContentId {
+        self.register_definition(definition.into(), registry)
     }
-    pub fn register_mass_driver(&mut self, definition: super::bullet::MassDriverBolt) -> ContentId {
-        self.register_definition(definition.into())
+    pub fn register_mass_driver(&mut self, definition: super::bullet::MassDriverBolt, registry: &crate::content::ContentRegistry) -> ContentId {
+        self.register_definition(definition.into(), registry)
     }
-    pub fn register_rail(&mut self, definition: super::bullet::RailBulletType) -> ContentId {
-        self.register_definition(definition.into())
+    pub fn register_rail(&mut self, definition: super::bullet::RailBulletType, registry: &crate::content::ContentRegistry) -> ContentId {
+        self.register_definition(definition.into(), registry)
     }
     pub fn register_explosion(
         &mut self,
         definition: super::bullet::ExplosionBulletType,
+        registry: &crate::content::ContentRegistry,
     ) -> ContentId {
-        self.register_definition(definition.into())
+        self.register_definition(definition.into(), registry)
     }
-    pub fn register_flak(&mut self, definition: super::bullet::FlakBulletType) -> ContentId {
-        self.register_definition(definition.into())
+    pub fn register_flak(&mut self, definition: super::bullet::FlakBulletType, registry: &crate::content::ContentRegistry) -> ContentId {
+        self.register_definition(definition.into(), registry)
     }
-    pub fn register_type(&mut self, definition: BulletType) -> ContentId {
-        self.register_definition(definition.into())
+    pub fn register_type(&mut self, definition: BulletType, registry: &crate::content::ContentRegistry) -> ContentId {
+        self.register_definition(definition.into(), registry)
     }
-    pub fn register_basic(&mut self, definition: BasicBulletType) -> ContentId {
-        self.register_definition(definition.into())
+    pub fn register_basic(&mut self, definition: BasicBulletType, registry: &crate::content::ContentRegistry) -> ContentId {
+        self.register_definition(definition.into(), registry)
     }
-    pub fn register_bomb(&mut self, definition: super::bullet::BombBulletType) -> ContentId {
-        self.register_definition(definition.into())
+    pub fn register_bomb(&mut self, definition: super::bullet::BombBulletType, registry: &crate::content::ContentRegistry) -> ContentId {
+        self.register_definition(definition.into(), registry)
     }
-    pub fn register_missile(&mut self, definition: super::bullet::MissileBulletType) -> ContentId {
-        self.register_definition(definition.into())
+    pub fn register_missile(&mut self, definition: super::bullet::MissileBulletType, registry: &crate::content::ContentRegistry) -> ContentId {
+        self.register_definition(definition.into(), registry)
     }
     pub fn register_laser_bolt(
         &mut self,
         definition: super::bullet::LaserBoltBulletType,
+        registry: &crate::content::ContentRegistry,
     ) -> ContentId {
-        self.register_definition(definition.into())
+        self.register_definition(definition.into(), registry)
     }
     pub fn register_artillery(
         &mut self,
         definition: super::bullet::ArtilleryBulletType,
+        registry: &crate::content::ContentRegistry,
     ) -> ContentId {
-        self.register_definition(definition.into())
+        self.register_definition(definition.into(), registry)
     }
-    pub fn register_fire(&mut self, definition: super::bullet::FireBulletType) -> ContentId {
-        self.register_definition(definition.into())
+    pub fn register_fire(&mut self, definition: super::bullet::FireBulletType, registry: &crate::content::ContentRegistry) -> ContentId {
+        self.register_definition(definition.into(), registry)
     }
     pub fn register_space_liquid(
         &mut self,
         definition: super::bullet::SpaceLiquidBulletType,
+        registry: &crate::content::ContentRegistry,
     ) -> ContentId {
-        self.register_definition(definition.into())
+        self.register_definition(definition.into(), registry)
     }
     pub fn register_lightning(
         &mut self,
         definition: super::bullet::LightningBulletType,
+        registry: &crate::content::ContentRegistry,
     ) -> ContentId {
-        self.register_definition(definition.into())
+        self.register_definition(definition.into(), registry)
     }
-    pub fn register_laser(&mut self, definition: super::bullet::LaserBulletType) -> ContentId {
-        self.register_definition(definition.into())
+    pub fn register_laser(&mut self, definition: super::bullet::LaserBulletType, registry: &crate::content::ContentRegistry) -> ContentId {
+        self.register_definition(definition.into(), registry)
     }
-    pub fn register_definition(&mut self, definition: BulletDefinition) -> ContentId {
-        self.register_definitions(vec![definition])[0]
+    pub fn register_definition(&mut self, definition: BulletDefinition, registry: &crate::content::ContentRegistry) -> ContentId {
+        self.register_definitions(vec![definition], registry)[0]
     }
     /// BulletType's constructor registers the actual subclass before an anonymous
     /// initializer constructs children. No placeholder definition is inserted.
@@ -666,7 +684,7 @@ impl CombatWorld {
             .collect()
     }
     /// ContentLoader's ordered init pass, after every constructor/initializer ran.
-    pub fn initialize_definitions(&mut self, mut unit_range: impl FnMut(&crate::ctype::ContentRef) -> f32) {
+    pub fn initialize_definitions(&mut self, mut unit_range: impl FnMut(&crate::ctype::ContentRef) -> f32, registry: &crate::content::ContentRegistry) {
         let special = self.special_bullets.unwrap();
         for id in 0..self.bullet_types.len() {
             if let Some(frag) = self.bullet_types[id].frag_bullet {
@@ -679,17 +697,17 @@ impl CombatWorld {
                     self.bullet_types[id].collides_ground,
                 ));
             }
-            self.bullet_types[id].initialize();
+            self.bullet_types[id].initialize(registry);
             let range = self.bullet_types[id]
                 .range_with_units(&self.bullet_types, &mut |unit| Some(unit_range(unit)));
             self.bullet_types[id].range = range;
         }
     }
-    pub fn register_definitions(&mut self, definitions: Vec<BulletDefinition>) -> Vec<ContentId> {
+    pub fn register_definitions(&mut self, definitions: Vec<BulletDefinition>, registry: &crate::content::ContentRegistry) -> Vec<ContentId> {
         let start = self.bullet_types.len();
         self.bullet_types.extend(definitions);
         for id in start..self.bullet_types.len() {
-            self.bullet_types[id].initialize();
+            self.bullet_types[id].initialize(registry);
             if self.bullet_types[id].lightning_type.is_none() {
                 if let Some(special) = self.special_bullets {
                     self.bullet_types[id].lightning_type = Some(special.lightning_for(
@@ -840,7 +858,7 @@ impl CombatWorld {
             detached.as_deref_mut(),
             detached_building.as_deref_mut(),
         )?;
-        let mut event = crate::game::event_type::BulletCreateEvent::default();
+        let mut event = self.bullet_create_event.clone();
         event.set(reference);
         frame.fire_combat_event(
             world,
@@ -1112,10 +1130,10 @@ impl CombatWorld {
             let access = &units;
             let owner = access.resolve_ref(world, reference, detached.as_deref());
             spawn.damage_multiplier =
-                owner.damage_multiplier * frame.state.rules.unit_damage(spawn.team);
+                owner.damage_multiplier * frame.state.rules.borrow().unit_damage(spawn.team);
         } else {
             if bullet.owner_building.is_some() {
-                spawn.damage_multiplier = frame.state.rules.block_damage(spawn.team);
+                spawn.damage_multiplier = frame.state.rules.borrow().block_damage(spawn.team);
             }
         }
         bullet.damage = if spawn.damage < 0.0 {
@@ -1186,7 +1204,7 @@ impl CombatWorld {
                 frame.services.net,
                 world,
                 units.world,
-                frame.state.rules.fog,
+                frame.state.rules.borrow().fog,
                 reference,
                 frame.services.registry,
             )?;
@@ -1681,6 +1699,7 @@ impl CombatWorld {
                 frame.fire_trigger_with_detached(
                     world,
                     units,
+                    self,
                     crate::game::event_type::Trigger::ExclusionDeath,
                     detached.as_deref_mut(),
                     detached_building.as_deref_mut(),

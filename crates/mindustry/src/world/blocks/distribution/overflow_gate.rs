@@ -3,7 +3,6 @@ use super::ItemWorldView;
 use crate::world::ItemContext;
 
 use super::ItemWorld;
-use crate::ContentId;
 
 #[derive(Debug, Clone, Copy)]
 pub struct OverflowGate {
@@ -29,7 +28,7 @@ impl OverflowGateBuild {
         world: &impl ItemWorldView<K>,
         position: K,
         source: K,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         rotation: &mut i32,
         flip: bool,
         item_context: ItemContext<'_>,
@@ -86,7 +85,7 @@ impl OverflowGateBuild {
         world: &impl ItemWorldView<K>,
         position: K,
         source: K,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         item_context: ItemContext<'_>,
     ) -> bool {
         let mut rotation = world.building(position).rotation;
@@ -111,7 +110,7 @@ impl OverflowGateBuild {
         world: &mut impl ItemWorld<K>,
         position: K,
         source: K,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         item_context: ItemContext<'_>,
     ) {
         let mut rotation = world.building(position).rotation;

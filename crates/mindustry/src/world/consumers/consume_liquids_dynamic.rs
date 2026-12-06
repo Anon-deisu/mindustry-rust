@@ -64,7 +64,7 @@ impl ConsumeLiquidsDynamic {
             let reference = array.borrow()[index].clone();
             let (available, amount) = {
                 let stack = reference.borrow();
-                (build.liquids.as_ref().unwrap().get(stack.liquid), stack.amount * ed)
+                (build.liquids.as_ref().unwrap().get(&stack.liquid), stack.amount * ed)
             };
             // ConsumeLiquidsDynamic reads the multiplier once per stack, after
             // the numerator and the stack amount, unlike ConsumeLiquids.
@@ -87,7 +87,7 @@ impl ConsumeLiquidsDynamic {
             let reference = array.borrow()[index].clone();
             let stack = reference.borrow();
             let amount = stack.amount * build.edelta(delta) * multiplier;
-            build.liquids.as_mut().unwrap().remove(stack.liquid, amount);
+            build.liquids.as_mut().unwrap().remove(&stack.liquid, amount);
         }
     }
 }

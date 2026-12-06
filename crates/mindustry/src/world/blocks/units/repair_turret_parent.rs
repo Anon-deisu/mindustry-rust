@@ -12,9 +12,8 @@ use crate::{
         blocks::{
             defense::runtime::DefenseState,
             distribution::runtime::LogisticsState,
-            payloads::{BuildPayload, extra_runtime::PayloadExtraState, runtime::PayloadState},
+            payloads::{BuildingOwnedState, extra_runtime::PayloadExtraState, runtime::PayloadState},
         },
-        building_ref::find_in_unit,
     },
 };
 
@@ -26,9 +25,6 @@ pub(crate) fn rotation(
     reference: &BuildingRef,
     detached_unit: Option<&Unit>,
 ) -> Option<f32> {
-    if let Some(payload) = detached_unit.and_then(|unit| find_in_unit(unit, reference)) {
-        return payload_rotation(world, units, payload, detached_unit);
-    }
     if let Some(building) = world
         .buildings
         .values()
@@ -77,7 +73,7 @@ fn defense_rotation(
 fn payload_rotation(
     world: &World,
     units: &UnitWorld,
-    payload: &BuildPayload,
+    payload: &BuildingOwnedState,
     detached_unit: Option<&Unit>,
 ) -> Option<f32> {
     if let Some(defense) = &payload.defense {

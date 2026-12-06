@@ -16,8 +16,8 @@ pub struct CharacterOverlay {
 impl CharacterOverlay {
     pub const CHARS: &'static str =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890\"!?.,;:()[]{}<>|/@\\^-%+=#_&~";
-    pub fn new(block: &mut Block, air: &ContentRef) -> Self {
-        let overlay = OverlayFloor::new(block, air);
+    pub fn new(block: &mut Block, air: &ContentRef, registry: &crate::content::ContentRegistry) -> Self {
+        let overlay = OverlayFloor::new(block, air, registry);
         block.save_data = true;
         block.variants = 0;
         block.rotate = true;

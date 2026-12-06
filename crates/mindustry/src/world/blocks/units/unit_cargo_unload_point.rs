@@ -35,12 +35,12 @@ impl UnitCargoUnloadPoint {
 
 #[derive(Clone, Debug, Default)]
 pub struct UnitCargoUnloadPointBuild {
-    pub item: Option<ContentId>,
+    pub item: Option<crate::ctype::ContentRef>,
     pub stale_timer: f32,
     pub stale: bool,
 }
 impl UnitCargoUnloadPointBuild {
-    pub fn configure(&mut self, item: Option<ContentId>) {
+    pub fn configure(&mut self, item: Option<crate::ctype::ContentRef>) {
         self.item = item;
     }
     pub fn before_dump(&mut self, base: &Block, building: &Building) {
@@ -71,12 +71,12 @@ impl UnitCargoUnloadPointBuild {
         &self,
         config: &UnitCargoUnloadPoint,
         building: &Building,
-        items: &[Item],
+        items: &crate::type_::ItemStore,
         regions: &dyn RegionSource,
         draw: &mut DrawList,
     ) {
-        if let Some(item) = self.item {
-            draw.color = items[item as usize].color;
+        if let Some(item) = &self.item {
+            draw.color = items.resolve(item).color;
             let region = regions.region(&config.top_region);
             draw.sprite(
                 &region.name,
@@ -94,11 +94,11 @@ impl UnitCargoUnloadPointBuild {
         config: &UnitCargoUnloadPoint,
         base: &Block,
         building: &Building,
-        items: &[Item],
+        items: &crate::type_::ItemStore,
         draw: &mut DrawList,
     ) {
-        if let Some(item) = self.item {
-            let icon = items[item as usize].unlockable.full_icon.as_ref().unwrap();
+        if let Some(item) = &self.item {
+            let icon = items.resolve(item).unlockable.full_icon.as_ref().unwrap();
             let half_size = base.size as f32 * crate::world::TILE_SIZE / 2.0;
             let x = building.x - half_size;
             let y = building.y + half_size;
@@ -111,13 +111,13 @@ impl UnitCargoUnloadPointBuild {
         }
     }
     pub fn write(&self, output: &mut dyn Write) -> io::Result<()> {
-        output.write_all(&self.item.map_or(-1, |item| item as i16).to_be_bytes())?;
+        output.write_all(&self.item.as_ref().map_or(-1, crate::ctype::ContentRef::id).to_be_bytes())?;
         output.write_all(&[u8::from(self.stale)])
     }
     pub fn read(
         &mut self,
         input: &mut dyn Read,
-        map_item: &mut dyn FnMut(ContentId) -> Option<ContentId>,
+        map_item: &mut dyn FnMut(ContentId) -> Option<crate::ctype::ContentRef>,
     ) -> io::Result<()> {
         let mut item = [0; 2];
         input.read_exact(&mut item)?;

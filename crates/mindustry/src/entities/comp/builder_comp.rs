@@ -136,7 +136,8 @@ impl Unit {
         let block = world.resolve_block(plan.block.as_ref().unwrap());
         plan.stuck && !items.has_stacks(&block.requirements, 1.0)
             || block.requirements.iter().any(|stack| {
-                !items.has_amount(stack.item, stack.amount.min(15))
+                let stack = stack.borrow();
+                !items.has_amount(stack.item.as_ref().unwrap(), stack.amount.min(15))
                     && (stack.amount as f32 * rules.build_cost_multiplier + 0.5).floor() > 0.0
             })
     }
@@ -177,7 +178,7 @@ impl Unit {
                 if self.actively_building(
                     definition,
                     world,
-                    &frame.state.rules,
+                    &frame.state.rules.borrow(),
                     frame.state.is_editor(),
                 ) {
                     1.0
@@ -192,18 +193,18 @@ impl Unit {
         if !self.update_building || !self.can_build(definition) {
             return Ok(());
         }
-        let range = if frame.state.rules.infinite_resources {
+        let range = if frame.state.rules.borrow().infinite_resources {
             f32::MAX
         } else {
             definition.build_range
         };
-        let infinite = frame.state.rules.is_infinite_resources(self.team);
+        let infinite = frame.state.rules.borrow().is_infinite_resources(self.team);
         self.build_counter += delta;
         if !self.build_counter.is_finite() {
             self.build_counter = 0.0;
         }
         self.build_counter = self.build_counter.min(10.0);
-        let instant = frame.state.rules.instant_build && frame.state.rules.infinite_resources;
+        let instant = frame.state.rules.borrow().instant_build && frame.state.rules.borrow().infinite_resources;
         let max_per_frame = if instant { self.plans.len() } else { 10 };
         let core = frame
             .state
@@ -246,7 +247,7 @@ impl Unit {
                     let distance =
                         Mathf::dst2(plan.draw_x(world), plan.draw_y(world), self.x, self.y);
                     let within = distance <= range * range;
-                    if within && !self.should_skip_build(&plan, core, world, &frame.state.rules) {
+                    if within && !self.should_skip_build(&plan, core, world, &frame.state.rules.borrow()) {
                         found = true;
                         break;
                     } else if within && distance < best_dst {
@@ -283,22 +284,22 @@ impl Unit {
             let allow = current.block.as_ref().is_some_and(|reference| {
                 let block = world.resolve_block(reference);
                 frame.state.is_editor()
-                    || (frame.state.rules.waves
-                        && self.team == frame.state.rules.wave_team
+                    || (frame.state.rules.borrow().waves
+                        && self.team == frame.state.rules.borrow().wave_team
                         && block.is_visible(
-                            &frame.state.rules,
+                            &frame.state.rules.borrow(),
                             Some(&visibility),
                             advanced_launch_pad_unlocked,
                         ))
                     || (block.unlocked_now_host_rules(
                         frame.state.is_campaign(),
                         network_client,
-                        &frame.state.rules.researched,
+                        &frame.state.rules.borrow().researched,
                     ) && block.environment_buildable(
-                        Some(frame.state.rules.planet),
+                        Some(frame.state.rules.borrow().planet),
                         crate::content::Planets::SUN,
                     ) && block.is_placeable(
-                        &frame.state.rules,
+                        &frame.state.rules.borrow(),
                         Some(&visibility),
                         advanced_launch_pad_unlocked,
                     ))
@@ -354,21 +355,22 @@ impl Unit {
                         build.team == 0
                             && current.block.as_ref() == Some(&build.block)
                             && block.allow_derelict_repair
-                            && frame.state.rules.derelict_repair
+                            && frame.state.rules.borrow().derelict_repair
                     });
                     let has_all = infinite
                         || current.is_rotation(self.team, world)
                         || derelict
                         || block.requirements.iter().all(|stack| {
+                            let stack = stack.borrow();
                             world.buildings[&core.unwrap()]
                                 .items
                                 .as_ref()
                                 .unwrap()
                                 .has_amount(
-                                    stack.item,
+                                    stack.item.as_ref().unwrap(),
                                     Mathf::round(
                                         stack.amount as f32
-                                            * frame.state.rules.build_cost_multiplier,
+                                            * frame.state.rules.borrow().build_cost_multiplier,
                                     )
                                     .min(1),
                                 )
@@ -472,7 +474,7 @@ impl Unit {
             let bs = 1.0 / build_cost
                 * units.resolve_unit_type(self.type_ref()).build_speed
                 * self.build_speed_multiplier
-                * frame.state.rules.build_speed(self.team);
+                * frame.state.rules.borrow().build_speed(self.team);
             let finished = if current.breaking {
                 let capacity = core.map_or(0, |id| {
                     match &world.logistics.states[&world.buildings[&id].tile] {
@@ -487,7 +489,7 @@ impl Unit {
                         item.unlocked_now_host_rules(
                             frame.state.is_campaign(),
                             network_client,
-                            &frame.state.rules.researched,
+                            &frame.state.rules.borrow().researched,
                         )
                     })
                     .collect();
@@ -517,7 +519,7 @@ impl Unit {
                     .map_or(0, |data| data.get_count(reference));
                 let over = block.is_over_placement_limit(
                     self.team,
-                    &frame.state.rules,
+                    &frame.state.rules.borrow(),
                     frame.state.is_campaign(),
                     placed,
                 );

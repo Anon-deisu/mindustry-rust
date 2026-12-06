@@ -40,7 +40,7 @@ pub fn write_entities(
     let mut out = Writes::new(output);
     save_version::write_entity_mapping(&mut out, mapping)?;
     let state = &mut logic.state;
-    let mut teams = state.teams.get_active(&state.rules).to_vec();
+    let mut teams = state.teams.get_active(&state.rules.borrow()).to_vec();
     if !teams.contains(&SHARDED) {
         teams.push(SHARDED);
     }
@@ -96,7 +96,7 @@ pub fn write_entities(
         units: &logic.units,
         registry: registry,
 
-        fog: logic.state.rules.fog,
+        fog: logic.state.rules.borrow().fog,
     };
     // SaveVersion traverses the original Seq a second time after counting;
     // retained references do not become a lookup of a later same-ID unit.
@@ -139,6 +139,7 @@ pub fn install_entities(
                 .unwrap_or(0);
             header.map_object(registry, &mut plan.config);
             let mut config = plan.config.resolve_blocks(&logic.world.blocks, Some);
+            super::type_io::resolve_object_content(&mut config, registry, &logic.world.blocks)?;
             super::type_io::bind_team_entries(&mut config, &logic.world.team_entries)?;
             let config = super::type_io::resolve_object_entities(
                 config,
@@ -202,6 +203,8 @@ pub fn install_entities(
             };
             let mut power_graphs = Vec::new();
             let mut frame = UnitFrameContext {
+                event_owners: crate::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
                 detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
@@ -216,10 +219,10 @@ pub fn install_entities(
                 world: &mut logic.world,
                 power_graphs: &mut power_graphs,
                 units: &mut logic.units,
+                combat: &mut logic.combat,
                 registry,
                 header,
                 lifecycle: &mut frame,
-                weathers: &logic.weather.definitions,
                 time: logic.time.time,
             }
             .read_unit(&mut chunk, class, id);
@@ -312,6 +315,8 @@ fn install_entity(
                 state.set_unit(unit.id);
             }
             let mut frame = UnitFrameContext {
+                event_owners: crate::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
                 detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,

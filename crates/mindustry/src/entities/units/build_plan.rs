@@ -228,15 +228,16 @@ impl BuildPlan {
     ) -> std::io::Result<Rc<Object>> {
         Ok(match config.as_ref() {
             Object::Point2(point) => {
-                let mut point = *point;
+                let mut point = *point.borrow();
                 transform(&mut point);
-                Rc::new(Object::Point2(point))
+                Rc::new(Object::Point2(point.into()))
             }
             Object::Point2Array(points) => {
-                let mut points = points.clone();
-                for point in &mut points {
-                    transform(point);
-                }
+                let points = points.borrow().iter().map(|point| {
+                    let mut point = *point.borrow();
+                    transform(&mut point);
+                    point.into()
+                }).collect();
                 Rc::new(Object::Point2Array(points))
             }
             _ if world
@@ -287,15 +288,16 @@ impl BuildPlan {
         };
         let transformed = match config.as_ref() {
             Object::Point2(point) => {
-                let mut point = *point;
+                let mut point = *point.borrow();
                 transform(&mut point);
-                Object::Point2(point)
+                Object::Point2(point.into())
             }
             Object::Point2Array(points) => {
-                let mut points = points.clone();
-                for point in &mut points {
-                    transform(point);
-                }
+                let points = points.borrow().iter().map(|point| {
+                    let mut point = *point.borrow();
+                    transform(&mut point);
+                    point.into()
+                }).collect();
                 Object::Point2Array(points)
             }
             value => match &self.block {

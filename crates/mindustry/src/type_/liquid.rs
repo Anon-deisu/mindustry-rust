@@ -3,11 +3,11 @@ use crate::world::meta::{Stat, Stats};
 use crate::{
     ContentId,
     arc::graphics::Color,
-    ctype::{ContentType, UnlockableContent},
+    ctype::{ContentRef, ContentType, UnlockableContent},
 };
 use std::collections::HashSet;
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Liquid {
     pub unlockable: UnlockableContent,
     pub gas: bool,
@@ -24,7 +24,7 @@ pub struct Liquid {
     pub coolant: bool,
     pub move_through_blocks: bool,
     pub incinerable: bool,
-    pub effect: ContentId,
+    pub effect: ContentRef,
     /// Symbolic Fx names are resolved by the visual-effect registry, not ContentType IDs.
     pub particle_effect: String,
     pub particle_spacing: f32,
@@ -32,14 +32,14 @@ pub struct Liquid {
     pub cap_puddles: bool,
     pub vapor_effect: String,
     pub hidden: bool,
-    pub can_stay_on: HashSet<ContentId>,
+    pub can_stay_on: HashSet<ContentRef>,
     pub cell: Option<super::CellLiquid>,
 }
 impl Liquid {
     pub const ANIMATION_FRAMES: i32 = 50;
     pub const ANIMATION_SCALE_GAS: f32 = 190.0;
     pub const ANIMATION_SCALE_LIQUID: f32 = 230.0;
-    pub fn new(id: ContentId, name: impl Into<String>, color: Color) -> Self {
+    pub fn new(id: ContentId, name: impl Into<String>, color: Color, effect_none: ContentRef) -> Self {
         Self {
             unlockable: UnlockableContent::new(id, ContentType::Liquid, name),
             gas: false,
@@ -56,7 +56,7 @@ impl Liquid {
             coolant: true,
             move_through_blocks: false,
             incinerable: true,
-            effect: 0,
+            effect: effect_none,
             particle_effect: "none".to_owned(),
             particle_spacing: 60.0,
             boil_point: 2.0,

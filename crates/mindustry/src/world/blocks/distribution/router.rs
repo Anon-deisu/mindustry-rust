@@ -3,7 +3,7 @@ use super::ItemWorldView;
 use crate::world::ItemContext;
 
 use super::{ItemWorld, TransportKind};
-use crate::{ContentId, TilePosition};
+use crate::{TilePosition};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Router {
@@ -26,12 +26,16 @@ pub struct RouterControl {
 pub struct RouterBuild {
     pub control_unit_id: Option<crate::EntityId>,
     pub cycles: Vec<i8>,
-    pub last_item: Option<ContentId>,
+    pub last_item: Option<crate::ctype::ContentRef>,
     pub last_input: Option<TilePosition>,
     pub time: f32,
 }
 
 impl RouterBuild {
+    pub fn visit_resource_refs(&self, visit: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        if let Some(reference) = &self.last_item { visit(reference); }
+    }
+
     pub fn new(item_count: usize) -> Self {
         Self {
             control_unit_id: None,
@@ -59,7 +63,7 @@ impl RouterBuild {
         world: &mut impl ItemWorld<K>,
         position: K,
         source: K,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
     ) {
         let source_tile = world.building(source).tile;
         self.handle_item_building(world.building_mut(position), source_tile, item);
@@ -68,10 +72,10 @@ impl RouterBuild {
         &mut self,
         building: &mut crate::world::Building,
         source_tile: TilePosition,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
     ) {
         building.items.as_mut().unwrap().add(item, 1);
-        self.last_item = Some(item);
+        self.last_item = Some(item.clone());
         self.time = 0.0;
         self.last_input = Some(source_tile);
     }
@@ -80,7 +84,7 @@ impl RouterBuild {
         &mut self,
         world: &mut impl ItemWorld,
         position: TilePosition,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         amount: i32,
     ) -> i32 {
         self.remove_stack_from_building(world.building_mut(position), item, amount)
@@ -88,13 +92,13 @@ impl RouterBuild {
     pub fn remove_stack_from_building(
         &mut self,
         building: &mut crate::world::Building,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         amount: i32,
     ) -> i32 {
         let items = building.items.as_mut().unwrap();
         let removed = items.get(item).min(amount);
         items.remove(item, removed);
-        if removed != 0 && self.last_item == Some(item) {
+        if removed != 0 && self.last_item.as_ref() == Some(item) {
             self.last_item = None;
         }
         removed
@@ -104,7 +108,7 @@ impl RouterBuild {
         &mut self,
         world: &impl ItemWorld,
         position: TilePosition,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         set: bool,
         control: Option<RouterControl>,
         item_context: ItemContext<'_>,
@@ -123,12 +127,12 @@ impl RouterBuild {
             };
         }
         let proximity = world.proximity(position);
-        let counter = self.cycles[item as usize] as usize;
+        let counter = self.cycles[item.id() as usize] as usize;
         for i in 0..proximity.len() {
             let other = proximity[(i + counter) % proximity.len()];
             if set {
-                self.cycles[item as usize] =
-                    ((self.cycles[item as usize] as usize + 1) % proximity.len()) as i8;
+                self.cycles[item.id() as usize] =
+                    ((self.cycles[item.id() as usize] as usize + 1) % proximity.len()) as i8;
             }
             if self.last_input == Some(other) && world.kind(other) == TransportKind::OverflowGate {
                 continue;
@@ -152,10 +156,11 @@ impl RouterBuild {
         if self.last_item.is_none() {
             let items = world.building(position).items.as_ref().unwrap();
             if items.total() > 0 {
-                self.last_item = items.first();
+                self.last_item = items.first(world.items());
             }
         }
-        if let Some(item) = self.last_item {
+        if let Some(item) = self.last_item.clone() {
+            let item = &item;
             self.time += 1.0 / block.speed * world.building(position).delta(delta);
             if let Some(target) =
                 self.tile_target(world, position, item, false, control, item_context)

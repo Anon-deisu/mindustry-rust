@@ -4,7 +4,7 @@
 //! Crafter additions to the same ordered building bar map. The actor cache
 //! belongs to the parent panel; these callbacks only sample canonical state.
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     arc::math::Mathf,
     core::World,
     entities::UnitWorld,
@@ -16,9 +16,9 @@ use crate::{
     },
 };
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum CrafterBarKind {
-    OutputLiquid(ContentId),
+    OutputLiquid(ContentRef),
     Efficiency,
     Yield,
 }
@@ -30,7 +30,7 @@ impl CrafterBarKind {
 
     /// Fixed output-liquid bars use Block.addLiquidBar's construction-time
     /// unlockedNow check after the complete subclass map has been assembled.
-    pub(super) fn liquid(self) -> Option<ContentId> {
+    pub(super) fn liquid(self) -> Option<ContentRef> {
         match self {
             Self::OutputLiquid(liquid) => Some(liquid),
             Self::Efficiency | Self::Yield => None,
@@ -55,8 +55,8 @@ pub(super) fn overrides(
                 result.push(("liquid".to_owned(), None));
                 for output in outputs {
                     result.push((
-                        format!("liquid-{}", world.liquids[output.liquid as usize].name),
-                        Some(CrafterBarKind::OutputLiquid(output.liquid)),
+                        format!("liquid-{}", world.liquids.resolve(&output.liquid).name),
+                        Some(CrafterBarKind::OutputLiquid(output.liquid.clone())),
                     ));
                 }
             }
@@ -95,11 +95,11 @@ pub(super) fn sample(
     let block = world.resolve_block(&building.block);
     match kind {
         CrafterBarKind::OutputLiquid(id) => {
-            let liquid = &world.liquids[id as usize];
+            let liquid = world.liquids.resolve(&id);
             Bar::new(
                 &liquid.localized_name,
                 liquid.bar_color(),
-                building.liquids.as_ref().unwrap().get(id) / block.liquid_capacity,
+                building.liquids.as_ref().unwrap().get(&id) / block.liquid_capacity,
             )
         }
         CrafterBarKind::Efficiency | CrafterBarKind::Yield => {

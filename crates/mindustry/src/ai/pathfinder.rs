@@ -215,8 +215,8 @@ impl EnemyCoreField {
             Storage, Generator, LaunchPad, Factory, Repair, Battery, Reactor, Drill,
         ];
         let mut out = Vec::new();
-        if state.rules.random_wave_ai && team == state.rules.wave_team {
-            let seed = if state.rules.waves {
+        if state.rules.borrow().random_wave_ai && team == state.rules.borrow().wave_team {
+            let seed = if state.rules.borrow().waves {
                 state.wave
             } else {
                 ((state.tick / 5400.0) as i32).wrapping_add(self.identity_hash)
@@ -249,7 +249,7 @@ impl EnemyCoreField {
                 .into_iter()
                 .map(|target| target.position),
         );
-        if state.rules.waves && team == state.rules.default_team {
+        if state.rules.borrow().waves && team == state.rules.borrow().default_team {
             out.extend_from_slice(spawns);
         }
         out

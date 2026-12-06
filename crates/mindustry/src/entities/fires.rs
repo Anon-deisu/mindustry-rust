@@ -31,11 +31,11 @@ impl FireContext {
         Self {
             delta,
             environment_water: state.env_attrs.get(Attribute::WATER),
-            env: state.rules.env,
+            env: state.rules.borrow().env,
             network_client,
             headless,
-            fire_enabled: state.rules.fire,
-            wave_team: state.rules.wave_team,
+            fire_enabled: state.rules.borrow().fire,
+            wave_team: state.rules.borrow().wave_team,
         }
     }
 }

@@ -824,7 +824,7 @@ impl ControlPathfinder {
             };
             let unit = units.resolve_ref(world, &request.unit, None);
             let grid =
-                ControlPathGrid::for_team(world, &state.rules, tiles, request.team, request.cost);
+                ControlPathGrid::for_team(world, &state.rules.borrow(), tiles, request.team, request.cost);
             let goal = (
                 request.destination % self.width,
                 request.destination / self.width,
@@ -864,7 +864,7 @@ impl ControlPathfinder {
                 .filter(|(_, _, index)| *index == cluster)
                 .collect();
             for (team, cost, _) in keys {
-                let grid = ControlPathGrid::for_team(world, &state.rules, tiles, team, cost);
+                let grid = ControlPathGrid::for_team(world, &state.rules.borrow(), tiles, team, cost);
                 if full {
                     self.update_cluster(
                         &grid,

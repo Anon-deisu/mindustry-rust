@@ -57,7 +57,7 @@ impl DefenderAI {
         ) {
             return Some(WeaponTargetRef::Building(core.object_ref()));
         }
-        if context.state.rules.waves && unit.team == context.state.rules.wave_team {
+        if context.state.rules.borrow().waves && unit.team == context.state.rules.borrow().wave_team {
             return context
                 .closest_enemy_core(unit)
                 .map(|core| WeaponTargetRef::Building(core.object_ref()));

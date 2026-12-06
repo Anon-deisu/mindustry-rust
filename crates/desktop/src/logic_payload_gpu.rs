@@ -12,7 +12,7 @@ use mindustry::{
             runtime::{LogicDefinition, LogicState},
             tileable_logic_display::{TileableBuffer, TileableBufferInit},
         },
-        payloads::{BuildPayload, Payload, PayloadSlot, PayloadState},
+        payloads::BuildingOwnedState,
     }},
 };
 use std::{collections::HashMap, error::Error};
@@ -118,6 +118,21 @@ impl Renderer {
             state: PayloadDrawState::capture(draw),
             draw_displays,
         });
+    }
+
+    /// Nested payload lists are merged only after their own queued GPU draws.
+    /// Lists with no logic payload leave the current GPU target untouched.
+    pub(crate) fn flush_nested_logic_payloads(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        draw: &mut DrawList,
+        screen_size: [u32; 2],
+    ) -> Result<(), Box<dyn Error>> {
+        if !self.logic_gpu.payload_requests.is_empty() {
+            self.flush_logic_payloads(world, units, draw, screen_size)?;
+        }
+        Ok(())
     }
 
     /// Called immediately after the mutable payload draw restores its original
@@ -362,7 +377,7 @@ pub(in crate::renderer) fn logic_state<'a>(world: &'a World, units: &'a UnitWorl
     if let Some(building) = world.buildings.values().find(|building| building.reference == *reference) {
         &world.processors.states[&building.id]
     } else {
-        world.building_ref_parts(units).find_payload(reference).unwrap().logic.as_deref().unwrap()
+        world.building_owned_state(reference).unwrap().logic.as_deref().unwrap()
     }
 }
 pub(in crate::renderer) fn with_logic_building<R>(world: &mut World, units: &mut UnitWorld, reference: &BuildingRef,
@@ -387,23 +402,12 @@ fn owned_display_key(state: &LogicState) -> Option<BufferKey> {
         _ => unreachable!("Display root owns a display state"),
     }
 }
-fn visit_payload_logic(world: &World, units: &UnitWorld, visit: &mut impl FnMut(&Building, &LogicState)) {
-    for unit in units.units.values().chain(units.block_units.values().map(|unit| &unit.unit)).chain(units.retired_units.values()) {
-        visit_unit(unit, visit);
+fn visit_payload_logic(world: &World, _units: &UnitWorld, visit: &mut impl FnMut(&Building, &LogicState)) {
+    // Wrapper references no longer own nested bodies. Every removed building's
+    // actual GPU state is rooted once by the sole canonical allocation owner.
+    for owned in world.retired_buildings.values() {
+        if let Some(state) = owned.logic.as_deref() {
+            visit(&owned.build, state);
+        }
     }
-    for state in world.payloads.states.values() { visit_state(state, visit); }
-    for payload in world.retired_buildings.values() { visit_build(payload, visit); }
-}
-fn visit_unit(unit: &Unit, visit: &mut impl FnMut(&Building, &LogicState)) {
-    for payload in &unit.payloads { visit_payload(payload, visit); }
-}
-fn visit_state(state: &PayloadState, visit: &mut impl FnMut(&Building, &LogicState)) {
-    for slot in PayloadSlot::ALL { if let Some(payload) = state.payload_in_slot(slot) { visit_payload(payload, visit); } }
-}
-fn visit_payload(payload: &Payload, visit: &mut impl FnMut(&Building, &LogicState)) {
-    match payload { Payload::Build(payload) => visit_build(payload, visit), Payload::Unit(payload) => visit_unit(&payload.unit, visit) }
-}
-fn visit_build(payload: &BuildPayload, visit: &mut impl FnMut(&Building, &LogicState)) {
-    if let Some(state) = payload.logic.as_deref() { visit(&payload.build, state); }
-    if let Some(state) = payload.payloads.as_deref() { visit_state(state, visit); }
 }

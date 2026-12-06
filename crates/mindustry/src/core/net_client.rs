@@ -393,7 +393,9 @@ impl NetClient {
         registry: &ContentRegistry,
     textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
 ) -> io::Result<()> {
-        logic.state.rules = packet.read(|input| type_io::read_rules(input, registry, &crate::io::json_io::JsonReadContext { building: &|position| logic.world.current_build_ref(position), marker_textures: textures, unit_internal: &|reference| logic.units.resolve_unit_type(reference).internal }))?;
+        logic.state.rules = crate::game::RulesRef::new(packet.read(|input| type_io::read_rules(input, registry, &crate::io::json_io::JsonReadContext { building: &|position| logic.world.current_build_ref(position), marker_textures: textures, unit_internal: &|reference| logic.units.resolve_unit_type(reference).internal }))?);
+        logic.units.rules = logic.state.rules.clone();
+        logic.world.processors.rules = logic.state.rules.clone();
         Ok(())
     }
     pub fn ping_response(&mut self, time: i64) {
@@ -433,7 +435,7 @@ impl NetClient {
         if logic.players.players.contains_key(&id) {
             logic
                 .players
-                .remove(id, &mut logic.world, &mut logic.units, &logic.state.rules)
+                .remove(id, &mut logic.world, &mut logic.units, &logic.state.rules.borrow())
                 .map_err(|error| io::Error::other(error.to_string()))?;
         }
         self.add_removed_entity(id);
@@ -775,7 +777,7 @@ pub fn unit_lifecycle_rpc(
             input,
             world,
             units,
-            &frame.state.rules,
+            &frame.state.rules.borrow(),
             frame.services.player_units,
         )
     })?;
@@ -816,6 +818,8 @@ pub fn state_snapshot(
     if wave > logic.state.wave {
         logic.state.wave = wave;
         crate::core::runtime_context::UnitFrameContext {
+            event_owners: crate::core::simulation_events::EventOwners::default(),
+            weather: &mut logic.weather,
             detached_turrets: Vec::new(),
             state: &mut logic.state,
             paths: &mut logic.pathfinder,
@@ -830,7 +834,7 @@ pub fn state_snapshot(
             &mut logic.world,
             &mut logic.units,
             &mut logic.combat,
-            &mut crate::game::event_type::WaveEvent,
+            &mut crate::game::event_type::WaveEvent::new(),
             None,
             None,
             None,

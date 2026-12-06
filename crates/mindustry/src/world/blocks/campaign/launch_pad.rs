@@ -17,7 +17,7 @@ use crate::{
         DrawList, Drawf, Layer, Pal,
         draw::{Primitive, RegionSource},
     },
-    type_::{ItemSeq, ItemStack, Planet, SectorId},
+    type_::{ItemRef, ItemSeq, ItemStackRef, ItemStackSeqRef, ItemStore, Planet, SectorId},
     world::{Block, Building, consumers::ConsumerContext, meta::BlockFlag},
 };
 use std::io::{self, Read, Write};
@@ -32,7 +32,7 @@ pub struct LaunchPad {
     pub light_step: f32,
     pub light_steps: i32,
     pub liquid_pad: f32,
-    pub draw_liquid: Option<ContentId>,
+    pub draw_liquid: Option<crate::ctype::ContentRef>,
     pub bottom_color: Color,
 }
 impl Default for LaunchPad {
@@ -96,11 +96,12 @@ impl LaunchPadBuild {
         config: &LaunchPad,
         block: &Block,
         building: &Building,
-        item: ContentId,
+        item: &ItemRef,
+        item_defs: &ItemStore,
     ) -> bool {
         let items = building.items.as_ref().unwrap();
         items.total() < block.item_capacity
-            && (config.accept_multiple_items || items.total() == 0 || items.first() == Some(item))
+            && (config.accept_multiple_items || items.total() == 0 || items.first(item_defs).as_ref() == Some(item))
     }
     /// Uses the canonical Building's edelta and consumer trigger before copying cargo.
     pub fn update(
@@ -121,12 +122,12 @@ impl LaunchPadBuild {
         building.consume(block, content);
         context.launch_sound(config, building.x, building.y);
         let id = crate::entities::entity_group::next_id();
-        let mut stacks = Vec::new();
+        let stacks = ItemStackSeqRef::new();
         building
             .items
             .as_ref()
             .unwrap()
-            .each(|item, amount| stacks.push(ItemStack::new(item, amount)));
+            .each(content.items, |item, amount| stacks.push(ItemStackRef::from_item(item, amount)));
         let payload = LaunchPayload {
             identity: EntityHandle::new(id),
             id,
@@ -157,24 +158,24 @@ impl LaunchPadBuild {
         config: &LaunchPad,
         block: &Block,
         building: &Building,
-        liquids: &[crate::type_::Liquid],
+        liquids: &crate::type_::LiquidStore,
         time: f32,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
         if block.has_liquids {
-            if let Some(id) = config.draw_liquid {
+            if let Some(reference) = config.draw_liquid.as_ref() {
                 let half = block.size as f32 * crate::world::TILE_SIZE / 2.0 - config.liquid_pad;
                 draw.color = config.bottom_color;
                 draw.rect(building.x - half, building.y - half, half * 2.0, half * 2.0);
-                let liquid = &liquids[id as usize];
+                let liquid = liquids.resolve(reference);
                 let region = regions.region(&format!(
                     "fluid-{}-{}",
                     if liquid.gas { "gas" } else { "liquid" },
                     liquid.animation_frame(time)
                 ));
                 draw.color = liquid.color;
-                draw.color.a = building.liquids.as_ref().unwrap().get(id) / block.liquid_capacity;
+                draw.color.a = building.liquids.as_ref().unwrap().get(reference) / block.liquid_capacity;
                 for tile in crate::world::blocks::liquid::tiled_frames(
                     block.size,
                     building.x,
@@ -266,12 +267,12 @@ impl LaunchPadBuild {
         if !state.is_campaign() || network_client {
             return;
         }
-        let source = state.rules.sector.unwrap();
+        let source = state.rules.borrow().sector.unwrap();
         if destination.planet != source.planet {
             return;
         }
-        let info = &mut planets[source.planet as usize].sectors[source.id as usize].info;
-        let previous = info.destination.replace(destination);
+        let previous = planets[source.planet as usize].sectors[source.id as usize]
+            .borrow_mut().info.destination.replace(destination);
         if let Some(previous) = previous {
             SectorInfo::refresh_sector_import_rates(previous, planets, state, item_count);
         }
@@ -299,7 +300,7 @@ pub struct LaunchPayload {
     pub x: f32,
     pub y: f32,
     pub team: TeamId,
-    pub stacks: Vec<ItemStack>,
+    pub stacks: ItemStackSeqRef,
     pub time: f32,
     pub lifetime: f32,
     pub smoke_interval: Interval,
@@ -358,16 +359,17 @@ impl LaunchPayload {
         settings: &mut Settings,
         registry: &ContentRegistry,
         blocks: &crate::world::BlockStore,
+        items: &crate::type_::ItemStore,
         mut fire: impl FnMut(LaunchItemEvent),
     ) -> io::Result<()> {
         if !state.is_campaign() || network_client {
             return Ok(());
         }
-        let source = state.rules.sector.unwrap();
-        let destination = planets[source.planet as usize].sectors[source.id as usize]
+        let source = state.rules.borrow().sector.unwrap();
+        let destination = planets[source.planet as usize].sectors[source.id as usize].borrow()
             .info
             .destination;
-        if self.team != state.rules.default_team
+        if self.team != state.rules.borrow().default_team
             || destination.is_none()
             || destination == Some(source)
         {
@@ -375,11 +377,11 @@ impl LaunchPayload {
         }
         let destination = destination.unwrap();
         let mut cargo = ItemSeq::new(registry.names(crate::ctype::ContentType::Item).len());
-        for &stack in &self.stacks {
-            cargo.add_stack(stack);
-            planets[source.planet as usize].sectors[source.id as usize]
+        for stack in &self.stacks {
+            cargo.add_stack(&stack, |item| items.resolve(item).id);
+            planets[source.planet as usize].sectors[source.id as usize].borrow_mut()
                 .info
-                .handle_stack_export(stack);
+                .handle_stack_export(&stack, items);
             fire(LaunchItemEvent::new(stack));
         }
         if planets[state.get_planet() as usize]
@@ -388,7 +390,7 @@ impl LaunchPayload {
         {
             let planet = &mut planets[destination.planet as usize];
             let name = planet.name.clone();
-            planet.sectors[destination.id as usize].add_items(
+            planet.sectors[destination.id as usize].borrow_mut().add_items(
                 &cargo,
                 state,
                 network_client,
@@ -397,6 +399,7 @@ impl LaunchPayload {
                 settings,
                 registry,
                 blocks,
+                items,
             )?;
         }
         Ok(())

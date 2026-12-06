@@ -31,7 +31,7 @@ impl World {
                     frame,
                     destination,
                     source,
-                    liquid,
+                    &liquid,
                     amount,
                     true,
                     true,
@@ -44,8 +44,8 @@ impl World {
                     liquid,
                     other,
                 } => {
-                    let current = &self.liquids[liquid as usize];
-                    let other = &self.liquids[other as usize];
+                    let current = self.liquids.resolve(&liquid);
+                    let other = self.liquids.resolve(&other);
                     if !current.block_reactive || !other.block_reactive {
                         continue;
                     }
@@ -81,7 +81,7 @@ impl World {
                     } else if steams {
                         let inventory =
                             self.build_at_mut(source).unwrap().liquids.as_mut().unwrap();
-                        inventory.remove(liquid, inventory.get(liquid).min(0.7 * context.delta));
+                        inventory.remove(&liquid, inventory.get(&liquid).min(0.7 * context.delta));
                         if crate::arc::math::Mathf::chance_delta(
                             &mut self.rng,
                             0.2f32 as f64,

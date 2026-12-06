@@ -32,7 +32,7 @@ impl NativeMinimapState {
 pub(super) fn register_control_indicators(events:&SimulationEventBus,state:&NativeMinimapState) {
     let indicators=Rc::clone(&state.indicators);
     events.on(&EventListener::<SimulationEvents,BuildDamageEvent>::new(move |_,context,event| {
-        let build=context.building(event.build.as_ref().unwrap());
+        let build=context.building(event.build().as_ref().unwrap());
         if build.team==context.players.player(context.local_player_id.unwrap()).team {
             indicators.borrow_mut().add(build.tile_x(),build.tile_y());
         }

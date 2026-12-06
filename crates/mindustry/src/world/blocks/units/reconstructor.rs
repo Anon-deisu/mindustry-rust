@@ -44,8 +44,8 @@ impl Reconstructor {
             show_all_commands: true,
         }
     }
-    pub fn init_capacities(&mut self, block: &mut Block, item_count: usize) {
-        self.capacities = vec![0; item_count];
+    pub fn init_capacities(&mut self, block: &mut Block, item_store: &crate::type_::ItemStore) {
+        self.capacities = vec![0; item_store.len()];
         block.item_capacity = 10;
         if let Some(consumer) = block.find_consumer(|consumer| matches!(consumer, Consumer::Items(_))) {
             let items = {
@@ -53,10 +53,10 @@ impl Reconstructor {
                 let Consumer::Items(consumer) = &*consumer else { unreachable!() };
                 consumer.items.clone()
             };
-            for stack in items.borrow().iter() {
+            for stack in items.iter() {
                 let stack = stack.borrow();
-                self.capacities[stack.item as usize] =
-                    self.capacities[stack.item as usize].max(stack.amount * 2);
+                self.capacities[item_store.resolve(stack.item.as_ref().unwrap()).id as usize] =
+                    self.capacities[item_store.resolve(stack.item.as_ref().unwrap()).id as usize].max(stack.amount * 2);
                 block.item_capacity = block.item_capacity.max(stack.amount * 2);
             }
         }
@@ -74,13 +74,13 @@ impl Reconstructor {
             .map(|upgrade| upgrade[1].clone())
     }
 
-    pub fn maximum_accepted(&self, item: ContentId, team: TeamId, rules: &Rules) -> i32 {
-        (self.capacities[item as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
+    pub fn maximum_accepted(&self, item: &ContentRef, team: TeamId, rules: &Rules, item_store: &crate::type_::ItemStore) -> i32 {
+        (self.capacities[item_store.resolve(item).id as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
     }
-    pub fn accept_item(&self, base: &Block, building: &Building, item: ContentId, rules: &Rules) -> bool {
+    pub fn accept_item(&self, base: &Block, building: &Building, item: &ContentRef, rules: &Rules, item_store: &crate::type_::ItemStore) -> bool {
         base.consumes_item(item)
             && building.items.as_ref().unwrap().get(item)
-                < self.maximum_accepted(item, building.team, rules)
+                < self.maximum_accepted(item, building.team, rules, item_store)
     }
     pub fn has_upgrade(
         &self,
@@ -91,8 +91,8 @@ impl Reconstructor {
     ) -> bool {
         self.upgrade(unit).is_some_and(|upgrade| {
             (unlocked_host(&upgrade, units, game)
-                || Team::get(team.into()).is_ai(&game.rules, game.is_campaign()))
-                && !game.rules.is_unit_banned(unit)
+                || Team::get(team.into()).is_ai(&game.rules.borrow(), game.is_campaign()))
+                && !game.rules.borrow().is_unit_banned(unit)
         })
     }
     pub fn needs_upgrade_warning(
@@ -102,7 +102,7 @@ impl Reconstructor {
         game: &GameState,
     ) -> bool {
         !unlocked_host(&upgrade, units, game)
-            && !Team::get(team.into()).is_ai(&game.rules, game.is_campaign())
+            && !Team::get(team.into()).is_ai(&game.rules.borrow(), game.is_campaign())
     }
     pub fn can_accept_target(
         upgrade: &ContentRef,
@@ -110,9 +110,9 @@ impl Reconstructor {
         units: &UnitWorld,
         game: &GameState,
     ) -> bool {
-        (Team::get(team.into()).is_ai(&game.rules, game.is_campaign())
+        (Team::get(team.into()).is_ai(&game.rules.borrow(), game.is_campaign())
             || unlocked_host(&upgrade, units, game))
-            && !game.rules.is_unit_banned(&upgrade)
+            && !game.rules.borrow().is_unit_banned(&upgrade)
     }
     pub fn can_accept_upgrade(
         &self,
@@ -132,7 +132,7 @@ impl Reconstructor {
         game: &GameState,
     ) -> bool {
         self.has_upgrade(unit, team, units, game)
-            && !game.rules.is_unit_banned(&self.upgrade(unit).unwrap())
+            && !game.rules.borrow().is_unit_banned(&self.upgrade(unit).unwrap())
     }
 }
 
@@ -152,25 +152,31 @@ impl ReconstructorBuild {
         &self,
         config: &Reconstructor,
         team: TeamId,
+        world: &World,
         units: &UnitWorld,
         game: &GameState,
     ) -> Option<ContentRef> {
-        let Payload::Unit(payload) = self.unit.payload.payload.as_ref()? else {
-            unreachable!("Reconstructor accepts UnitPayload only");
+        let reference = {
+            let payload = self.unit.payload.payload.as_ref()?.borrow();
+            let Payload::Unit(payload) = &*payload else {
+                unreachable!("Reconstructor accepts UnitPayload only");
+            };
+            payload.unit.clone()
         };
-        config.upgrade(payload.unit.type_ref()).filter(|unit| {
+        config.upgrade(units.resolve_ref(world, &reference, None).type_ref()).filter(|unit| {
             unlocked_host(unit, units, game)
-                || Team::get(team.into()).is_ai(&game.rules, game.is_campaign())
+                || Team::get(team.into()).is_ai(&game.rules.borrow(), game.is_campaign())
         })
     }
     pub fn can_set_command(
         &self,
         config: &Reconstructor,
         team: TeamId,
+        world: &World,
         units: &UnitWorld,
         game: &GameState,
     ) -> bool {
-        let output = self.output_unit(config, team, units, game);
+        let output = self.output_unit(config, team, world, units, game);
         if config.show_all_commands {
             output.is_none_or(|unit| units.resolve_unit_type(&unit).allow_change_commands)
         } else {
@@ -192,14 +198,19 @@ impl ReconstructorBuild {
         &self,
         config: &Reconstructor,
         team: TeamId,
+        world: &World,
         units: &UnitWorld,
         game: &GameState,
     ) -> bool {
         self.unit.payload.payload.as_ref().is_some_and(|payload| {
-            let Payload::Unit(payload) = payload else {
-                unreachable!("Reconstructor accepts UnitPayload only");
+            let reference = {
+                let payload = payload.borrow();
+                let Payload::Unit(payload) = &*payload else {
+                    unreachable!("Reconstructor accepts UnitPayload only");
+                };
+                payload.unit.clone()
             };
-            config.has_upgrade(payload.unit.type_ref(), team, units, game)
+            config.has_upgrade(units.resolve_ref(world, &reference, None).type_ref(), team, units, game)
         })
     }
     pub fn should_consume(&self, building: &Building, rules: &Rules, tick: f64) -> bool {
@@ -214,7 +225,8 @@ impl ReconstructorBuild {
         config: &Reconstructor,
         building: &Building,
         source: &Building,
-        payload: &mut UnitPayload,
+        payload: &UnitPayload,
+        world: &World,
         units: &UnitWorld,
         game: &GameState,
         mut cannot_upgrade: impl FnMut(),
@@ -225,7 +237,8 @@ impl ReconstructorBuild {
             config,
             building,
             source,
-            payload,
+            &payload.unit,
+            world,
             units,
             game,
             |region| overlay = Some(region),
@@ -244,7 +257,8 @@ impl ReconstructorBuild {
         config: &Reconstructor,
         building: &Building,
         source: &Building,
-        payload: &UnitPayload,
+        payload: &crate::entities::UnitRef,
+        world: &World,
         units: &UnitWorld,
         game: &GameState,
         mut show_overlay: impl FnMut(&'static str),
@@ -262,19 +276,19 @@ impl ReconstructorBuild {
         {
             return false;
         }
-        let upgrade = config.upgrade(payload.unit.type_ref());
+        let upgrade = config.upgrade(units.resolve_ref(world, payload, None).type_ref());
         if let Some(upgrade) = upgrade {
-            let ai = Team::get(building.team.into()).is_ai(&game.rules, game.is_campaign());
+            let ai = Team::get(building.team.into()).is_ai(&game.rules.borrow(), game.is_campaign());
             if !unlocked_host(&upgrade, units, game) && !ai {
                 show_overlay("tree");
                 cannot_upgrade();
                 // World resumes the ban check and admission after the synchronous trigger.
                 return false;
             }
-            if game.rules.is_unit_banned(&upgrade) {
+            if game.rules.borrow().is_unit_banned(&upgrade) {
                 show_overlay("cancel");
             }
-            (ai || unlocked_host(&upgrade, units, game)) && !game.rules.is_unit_banned(&upgrade)
+            (ai || unlocked_host(&upgrade, units, game)) && !game.rules.borrow().is_unit_banned(&upgrade)
         } else {
             false
         }
@@ -327,6 +341,6 @@ fn unlocked_host(unit: &ContentRef, units: &UnitWorld, game: &GameState) -> bool
     units.resolve_unit_type(&unit).unlockable.unlocked_now_host_rules(
         game.is_campaign(),
         units.network_client,
-        &game.rules.researched,
+        &game.rules.borrow().researched,
     )
 }

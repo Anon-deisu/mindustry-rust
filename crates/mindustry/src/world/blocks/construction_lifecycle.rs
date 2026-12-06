@@ -213,7 +213,7 @@ pub fn placed(
         frame
             .state
             .teams
-            .register_core(team, receiver.clone(), &frame.state.rules);
+            .register_core(team, receiver.clone(), &frame.state.rules.borrow());
     }
     if world.resolve_block(&block).subclass.as_deref() == Some("LiquidVoid") {
         crate::world::blocks::sandbox::LiquidVoid::placed(resolve_building_mut(

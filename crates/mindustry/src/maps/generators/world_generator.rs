@@ -320,8 +320,10 @@ impl PlanetGeneratorRuntime {
         let rules = map.rules(registry, waves, read)?;
         let mut required = ItemSeq::new(world.item_count);
         for stack in &rules.loadout {
-            if world.items[stack.item as usize].is_on_planet(Some(planet.id), sun_id) {
-                required.add(stack.item, stack.amount);
+            let stack = stack.borrow();
+            let item = world.items.resolve(stack.item.as_ref().unwrap());
+            if item.is_on_planet(Some(planet.id), sun_id) {
+                required.add(item.id, stack.amount);
             }
         }
         Ok(Some(required))

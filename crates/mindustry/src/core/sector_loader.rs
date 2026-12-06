@@ -5,7 +5,7 @@ use crate::{
     arc::{math::geom::Point2, settings::Settings},
     content::{ContentRegistry, Loadouts},
     core::{World, runtime_context::UnitFrameContext},
-    ctype::{ContentKey, ContentType, ContentRef, ContentValue},
+    ctype::{ContentRef, ContentValue},
     entities::{CombatWorld, UnitCombatAccess, UnitWorld},
     game::{GameState, Schematics, Universe},
     io::{
@@ -104,7 +104,8 @@ impl SectorLoader {
                 runtime.custom_map_directory,
             )?;
             let planet = &resources.planets[planet_index];
-            let sector = &planet.sectors[sector_index];
+            let sector_borrow = planet.sectors[sector_index].borrow();
+            let sector = &*sector_borrow;
             let size = sector.get_size(planet);
             let preset_id = sector.preset;
             let default_loadout = self.generators.get(&key.planet)
@@ -120,7 +121,7 @@ impl SectorLoader {
         };
         // Generation changes no map-boundary settings. The boundary provider
         // captures only those scalar rule values, never another gameplay state.
-        let boundary_rules = crate::core::world::WorldMapBounds::from(&runtime.logic.state.rules);
+        let boundary_rules = crate::core::world::WorldMapBounds::from(&*runtime.logic.state.rules.borrow());
         let darkness = |world: &World, x: i32, y: i32| {
             if preset_id.is_none() {
                 world.get_darkness_polygon_bounds(
@@ -177,7 +178,7 @@ impl SectorLoader {
                 },
             )?;
             let resources = runtime.hooks.campaign_resources();
-            resources.presets[preset_id as usize].apply_rules(&mut runtime.logic.state.rules);
+            resources.presets[preset_id as usize].apply_rules(&mut runtime.logic.state.rules.borrow_mut());
         } else {
             with_frame(runtime, |world, combat, access, frame| {
                 let generation_environment = GenerationEnvironment {
@@ -215,10 +216,10 @@ impl SectorLoader {
                 )
             })?;
         }
-        runtime.logic.state.rules.sector = Some(key);
+        runtime.logic.state.rules.borrow_mut().sector = Some(key);
         runtime.finish_world_load()?;
-        if params.save_info && runtime.logic.state.rules.waves {
-            runtime.hooks.campaign_resources().planets[planet_index].sectors[sector_index]
+        if params.save_info && runtime.logic.state.rules.borrow().waves {
+            runtime.hooks.campaign_resources().planets[planet_index].sectors[sector_index].borrow_mut()
                 .info
                 .waves = true;
         }
@@ -258,7 +259,7 @@ impl SectorLoader {
             .logic
             .state
             .teams
-            .cores(runtime.logic.state.rules.default_team)
+            .cores(runtime.logic.state.rules.borrow().default_team)
             .first()
         {
             let position = runtime
@@ -266,7 +267,7 @@ impl SectorLoader {
                 .world
                 .resolve_building_ref(&runtime.logic.units, core, None)
                 .tile;
-            resources.planets[planet_index].sectors[sector_index]
+            resources.planets[planet_index].sectors[sector_index].borrow_mut()
                 .info
                 .spawn_position = position;
         }
@@ -292,11 +293,11 @@ impl SectorLoader {
                 value,
                 access.world,
                 &BuildingConfigurationContext {
-                    rules: &frame.state.rules,
+                    rules: &frame.state.rules.borrow(),
                     unit_types: &access.unit_types,
                     visibility: &visibility,
                     advanced_launch_pad_unlocked,
-                    planet: frame.state.rules.sector.map(|key| key.planet),
+                    planet: frame.state.rules.borrow().sector.map(|key| key.planet),
                     sun_id: crate::content::Planets::SUN,
                 },
             )
@@ -343,13 +344,14 @@ impl SectorLoader {
         custom_map_directory: &Path,
     ) -> io::Result<()> {
         let planet = &planets[key.planet as usize];
-        let sector = &planet.sectors[key.id as usize];
+        let sector_borrow = planet.sectors[key.id as usize].borrow();
+        let sector = &*sector_borrow;
         let name = sector.preset.map_or_else(
             || format!("{}; Sector {}", planet.localized_name, key.id),
             |id| presets[id as usize].localized_name.clone(),
         );
         state.map = Map::from_tags(HashMap::from([("name".into(), name)]), custom_map_directory);
-        state.rules.sector = Some(key);
+        state.rules.borrow_mut().sector = Some(key);
         let runtime = self
             .generators
             .get(&key.planet)
@@ -359,22 +361,22 @@ impl SectorLoader {
             PlanetGeneratorRuntime::Tantros(_) | PlanetGeneratorRuntime::Asteroid(_)
         ) {
             let entries = PlanetGenerator::weather_types(world, &|world, x, y| {
-                world.get_darkness_sector(x, y, &state.rules, sector, planet)
+                world.get_darkness_sector(x, y, &state.rules.borrow(), sector, planet)
             });
-            state.rules.weather.clear();
+            state.rules.borrow_mut().weather.clear();
             for weather in entries {
-                state.rules.weather.push(WeatherEntry::for_duration(
+                state.rules.borrow_mut().weather.push(WeatherEntry::for_duration(
                     weather,
                     weathers[weather as usize].duration,
                     &mut world.rng,
                 ));
             }
         }
-        let border = state.rules.limit_map_area;
-        state.rules.limit_map_area = false;
+        let border = state.rules.borrow().limit_map_area;
+        state.rules.borrow_mut().limit_map_area = false;
         let mut resources = HashSet::new();
         for tile in &world.tiles {
-            if world.get_darkness_sector(tile.x as i32, tile.y as i32, &state.rules, sector, planet)
+            if world.get_darkness_sector(tile.x as i32, tile.y as i32, &state.rules.borrow(), sector, planet)
                 >= 3.0
             {
                 continue;
@@ -384,46 +386,38 @@ impl SectorLoader {
             let overlay = world.floor(&tile.overlay).unwrap();
             if !static_block {
                 for item in [
-                    world.resolve_block(&tile.floor).item_drop,
-                    world.resolve_block(&tile.overlay).item_drop,
+                    world.resolve_block(&tile.floor).item_drop.clone(),
+                    world.resolve_block(&tile.overlay).item_drop.clone(),
                 ]
                 .into_iter()
                 .flatten()
                 {
-                    resources.insert(ContentKey {
-                        content_type: ContentType::Item,
-                        id: item,
-                    });
+                    resources.insert(ContentValue::Item(item));
                 }
-                if let Some(liquid) = floor.liquid_drop {
-                    resources.insert(ContentKey {
-                        content_type: ContentType::Liquid,
-                        id: liquid,
-                    });
+                if let Some(liquid) = &floor.liquid_drop {
+                    resources.insert(ContentValue::Liquid(liquid.clone()));
                 }
             }
             let block = world.resolve_block(&tile.block);
             if block.solid {
-                let item = block.item_drop.or_else(|| {
+                let item = block.item_drop.clone().or_else(|| {
                     (overlay.wall_ore && !block.synthetic())
-                        .then_some(world.resolve_block(&tile.overlay).item_drop)
+                        .then(|| world.resolve_block(&tile.overlay).item_drop.clone())
                         .flatten()
                 });
                 if let Some(item) = item {
-                    resources.insert(ContentKey {
-                        content_type: ContentType::Item,
-                        id: item,
-                    });
+                    resources.insert(ContentValue::Item(item));
                 }
             }
         }
-        state.rules.limit_map_area = border;
-        state.rules.cloud_color = planet.land_cloud_color;
-        state.rules.env = planet.default_env;
-        state.rules.planet = planet.id;
+        drop(sector_borrow);
+        state.rules.borrow_mut().limit_map_area = border;
+        state.rules.borrow_mut().cloud_color = planet.land_cloud_color;
+        state.rules.borrow_mut().env = planet.default_env;
+        state.rules.borrow_mut().planet = planet.id;
         let is_game = state.is_game();
         let mut reset_team = None;
-        planet.apply_rules(&mut state.rules, !save_info, is_game, |team| {
+        planet.apply_rules(&mut state.rules.borrow_mut(), !save_info, is_game, |team| {
             reset_team = Some(team)
         });
         if let Some(team) = reset_team {
@@ -433,20 +427,21 @@ impl SectorLoader {
                 let unit = units.resolve_ref(world, &reference, None);
                 if unit.team == team && !unit.is_player() {
                     units
-                        .reset_controller_ref(world, &reference, &state.rules)
+                        .reset_controller_ref(world, &reference, &state.rules.borrow())
                         .map_err(io::Error::other)?;
                 }
             }
         }
         let planet_name = planet.name.clone();
-        let sector = &mut planets[key.planet as usize].sectors[key.id as usize];
-        sector.info.resources = resources.into_iter().map(ContentValue::Other).collect();
+        let mut sector_borrow = planets[key.planet as usize].sectors[key.id as usize].borrow_mut();
+        let sector = &mut *sector_borrow;
+        sector.info.resources = resources.into_iter().collect();
         sector
             .info
             .resources
             .sort_by_key(|content| (content.key().content_type as u8, content.key().id));
         if save_info {
-            sector.save_info(&planet_name, settings, registry, &world.blocks)?;
+            sector.save_info(&planet_name, settings, registry, &world.blocks, &world.items)?;
         }
         Ok(())
     }
@@ -482,6 +477,8 @@ fn with_frame<H: SaveRuntimeHooks>(
             &mut |logic, services| {
                 let mut access = UnitCombatAccess::new(&mut logic.units);
                 let mut frame = UnitFrameContext {
+                    event_owners: crate::core::simulation_events::EventOwners::default(),
+                    weather: &mut logic.weather,
                     detached_turrets: Vec::new(),
                     state: &mut logic.state,
                     paths: &mut logic.pathfinder,

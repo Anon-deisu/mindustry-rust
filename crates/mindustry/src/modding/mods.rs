@@ -1168,6 +1168,9 @@ impl Mods {
                 super::data_patcher::PatchTarget::Unit(_)
                 | super::data_patcher::PatchTarget::Weather(_)
                 | super::data_patcher::PatchTarget::TeamEntry(_)
+                | super::data_patcher::PatchTarget::Item(_)
+                | super::data_patcher::PatchTarget::Liquid(_)
+                | super::data_patcher::PatchTarget::Status(_)
                 | super::data_patcher::PatchTarget::Other(_) => None,
             }).collect();
         for (run, target) in pending {

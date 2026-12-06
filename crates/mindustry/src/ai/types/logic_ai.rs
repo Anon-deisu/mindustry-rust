@@ -206,13 +206,13 @@ impl LogicAI {
                 {
                     let mut do_move = true;
                     let mut spawner = None;
-                    if context.state.rules.waves && unit.team == context.state.rules.default_team {
+                    if context.state.rules.borrow().waves && unit.team == context.state.rules.borrow().default_team {
                         spawner = context.closest_spawner(unit.x, unit.y);
                         if spawner.is_some_and(|position| {
                             unit.within(
                                 position.x,
                                 position.y,
-                                context.state.rules.drop_zone_radius + 120.0,
+                                context.state.rules.borrow().drop_zone_radius + 120.0,
                             )
                         }) {
                             do_move = false;

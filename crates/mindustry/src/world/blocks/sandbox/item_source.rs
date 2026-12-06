@@ -60,7 +60,7 @@ impl ItemSource {
 #[derive(Clone, Debug, Default)]
 pub struct ItemSourceBuild {
     pub counter: f32,
-    pub output_item: Option<ContentId>,
+    pub output_item: Option<crate::ctype::ContentRef>,
 }
 
 impl ItemSourceBuild {
@@ -70,12 +70,12 @@ impl ItemSourceBuild {
     pub fn draw_underlay(
         &self,
         building: &Building,
-        items: &[Item],
+        items: &crate::type_::ItemStore,
         regions: &dyn RegionSource,
         draw: &mut DrawList,
     ) {
-        if let Some(item) = self.output_item {
-            draw.color = items[item as usize].color;
+        if let Some(item) = &self.output_item {
+            draw.color = items.resolve(item).color;
             let radius = TILE_SIZE / 2.0 - 0.00001;
             draw.rect(
                 building.x - radius,
@@ -101,11 +101,11 @@ impl ItemSourceBuild {
         &self,
         block: &Block,
         building: &Building,
-        items: &[Item],
+        items: &crate::type_::ItemStore,
         draw: &mut DrawList,
     ) {
-        if let Some(item) = self.output_item {
-            let icon = items[item as usize].unlockable.full_icon.as_ref().unwrap();
+        if let Some(item) = &self.output_item {
+            let icon = items.resolve(item).unlockable.full_icon.as_ref().unwrap();
             let half_size = block.size as f32 * TILE_SIZE / 2.0;
             let x = building.x - half_size;
             let y = building.y + half_size;
@@ -119,14 +119,14 @@ impl ItemSourceBuild {
     }
 
     pub fn write(&self, output: &mut impl Write) -> io::Result<()> {
-        output.write_all(&self.output_item.unwrap_or(-1).to_be_bytes())
+        output.write_all(&self.output_item.as_ref().map_or(-1, crate::ctype::ContentRef::id).to_be_bytes())
     }
 
-    pub fn read(&mut self, input: &mut impl Read) -> io::Result<()> {
+    pub fn read(&mut self, input: &mut impl Read, map_item: &mut dyn FnMut(ContentId) -> Option<crate::ctype::ContentRef>) -> io::Result<()> {
         let mut bytes = [0; 2];
         input.read_exact(&mut bytes)?;
         let id = i16::from_be_bytes(bytes);
-        self.output_item = if id == -1 { None } else { Some(id) };
+        self.output_item = if id == -1 { None } else { map_item(id) };
         Ok(())
     }
 }

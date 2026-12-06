@@ -3,7 +3,7 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadRouter.java
 // Source: core/src/mindustry/world/blocks/payloads/BlockProducer.java
 // Source: core/src/mindustry/world/blocks/payloads/Constructor.java
-use super::{Payload, PayloadBlockState, PayloadContent, PayloadDefinition, PayloadRuntime, PayloadState};
+use super::{PayloadRef, PayloadBlockState, PayloadContent, PayloadDefinition, PayloadRuntime, PayloadState};
 use crate::{
     arc::math::Vec2,
     io::data::Reads,
@@ -14,8 +14,9 @@ use crate::{
 use std::io::{self, Read, Write};
 
 pub trait PayloadReadContext {
-    fn read_payload(&mut self, input: &mut dyn Read) -> io::Result<Option<Payload>>;
+    fn read_payload(&mut self, input: &mut dyn Read) -> io::Result<Option<PayloadRef>>;
     fn map_content(&mut self, kind: ContentType, id: ContentId) -> Option<PayloadContent>;
+    fn payload_content(&mut self, payload: &PayloadRef) -> PayloadContent;
 }
 /// Each closure resolves the same original state in its current owner. No state
 /// borrow crosses a nested payload read or a content-resolution callback.
@@ -27,11 +28,14 @@ struct LocalPayloadStateReadContext<'a> {
     context: &'a mut dyn PayloadReadContext,
 }
 impl PayloadReadContext for LocalPayloadStateReadContext<'_> {
-    fn read_payload(&mut self, input: &mut dyn Read) -> io::Result<Option<Payload>> {
+    fn read_payload(&mut self, input: &mut dyn Read) -> io::Result<Option<PayloadRef>> {
         self.context.read_payload(input)
     }
     fn map_content(&mut self, kind: ContentType, id: ContentId) -> Option<PayloadContent> {
         self.context.map_content(kind, id)
+    }
+    fn payload_content(&mut self, payload: &PayloadRef) -> PayloadContent {
+        self.context.payload_content(payload)
     }
 }
 impl PayloadStateReadContext for LocalPayloadStateReadContext<'_> {
@@ -58,12 +62,14 @@ enum UnitPayloadReadKind {
     AssemblerModule,
 }
 struct PayloadReadCallbacks<'a> {
-    payload: &'a mut dyn FnMut(&mut dyn Read) -> io::Result<Option<Payload>>,
+    payload: &'a mut dyn FnMut(&mut dyn Read) -> io::Result<Option<PayloadRef>>,
     content: &'a mut dyn FnMut(ContentType, ContentId) -> Option<PayloadContent>,
+    payload_content: &'a mut dyn FnMut(&PayloadRef) -> PayloadContent,
 }
 impl PayloadReadContext for PayloadReadCallbacks<'_> {
-    fn read_payload(&mut self, input: &mut dyn Read) -> io::Result<Option<Payload>> { (self.payload)(input) }
+    fn read_payload(&mut self, input: &mut dyn Read) -> io::Result<Option<PayloadRef>> { (self.payload)(input) }
     fn map_content(&mut self, kind: ContentType, id: ContentId) -> Option<PayloadContent> { (self.content)(kind, id) }
+    fn payload_content(&mut self, payload: &PayloadRef) -> PayloadContent { (self.payload_content)(payload) }
 }
 
 impl PayloadRuntime {
@@ -72,7 +78,7 @@ impl PayloadRuntime {
         id: EntityId,
         block: &ContentRef,
         output: &mut dyn Write,
-        write_payload: &mut dyn FnMut(&mut dyn Write, Option<&Payload>) -> io::Result<()>,
+        write_payload: &mut dyn FnMut(&mut dyn Write, Option<&PayloadRef>) -> io::Result<()>,
     ) -> io::Result<bool> {
         if !self.definitions.contains_key(&block.object_id()) {
             return Ok(false);
@@ -84,7 +90,7 @@ impl PayloadRuntime {
         block: &ContentRef,
         state: &PayloadState,
         output: &mut dyn Write,
-        write_payload: &mut dyn FnMut(&mut dyn Write, Option<&Payload>) -> io::Result<()>,
+        write_payload: &mut dyn FnMut(&mut dyn Write, Option<&PayloadRef>) -> io::Result<()>,
     ) -> io::Result<bool> {
         let Some(handle) = self.definitions.get(&block.object_id()) else {
             return Ok(false);
@@ -143,11 +149,12 @@ impl PayloadRuntime {
         rotation: i32,
         input: &mut dyn Read,
         revision: i8,
-        read_payload: &mut dyn FnMut(&mut dyn Read) -> io::Result<Option<Payload>>,
+        read_payload: &mut dyn FnMut(&mut dyn Read) -> io::Result<Option<PayloadRef>>,
         map_content: &mut dyn FnMut(ContentType, ContentId) -> Option<PayloadContent>,
+        payload_content: &mut dyn FnMut(&PayloadRef) -> PayloadContent,
     ) -> io::Result<bool> {
         let Some(state) =
-            self.read_payload_state(block, rotation, input, revision, read_payload, map_content)?
+            self.read_payload_state(block, rotation, input, revision, read_payload, map_content, payload_content)?
         else {
             return Ok(false);
         };
@@ -160,14 +167,15 @@ impl PayloadRuntime {
         rotation: i32,
         input: &mut dyn Read,
         revision: i8,
-        read_payload: &mut dyn FnMut(&mut dyn Read) -> io::Result<Option<Payload>>,
+        read_payload: &mut dyn FnMut(&mut dyn Read) -> io::Result<Option<PayloadRef>>,
         map_content: &mut dyn FnMut(ContentType, ContentId) -> Option<PayloadContent>,
+        payload_content: &mut dyn FnMut(&PayloadRef) -> PayloadContent,
     ) -> io::Result<Option<PayloadState>> {
         let Some(handle) = self.definitions.get(&block.object_id()) else {
             return Ok(None);
         };
         let state = self.create_payload_state(block, rotation).unwrap();
-        let mut context = PayloadReadCallbacks { payload: read_payload, content: map_content };
+        let mut context = PayloadReadCallbacks { payload: read_payload, content: map_content, payload_content };
         Self::read_payload_state_fields(handle, state, input, revision, &mut context).map(Some)
     }
     /// For newly created, unpublished payloads; live owners use the cursor below.
@@ -225,12 +233,18 @@ impl PayloadRuntime {
                         state.sorted = sorted;
                     });
                     let rec_dir = read_i8(input)? as i32;
-                    context.with_state(|state| {
+                    let payload = context.with_state(|state| {
                         let PayloadState::Router(state) = state else { unreachable!() };
                         state.rec_dir = rec_dir;
+                        state.conveyor.item.clone()
+                    });
+                    let content = payload.as_ref().map(|payload| context.payload_content(payload));
+                    context.with_state(|state| {
+                        let PayloadState::Router(state) = state else { unreachable!() };
                         let guard = handle.borrow();
                         let PayloadDefinition::Router(config) = &*guard else { unreachable!() };
-                        state.check_match(config);
+                        let matches = content.as_ref().is_some_and(|content| state.sorted.as_ref() == Some(content));
+                        state.matches = if config.invert { !matches } else { matches };
                     });
                 }
             }
@@ -277,7 +291,7 @@ impl PayloadRuntime {
 fn write_block(
     state: &PayloadBlockState,
     output: &mut dyn Write,
-    write_payload: &mut dyn FnMut(&mut dyn Write, Option<&Payload>) -> io::Result<()>,
+    write_payload: &mut dyn FnMut(&mut dyn Write, Option<&PayloadRef>) -> io::Result<()>,
 ) -> io::Result<()> {
     write_f32(output, state.pay_vector.x)?;
     write_f32(output, state.pay_vector.y)?;

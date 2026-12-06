@@ -87,7 +87,7 @@ pub(crate) fn construct(
         BlockClass::LandingPad => (
             "LandingPad",
             Some(LogisticsBlock::LandingPad(
-                crate::world::blocks::campaign::LandingPad::default(),
+                crate::world::blocks::campaign::LandingPad::new(world.processors.registry.liquid_builtin_reference(crate::content::Liquids::WATER)),
             )),
         ),
         BlockClass::Accelerator => (

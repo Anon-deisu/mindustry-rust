@@ -34,7 +34,7 @@ pub fn finish(
         Some(visibility_team),
         tile.x(),
         tile.y(),
-        &frame.state.rules,
+        &frame.state.rules.borrow(),
         frame.state.is_campaign(),
     ) {
         return Ok(());

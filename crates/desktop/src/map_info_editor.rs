@@ -29,7 +29,7 @@ impl super::Application {
             MapInfoCommand::Rules => {
                 self.ui.editor.info_rules.set_planets(&self.planets);
                 self.ui.editor.info_rules.in_game = self.logic.state.is_game();
-                self.ui.editor.info_rules.show(&self.logic.state.rules);
+                self.ui.editor.info_rules.show(&self.logic.state.rules.borrow());
                 self.ui.editor.info.hide();
             }
             MapInfoCommand::Waves => {
@@ -76,7 +76,7 @@ impl super::Application {
         if dialog.has_content_child() {
             if let Some(message) = dialog.input_content_parts(
                 event,
-                &mut self.logic.state.rules,
+                &mut self.logic.state.rules.borrow_mut(),
                 &mut self.logic.world,
                 &self.logic.units,
                 &self.logic.weather.definitions,
@@ -87,13 +87,13 @@ impl super::Application {
         } else {
             dialog.input_with_reset(
                 event,
-                &mut self.logic.state.rules,
+                &mut self.logic.state.rules.borrow_mut(),
                 mindustry::game::Rules::default,
                 &self.ui.bundle,
             );
-            dialog.open_content_child_parts(&mut self.logic.state.rules, &self.logic.world.items);
+            dialog.open_content_child_parts(&mut self.logic.state.rules.borrow_mut(), &self.logic.world.items);
             if let Some(id) = dialog.take_planet_choice() {
-                dialog.apply_planet(&mut self.logic.state.rules, &self.planets.all[id as usize]);
+                dialog.apply_planet(&mut self.logic.state.rules.borrow_mut(), &self.planets.all[id as usize]);
             }
             if let Some(command) = dialog.take_clipboard_command() {
                 self.editor_info_rules_clipboard(command)?;
@@ -119,9 +119,9 @@ impl super::Application {
                 self.ui.show_info_fade("@copied");
                 // CustomRulesDialog temporarily removes the original spawn list
                 // during its clipboard serialization, then restores that list.
-                let spawns = std::mem::take(&mut self.logic.state.rules.spawns);
+                let spawns = std::mem::take(&mut self.logic.state.rules.borrow_mut().spawns);
                 let text = mindustry::io::json_io::write(
-                    &self.logic.state.rules,
+                    &*self.logic.state.rules.borrow(),
                     &self.content,
                     &self.logic.world.blocks,
                     &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile,
@@ -129,7 +129,7 @@ impl super::Application {
                     .map_err(io::Error::other)?;
                 self.copy_text(&text)
                     .map_err(|error| io::Error::other(error.to_string()))?;
-                self.logic.state.rules.spawns = spawns;
+                self.logic.state.rules.borrow_mut().spawns = spawns;
                 self.ui.editor.info_rules.clipboard_completed();
             }
             RulesClipboardCommand::Paste => {
@@ -143,10 +143,10 @@ impl super::Application {
                     Ok(mut rules) => {
                         // JsonIO.copy(newRules, rules) is the source's shallow
                         // field copy; retain the original map-specific objects.
-                        rules.spawns = std::mem::take(&mut self.logic.state.rules.spawns);
-                        rules.objectives = std::mem::take(&mut self.logic.state.rules.objectives);
-                        self.logic.state.rules = rules;
-                        self.ui.editor.info_rules.show(&self.logic.state.rules);
+                        rules.spawns = std::mem::take(&mut self.logic.state.rules.borrow_mut().spawns);
+                        rules.objectives = std::mem::take(&mut self.logic.state.rules.borrow_mut().objectives);
+                        *self.logic.state.rules.borrow_mut() = rules;
+                        self.ui.editor.info_rules.show(&self.logic.state.rules.borrow());
                         self.ui.editor.info_rules.changed = true;
                     }
                     Err(error) => {

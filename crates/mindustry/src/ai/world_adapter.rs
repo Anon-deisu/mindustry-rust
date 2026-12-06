@@ -4,9 +4,9 @@
 use super::pathfinder::{EnemyCoreField, EnemyTarget};
 use super::{ControlPathfinder, Flowfield, PathCost, PathTileProperties, PathWorld, Pathfinder};
 use crate::{
-    ContentId, TeamId,
+    TeamId,
     core::World,
-    game::{GameState, Rules, building_events::SourceTileRef},
+    game::{GameState, RulesRef, building_events::SourceTileRef},
     world::{Building, Tile, meta::BlockFlag},
 };
 use std::collections::BTreeMap;
@@ -15,8 +15,8 @@ use std::collections::BTreeMap;
 /// solidity are supplied by the content/building runtime, not approximated.
 pub struct WorldPathAdapter<'a> {
     pub world: &'a World,
-    pub rules: &'a Rules,
-    pub status_damage: &'a dyn Fn(ContentId) -> f32,
+    pub rules: &'a RulesRef,
+    pub status_damage: &'a dyn Fn(&crate::type_::StatusEffectRef) -> f32,
     pub building_solid: &'a dyn Fn(&Building) -> bool,
 }
 
@@ -70,7 +70,7 @@ impl WorldPathAdapter<'_> {
         let mut positions = Vec::new();
         for building in self.world.buildings.values() {
             if building.team != team
-                && (building.team != 0 || self.rules.core_capture)
+                && (building.team != 0 || self.rules.borrow().core_capture)
                 && self
                     .world
                     .resolve_block(&building.block)
@@ -140,7 +140,7 @@ impl PathWorld for WorldPathAdapter<'_> {
         self.world.tiles.height
     }
     fn core_capture(&self) -> bool {
-        self.rules.core_capture
+        self.rules.borrow().core_capture
     }
     fn tile_properties(&self, x: i32, y: i32) -> Option<PathTileProperties> {
         self.tile_properties_with_detached(x, y, None)

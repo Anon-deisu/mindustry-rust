@@ -78,7 +78,7 @@ impl BridgeSpec {
             other.config = Some(Rc::new(Object::Point2(Point2::new(
                 cur.x - other.x,
                 cur.y - other.y,
-            ))));
+            ).into())));
         }
     }
 }
@@ -135,9 +135,9 @@ fn duct_junction_available(context: &BuildContext<'_>, block: &ContentRef) -> bo
     block.content.unlocked_now_rules(
         context.state.is_campaign(),
         context.units.network_client,
-        &context.state.rules.researched,
+        &context.state.rules.borrow().researched,
     ) && !block.is_hidden(
-        &context.state.rules,
+        &context.state.rules.borrow(),
         Some(context.visibility),
         context.advanced_launch_pad_unlocked,
     )
@@ -288,7 +288,7 @@ pub fn handle_direct_placement_line(world: &World, block: &ContentRef, plans: &[
             cur.config = Some(Rc::new(Object::Point2(Point2::new(
                 next.x - cur.x,
                 next.y - cur.y,
-            ))));
+            ).into())));
         }
     }
 }

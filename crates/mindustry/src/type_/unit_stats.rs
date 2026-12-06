@@ -84,7 +84,7 @@ impl UnitType {
             stats.add_percent(Stat::MINE_SPEED, self.mine_speed);
             let mut blocks = Vec::new();
             for block in world.blocks.active() {
-                if let Some(item) = block.item_drop {
+                if let Some(item) = &block.item_drop {
                     let material = if block.is_floor() {
                         let floor = world.floor(&block.reference()).unwrap();
                         (floor.wall_ore && self.mine_walls) || (!floor.wall_ore && self.mine_floor)
@@ -92,7 +92,7 @@ impl UnitType {
                         self.mine_walls
                     };
                     if material
-                        && world.items[item as usize].hardness <= self.mine_tier
+                        && world.items.resolve(item).hardness <= self.mine_tier
                         && (!block.player_unmineable || settings.get_bool("doubletapmine"))
                     {
                         blocks.push(block.reference());
@@ -122,15 +122,16 @@ impl UnitType {
                 stat_values::squared(Mathf::sqrt(self.payload_capacity / 64.0), StatUnit::BLOCKS),
             );
         }
-        if let Some(requirements) = self.get_first_requirements(requirements).as_ref() {
-            stats.add(Stat::BUILD_COST, stat_values::items(requirements.clone()));
+        let requirements = self.get_first_requirements(requirements);
+        if !requirements.is_null() {
+            stats.add(Stat::BUILD_COST, stat_values::items(requirements));
         }
         if !self.weapons.is_empty() {
             stats.add(Stat::WEAPONS, StatValue::UnitWeapons { unit: self.unlockable.content.reference() });
         }
         if !self.immunities.is_empty() {
-            let mut effects = self.immunities.iter().copied().collect::<Vec<_>>();
-            effects.sort_unstable();
+            let mut effects = self.immunities.iter().cloned().collect::<Vec<_>>();
+            effects.sort_unstable_by_key(|status| status.id());
             stats.add(Stat::IMMUNITIES, StatValue::StatusEffects { effects });
         }
     }

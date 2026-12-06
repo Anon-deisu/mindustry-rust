@@ -5,7 +5,7 @@ use crate::{
     ContentId,
     content::{Blocks, ContentRegistry, Items, UnitTypes},
     ctype::ContentRef,
-    type_::{ItemStack, PayloadStack, UnitProductionRecipe},
+    type_::{ItemStackRef, ItemStackArrayRef, PayloadStack, UnitProductionRecipe},
     world::{
         Block, BlockStore, Definition,
         blocks::payloads::{PayloadContent, PayloadDefinition, PayloadRuntime},
@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 pub fn install(
     blocks: &mut BlockStore,
     runtime: &mut PayloadRuntime,
-    item_count: usize,
+    item_store: &crate::type_::ItemStore,
     registry: &ContentRegistry,
     mut initialize: impl FnMut(&mut Block),
 ) {
@@ -43,31 +43,31 @@ pub fn install(
                     UnitPlan::new(
                         registry.unit_reference(UnitTypes::DAGGER),
                         900.0,
-                        vec![
-                            ItemStack::new(Items::SILICON, 10),
-                            ItemStack::new(Items::LEAD, 10),
-                        ],
+                        ItemStackArrayRef::from_stacks(vec![
+                            ItemStackRef::from_item(registry.item_reference(Items::SILICON), 10),
+                            ItemStackRef::from_item(registry.item_reference(Items::LEAD), 10),
+                        ]),
                     ),
                     UnitPlan::new(
                         registry.unit_reference(UnitTypes::CRAWLER),
                         600.0,
-                        vec![
-                            ItemStack::new(Items::SILICON, 8),
-                            ItemStack::new(Items::COAL, 10),
-                        ],
+                        ItemStackArrayRef::from_stacks(vec![
+                            ItemStackRef::from_item(registry.item_reference(Items::SILICON), 8),
+                            ItemStackRef::from_item(registry.item_reference(Items::COAL), 10),
+                        ]),
                     ),
                     UnitPlan::new(
                         registry.unit_reference(UnitTypes::NOVA),
                         2400.0,
-                        vec![
-                            ItemStack::new(Items::SILICON, 30),
-                            ItemStack::new(Items::LEAD, 20),
-                            ItemStack::new(Items::TITANIUM, 20),
-                        ],
+                        ItemStackArrayRef::from_stacks(vec![
+                            ItemStackRef::from_item(registry.item_reference(Items::SILICON), 30),
+                            ItemStackRef::from_item(registry.item_reference(Items::LEAD), 20),
+                            ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 20),
+                        ]),
                     ),
                 ];
                 block.accepts_items = true;
-                config.init_capacities(block, item_count);
+                config.init_capacities(block, item_store);
             }
             "air-factory" => {
                 let UnitDefinition::Factory(config) = &mut *definition else {
@@ -77,19 +77,19 @@ pub fn install(
                     UnitPlan::new(
                         registry.unit_reference(UnitTypes::FLARE),
                         900.0,
-                        vec![ItemStack::new(Items::SILICON, 15)],
+                        ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::SILICON), 15)]),
                     ),
                     UnitPlan::new(
                         registry.unit_reference(UnitTypes::MONO),
                         2100.0,
-                        vec![
-                            ItemStack::new(Items::SILICON, 30),
-                            ItemStack::new(Items::LEAD, 15),
-                        ],
+                        ItemStackArrayRef::from_stacks(vec![
+                            ItemStackRef::from_item(registry.item_reference(Items::SILICON), 30),
+                            ItemStackRef::from_item(registry.item_reference(Items::LEAD), 15),
+                        ]),
                     ),
                 ];
                 block.accepts_items = true;
-                config.init_capacities(block, item_count);
+                config.init_capacities(block, item_store);
             }
             "naval-factory" => {
                 let UnitDefinition::Factory(config) = &mut *definition else {
@@ -99,22 +99,22 @@ pub fn install(
                     UnitPlan::new(
                         registry.unit_reference(UnitTypes::RISSO),
                         2700.0,
-                        vec![
-                            ItemStack::new(Items::SILICON, 20),
-                            ItemStack::new(Items::METAGLASS, 35),
-                        ],
+                        ItemStackArrayRef::from_stacks(vec![
+                            ItemStackRef::from_item(registry.item_reference(Items::SILICON), 20),
+                            ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 35),
+                        ]),
                     ),
                     UnitPlan::new(
                         registry.unit_reference(UnitTypes::RETUSA),
                         2100.0,
-                        vec![
-                            ItemStack::new(Items::SILICON, 15),
-                            ItemStack::new(Items::TITANIUM, 20),
-                        ],
+                        ItemStackArrayRef::from_stacks(vec![
+                            ItemStackRef::from_item(registry.item_reference(Items::SILICON), 15),
+                            ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 20),
+                        ]),
                     ),
                 ];
                 block.accepts_items = true;
-                config.init_capacities(block, item_count);
+                config.init_capacities(block, item_store);
             }
             "additive-reconstructor" => {
                 let UnitDefinition::Reconstructor(config) = &mut *definition else {
@@ -130,7 +130,7 @@ pub fn install(
                     [registry.unit_reference(UnitTypes::RISSO), registry.unit_reference(UnitTypes::MINKE)],
                     [registry.unit_reference(UnitTypes::RETUSA), registry.unit_reference(UnitTypes::OXYNOE)],
                 ];
-                config.init_capacities(block, item_count);
+                config.init_capacities(block, item_store);
             }
             "multiplicative-reconstructor" => {
                 let UnitDefinition::Reconstructor(config) = &mut *definition else {
@@ -146,7 +146,7 @@ pub fn install(
                     [registry.unit_reference(UnitTypes::ATRAX), registry.unit_reference(UnitTypes::SPIROCT)],
                     [registry.unit_reference(UnitTypes::OXYNOE), registry.unit_reference(UnitTypes::CYERCE)],
                 ];
-                config.init_capacities(block, item_count);
+                config.init_capacities(block, item_store);
             }
             "exponential-reconstructor" => {
                 let UnitDefinition::Reconstructor(config) = &mut *definition else {
@@ -163,7 +163,7 @@ pub fn install(
                     [registry.unit_reference(UnitTypes::QUASAR), registry.unit_reference(UnitTypes::VELA)],
                     [registry.unit_reference(UnitTypes::CYERCE), registry.unit_reference(UnitTypes::AEGIRES)],
                 ];
-                config.init_capacities(block, item_count);
+                config.init_capacities(block, item_store);
             }
             "tetrative-reconstructor" => {
                 let UnitDefinition::Reconstructor(config) = &mut *definition else {
@@ -180,7 +180,7 @@ pub fn install(
                     [registry.unit_reference(UnitTypes::VELA), registry.unit_reference(UnitTypes::CORVUS)],
                     [registry.unit_reference(UnitTypes::AEGIRES), registry.unit_reference(UnitTypes::NAVANAX)],
                 ];
-                config.init_capacities(block, item_count);
+                config.init_capacities(block, item_store);
             }
             "tank-fabricator" => {
                 let UnitDefinition::Factory(config) = &mut *definition else {
@@ -190,13 +190,13 @@ pub fn install(
                 config.plans = vec![UnitPlan::new(
                     registry.unit_reference(UnitTypes::STELL),
                     2100.0,
-                    vec![
-                        ItemStack::new(Items::BERYLLIUM, 40),
-                        ItemStack::new(Items::SILICON, 50),
-                    ],
+                    ItemStackArrayRef::from_stacks(vec![
+                        ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 40),
+                        ItemStackRef::from_item(registry.item_reference(Items::SILICON), 50),
+                    ]),
                 )];
                 block.accepts_items = true;
-                config.init_capacities(block, item_count);
+                config.init_capacities(block, item_store);
             }
             "ship-fabricator" => {
                 let UnitDefinition::Factory(config) = &mut *definition else {
@@ -206,13 +206,13 @@ pub fn install(
                 config.plans = vec![UnitPlan::new(
                     registry.unit_reference(UnitTypes::ELUDE),
                     2400.0,
-                    vec![
-                        ItemStack::new(Items::GRAPHITE, 50),
-                        ItemStack::new(Items::SILICON, 70),
-                    ],
+                    ItemStackArrayRef::from_stacks(vec![
+                        ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 50),
+                        ItemStackRef::from_item(registry.item_reference(Items::SILICON), 70),
+                    ]),
                 )];
                 block.accepts_items = true;
-                config.init_capacities(block, item_count);
+                config.init_capacities(block, item_store);
             }
             "mech-fabricator" => {
                 let UnitDefinition::Factory(config) = &mut *definition else {
@@ -222,13 +222,13 @@ pub fn install(
                 config.plans = vec![UnitPlan::new(
                     registry.unit_reference(UnitTypes::MERUI),
                     2400.0,
-                    vec![
-                        ItemStack::new(Items::BERYLLIUM, 50),
-                        ItemStack::new(Items::SILICON, 70),
-                    ],
+                    ItemStackArrayRef::from_stacks(vec![
+                        ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 50),
+                        ItemStackRef::from_item(registry.item_reference(Items::SILICON), 70),
+                    ]),
                 )];
                 block.accepts_items = true;
-                config.init_capacities(block, item_count);
+                config.init_capacities(block, item_store);
             }
             "tank-refabricator" => {
                 let UnitDefinition::Reconstructor(config) = &mut *definition else {
@@ -238,7 +238,7 @@ pub fn install(
                 config.construct_time = 1800.0;
                 config.show_all_commands = false;
                 config.upgrades = vec![[registry.unit_reference(UnitTypes::STELL), registry.unit_reference(UnitTypes::LOCUS)]];
-                config.init_capacities(block, item_count);
+                config.init_capacities(block, item_store);
             }
             "ship-refabricator" => {
                 let UnitDefinition::Reconstructor(config) = &mut *definition else {
@@ -248,7 +248,7 @@ pub fn install(
                 config.construct_time = 3000.0;
                 config.show_all_commands = false;
                 config.upgrades = vec![[registry.unit_reference(UnitTypes::ELUDE), registry.unit_reference(UnitTypes::AVERT)]];
-                config.init_capacities(block, item_count);
+                config.init_capacities(block, item_store);
             }
             "mech-refabricator" => {
                 let UnitDefinition::Reconstructor(config) = &mut *definition else {
@@ -258,7 +258,7 @@ pub fn install(
                 config.construct_time = 2700.0;
                 config.show_all_commands = false;
                 config.upgrades = vec![[registry.unit_reference(UnitTypes::MERUI), registry.unit_reference(UnitTypes::CLEROI)]];
-                config.init_capacities(block, item_count);
+                config.init_capacities(block, item_store);
             }
             "prime-refabricator" => {
                 let UnitDefinition::Reconstructor(config) = &mut *definition else {
@@ -272,7 +272,7 @@ pub fn install(
                     [registry.unit_reference(UnitTypes::CLEROI), registry.unit_reference(UnitTypes::ANTHICUS)],
                     [registry.unit_reference(UnitTypes::AVERT), registry.unit_reference(UnitTypes::OBVIATE)],
                 ];
-                config.init_capacities(block, item_count);
+                config.init_capacities(block, item_store);
             }
             "tank-assembler" => {
                 let UnitDefinition::Assembler(config) = &mut *definition else {
@@ -366,7 +366,7 @@ pub fn install(
         initialize(block);
         match definition {
             UnitDefinition::Assembler(config) => {
-                config.init_capacities(block, item_count);
+                config.init_capacities(block, item_store);
                 block.has_consumers = true;
             }
             UnitDefinition::Factory(_) => block.has_consumers = true,

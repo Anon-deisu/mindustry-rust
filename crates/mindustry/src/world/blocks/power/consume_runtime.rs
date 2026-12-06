@@ -125,7 +125,7 @@ fn update_building_ref(
         |building, state, block, config, content, _| {
             building.update_time_scale(delta);
             let mut consumption = ConsumptionState::base(building);
-            consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
+            consumption.cheating = frame.state.rules.borrow().teams.get(building.team).cheat;
             consumption.trigger_valid = state.generator.generate_time > 0.0;
             let update = building.prepare_consumption_with_multiplier(
                 block, delta, consumption, content, |building| {
@@ -179,10 +179,10 @@ impl ConsumeItemExplodeContext for ExplodeContext<'_, '_, '_, '_> {
             self.world, self.access, self.reference, self.detached_unit.as_deref(), None,
         )
     }
-    fn items(&self) -> &[crate::type_::Item] { &self.world.items }
+    fn items(&self) -> &crate::type_::ItemStore { &self.world.items }
     fn delta(&self) -> f32 { self.building().delta(self.delta) }
     fn block_size(&self) -> i32 { self.world.resolve_block(&self.building().block).size }
-    fn reactor_explosions(&self) -> bool { self.frame.state.rules.reactor_explosions }
+    fn reactor_explosions(&self) -> bool { self.frame.state.rules.borrow().reactor_explosions }
     fn next_float(&mut self) -> f32 { self.world.rng.next_float() }
     fn damage(&mut self, amount: f32) -> io::Result<()> {
         block_unit_world::damage_building_direct_ref(
@@ -195,7 +195,7 @@ impl ConsumeItemExplodeContext for ExplodeContext<'_, '_, '_, '_> {
     }
     fn blast_generator(&mut self) -> io::Result<()> {
         self.frame.fire_trigger_with_detached(
-            self.world, self.access, Trigger::BlastGenerator,
+            self.world, self.access, self.combat, Trigger::BlastGenerator,
             self.detached_unit.as_deref_mut(), None,
         )
     }
@@ -250,12 +250,13 @@ fn update_ref(
         |building, state, block, config, content, random| {
             if let Some(filter) = &config.filter_item {
                 if valid
-                    && !config.item_duration_multipliers.is_empty()
+                    && !config.item_duration_multipliers.borrow().is_empty()
                     && filter.consumed_item(building, content.items).is_some()
                 {
                     let item = filter.consumed_item(building, content.items).unwrap();
                     state.item_duration_multiplier = config
                         .item_duration_multipliers
+                        .borrow()
                         .get(&item)
                         .copied()
                         .unwrap_or(1.0);
@@ -290,15 +291,15 @@ fn update_ref(
             config.output_liquid.as_ref().map(|output| {
                 let added = Mathf::min(
                     state.generator.production_efficiency * building.delta(delta) * output.amount,
-                    block.liquid_capacity - building.liquids.as_ref().unwrap().get(output.liquid),
+                    block.liquid_capacity - building.liquids.as_ref().unwrap().get(&output.liquid),
                 );
-                building.liquids.as_mut().unwrap().add(output.liquid, added);
-                output.liquid
+                building.liquids.as_mut().unwrap().add(&output.liquid, added);
+                output.liquid.clone()
             })
         },
     );
     if let Some(liquid) = output {
-        dump_liquid_ref(world, combat, access, frame, reference, liquid, 2.0, -1, detached_unit.as_deref_mut(), None)?;
+        dump_liquid_ref(world, combat, access, frame, reference, &liquid, 2.0, -1, detached_unit.as_deref_mut(), None)?;
         let explode = with_generator(
             world,
             access,
@@ -310,7 +311,7 @@ fn update_ref(
                         .liquids
                         .as_ref()
                         .unwrap()
-                        .get(config.output_liquid.as_ref().unwrap().liquid)
+                        .get(&config.output_liquid.as_ref().unwrap().liquid)
                         >= block.liquid_capacity - 0.01
             },
         );
@@ -321,6 +322,7 @@ fn update_ref(
             frame.fire_event(
                 world,
                 access,
+                combat,
                 &mut GeneratorPressureExplodeEvent::new(reference.clone()),
                 detached_unit.as_deref_mut(),
                 None,

@@ -69,8 +69,8 @@ pub struct ConsumptionState {
 }
 #[derive(Clone, Copy)]
 pub struct ConsumerContext<'a> {
-    pub items: &'a [Item],
-    pub liquids: &'a [Liquid],
+    pub items: &'a crate::type_::ItemStore,
+    pub liquids: &'a crate::type_::LiquidStore,
 }
 impl ConsumptionState {
     pub fn base(build: &Building) -> Self {
@@ -180,7 +180,7 @@ impl Consumer {
                     },
                 ),
             ),
-            Self::Liquid(c) => stats.add_liquid(stat, c.liquid, c.amount * 60.0, true),
+            Self::Liquid(c) => stats.add_liquid(stat, c.liquid.as_ref().unwrap().clone(), c.amount * 60.0, true),
             Self::Liquids(c) => stats.add(stat, stat_values::required_liquids(1.0, true, c.liquids.clone())),
             Self::ItemEfficiency(c) => c.display(stats, content.items),
             Self::ItemExplode(c) => c.display(stats),
@@ -192,15 +192,12 @@ impl Consumer {
                     .items
                     .iter()
                     .filter(|item| self.accepts_item(item))
-                    .map(|item| crate::type_::ItemStack {
-                        item: item.id,
-                        amount: 1,
-                    })
+                    .map(|item| crate::type_::ItemStackRef::from_item(item.reference(), 1))
                     .collect();
                 stats.add(
                     stat,
                     StatValue::Items {
-                        stacks,
+                        stacks: crate::type_::ItemStackArrayRef::from_stacks(stacks),
                         display_name: true,
                         time_period: (stats.time_period >= 0.0).then_some(stats.time_period),
                     },
@@ -213,7 +210,7 @@ impl Consumer {
                         .items
                         .iter()
                         .filter(|item| c.consumes(item))
-                        .map(|item| item.id)
+                        .map(|item| item.reference())
                         .collect(),
                     time_period: stats.time_period,
                 },
@@ -227,11 +224,11 @@ impl Consumer {
                         .filter(|item| c.consumes(item))
                         .map(|item| {
                             (
-                                item.id,
+                                item.reference(),
                                 c.item_efficiency_multiplier(item),
                                 c.item_duration_multipliers
                                     .as_ref()
-                                    .and_then(|multipliers| multipliers.get(&item.id).copied())
+                                    .and_then(|multipliers| multipliers.borrow().get(&item.reference()).copied())
                                     .unwrap_or(1.0),
                             )
                         })
@@ -246,7 +243,7 @@ impl Consumer {
                         .liquids
                         .iter()
                         .filter(|l| c.consumes(l))
-                        .map(|l| stat_values::liquid(l.id, c.amount * 60.0, true))
+                        .map(|l| stat_values::liquid(l.reference(), c.amount * 60.0, true))
                         .collect(),
                 ),
             ),
@@ -257,7 +254,7 @@ impl Consumer {
                         .liquids
                         .iter()
                         .filter(|l| c.consumes(l))
-                        .map(|l| stat_values::liquid(l.id, c.amount * 60.0, true))
+                        .map(|l| stat_values::liquid(l.reference(), c.amount * 60.0, true))
                         .collect(),
                 ),
             ),
@@ -268,7 +265,7 @@ impl Consumer {
                         .liquids
                         .iter()
                         .filter(|l| c.consumes(l))
-                        .map(|l| stat_values::liquid(l.id, c.amount * 60.0, true))
+                        .map(|l| stat_values::liquid(l.reference(), c.amount * 60.0, true))
                         .collect(),
                 ),
             ),
@@ -460,11 +457,11 @@ impl Consumer {
             Self::ItemRadioactive(c) => c.consumes(item),
             Self::ItemCharged(c) => c.consumes(item),
             Self::ItemList(c) => c.consumes(item),
-            Self::Items(c) => c.items.borrow().iter().any(|stack| stack.borrow().item == item.id),
+            Self::Items(c) => c.items.iter().any(|stack| stack.borrow().item.as_ref() == Some(&item.reference())),
             _ => false,
         }
     }
-    pub fn consumed_item(&self, build: &Building, items: &[Item]) -> Option<ContentId> {
+    pub fn consumed_item(&self, build: &Building, items: &crate::type_::ItemStore) -> Option<crate::ctype::ContentRef> {
         match self {
             Self::ItemFilter(c) => c.get_consumed(build, items),
             Self::ItemEfficiency(c) => c.filter.get_consumed(build, items),
@@ -498,5 +495,34 @@ impl Consumer {
             }
             _ => 1.0,
         }
+    }
+}
+
+impl Consumer {
+    /// Direct resource fields only; shared arrays and maps are separate GC nodes.
+    pub(crate) fn visit_resource_refs(&self, visit: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        match self {
+            Self::Liquid(consumer) => { for liquid in &consumer.liquid { visit(liquid); } },
+            Self::LandingPadLiquid(consumer) => {
+                for liquid in &consumer.liquid.liquid { visit(liquid); }
+                visit(&consumer.efficiency_liquid);
+            }
+            _ => {}
+        }
+    }
+    pub(crate) fn visit_item_arrays(&self, visit: &mut dyn FnMut(&crate::type_::ItemStackArrayRef)) {
+        if let Self::Items(consumer) = self { visit(&consumer.items); }
+    }
+    pub(crate) fn visit_item_maps(&self, visit: &mut dyn FnMut(&crate::type_::item::ItemMultiplierMap)) {
+        let map = match self {
+            Self::ItemList(consumer) => { visit(&consumer.item_multipliers); return; }
+            Self::ItemEfficiency(consumer) => &consumer.item_duration_multipliers,
+            Self::ItemCharged(consumer) => &consumer.item_duration_multipliers,
+            Self::ItemFlammable(consumer) => &consumer.item_duration_multipliers,
+            Self::ItemExplosive(consumer) => &consumer.item_duration_multipliers,
+            Self::ItemRadioactive(consumer) => &consumer.item_duration_multipliers,
+            _ => return,
+        };
+        if let Some(map) = map { visit(map); }
     }
 }

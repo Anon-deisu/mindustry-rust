@@ -3,13 +3,12 @@
 use mindustry::{
     arc::settings::Settings,
     content::{
-        ContentRegistry, Planets, SectorPresets, TechTree,
+        ContentRegistry, Planets, SectorPresets,
         runtime_context::{RuntimeTechContext, flush_tech_nodes},
     },
     core::Logic,
     game::Rules,
     io::{save_runtime::SaveRuntimeHooks, save_runtime_meta::MetaWriteHooks},
-    modding::data::Asset,
     type_::SectorId,
 };
 use std::io;
@@ -49,7 +48,7 @@ pub fn event_bus() -> mindustry::arc::events::Events<ServerSaveEventContext> {
                 context.planets,
                 context.presets,
                 context.settings,
-                event.is_map,
+                event.is_map(),
             )
         }),
     );
@@ -67,17 +66,12 @@ pub fn event_bus() -> mindustry::arc::events::Events<ServerSaveEventContext> {
     events
 }
 
-/// Event data is the canonical rules in ServerSaveEventState.logic, not a clone.
-pub struct ServerRulesLoadEvent {
-    pub from_save: bool,
-}
 pub struct ServerSaveHooks<'a> {
     pub logic_text: mindustry::logic::message_runtime::LogicText<'a>,
-    pub tree: &'a TechTree,
+    pub tree: &'a dyn mindustry::modding::console_event_host::ScriptTechTree,
     pub planets: &'a mut Planets,
     pub presets: &'a mut SectorPresets,
     pub settings: &'a mut Settings,
-    pub assets: &'a [Asset],
     pub bus: &'a mindustry::arc::events::Events<ServerSaveEventContext>,
     pub auto_paused: &'a mut bool,
     pub autosave_count: &'a mut mindustry::arc::util::Interval,
@@ -85,6 +79,7 @@ pub struct ServerSaveHooks<'a> {
     pub net_server: &'a mut mindustry::core::net_server::NetServer,
     pub universe: &'a mut mindustry::game::Universe,
     pub simulation_events: mindustry::core::simulation_events::SimulationEventBus,
+    pub script_events: mindustry::modding::console_event_host::ScriptEventRegistry,
     pub player_units: &'a mut mindustry::core::runtime_context::RuntimePlayerUnitResolver,
     pub username: &'a str,
 }
@@ -120,12 +115,12 @@ impl MetaWriteHooks for ServerSaveHooks<'_> {
             settings: self.settings,
             bundle: None,
         };
-        flush_tech_nodes(self.tree, &mut context);
+        flush_tech_nodes(&self.tree.borrow(), &mut context);
         Ok(())
     }
 }
 impl SaveRuntimeHooks for ServerSaveHooks<'_> {
-    fn block_post_init(&self, block: &mut mindustry::world::Block, items: &[mindustry::type_::Item]) {
+    fn block_post_init(&self, block: &mut mindustry::world::Block, items: &mindustry::type_::ItemStore) {
         block.post_init(items, &self.planets.all, mindustry::content::Planets::SUN);
     }
 
@@ -146,7 +141,7 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
                 auto_paused: self.auto_paused,
                 autosave_count: self.autosave_count,
             },
-            &mut mindustry::game::event_type::WorldLoadEvent,
+            &mut mindustry::game::event_type::WorldLoadEvent::new(),
         )
     }
     fn with_runtime_services(
@@ -172,6 +167,9 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
             placement: None,
             announcement_text: None,
             events: self.simulation_events.clone(),
+            script_events: self.script_events.clone(),
+            script_tech_tree: self.tree,
+            script_mouse_world: (0.0, 0.0),
             net: self.net,
             net_server: self.net_server,
             net_client: None,
@@ -214,7 +212,7 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
                 auto_paused: self.auto_paused,
                 autosave_count: self.autosave_count,
             },
-            &mut mindustry::game::event_type::SaveWriteEvent,
+            &mut mindustry::game::event_type::SaveWriteEvent::new(),
         )
     }
     fn save_load_event(
@@ -235,7 +233,7 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
                 auto_paused: self.auto_paused,
                 autosave_count: self.autosave_count,
             },
-            &mut mindustry::game::event_type::SaveLoadEvent { is_map },
+            &mut mindustry::game::event_type::SaveLoadEvent::new(is_map),
         )?;
         Ok(())
     }
@@ -255,7 +253,7 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
                 auto_paused: self.auto_paused,
                 autosave_count: self.autosave_count,
             },
-            &mut mindustry::game::event_type::ResetEvent,
+            &mut mindustry::game::event_type::ResetEvent::new(),
         )
     }
     fn reset_completed(
@@ -283,19 +281,32 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
         logic: &mut Logic,
         registry: &ContentRegistry,
         from_save: bool,
+        resources: mindustry::io::save_runtime::MapRuntimeResources<'_>,
     ) -> io::Result<()> {
-        self.bus.fire(
-            &mut ServerSaveEventState {
-                logic,
-                registry,
-                planets: self.planets,
-                presets: self.presets,
-                settings: self.settings,
-                auto_paused: self.auto_paused,
-                autosave_count: self.autosave_count,
-            },
-            &mut ServerRulesLoadEvent { from_save },
-        )
+        logic.units.rules = logic.state.rules.clone();
+        logic.world.processors.rules = logic.state.rules.clone();
+        let mut event = mindustry::game::event_type::RulesLoadEvent::new(
+            logic.state.rules.clone(), from_save,
+        );
+        let result = self.with_runtime_services(logic, registry, resources, &mut |logic, services| {
+            let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
+                detached_turrets: Vec::new(),
+                state: &mut logic.state,
+                paths: &mut logic.pathfinder,
+                fog: &mut logic.fog,
+                players: &mut logic.players,
+                effects: &mut logic.effects,
+                spawner: &mut logic.spawner,
+                unit_physics: &mut logic.physics,
+                services,
+            };
+            frame.fire_event(&mut logic.world, &mut logic.units, &mut logic.combat, &mut event, None, None)
+        });
+        logic.units.rules = logic.state.rules.clone();
+        logic.world.processors.rules = logic.state.rules.clone();
+        result
     }
     fn apply_planet_rules(&mut self, sector: SectorId, rules: &mut Rules) -> io::Result<()> {
         // SaveVersion metadata follows Logic.reset and precedes entity loading;
@@ -329,19 +340,7 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
             bytes[15]
         )
     }
-    fn data_patch_load_event(&mut self, assets: &mut Vec<Asset>) -> io::Result<()> {
-        for asset in self.assets {
-            if let Some(index) = assets.iter().position(|value| {
-                value.base().asset_type == asset.base().asset_type
-                    && value.base().path.eq_ignore_ascii_case(&asset.base().path)
-            }) {
-                assets[index] = asset.clone();
-            } else {
-                assets.push(asset.clone());
-            }
-        }
-        Ok(())
-    }
+
 }
 
 // UUID.randomUUID uses the platform secure entropy source, not the map's RNG.

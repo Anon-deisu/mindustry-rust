@@ -25,15 +25,15 @@ pub struct ShrapnelBulletType {
     pub serration_fade_offset: f32,
 }
 
-impl Default for ShrapnelBulletType {
-    fn default() -> Self {
-        Self::new()
+impl ShrapnelBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(registry)
     }
 }
 
 impl ShrapnelBulletType {
-    pub fn new() -> Self {
-        let mut base = BulletType::default();
+    pub fn new(registry: &crate::content::ContentRegistry) -> Self {
+        let mut base = BulletType::with_defaults(registry);
         base.speed = 0.0;
         base.hit_effect = "hitLancer".into();
         base.shoot_effect = "lightningShoot".into();

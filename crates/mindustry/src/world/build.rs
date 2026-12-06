@@ -154,7 +154,7 @@ impl Build {
             y,
             rotation,
             team,
-            &context.state.rules,
+            &context.state.rules.borrow(),
         ) {
             return result;
         }
@@ -165,7 +165,7 @@ impl Build {
             y,
             rotation,
             team,
-            &context.state.rules,
+            &context.state.rules.borrow(),
         ) {
             return result;
         }
@@ -208,7 +208,7 @@ impl Build {
     ) -> bool {
         let world = context.world;
         let state = context.state;
-        let rules = &state.rules;
+        let rules = &state.rules.borrow();
         let block = world.resolve_block(reference);
         if !rules.editor
             && check_visible
@@ -333,7 +333,7 @@ impl Build {
                         && !block.ignore_build_darkness)
                     || (!check_visible && check_core_radius && !old.always_replace)
                     || (block.requires_water
-                        && floor.liquid_drop != Some(crate::content::Liquids::WATER))
+                        && floor.liquid_drop.as_ref() != Some(&world.processors.registry.liquid_builtin_reference(crate::content::Liquids::WATER)))
                 {
                     return false;
                 }
@@ -381,7 +381,7 @@ impl Build {
             .filter(|b| {
                 b.team != team
                     && b.team != DERELICT
-                    && context.state.rules.teams.get(b.team).check_placement
+                    && context.state.rules.borrow().teams.get(b.team).check_placement
             })
             .filter(|b| (b.x - px).powi(2) + (b.y - py).powi(2) <= radius * radius)
             .min_by(|a, b| {
@@ -411,7 +411,7 @@ impl Build {
         })
     }
     pub fn valid_break(context: &BuildContext<'_>, team: TeamId, x: i32, y: i32) -> bool {
-        Self::valid_break_with_rules(context.world, &context.state.rules, team, x, y)
+        Self::valid_break_with_rules(context.world, &context.state.rules.borrow(), team, x, y)
     }
     pub fn valid_break_with_rules(
         world: &World,
@@ -504,12 +504,7 @@ impl Build {
             world,
             access,
             combat,
-            &mut crate::game::event_type::BlockBuildBeginEvent {
-                tile: event_tile,
-                team,
-                unit: actor.as_ref().map(|actor| actor.unit.clone()),
-                breaking: true,
-            },
+            &mut crate::game::event_type::BlockBuildBeginEvent::new(event_tile, team, actor.as_ref().map(|actor| actor.unit.clone()), true),
             detached.as_deref_mut(),
             None,
             None,
@@ -575,7 +570,7 @@ impl Build {
                 && team != DERELICT
                 && existing.block == result
                 && world.resolve_block(&result).allow_derelict_repair
-                && frame.state.rules.derelict_repair
+                && frame.state.rules.borrow().derelict_repair
             {
                 let building = world.buildings.get_mut(&id).unwrap();
                 building.rotation = rotation;
@@ -603,13 +598,7 @@ impl Build {
                     world,
                     access,
                     combat,
-                    &mut crate::game::event_type::BlockBuildEndEvent {
-                        tile: original_tile.clone(),
-                        team,
-                        unit: actor.as_ref().map(|actor| actor.unit.clone()),
-                        breaking: false,
-                        config: repaired_config,
-                    },
+                    &mut crate::game::event_type::BlockBuildEndEvent::new(original_tile.clone(), team, actor.as_ref().map(|actor| actor.unit.clone()), false, repaired_config),
                     detached.as_deref_mut(),
                     None,
                     None,
@@ -650,12 +639,7 @@ impl Build {
                 world,
                 access,
                 combat,
-                &mut crate::game::event_type::BlockBuildBeginEvent {
-                    tile: event_tile.clone(),
-                    team,
-                    unit: actor.as_ref().map(|actor| actor.unit.clone()),
-                    breaking: false,
-                },
+                &mut crate::game::event_type::BlockBuildBeginEvent::new(event_tile.clone(), team, actor.as_ref().map(|actor| actor.unit.clone()), false),
                 detached.as_deref_mut(),
                 None,
                 None,
@@ -705,12 +689,7 @@ impl Build {
             world,
             access,
             combat,
-            &mut crate::game::event_type::BlockBuildBeginEvent {
-                tile: event_tile.clone(),
-                team,
-                unit: actor.as_ref().map(|actor| actor.unit.clone()),
-                breaking: false,
-            },
+            &mut crate::game::event_type::BlockBuildBeginEvent::new(event_tile.clone(), team, actor.as_ref().map(|actor| actor.unit.clone()), false),
             detached.as_deref_mut(),
             None,
             None,

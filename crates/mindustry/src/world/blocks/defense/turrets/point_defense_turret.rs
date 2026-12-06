@@ -145,12 +145,12 @@ impl PointDefenseBuild {
         }
         if config.coolant.is_some() && self.reload_counter < config.reload {
             let coolant = config.coolant.as_ref().unwrap();
-            if coolant.efficiency(building, delta, &world.liquids) > 0.0
+            if coolant.efficiency(building, delta, &world.items, &world.liquids) > 0.0
                 && building.efficiency > 0.0
             {
                 let capacity = coolant.heat_capacity(building, &world.liquids);
-                let amount = coolant.amount() * coolant.efficiency(building, delta, &world.liquids);
-                coolant.update(building, delta, &world.liquids);
+                let amount = coolant.amount() * coolant.efficiency(building, delta, &world.items, &world.liquids);
+                coolant.update(building, delta, &world.items, &world.liquids);
                 self.reload_counter +=
                     amount * building.edelta(delta) * capacity * config.coolant_multiplier;
                 if world.rng.chance(0.06 * amount as f64) {
@@ -181,7 +181,7 @@ impl PointDefenseBuild {
                     && self.reload_counter >= config.reload
                 {
                     let damage =
-                        config.bullet_damage * frame.state.rules.block_damage(building.team);
+                        config.bullet_damage * frame.state.rules.borrow().block_damage(building.team);
                     if bullet.damage > damage {
                         combat.captured_bullet_mut(&handle).damage -= damage;
                     } else {

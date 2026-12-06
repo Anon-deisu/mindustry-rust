@@ -249,12 +249,12 @@ pub fn block_minimap_color(world: &World, tile: &Tile, block: &crate::ctype::Con
     let building = &world.buildings[&id];
     if let Some(LogicState::Light(light)) = world.processors.states.get(&id) { return light.color as u32 | 255; }
     let item = match world.logistics.states.get(&building.tile) {
-        Some(LogisticsState::Sorter(sorter)) => sorter.sort_item,
-        Some(LogisticsState::DuctRouter(router)) => router.sort_item,
-        Some(LogisticsState::StackRouter(router)) => router.router.sort_item,
+        Some(LogisticsState::Sorter(sorter)) => sorter.sort_item.as_ref(),
+        Some(LogisticsState::DuctRouter(router)) => router.sort_item.as_ref(),
+        Some(LogisticsState::StackRouter(router)) => router.router.sort_item.as_ref(),
         _ => None,
     };
-    item.map_or(0, |id| world.items[id as usize].color.rgba())
+    item.map_or(0, |reference| world.items.resolve(reference).color.rgba())
 }
 
 /// Block.getColor: custom tile color when defined, otherwise its loaded palette.
@@ -341,7 +341,6 @@ impl MinimapRenderer {
     ) -> MinimapFrame {
         let logic = context.logic;
         let world = &logic.world;
-        let rules = &logic.state.rules;
         if context.full_view {
             self.units = logic.units.unit_group.copy();
         } else { self.update_unit_array(logic, context.camera); }
@@ -398,6 +397,7 @@ impl MinimapRenderer {
             }
         }
         entities.reset();
+        let rules = logic.state.rules.borrow();
         let fog = rules.fog.then(|| {
             if context.full_view {
                 let zoom = self.zoom;
@@ -412,6 +412,7 @@ impl MinimapRenderer {
                 static_fog: rules.static_fog,
             }
         });
+        drop(rules);
         let mut overlays = DrawList::new();
         overlays.transform = transform;
         if context.full_view {
@@ -443,7 +444,7 @@ impl MinimapRenderer {
     }
     pub fn draw_spawns(&self, context: &MinimapDrawContext<'_>, draw: &mut DrawList) {
         let logic = context.logic;
-        let rules = &logic.state.rules;
+        let rules = &logic.state.rules.borrow();
         if rules.hide_spawns || !logic.state.has_spawns() || !rules.waves { return; }
         draw.stroke = context.ui_scale * 3.0;
         let color = Team::get(rules.wave_team as i32).color;
@@ -465,8 +466,8 @@ impl MinimapRenderer {
     }
 }
 fn unit_in_fog(logic: &Logic, unit: &Unit, viewer: TeamId) -> bool {
-    if unit.team == viewer || !logic.state.rules.fog { return false; }
-    let visible = |x, y| logic.fog.is_visible(Some(viewer), x, y, &logic.state.rules, logic.state.is_campaign());
+    if unit.team == viewer || !logic.state.rules.borrow().fog { return false; }
+    let visible = |x, y| logic.fog.is_visible(Some(viewer), x, y, &logic.state.rules.borrow(), logic.state.is_campaign());
     if unit.hit_size <= 16.0 { return !visible(unit.x, unit.y); }
     let trns = unit.hit_size / 2.0;
     ![(1,0),(1,1),(0,1),(-1,1),(-1,0),(-1,-1),(0,-1),(1,-1)].into_iter().any(|(x,y)| visible(unit.x+x as f32*trns, unit.y+y as f32*trns))

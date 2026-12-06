@@ -100,7 +100,7 @@ pub fn resolve_building_mut<'a>(
 #[derive(Clone)]
 pub struct BuildingSplashTask {
     pub building: BuildingRef,
-    pub liquid: ContentId,
+    pub liquid: crate::ctype::ContentRef,
     pub amount: f32,
 }
 pub fn run_building_splash(
@@ -128,7 +128,7 @@ pub fn run_building_splash(
             frame,
             position,
             position,
-            task.liquid,
+            &task.liquid,
             task.amount,
             true,
             true,
@@ -321,7 +321,7 @@ pub fn damage_building_ref(
         )?;
     }
     if let Some(source) = source_bullet {
-        let mut event = BuildDamageEvent::default();
+        let mut event = world.build_damage_event.clone();
         event.set(reference.clone(), source);
         frame.fire_combat_event(
             world,
@@ -428,7 +428,7 @@ pub fn damage_building_base_ref(
     if building.dead {
         return Ok(());
     }
-    let multiplier = frame.state.rules.block_health(building.team);
+    let multiplier = frame.state.rules.borrow().block_health(building.team);
     let damage = if Mathf::zero(multiplier) {
         building.health + 1.0
     } else {
@@ -532,6 +532,7 @@ pub fn killed(
     frame.fire_event(
         world,
         units,
+        combat,
         &mut event,
         detached_unit.as_deref_mut(),
         detached_building.as_deref_mut(),
@@ -777,8 +778,8 @@ pub fn on_destroyed_base(
     let mut flammability = 0.0;
     let mut power = 0.0;
     if block.has_items {
-        for item in &world.items {
-            let amount = building.items.as_ref().unwrap().get(item.id).min(cap) as f32;
+        for item in world.items.iter() {
+            let amount = building.items.as_ref().unwrap().get(&item.reference()).min(cap) as f32;
             explosiveness += item.explosiveness * amount;
             flammability += item.flammability * amount;
             power += item.charge * amount.powf(1.1) * 150.0;
@@ -788,17 +789,17 @@ pub fn on_destroyed_base(
     if block.has_liquids {
         let module = building.liquids.as_ref().unwrap();
         flammability +=
-            module.sum(|liquid, amount| world.liquids[liquid as usize].flammability * amount / 2.0);
+            module.sum(&world.liquids, |liquid, amount| world.liquids.resolve(&liquid).flammability * amount / 2.0);
         explosiveness += module
-            .sum(|liquid, amount| world.liquids[liquid as usize].explosiveness * amount / 2.0);
-        module.each(|liquid, amount| liquids.push((liquid, amount)));
+            .sum(&world.liquids, |liquid, amount| world.liquids.resolve(&liquid).explosiveness * amount / 2.0);
+        module.each(&world.liquids, |liquid, amount| liquids.push((liquid, amount)));
     }
     if let Some(consumer) = &block.cons_power {
         if consumer.power().buffered {
             power += building.power.as_ref().unwrap().status * consumer.power().capacity;
         }
     }
-    if frame.state.rules.damage_explosions {
+    if frame.state.rules.borrow().damage_explosions {
         for (liquid, amount) in liquids {
             let splash = (amount / 4.0).clamp(0.0, 10.0);
             let mut index = 0;
@@ -807,7 +808,7 @@ pub fn on_destroyed_base(
                     index as f32 / 2.0,
                     SimulationTask::BuildingSplash(BuildingSplashTask {
                         building: reference.clone(),
-                        liquid,
+                        liquid: liquid.clone(),
                         amount: splash,
                     }),
                 );
@@ -820,6 +821,7 @@ pub fn on_destroyed_base(
         (block.flammability_scale, block.explosiveness_scale, block.size,
             block.destroy_effect.clone(), block.base_shake)
     };
+    let damage_explosions = frame.state.rules.borrow().damage_explosions;
     combat.dynamic_explosion(
         world,
         x,
@@ -828,7 +830,7 @@ pub fn on_destroyed_base(
         explosiveness * 3.5 * explosiveness_scale,
         power,
         8.0 * size as f32 / 2.0,
-        frame.state.rules.damage_explosions,
+        damage_explosions,
         true,
         None,
         &destroy_effect,
@@ -1051,7 +1053,7 @@ pub fn after_destroyed_base(
         );
         spawn.owner = Some(building.id);
         spawn.owner_building = Some(reference.clone());
-        spawn.damage_multiplier = frame.state.rules.block_damage(building.team);
+        spawn.damage_multiplier = frame.state.rules.borrow().block_damage(building.team);
         combat.create_with_detached(
             world,
             spawn,
@@ -1297,7 +1299,7 @@ pub fn check_allow_update(
         detached_building.as_deref(),
     );
     let block = world.resolve_block(&building.block);
-    let rules = &frame.state.rules;
+    let rules = &frame.state.rules.borrow();
     let editor_tile = world.resolve_tile(building.tile_ref()).is_editor_tile();
     let allowed = building.team != 0
         && block.supports_env(rules.env)
@@ -1442,16 +1444,17 @@ pub fn change_team_base(
             detached_building.as_deref().as_slice(), detached_unit.as_deref().as_slice(), &[],
         ), world.resolve_tile(&source_tile), &combat.bullet_types, &frame.detached_turrets);
         world.block_indexer = indexer;
-        let mut event = BuildTeamChangeEvent::default();
+        let mut event = world.build_team_change_event.clone();
         event.set(previous, reference.clone());
         frame.fire_event(
             world,
             &mut access,
+            combat,
             &mut event,
             detached_unit.as_deref_mut(),
             detached_building.as_deref_mut(),
         )?;
-        let status_damage = |id: ContentId| access.world.status_effects[id as usize].damage;
+        let status_damage = |reference: &crate::type_::StatusEffectRef| access.world.status_effects.resolve(reference).damage;
         let building_solid = |building: &Building| {
             world
                 .defense

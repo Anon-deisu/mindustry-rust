@@ -384,7 +384,7 @@ impl PlanetRenderer {
             .nor();
         planet
             .sectors
-            .iter()
+            .iter().map(crate::type_::SectorRef::borrow)
             .min_by(|a, b| a.tile.v.dst2(hit).total_cmp(&b.tile.v.dst2(hit)))
             .map(|s| s.key)
     }

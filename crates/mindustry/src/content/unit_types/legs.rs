@@ -31,7 +31,7 @@ pub(super) fn toxopid(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     unit.hovering = true;
     unit.shadow_elevation = 0.95;
     unit.ground_layer = Layer::LEG_UNIT;
-    let mut weapon = Weapon::new("large-purple-mount");
+    let mut weapon = Weapon::new("large-purple-mount", registry);
     weapon.y = -5.0;
     weapon.x = 11.0;
     weapon.shoot_y = 7.0;
@@ -45,7 +45,7 @@ pub(super) fn toxopid(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     weapon.shadow = 12.0;
     weapon.recoil = 3.0;
     weapon.shoot = Pattern::Spread(ShootSpread::new(2, 17.0)).into();
-    let mut bullet = ShrapnelBulletType::default();
+    let mut bullet = ShrapnelBulletType::with_defaults(registry);
     bullet.length = 90.0;
     bullet.damage = 110.0;
     bullet.width = 25.0;
@@ -60,7 +60,7 @@ pub(super) fn toxopid(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     bullet.shoot_effect = "sparkShoot".into();
     weapon.bullet = combat.allocate_definition(bullet.into());
     unit.weapons.push(weapon);
-    let mut weapon = Weapon::new("toxopid-cannon");
+    let mut weapon = Weapon::new("toxopid-cannon", registry);
     weapon.y = -14.0;
     weapon.x = 0.0;
     weapon.shoot_y = 22.0;
@@ -74,7 +74,7 @@ pub(super) fn toxopid(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     weapon.rotate = true;
     weapon.shadow = 30.0;
     weapon.rotation_limit = 80.0;
-    let mut bullet = ArtilleryBulletType::new(3.0, 50.0);
+    let mut bullet = ArtilleryBulletType::new(3.0, 50.0, registry);
     bullet.despawn_sound = "explosionArtilleryShockBig".into();
     bullet.hit_effect = "sapExplosion".into();
     bullet.knockback = 0.8;
@@ -96,11 +96,11 @@ pub(super) fn toxopid(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     bullet.light_radius = 40.0;
     bullet.light_color = Pal::SAP;
     bullet.light_opacity = 0.6;
-    bullet.status = registry.id(ContentType::Status, "sapped").unwrap();
+    bullet.status = Some(registry.status_builtin_reference(crate::content::StatusEffects::SAPPED));
     bullet.status_duration = 60.0 * 10.0;
     bullet.frag_life_min = 0.3;
     bullet.frag_bullets = 9;
-    let mut fragment = ArtilleryBulletType::new(2.3, 30.0);
+    let mut fragment = ArtilleryBulletType::new(2.3, 30.0, registry);
     fragment.despawn_sound = "explosionArtilleryShock".into();
     fragment.hit_effect = "sapExplosion".into();
     fragment.knockback = 0.8;
@@ -120,7 +120,7 @@ pub(super) fn toxopid(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     fragment.light_radius = 30.0;
     fragment.light_color = Pal::SAP;
     fragment.light_opacity = 0.5;
-    fragment.status = registry.id(ContentType::Status, "sapped").unwrap();
+    fragment.status = Some(registry.status_builtin_reference(crate::content::StatusEffects::SAPPED));
     fragment.status_duration = 60.0 * 10.0;
     let id = combat.bullet_types.len() as ContentId;
     bullet.frag_bullet = Some(id + 1);
@@ -131,7 +131,7 @@ pub(super) fn toxopid(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     unit.weapons.push(weapon);
     unit
 }
-pub(super) fn spiroct(combat: &mut CombatWorld) -> UnitType {
+pub(super) fn spiroct(combat: &mut CombatWorld, registry: &ContentRegistry) -> UnitType {
     let mut unit = UnitType::new(UnitTypes::SPIROCT, "spiroct");
     unit.constructor = UnitEntityKind::Legs;
     unit.speed = 0.54;
@@ -151,7 +151,7 @@ pub(super) fn spiroct(combat: &mut CombatWorld) -> UnitType {
     unit.step_sound = "walkerStepSmall".into();
     unit.step_sound_pitch = 0.7;
     unit.step_sound_volume = 0.35;
-    let mut weapon = Weapon::new("spiroct-weapon");
+    let mut weapon = Weapon::new("spiroct-weapon", registry);
     weapon.shoot_y = 4.0;
     weapon.reload = 14.0;
     weapon.eject_effect = "none".into();
@@ -160,7 +160,7 @@ pub(super) fn spiroct(combat: &mut CombatWorld) -> UnitType {
     weapon.shoot_sound = "shootSap".into();
     weapon.x = 8.5;
     weapon.y = -1.5;
-    let mut bullet = SapBulletType::default();
+    let mut bullet = SapBulletType::with_defaults(registry);
     bullet.sap_strength = 0.4;
     bullet.length = 75.0;
     bullet.damage = 23.0;
@@ -173,13 +173,13 @@ pub(super) fn spiroct(combat: &mut CombatWorld) -> UnitType {
     bullet.knockback = -1.24;
     weapon.bullet = combat.allocate_definition(bullet.into());
     unit.weapons.push(weapon);
-    let mut weapon = Weapon::new("mount-purple-weapon");
+    let mut weapon = Weapon::new("mount-purple-weapon", registry);
     weapon.reload = 18.0;
     weapon.rotate = true;
     weapon.x = 4.0;
     weapon.y = 3.0;
     weapon.shoot_sound = "shootSap".into();
-    let mut bullet = SapBulletType::default();
+    let mut bullet = SapBulletType::with_defaults(registry);
     bullet.sap_strength = 0.7;
     bullet.length = 40.0;
     bullet.damage = 18.0;
@@ -221,7 +221,7 @@ pub(super) fn arkyid(registry: &ContentRegistry, combat: &mut CombatWorld) -> Un
     unit.hovering = true;
     unit.shadow_elevation = 0.65;
     unit.ground_layer = Layer::LEG_UNIT;
-    let mut bullet = SapBulletType::default();
+    let mut bullet = SapBulletType::with_defaults(registry);
     bullet.sap_strength = 0.85;
     bullet.length = 55.0;
     bullet.damage = 40.0;
@@ -233,7 +233,7 @@ pub(super) fn arkyid(registry: &ContentRegistry, combat: &mut CombatWorld) -> Un
     bullet.lifetime = 30.0;
     bullet.knockback = -1.0;
     let sapper = combat.allocate_definition(bullet.into());
-    let mut weapon = Weapon::new("spiroct-weapon");
+    let mut weapon = Weapon::new("spiroct-weapon", registry);
     weapon.reload = 9.0;
     weapon.x = 4.0;
     weapon.y = 8.0;
@@ -241,7 +241,7 @@ pub(super) fn arkyid(registry: &ContentRegistry, combat: &mut CombatWorld) -> Un
     weapon.shoot_sound = "shootSap".into();
     weapon.bullet = sapper;
     unit.weapons.push(weapon);
-    let mut weapon = Weapon::new("spiroct-weapon");
+    let mut weapon = Weapon::new("spiroct-weapon", registry);
     weapon.reload = 14.0;
     weapon.x = 9.0;
     weapon.y = 6.0;
@@ -249,7 +249,7 @@ pub(super) fn arkyid(registry: &ContentRegistry, combat: &mut CombatWorld) -> Un
     weapon.shoot_sound = "shootSap".into();
     weapon.bullet = sapper;
     unit.weapons.push(weapon);
-    let mut weapon = Weapon::new("spiroct-weapon");
+    let mut weapon = Weapon::new("spiroct-weapon", registry);
     weapon.reload = 22.0;
     weapon.x = 14.0;
     weapon.y = 0.0;
@@ -257,7 +257,7 @@ pub(super) fn arkyid(registry: &ContentRegistry, combat: &mut CombatWorld) -> Un
     weapon.shoot_sound = "shootSap".into();
     weapon.bullet = sapper;
     unit.weapons.push(weapon);
-    let mut weapon = Weapon::new("large-purple-mount");
+    let mut weapon = Weapon::new("large-purple-mount", registry);
     weapon.y = -7.0;
     weapon.x = 9.0;
     weapon.shoot_y = 7.0;
@@ -269,7 +269,7 @@ pub(super) fn arkyid(registry: &ContentRegistry, combat: &mut CombatWorld) -> Un
     weapon.rotate = true;
     weapon.shadow = 8.0;
     weapon.recoil = 3.0;
-    let mut bullet = ArtilleryBulletType::new(2.0, 12.0);
+    let mut bullet = ArtilleryBulletType::new(2.0, 12.0, registry);
     bullet.hit_effect = "sapExplosion".into();
     bullet.despawn_sound = "explosionArtilleryShock".into();
     bullet.knockback = 0.8;
@@ -286,7 +286,7 @@ pub(super) fn arkyid(registry: &ContentRegistry, combat: &mut CombatWorld) -> Un
     bullet.lightning = 3;
     bullet.lightning_length = 10;
     bullet.smoke_effect = "shootBigSmoke2".into();
-    bullet.status = registry.id(ContentType::Status, "sapped").unwrap();
+    bullet.status = Some(registry.status_builtin_reference(crate::content::StatusEffects::SAPPED));
     bullet.status_duration = 60.0 * 10.0;
     weapon.shake = 5.0;
     weapon.bullet = combat.allocate_definition(bullet.into());

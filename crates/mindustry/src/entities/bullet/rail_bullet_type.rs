@@ -33,15 +33,15 @@ pub struct RailBulletType {
     pub point_effect_space: f32,
 }
 
-impl Default for RailBulletType {
-    fn default() -> Self {
-        Self::new()
+impl RailBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(registry)
     }
 }
 
 impl RailBulletType {
-    pub fn new() -> Self {
-        let mut base = BulletType::default();
+    pub fn new(registry: &crate::content::ContentRegistry) -> Self {
+        let mut base = BulletType::with_defaults(registry);
         base.speed = 0.0;
         base.pierce_building = true;
         base.pierce = true;

@@ -96,13 +96,13 @@ pub trait AbilityWorld {
     fn random_signed(&mut self, amount: f32) -> f32;
     fn chance_delta(&mut self, chance: f64, delta: f32) -> bool;
     fn tile(&self, x: i32, y: i32) -> Option<TilePosition>;
-    fn puddle(&self, tile: TilePosition) -> Option<(ContentId, f32)>;
+    fn puddle(&self, tile: TilePosition) -> Option<(crate::ctype::ContentRef, f32)>;
     fn remove_puddle_liquid(&mut self, tile: TilePosition, amount: f32);
     fn deposit(
         &mut self,
         owner: &mut Self::Unit,
         tile: TilePosition,
-        liquid: ContentId,
+        liquid: &crate::ctype::ContentRef,
         amount: f32,
     ) -> std::io::Result<()>;
     fn effect(

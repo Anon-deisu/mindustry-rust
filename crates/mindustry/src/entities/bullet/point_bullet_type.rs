@@ -32,15 +32,15 @@ pub struct PointBulletType {
     pub trail_spacing: f32,
 }
 
-impl Default for PointBulletType {
-    fn default() -> Self {
-        Self::new()
+impl PointBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(registry)
     }
 }
 
 impl PointBulletType {
-    pub fn new() -> Self {
-        let mut base = BulletType::default();
+    pub fn new(registry: &crate::content::ContentRegistry) -> Self {
+        let mut base = BulletType::with_defaults(registry);
         base.scale_life = true;
         base.lifetime = 100.0;
         base.collides = false;

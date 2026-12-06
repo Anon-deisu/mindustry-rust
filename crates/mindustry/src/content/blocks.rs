@@ -41,7 +41,7 @@ use crate::world::blocks::{
 use crate::{
     ContentId,
     ctype::ContentType,
-    type_::{Category, Item, ItemStack, Liquid, LiquidStack},
+    type_::{Category, Item, ItemStackRef, ItemStackArrayRef, Liquid, LiquidStack},
     world::{
         Block, BlockClass, BlockKind, BlockStore, Definition,
         blocks::{
@@ -543,8 +543,8 @@ impl Blocks {
     pub const WORLD_SWITCH: ContentId = 446;
     pub fn load(
         registry: &mut ContentRegistry,
-        items: &[Item],
-        liquids: &[Liquid],
+        items: &crate::type_::ItemStore,
+        liquids: &crate::type_::LiquidStore,
     ) -> Result<Self, DuplicateContentName> {
         let mut all = BlockStore::default();
         let mut environment = EnvironmentRuntime::default();
@@ -559,7 +559,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "air")?;
             let mut b = Block::new(id, "air");
-            let mut config = AirBlock::new(&mut b);
+            let mut config = AirBlock::new(&mut b, registry);
             b.always_replace = true;
             b.has_shadow = false;
             b.use_color = false;
@@ -573,7 +573,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::AirBlock);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Air(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Air(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:193 — SpawnBlock
@@ -581,7 +583,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "spawn")?;
             let mut b = Block::new(id, "spawn");
             let air = all.current_ref(Self::AIR);
-            let mut config = SpawnBlock::new(&mut b, &air);
+            let mut config = SpawnBlock::new(&mut b, &air, registry);
             b.kind = BlockKind::OverlayFloor;
             b.use_color = false;
             b.variants = 0;
@@ -590,7 +592,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::SpawnBlock);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SpawnBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::SpawnBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:195 — RemoveWall
@@ -608,7 +612,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::RemoveWall);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::RemoveWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::RemoveWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:197 — RemoveOre
@@ -616,7 +622,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "remove-ore")?;
             let mut b = Block::new(id, "remove-ore");
             let air = all.current_ref(Self::AIR);
-            let mut config = RemoveOre::new(&mut b, &air);
+            let mut config = RemoveOre::new(&mut b, &air, registry);
             b.use_color = false;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
@@ -629,7 +635,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::RemoveOre);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::RemoveOre(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::RemoveOre(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:199 — Cliff
@@ -649,7 +657,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:199:17"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Cliff(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Cliff(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:207 — ConstructBlock
@@ -669,6 +679,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::ConstructBlock);
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:207 — ConstructBlock
@@ -688,6 +700,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::ConstructBlock);
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:207 — ConstructBlock
@@ -707,6 +721,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::ConstructBlock);
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:207 — ConstructBlock
@@ -726,6 +742,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::ConstructBlock);
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:207 — ConstructBlock
@@ -745,6 +763,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::ConstructBlock);
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:207 — ConstructBlock
@@ -764,6 +784,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::ConstructBlock);
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:207 — ConstructBlock
@@ -783,6 +805,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::ConstructBlock);
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:207 — ConstructBlock
@@ -802,6 +826,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::ConstructBlock);
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:207 — ConstructBlock
@@ -821,6 +847,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::ConstructBlock);
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:207 — ConstructBlock
@@ -840,6 +868,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::ConstructBlock);
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:207 — ConstructBlock
@@ -859,6 +889,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::ConstructBlock);
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:207 — ConstructBlock
@@ -878,6 +910,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::ConstructBlock);
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:207 — ConstructBlock
@@ -897,6 +931,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::ConstructBlock);
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:207 — ConstructBlock
@@ -916,6 +952,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::ConstructBlock);
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:207 — ConstructBlock
@@ -935,6 +973,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::ConstructBlock);
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:207 — ConstructBlock
@@ -954,6 +994,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::ConstructBlock);
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:210 — Floor
@@ -961,23 +1003,25 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "deep-water")?;
             let mut b = Block::new(id, "deep-water");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 0;
             b.cache_layer = 0;
             b.albedo = 0.9;
             b.subclass = Some("Floor".into());
             config.speed_multiplier = 0.2;
-            config.liquid_drop = Some(Liquids::WATER);
+            config.liquid_drop = Some(registry.liquid_builtin_reference(Liquids::WATER));
             config.liquid_multiplier = 1.5;
             config.is_liquid = true;
-            config.status = Some(StatusEffects::WET);
+            config.status = Some(registry.status_builtin_reference(StatusEffects::WET));
             config.status_duration = 120.0;
             config.drown_time = 200.0;
             config.supports_overlay = true;
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:210:21"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:224 — Floor
@@ -985,21 +1029,23 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "shallow-water")?;
             let mut b = Block::new(id, "shallow-water");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 0;
             b.cache_layer = 0;
             b.albedo = 0.9;
             b.subclass = Some("Floor".into());
             config.speed_multiplier = 0.5;
-            config.status = Some(StatusEffects::WET);
+            config.status = Some(registry.status_builtin_reference(StatusEffects::WET));
             config.status_duration = 90.0;
-            config.liquid_drop = Some(Liquids::WATER);
+            config.liquid_drop = Some(registry.liquid_builtin_reference(Liquids::WATER));
             config.is_liquid = true;
             config.supports_overlay = true;
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:224:17"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:236 — Floor
@@ -1007,22 +1053,24 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "tainted-water")?;
             let mut b = Block::new(id, "tainted-water");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 0;
             b.cache_layer = 0;
             b.albedo = 0.9;
             b.subclass = Some("Floor".into());
             config.speed_multiplier = 0.5;
-            config.status = Some(StatusEffects::WET);
+            config.status = Some(registry.status_builtin_reference(StatusEffects::WET));
             config.status_duration = 90.0;
-            config.liquid_drop = Some(Liquids::WATER);
+            config.liquid_drop = Some(registry.liquid_builtin_reference(Liquids::WATER));
             config.is_liquid = true;
             config.supports_overlay = true;
             b.attributes.set(Attribute::SPORES, 0.15);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:236:24"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:249 — Floor
@@ -1030,16 +1078,16 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "deep-tainted-water")?;
             let mut b = Block::new(id, "deep-tainted-water");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 0;
             b.cache_layer = 0;
             b.albedo = 0.9;
             b.subclass = Some("Floor".into());
             config.speed_multiplier = 0.18;
-            config.status = Some(StatusEffects::WET);
+            config.status = Some(registry.status_builtin_reference(StatusEffects::WET));
             config.status_duration = 140.0;
             config.drown_time = 200.0;
-            config.liquid_drop = Some(Liquids::WATER);
+            config.liquid_drop = Some(registry.liquid_builtin_reference(Liquids::WATER));
             config.liquid_multiplier = 1.5;
             config.is_liquid = true;
             config.supports_overlay = true;
@@ -1047,7 +1095,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:249:28"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:264 — ShallowLiquid
@@ -1055,7 +1105,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "darksand-tainted-water")?;
             let mut b = Block::new(id, "darksand-tainted-water");
             let air = all.current_ref(Self::AIR);
-            let mut config = ShallowLiquid::new(&mut b, &air);
+            let mut config = ShallowLiquid::new(&mut b, &air, registry);
             b.albedo = 0.9;
             b.subclass = Some("ShallowLiquid".into());
             config.floor.speed_multiplier = 0.75;
@@ -1065,7 +1115,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:264:32"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::ShallowLiquid(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::ShallowLiquid(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:272 — ShallowLiquid
@@ -1073,7 +1125,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "sand-water")?;
             let mut b = Block::new(id, "sand-water");
             let air = all.current_ref(Self::AIR);
-            let mut config = ShallowLiquid::new(&mut b, &air);
+            let mut config = ShallowLiquid::new(&mut b, &air, registry);
             b.albedo = 0.9;
             b.subclass = Some("ShallowLiquid".into());
             config.floor.speed_multiplier = 0.8;
@@ -1082,7 +1134,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:272:21"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::ShallowLiquid(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::ShallowLiquid(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:279 — ShallowLiquid
@@ -1090,7 +1144,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "darksand-water")?;
             let mut b = Block::new(id, "darksand-water");
             let air = all.current_ref(Self::AIR);
-            let mut config = ShallowLiquid::new(&mut b, &air);
+            let mut config = ShallowLiquid::new(&mut b, &air, registry);
             b.albedo = 0.9;
             b.subclass = Some("ShallowLiquid".into());
             config.floor.speed_multiplier = 0.8;
@@ -1099,7 +1153,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:279:25"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::ShallowLiquid(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::ShallowLiquid(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:286 — Floor
@@ -1107,21 +1163,23 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "tar")?;
             let mut b = Block::new(id, "tar");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 0;
             b.cache_layer = 2;
             b.obstructs_light = true;
             b.subclass = Some("Floor".into());
             config.drown_time = 230.0;
-            config.status = Some(StatusEffects::TARRED);
+            config.status = Some(registry.status_builtin_reference(StatusEffects::TARRED));
             config.status_duration = 240.0;
             config.speed_multiplier = 0.19;
-            config.liquid_drop = Some(Liquids::OIL);
+            config.liquid_drop = Some(registry.liquid_builtin_reference(Liquids::OIL));
             config.is_liquid = true;
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:286:15"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:298 — Floor
@@ -1129,7 +1187,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "pooled-cryofluid")?;
             let mut b = Block::new(id, "pooled-cryofluid");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 0;
             b.cache_layer = 5;
             b.emit_light = true;
@@ -1144,17 +1202,19 @@ impl Blocks {
             config.supports_overlay = true;
             config.overlay_alpha = 0.35;
             config.drown_time = 150.0;
-            config.status = Some(StatusEffects::FREEZING);
+            config.status = Some(registry.status_builtin_reference(StatusEffects::FREEZING));
             config.status_duration = 240.0;
             config.speed_multiplier = 0.5;
-            config.liquid_drop = Some(Liquids::CRYOFLUID);
+            config.liquid_drop = Some(registry.liquid_builtin_reference(Liquids::CRYOFLUID));
             config.liquid_multiplier = 0.5;
             config.is_liquid = true;
             config.force_draw_light = true;
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:298:21"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:318 — Floor
@@ -1162,7 +1222,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "molten-slag")?;
             let mut b = Block::new(id, "molten-slag");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 0;
             b.cache_layer = 3;
             b.emit_light = true;
@@ -1175,17 +1235,19 @@ impl Blocks {
             b.obstructs_light = true;
             b.subclass = Some("Floor".into());
             config.drown_time = 230.0;
-            config.status = Some(StatusEffects::MELTING);
+            config.status = Some(registry.status_builtin_reference(StatusEffects::MELTING));
             config.status_duration = 240.0;
             config.speed_multiplier = 0.19;
-            config.liquid_drop = Some(Liquids::SLAG);
+            config.liquid_drop = Some(registry.liquid_builtin_reference(Liquids::SLAG));
             config.is_liquid = true;
             config.force_draw_light = true;
             b.attributes.set(Attribute::HEAT, 0.85);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:318:16"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:336 — Floor
@@ -1193,7 +1255,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "space")?;
             let mut b = Block::new(id, "space");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.cache_layer = 6;
             b.placeable_on = false;
             b.solid = true;
@@ -1205,7 +1267,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:336:17"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:346 — EmptyFloor
@@ -1213,7 +1277,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "empty")?;
             let mut b = Block::new(id, "empty");
             let air = all.current_ref(Self::AIR);
-            let mut config = EmptyFloor::new(&mut b, &air);
+            let mut config = EmptyFloor::new(&mut b, &air, registry);
             b.variants = 0;
             b.placeable_on = false;
             b.solid = true;
@@ -1224,7 +1288,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::EmptyFloor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::EmptyFloor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::EmptyFloor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:348 — Floor
@@ -1232,12 +1298,14 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "stone")?;
             let mut b = Block::new(id, "stone");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Floor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:350 — Floor
@@ -1245,14 +1313,16 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "crater-stone")?;
             let mut b = Block::new(id, "crater-stone");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 3;
             b.subclass = Some("Floor".into());
             config.blend_group = all.current_ref(Self::STONE);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:350:19"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:355 — Floor
@@ -1260,14 +1330,16 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "char")?;
             let mut b = Block::new(id, "char");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             config.blend_group = all.current_ref(Self::STONE);
             b.attributes.set(Attribute::WATER, -0.25);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:355:17"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:360 — Floor
@@ -1275,13 +1347,15 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "basalt")?;
             let mut b = Block::new(id, "basalt");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             b.attributes.set(Attribute::WATER, -0.25);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:360:18"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:364 — Floor
@@ -1289,7 +1363,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "hotrock")?;
             let mut b = Block::new(id, "hotrock");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.emit_light = true;
             b.light_radius = 30.0;
             b.light_color = {
@@ -1304,7 +1378,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:364:19"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:374 — Floor
@@ -1312,7 +1388,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "magmarock")?;
             let mut b = Block::new(id, "magmarock");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.emit_light = true;
             b.light_radius = 50.0;
             b.light_color = {
@@ -1327,7 +1403,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:374:21"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:384 — Floor
@@ -1335,15 +1413,17 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "sand-floor")?;
             let mut b = Block::new(id, "sand-floor");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
-            b.item_drop = Some(Items::SAND);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
+            b.item_drop = Some(registry.item_builtin_reference(Items::SAND));
             b.player_unmineable = true;
             b.subclass = Some("Floor".into());
             b.attributes.set(Attribute::OIL, 0.7);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:384:16"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:390 — Floor
@@ -1351,15 +1431,17 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "darksand")?;
             let mut b = Block::new(id, "darksand");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
-            b.item_drop = Some(Items::SAND);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
+            b.item_drop = Some(registry.item_builtin_reference(Items::SAND));
             b.player_unmineable = true;
             b.subclass = Some("Floor".into());
             b.attributes.set(Attribute::OIL, 1.5);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:390:20"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:396 — Floor
@@ -1367,12 +1449,14 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "dirt")?;
             let mut b = Block::new(id, "dirt");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Floor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:398 — Floor
@@ -1380,12 +1464,12 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "mud")?;
             let mut b = Block::new(id, "mud");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 3;
             b.cache_layer = 1;
             b.subclass = Some("Floor".into());
             config.speed_multiplier = 0.6;
-            config.status = Some(StatusEffects::MUDDY);
+            config.status = Some(registry.status_builtin_reference(StatusEffects::MUDDY));
             config.status_duration = 30.0;
             config.walk_sound = "stepMud".into();
             config.walk_sound_volume = 0.08;
@@ -1395,7 +1479,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:398:15"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:415 — Floor
@@ -1403,12 +1489,14 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "dacite")?;
             let mut b = Block::new(id, "dacite");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Floor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:417 — Floor
@@ -1416,13 +1504,15 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "rhyolite")?;
             let mut b = Block::new(id, "rhyolite");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             b.attributes.set(Attribute::WATER, -1.0);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:417:20"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:421 — Floor
@@ -1430,14 +1520,16 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "rhyolite-crater")?;
             let mut b = Block::new(id, "rhyolite-crater");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             config.blend_group = all.current_ref(Self::RHYOLITE);
             b.attributes.set(Attribute::WATER, -1.0);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:421:26"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:426 — Floor
@@ -1445,14 +1537,16 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "rough-rhyolite")?;
             let mut b = Block::new(id, "rough-rhyolite");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 3;
             b.subclass = Some("Floor".into());
             b.attributes.set(Attribute::WATER, -1.0);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:426:25"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:431 — Floor
@@ -1460,13 +1554,15 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "regolith")?;
             let mut b = Block::new(id, "regolith");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             b.attributes.set(Attribute::WATER, -1.0);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:431:20"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:435 — Floor
@@ -1474,13 +1570,15 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "yellow-stone")?;
             let mut b = Block::new(id, "yellow-stone");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             b.attributes.set(Attribute::WATER, -1.0);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:435:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:439 — Floor
@@ -1488,14 +1586,16 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "carbon-stone")?;
             let mut b = Block::new(id, "carbon-stone");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 4;
             b.subclass = Some("Floor".into());
             b.attributes.set(Attribute::WATER, -1.0);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:439:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:444 — Floor
@@ -1503,13 +1603,15 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "ferric-stone")?;
             let mut b = Block::new(id, "ferric-stone");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             b.attributes.set(Attribute::WATER, -1.0);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:444:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:448 — Floor
@@ -1517,7 +1619,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "ferric-craters")?;
             let mut b = Block::new(id, "ferric-craters");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 3;
             b.subclass = Some("Floor".into());
             config.blend_group = all.current_ref(Self::FERRIC_STONE);
@@ -1525,7 +1627,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:448:25"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:454 — Floor
@@ -1533,13 +1637,15 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "beryllic-stone")?;
             let mut b = Block::new(id, "beryllic-stone");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 4;
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:454:25"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:458 — Floor
@@ -1547,13 +1653,15 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "crystalline-stone")?;
             let mut b = Block::new(id, "crystalline-stone");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 5;
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:458:28"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:462 — Floor
@@ -1561,13 +1669,15 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "crystal-floor")?;
             let mut b = Block::new(id, "crystal-floor");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 4;
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:462:24"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:466 — Floor
@@ -1575,13 +1685,15 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "yellow-stone-plates")?;
             let mut b = Block::new(id, "yellow-stone-plates");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 3;
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:466:29"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:470 — Floor
@@ -1589,14 +1701,16 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "red-stone")?;
             let mut b = Block::new(id, "red-stone");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 4;
             b.subclass = Some("Floor".into());
             b.attributes.set(Attribute::WATER, -1.0);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:470:20"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:475 — Floor
@@ -1604,14 +1718,16 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "dense-red-stone")?;
             let mut b = Block::new(id, "dense-red-stone");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 4;
             b.subclass = Some("Floor".into());
             b.attributes.set(Attribute::WATER, -1.0);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:475:25"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:480 — Floor
@@ -1619,7 +1735,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "red-ice")?;
             let mut b = Block::new(id, "red-ice");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             config.drag_multiplier = 0.4;
             config.speed_multiplier = 0.9;
@@ -1627,7 +1743,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:480:18"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:486 — Floor
@@ -1635,20 +1753,22 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "arkycite-floor")?;
             let mut b = Block::new(id, "arkycite-floor");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 0;
             b.cache_layer = 4;
             b.albedo = 0.9;
             b.obstructs_light = true;
             b.subclass = Some("Floor".into());
             config.speed_multiplier = 0.3;
-            config.liquid_drop = Some(Liquids::ARKYCITE);
+            config.liquid_drop = Some(registry.liquid_builtin_reference(Liquids::ARKYCITE));
             config.is_liquid = true;
             config.drown_time = 200.0;
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:486:25"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:500 — Floor
@@ -1656,13 +1776,15 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "arkyic-stone")?;
             let mut b = Block::new(id, "arkyic-stone");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 3;
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:500:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:504 — SteamVent
@@ -1670,7 +1792,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "rhyolite-vent")?;
             let mut b = Block::new(id, "rhyolite-vent");
             let air = all.current_ref(Self::AIR);
-            let mut config = SteamVent::new(&mut b, &air);
+            let mut config = SteamVent::new(&mut b, &air, registry);
             b.variants = 2;
             b.flags = vec![BlockFlag::SteamVent];
             b.subclass = Some("SteamVent".into());
@@ -1680,7 +1802,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:504:24"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SteamVent(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::SteamVent(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:509 — SteamVent
@@ -1688,7 +1812,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "carbon-vent")?;
             let mut b = Block::new(id, "carbon-vent");
             let air = all.current_ref(Self::AIR);
-            let mut config = SteamVent::new(&mut b, &air);
+            let mut config = SteamVent::new(&mut b, &air, registry);
             b.variants = 2;
             b.flags = vec![BlockFlag::SteamVent];
             b.subclass = Some("SteamVent".into());
@@ -1698,7 +1822,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:509:22"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SteamVent(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::SteamVent(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:514 — SteamVent
@@ -1706,7 +1832,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "arkyic-vent")?;
             let mut b = Block::new(id, "arkyic-vent");
             let air = all.current_ref(Self::AIR);
-            let mut config = SteamVent::new(&mut b, &air);
+            let mut config = SteamVent::new(&mut b, &air, registry);
             b.variants = 2;
             b.flags = vec![BlockFlag::SteamVent];
             b.subclass = Some("SteamVent".into());
@@ -1716,7 +1842,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:514:22"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SteamVent(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::SteamVent(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:519 — SteamVent
@@ -1724,7 +1852,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "yellow-stone-vent")?;
             let mut b = Block::new(id, "yellow-stone-vent");
             let air = all.current_ref(Self::AIR);
-            let mut config = SteamVent::new(&mut b, &air);
+            let mut config = SteamVent::new(&mut b, &air, registry);
             b.variants = 2;
             b.flags = vec![BlockFlag::SteamVent];
             b.subclass = Some("SteamVent".into());
@@ -1734,7 +1862,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:519:27"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SteamVent(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::SteamVent(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:524 — SteamVent
@@ -1742,7 +1872,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "red-stone-vent")?;
             let mut b = Block::new(id, "red-stone-vent");
             let air = all.current_ref(Self::AIR);
-            let mut config = SteamVent::new(&mut b, &air);
+            let mut config = SteamVent::new(&mut b, &air, registry);
             b.variants = 2;
             b.flags = vec![BlockFlag::SteamVent];
             b.subclass = Some("SteamVent".into());
@@ -1752,7 +1882,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:524:24"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SteamVent(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::SteamVent(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:529 — SteamVent
@@ -1760,7 +1892,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "crystalline-vent")?;
             let mut b = Block::new(id, "crystalline-vent");
             let air = all.current_ref(Self::AIR);
-            let mut config = SteamVent::new(&mut b, &air);
+            let mut config = SteamVent::new(&mut b, &air, registry);
             b.variants = 2;
             b.flags = vec![BlockFlag::SteamVent];
             b.subclass = Some("SteamVent".into());
@@ -1770,7 +1902,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:529:27"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SteamVent(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::SteamVent(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:534 — SteamVent
@@ -1778,7 +1912,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "stone-vent")?;
             let mut b = Block::new(id, "stone-vent");
             let air = all.current_ref(Self::AIR);
-            let mut config = SteamVent::new(&mut b, &air);
+            let mut config = SteamVent::new(&mut b, &air, registry);
             b.variants = 2;
             b.flags = vec![BlockFlag::SteamVent];
             b.subclass = Some("SteamVent".into());
@@ -1788,7 +1922,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:534:21"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SteamVent(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::SteamVent(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:539 — SteamVent
@@ -1796,7 +1932,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "basalt-vent")?;
             let mut b = Block::new(id, "basalt-vent");
             let air = all.current_ref(Self::AIR);
-            let mut config = SteamVent::new(&mut b, &air);
+            let mut config = SteamVent::new(&mut b, &air, registry);
             b.variants = 2;
             b.flags = vec![BlockFlag::SteamVent];
             b.subclass = Some("SteamVent".into());
@@ -1806,7 +1942,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:539:22"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SteamVent(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::SteamVent(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:544 — Floor
@@ -1814,12 +1952,14 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "redmat")?;
             let mut b = Block::new(id, "redmat");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Floor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:545 — Floor
@@ -1827,12 +1967,14 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "bluemat")?;
             let mut b = Block::new(id, "bluemat");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Floor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:547 — Floor
@@ -1840,13 +1982,15 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "grass")?;
             let mut b = Block::new(id, "grass");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             b.attributes.set(Attribute::WATER, 0.1);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:547:17"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:552 — Floor
@@ -1854,7 +1998,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "salt")?;
             let mut b = Block::new(id, "salt");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 0;
             b.subclass = Some("Floor".into());
             b.attributes.set(Attribute::WATER, -0.3);
@@ -1862,7 +2006,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:552:16"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:558 — Floor
@@ -1870,14 +2016,16 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "snow")?;
             let mut b = Block::new(id, "snow");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.albedo = 0.7;
             b.subclass = Some("Floor".into());
             b.attributes.set(Attribute::WATER, 0.2);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:558:16"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:563 — Floor
@@ -1885,7 +2033,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "ice")?;
             let mut b = Block::new(id, "ice");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.albedo = 0.65;
             b.subclass = Some("Floor".into());
             config.drag_multiplier = 0.35;
@@ -1894,7 +2042,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:563:15"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:570 — Floor
@@ -1902,7 +2052,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "ice-snow")?;
             let mut b = Block::new(id, "ice-snow");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 3;
             b.albedo = 0.6;
             b.subclass = Some("Floor".into());
@@ -1911,7 +2061,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:570:19"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:577 — Floor
@@ -1919,14 +2071,16 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "shale")?;
             let mut b = Block::new(id, "shale");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 3;
             b.subclass = Some("Floor".into());
             b.attributes.set(Attribute::OIL, 2.0);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:577:17"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:582 — Floor
@@ -1934,14 +2088,16 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "moss")?;
             let mut b = Block::new(id, "moss");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 3;
             b.subclass = Some("Floor".into());
             b.attributes.set(Attribute::SPORES, 0.15);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:582:16"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:587 — Floor
@@ -1949,14 +2105,16 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "core-zone")?;
             let mut b = Block::new(id, "core-zone");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 0;
             b.subclass = Some("Floor".into());
             config.allow_core_placement = true;
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:587:20"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:592 — Floor
@@ -1964,14 +2122,16 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "spore-moss")?;
             let mut b = Block::new(id, "spore-moss");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.variants = 3;
             b.subclass = Some("Floor".into());
             b.attributes.set(Attribute::SPORES, 0.3);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:592:21"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:597 — StaticWall
@@ -2001,7 +2161,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:597:21"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:601 — StaticWall
@@ -2033,7 +2195,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:601:21"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:605 — StaticWall
@@ -2062,7 +2226,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::StaticWall);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:607 — StaticWall
@@ -2091,7 +2257,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::StaticWall);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:609 — StaticWall
@@ -2122,7 +2290,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:609:19"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:614 — StaticWall
@@ -2151,7 +2321,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::StaticWall);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:616 — StaticWall
@@ -2186,7 +2358,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:616:20"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:621 — StaticWall
@@ -2217,7 +2391,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:621:24"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:626 — StaticWall
@@ -2250,7 +2426,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:626:27"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:631 — StaticWall
@@ -2283,7 +2461,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:631:24"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:636 — StaticWall
@@ -2314,7 +2494,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:636:22"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:641 — StaticWall
@@ -2345,7 +2527,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:641:27"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:646 — StaticWall
@@ -2376,7 +2560,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:646:29"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:651 — StaticWall
@@ -2408,7 +2594,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:651:22"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:656 — StaticWall
@@ -2440,7 +2628,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:656:32"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:661 — StaticWall
@@ -2470,7 +2660,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:661:22"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:665 — StaticWall
@@ -2502,7 +2694,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:665:24"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:670 — StaticTree
@@ -2533,7 +2727,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:670:26"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticTree(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticTree(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:674 — StaticWall
@@ -2567,7 +2763,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:674:20"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:679 — StaticWall
@@ -2596,7 +2794,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::StaticWall);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:681 — StaticWall
@@ -2625,7 +2825,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::StaticWall);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:683 — StaticWall
@@ -2654,7 +2856,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::StaticWall);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:685 — StaticTree
@@ -2685,7 +2889,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:685:21"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticTree(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticTree(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:689 — StaticTree
@@ -2715,7 +2921,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::StaticTree);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticTree(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticTree(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:691 — StaticTree
@@ -2745,7 +2953,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::StaticTree);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticTree(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticTree(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:693 — TreeBlock
@@ -2760,7 +2970,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::TreeBlock);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::TreeBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::TreeBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:695 — TreeBlock
@@ -2775,7 +2987,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::TreeBlock);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::TreeBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::TreeBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:697 — Prop
@@ -2796,7 +3010,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:697:24"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Prop(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Prop(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:703 — Seaweed
@@ -2817,7 +3033,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:703:19"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Seaweed(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Seaweed(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:708 — SeaBush
@@ -2838,7 +3056,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:708:19"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SeaBush(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::SeaBush(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:712 — SeaBush
@@ -2866,7 +3086,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:712:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::SeaBush(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::SeaBush(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:723 — StaticProp
@@ -2890,7 +3112,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:723:19"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticProp(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:728 — StaticProp
@@ -2915,7 +3139,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:728:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticProp(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:733 — StaticProp
@@ -2937,7 +3163,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:733:24"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticProp(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:738 — StaticProp
@@ -2959,7 +3187,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:738:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticProp(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:743 — StaticProp
@@ -2981,7 +3211,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:743:25"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticProp(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:748 — StaticProp
@@ -3006,7 +3238,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:748:25"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticProp(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:753 — StaticProp
@@ -3028,7 +3262,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:753:25"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticProp(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:758 — StaticProp
@@ -3051,7 +3287,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:758:25"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticProp(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:763 — StaticProp
@@ -3073,7 +3311,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:763:27"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticProp(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:768 — StaticProp
@@ -3098,7 +3338,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:768:30"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticProp(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:774 — Prop
@@ -3120,7 +3362,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:774:25"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Prop(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Prop(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:781 — TallBlock
@@ -3138,7 +3382,9 @@ impl Blocks {
             config.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:781:26"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::TallBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::TallBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:786 — TallBlock
@@ -3156,7 +3402,9 @@ impl Blocks {
             config.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:786:33"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::TallBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::TallBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:791 — TallBlock
@@ -3176,7 +3424,9 @@ impl Blocks {
             config.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:791:25"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::TallBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::TallBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:798 — TallBlock
@@ -3196,7 +3446,9 @@ impl Blocks {
             config.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:798:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::TallBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::TallBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:805 — StaticProp
@@ -3218,7 +3470,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:805:30"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticProp(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:810 — StaticProp
@@ -3240,7 +3494,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:810:25"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticProp(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:815 — StaticProp
@@ -3263,7 +3519,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:815:27"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticProp(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:820 — StaticProp
@@ -3286,7 +3544,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:820:27"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticProp(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticProp(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:825 — Floor
@@ -3294,12 +3554,14 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-floor")?;
             let mut b = Block::new(id, "metal-floor");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 0);
+            let mut config = Floor::with_variants(&mut b, &air, 0, registry);
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Floor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:826 — Floor
@@ -3307,12 +3569,14 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-floor-damaged")?;
             let mut b = Block::new(id, "metal-floor-damaged");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Floor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:828 — Floor
@@ -3320,12 +3584,14 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-floor-2")?;
             let mut b = Block::new(id, "metal-floor-2");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 0);
+            let mut config = Floor::with_variants(&mut b, &air, 0, registry);
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Floor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:829 — Floor
@@ -3333,12 +3599,14 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-floor-3")?;
             let mut b = Block::new(id, "metal-floor-3");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 0);
+            let mut config = Floor::with_variants(&mut b, &air, 0, registry);
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Floor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:830 — Floor
@@ -3346,12 +3614,14 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-floor-4")?;
             let mut b = Block::new(id, "metal-floor-4");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 0);
+            let mut config = Floor::with_variants(&mut b, &air, 0, registry);
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Floor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:831 — Floor
@@ -3359,12 +3629,14 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-floor-5")?;
             let mut b = Block::new(id, "metal-floor-5");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 0);
+            let mut config = Floor::with_variants(&mut b, &air, 0, registry);
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Floor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:833 — Floor
@@ -3372,12 +3644,14 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "dark-panel-1")?;
             let mut b = Block::new(id, "dark-panel-1");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 0);
+            let mut config = Floor::with_variants(&mut b, &air, 0, registry);
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Floor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:834 — Floor
@@ -3385,12 +3659,14 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "dark-panel-2")?;
             let mut b = Block::new(id, "dark-panel-2");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 0);
+            let mut config = Floor::with_variants(&mut b, &air, 0, registry);
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Floor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:835 — Floor
@@ -3398,12 +3674,14 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "dark-panel-3")?;
             let mut b = Block::new(id, "dark-panel-3");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 0);
+            let mut config = Floor::with_variants(&mut b, &air, 0, registry);
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Floor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:836 — Floor
@@ -3411,12 +3689,14 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "dark-panel-4")?;
             let mut b = Block::new(id, "dark-panel-4");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 0);
+            let mut config = Floor::with_variants(&mut b, &air, 0, registry);
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Floor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:837 — Floor
@@ -3424,12 +3704,14 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "dark-panel-5")?;
             let mut b = Block::new(id, "dark-panel-5");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 0);
+            let mut config = Floor::with_variants(&mut b, &air, 0, registry);
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Floor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:838 — Floor
@@ -3437,12 +3719,14 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "dark-panel-6")?;
             let mut b = Block::new(id, "dark-panel-6");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 0);
+            let mut config = Floor::with_variants(&mut b, &air, 0, registry);
             b.subclass = Some("Floor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Floor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:840 — StaticWall
@@ -3471,7 +3755,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::StaticWall);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:842 — Floor
@@ -3479,7 +3765,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-tiles-1")?;
             let mut b = Block::new(id, "metal-tiles-1");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
@@ -3487,7 +3773,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:842:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:848 — Floor
@@ -3495,7 +3783,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-tiles-2")?;
             let mut b = Block::new(id, "metal-tiles-2");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
@@ -3503,7 +3791,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:848:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:854 — Floor
@@ -3511,7 +3801,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-tiles-3")?;
             let mut b = Block::new(id, "metal-tiles-3");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
@@ -3519,7 +3809,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:854:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:860 — Floor
@@ -3527,7 +3819,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-tiles-4")?;
             let mut b = Block::new(id, "metal-tiles-4");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
@@ -3535,7 +3827,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:860:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:866 — Floor
@@ -3543,7 +3837,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-tiles-5")?;
             let mut b = Block::new(id, "metal-tiles-5");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
@@ -3551,7 +3845,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:866:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:872 — Floor
@@ -3559,7 +3855,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-tiles-6")?;
             let mut b = Block::new(id, "metal-tiles-6");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.emit_light = true;
             b.light_radius = 30.0;
             b.light_color = {
@@ -3574,7 +3870,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:872:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:882 — Floor
@@ -3582,7 +3880,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-tiles-7")?;
             let mut b = Block::new(id, "metal-tiles-7");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
@@ -3591,7 +3889,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:882:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:889 — Floor
@@ -3599,7 +3899,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-tiles-8")?;
             let mut b = Block::new(id, "metal-tiles-8");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
@@ -3608,7 +3908,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:889:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:896 — Floor
@@ -3616,7 +3918,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-tiles-9")?;
             let mut b = Block::new(id, "metal-tiles-9");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
@@ -3624,7 +3926,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:896:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:902 — Floor
@@ -3632,7 +3936,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-tiles-10")?;
             let mut b = Block::new(id, "metal-tiles-10");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
@@ -3640,7 +3944,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:902:24"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:908 — Floor
@@ -3648,7 +3954,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-tiles-11")?;
             let mut b = Block::new(id, "metal-tiles-11");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
@@ -3657,7 +3963,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:908:24"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:915 — Floor
@@ -3665,7 +3973,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-tiles-12")?;
             let mut b = Block::new(id, "metal-tiles-12");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.emit_light = true;
             b.light_radius = 30.0;
             b.light_color = {
@@ -3681,7 +3989,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:915:24"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:925 — Floor
@@ -3689,7 +3999,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "metal-tiles-13")?;
             let mut b = Block::new(id, "metal-tiles-13");
             let air = all.current_ref(Self::AIR);
-            let mut config = Floor::with_variants(&mut b, &air, 3);
+            let mut config = Floor::with_variants(&mut b, &air, 3, registry);
             b.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
@@ -3698,7 +4008,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:925:24"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::Floor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::Floor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:932 — StaticWall
@@ -3728,7 +4040,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:932:22"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:936 — StaticWall
@@ -3759,7 +4073,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:936:22"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:941 — StaticWall
@@ -3789,7 +4105,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:941:22"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:945 — ColoredFloor
@@ -3797,7 +4115,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "colored-floor")?;
             let mut b = Block::new(id, "colored-floor");
             let air = all.current_ref(Self::AIR);
-            let mut config = ColoredFloor::new(&mut b, &air);
+            let mut config = ColoredFloor::new(&mut b, &air, registry);
             b.save_data = true;
             b.editor_configurable = true;
             b.save_config = true;
@@ -3808,7 +4126,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:945:24"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::ColoredFloor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::ColoredFloor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:951 — ColoredWall
@@ -3842,7 +4162,9 @@ impl Blocks {
             config.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:951:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::ColoredWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::ColoredWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:955 — CharacterOverlay
@@ -3850,7 +4172,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "character-overlay")?;
             let mut b = Block::new(id, "character-overlay");
             let air = all.current_ref(Self::AIR);
-            let mut config = CharacterOverlay::new(&mut b, &air);
+            let mut config = CharacterOverlay::new(&mut b, &air, registry);
             b.use_color = false;
             b.save_data = true;
             b.variants = 0;
@@ -3863,7 +4185,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:955:32"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::CharacterOverlay(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::CharacterOverlay(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:959 — CharacterOverlay
@@ -3871,7 +4195,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "character-overlay-white")?;
             let mut b = Block::new(id, "character-overlay-white");
             let air = all.current_ref(Self::AIR);
-            let mut config = CharacterOverlay::new(&mut b, &air);
+            let mut config = CharacterOverlay::new(&mut b, &air, registry);
             b.use_color = false;
             b.save_data = true;
             b.variants = 0;
@@ -3884,7 +4208,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:959:33"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::CharacterOverlay(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::CharacterOverlay(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:963 — RuneOverlay
@@ -3892,7 +4218,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "rune-overlay")?;
             let mut b = Block::new(id, "rune-overlay");
             let air = all.current_ref(Self::AIR);
-            let mut config = RuneOverlay::new(&mut b, &air);
+            let mut config = RuneOverlay::new(&mut b, &air, registry);
             b.use_color = false;
             b.save_data = true;
             b.variants = 0;
@@ -3903,7 +4229,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:963:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::RuneOverlay(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::RuneOverlay(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:967 — RuneOverlay
@@ -3911,7 +4239,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "rune-overlay-crux")?;
             let mut b = Block::new(id, "rune-overlay-crux");
             let air = all.current_ref(Self::AIR);
-            let mut config = RuneOverlay::new(&mut b, &air);
+            let mut config = RuneOverlay::new(&mut b, &air, registry);
             b.use_color = false;
             b.save_data = true;
             b.variants = 0;
@@ -3921,7 +4249,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::RuneOverlay);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::RuneOverlay(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::RuneOverlay(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:972 — OverlayFloor
@@ -3929,14 +4259,16 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "pebbles")?;
             let mut b = Block::new(id, "pebbles");
             let air = all.current_ref(Self::AIR);
-            let mut config = OverlayFloor::new(&mut b, &air);
+            let mut config = OverlayFloor::new(&mut b, &air, registry);
             b.kind = BlockKind::OverlayFloor;
             b.use_color = false;
             b.subclass = Some("OverlayFloor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::OverlayFloor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OverlayFloor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::OverlayFloor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:974 — OverlayFloor
@@ -3944,14 +4276,16 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "tendrils")?;
             let mut b = Block::new(id, "tendrils");
             let air = all.current_ref(Self::AIR);
-            let mut config = OverlayFloor::new(&mut b, &air);
+            let mut config = OverlayFloor::new(&mut b, &air, registry);
             b.kind = BlockKind::OverlayFloor;
             b.use_color = false;
             b.subclass = Some("OverlayFloor".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::OverlayFloor);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OverlayFloor(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::OverlayFloor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:979 — OreBlock
@@ -3959,10 +4293,10 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "ore-copper")?;
             let mut b = Block::new(id, "ore-copper");
             let air = all.current_ref(Self::AIR);
-            let mut config = OreBlock::new(&mut b, &air, Items::COPPER, items[Items::COPPER as usize].localized_name.clone(), items[Items::COPPER as usize].color);
+            let mut config = OreBlock::new(&mut b, &air, registry.item_builtin_reference(Items::COPPER), items[Items::COPPER as usize].localized_name.clone(), items[Items::COPPER as usize].color, registry);
             b.kind = BlockKind::OverlayFloor;
             b.kind = BlockKind::OreBlock;
-            b.item_drop = Some(Items::COPPER);
+            b.item_drop = Some(registry.item_builtin_reference(Items::COPPER));
             b.use_color = false;
             b.use_color = true;
             b.variants = 3;
@@ -3973,7 +4307,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:979:21"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::OreBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:985 — OreBlock
@@ -3981,10 +4317,10 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "ore-lead")?;
             let mut b = Block::new(id, "ore-lead");
             let air = all.current_ref(Self::AIR);
-            let mut config = OreBlock::new(&mut b, &air, Items::LEAD, items[Items::LEAD as usize].localized_name.clone(), items[Items::LEAD as usize].color);
+            let mut config = OreBlock::new(&mut b, &air, registry.item_builtin_reference(Items::LEAD), items[Items::LEAD as usize].localized_name.clone(), items[Items::LEAD as usize].color, registry);
             b.kind = BlockKind::OverlayFloor;
             b.kind = BlockKind::OreBlock;
-            b.item_drop = Some(Items::LEAD);
+            b.item_drop = Some(registry.item_builtin_reference(Items::LEAD));
             b.use_color = false;
             b.use_color = true;
             b.variants = 3;
@@ -3995,7 +4331,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:985:19"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::OreBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:991 — OreBlock
@@ -4003,10 +4341,10 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "ore-scrap")?;
             let mut b = Block::new(id, "ore-scrap");
             let air = all.current_ref(Self::AIR);
-            let mut config = OreBlock::new(&mut b, &air, Items::SCRAP, items[Items::SCRAP as usize].localized_name.clone(), items[Items::SCRAP as usize].color);
+            let mut config = OreBlock::new(&mut b, &air, registry.item_builtin_reference(Items::SCRAP), items[Items::SCRAP as usize].localized_name.clone(), items[Items::SCRAP as usize].color, registry);
             b.kind = BlockKind::OverlayFloor;
             b.kind = BlockKind::OreBlock;
-            b.item_drop = Some(Items::SCRAP);
+            b.item_drop = Some(registry.item_builtin_reference(Items::SCRAP));
             b.use_color = false;
             b.use_color = true;
             b.variants = 3;
@@ -4014,7 +4352,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::OreBlock);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::OreBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:993 — OreBlock
@@ -4022,10 +4362,10 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "ore-coal")?;
             let mut b = Block::new(id, "ore-coal");
             let air = all.current_ref(Self::AIR);
-            let mut config = OreBlock::new(&mut b, &air, Items::COAL, items[Items::COAL as usize].localized_name.clone(), items[Items::COAL as usize].color);
+            let mut config = OreBlock::new(&mut b, &air, registry.item_builtin_reference(Items::COAL), items[Items::COAL as usize].localized_name.clone(), items[Items::COAL as usize].color, registry);
             b.kind = BlockKind::OverlayFloor;
             b.kind = BlockKind::OreBlock;
-            b.item_drop = Some(Items::COAL);
+            b.item_drop = Some(registry.item_builtin_reference(Items::COAL));
             b.use_color = false;
             b.use_color = true;
             b.variants = 3;
@@ -4036,7 +4376,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:993:19"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::OreBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:999 — OreBlock
@@ -4044,10 +4386,10 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "ore-titanium")?;
             let mut b = Block::new(id, "ore-titanium");
             let air = all.current_ref(Self::AIR);
-            let mut config = OreBlock::new(&mut b, &air, Items::TITANIUM, items[Items::TITANIUM as usize].localized_name.clone(), items[Items::TITANIUM as usize].color);
+            let mut config = OreBlock::new(&mut b, &air, registry.item_builtin_reference(Items::TITANIUM), items[Items::TITANIUM as usize].localized_name.clone(), items[Items::TITANIUM as usize].color, registry);
             b.kind = BlockKind::OverlayFloor;
             b.kind = BlockKind::OreBlock;
-            b.item_drop = Some(Items::TITANIUM);
+            b.item_drop = Some(registry.item_builtin_reference(Items::TITANIUM));
             b.use_color = false;
             b.use_color = true;
             b.variants = 3;
@@ -4058,7 +4400,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:999:23"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::OreBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1005 — OreBlock
@@ -4066,10 +4410,10 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "ore-thorium")?;
             let mut b = Block::new(id, "ore-thorium");
             let air = all.current_ref(Self::AIR);
-            let mut config = OreBlock::new(&mut b, &air, Items::THORIUM, items[Items::THORIUM as usize].localized_name.clone(), items[Items::THORIUM as usize].color);
+            let mut config = OreBlock::new(&mut b, &air, registry.item_builtin_reference(Items::THORIUM), items[Items::THORIUM as usize].localized_name.clone(), items[Items::THORIUM as usize].color, registry);
             b.kind = BlockKind::OverlayFloor;
             b.kind = BlockKind::OreBlock;
-            b.item_drop = Some(Items::THORIUM);
+            b.item_drop = Some(registry.item_builtin_reference(Items::THORIUM));
             b.use_color = false;
             b.use_color = true;
             b.variants = 3;
@@ -4080,7 +4424,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1005:22"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::OreBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1011 — OreBlock
@@ -4088,10 +4434,10 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "ore-beryllium")?;
             let mut b = Block::new(id, "ore-beryllium");
             let air = all.current_ref(Self::AIR);
-            let mut config = OreBlock::new(&mut b, &air, Items::BERYLLIUM, items[Items::BERYLLIUM as usize].localized_name.clone(), items[Items::BERYLLIUM as usize].color);
+            let mut config = OreBlock::new(&mut b, &air, registry.item_builtin_reference(Items::BERYLLIUM), items[Items::BERYLLIUM as usize].localized_name.clone(), items[Items::BERYLLIUM as usize].color, registry);
             b.kind = BlockKind::OverlayFloor;
             b.kind = BlockKind::OreBlock;
-            b.item_drop = Some(Items::BERYLLIUM);
+            b.item_drop = Some(registry.item_builtin_reference(Items::BERYLLIUM));
             b.use_color = false;
             b.use_color = true;
             b.variants = 3;
@@ -4099,7 +4445,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::OreBlock);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::OreBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1013 — OreBlock
@@ -4107,10 +4455,10 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "ore-tungsten")?;
             let mut b = Block::new(id, "ore-tungsten");
             let air = all.current_ref(Self::AIR);
-            let mut config = OreBlock::new(&mut b, &air, Items::TUNGSTEN, items[Items::TUNGSTEN as usize].localized_name.clone(), items[Items::TUNGSTEN as usize].color);
+            let mut config = OreBlock::new(&mut b, &air, registry.item_builtin_reference(Items::TUNGSTEN), items[Items::TUNGSTEN as usize].localized_name.clone(), items[Items::TUNGSTEN as usize].color, registry);
             b.kind = BlockKind::OverlayFloor;
             b.kind = BlockKind::OreBlock;
-            b.item_drop = Some(Items::TUNGSTEN);
+            b.item_drop = Some(registry.item_builtin_reference(Items::TUNGSTEN));
             b.use_color = false;
             b.use_color = true;
             b.variants = 3;
@@ -4118,7 +4466,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::OreBlock);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::OreBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1015 — OreBlock
@@ -4126,10 +4476,10 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "ore-crystal-thorium")?;
             let mut b = Block::new(id, "ore-crystal-thorium");
             let air = all.current_ref(Self::AIR);
-            let mut config = OreBlock::new(&mut b, &air, Items::THORIUM, items[Items::THORIUM as usize].localized_name.clone(), items[Items::THORIUM as usize].color);
+            let mut config = OreBlock::new(&mut b, &air, registry.item_builtin_reference(Items::THORIUM), items[Items::THORIUM as usize].localized_name.clone(), items[Items::THORIUM as usize].color, registry);
             b.kind = BlockKind::OverlayFloor;
             b.kind = BlockKind::OreBlock;
-            b.item_drop = Some(Items::THORIUM);
+            b.item_drop = Some(registry.item_builtin_reference(Items::THORIUM));
             b.use_color = false;
             b.use_color = true;
             b.variants = 3;
@@ -4137,7 +4487,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::OreBlock);
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::OreBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1017 — OreBlock
@@ -4145,10 +4497,10 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "ore-wall-thorium")?;
             let mut b = Block::new(id, "ore-wall-thorium");
             let air = all.current_ref(Self::AIR);
-            let mut config = OreBlock::new(&mut b, &air, Items::THORIUM, items[Items::THORIUM as usize].localized_name.clone(), items[Items::THORIUM as usize].color);
+            let mut config = OreBlock::new(&mut b, &air, registry.item_builtin_reference(Items::THORIUM), items[Items::THORIUM as usize].localized_name.clone(), items[Items::THORIUM as usize].color, registry);
             b.kind = BlockKind::OverlayFloor;
             b.kind = BlockKind::OreBlock;
-            b.item_drop = Some(Items::THORIUM);
+            b.item_drop = Some(registry.item_builtin_reference(Items::THORIUM));
             b.use_color = false;
             b.use_color = true;
             b.variants = 3;
@@ -4157,7 +4509,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1017:26"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::OreBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1021 — OreBlock
@@ -4165,10 +4519,10 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "ore-wall-beryllium")?;
             let mut b = Block::new(id, "ore-wall-beryllium");
             let air = all.current_ref(Self::AIR);
-            let mut config = OreBlock::new(&mut b, &air, Items::BERYLLIUM, items[Items::BERYLLIUM as usize].localized_name.clone(), items[Items::BERYLLIUM as usize].color);
+            let mut config = OreBlock::new(&mut b, &air, registry.item_builtin_reference(Items::BERYLLIUM), items[Items::BERYLLIUM as usize].localized_name.clone(), items[Items::BERYLLIUM as usize].color, registry);
             b.kind = BlockKind::OverlayFloor;
             b.kind = BlockKind::OreBlock;
-            b.item_drop = Some(Items::BERYLLIUM);
+            b.item_drop = Some(registry.item_builtin_reference(Items::BERYLLIUM));
             b.use_color = false;
             b.use_color = true;
             b.variants = 3;
@@ -4177,7 +4531,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1021:28"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::OreBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1025 — StaticWall
@@ -4202,13 +4558,15 @@ impl Blocks {
             b.instant_build = true;
             b.ignore_build_darkness = true;
             b.placeable_liquid = true;
-            b.item_drop = Some(Items::GRAPHITE);
+            b.item_drop = Some(registry.item_builtin_reference(Items::GRAPHITE));
             b.variants = 3;
             b.subclass = Some("StaticWall".into());
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1025:25"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::StaticWall(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::StaticWall(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1030 — OreBlock
@@ -4216,10 +4574,10 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "ore-wall-graphite")?;
             let mut b = Block::new(id, "ore-wall-graphite");
             let air = all.current_ref(Self::AIR);
-            let mut config = OreBlock::new(&mut b, &air, Items::GRAPHITE, items[Items::GRAPHITE as usize].localized_name.clone(), items[Items::GRAPHITE as usize].color);
+            let mut config = OreBlock::new(&mut b, &air, registry.item_builtin_reference(Items::GRAPHITE), items[Items::GRAPHITE as usize].localized_name.clone(), items[Items::GRAPHITE as usize].color, registry);
             b.kind = BlockKind::OverlayFloor;
             b.kind = BlockKind::OreBlock;
-            b.item_drop = Some(Items::GRAPHITE);
+            b.item_drop = Some(registry.item_builtin_reference(Items::GRAPHITE));
             b.use_color = false;
             b.use_color = true;
             b.variants = 3;
@@ -4228,7 +4586,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1030:27"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::OreBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1034 — OreBlock
@@ -4236,10 +4596,10 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "ore-wall-tungsten")?;
             let mut b = Block::new(id, "ore-wall-tungsten");
             let air = all.current_ref(Self::AIR);
-            let mut config = OreBlock::new(&mut b, &air, Items::TUNGSTEN, items[Items::TUNGSTEN as usize].localized_name.clone(), items[Items::TUNGSTEN as usize].color);
+            let mut config = OreBlock::new(&mut b, &air, registry.item_builtin_reference(Items::TUNGSTEN), items[Items::TUNGSTEN as usize].localized_name.clone(), items[Items::TUNGSTEN as usize].color, registry);
             b.kind = BlockKind::OverlayFloor;
             b.kind = BlockKind::OreBlock;
-            b.item_drop = Some(Items::TUNGSTEN);
+            b.item_drop = Some(registry.item_builtin_reference(Items::TUNGSTEN));
             b.use_color = false;
             b.use_color = true;
             b.variants = 3;
@@ -4248,7 +4608,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1034:27"));
             registry.bind_block(reference.clone());
-            environment.definitions.insert(reference.object_id(), Definition::new(reference, EnvironmentBlock::OreBlock(config)));
+            let builtin_reference = reference.clone();
+            environment.definitions.insert(reference.object_id(), Definition::new(reference.clone(), EnvironmentBlock::OreBlock(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1041 — GenericCrafter
@@ -4268,26 +4630,27 @@ impl Blocks {
             b.has_items = true;
             b.subclass = Some("GenericCrafter".into());
             config.craft_effect = "pulverizeMedium".into();
-            config.output_items = Some(vec![ItemStack::new(Items::GRAPHITE, 1)]);
+            config.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 1));
             config.craft_time = 90.0;
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 75),
-                ItemStack::new(Items::LEAD, 30),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 75),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 30),
+            ]);
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                    Items::COAL,
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::COAL),
                     2,
-                )])));
+                )]))));
             config.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1041:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Crafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1053 — GenericCrafter
@@ -4310,32 +4673,33 @@ impl Blocks {
             b.has_power = true;
             b.subclass = Some("GenericCrafter".into());
             config.craft_effect = "pulverizeMedium".into();
-            config.output_items = Some(vec![ItemStack::new(Items::GRAPHITE, 2)]);
+            config.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 2));
             config.craft_time = 30.0;
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TITANIUM, 100),
-                ItemStack::new(Items::SILICON, 25),
-                ItemStack::new(Items::LEAD, 100),
-                ItemStack::new(Items::GRAPHITE, 50),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 25),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 50),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.8, 0.0, false)));
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                    Items::COAL,
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::COAL),
                     3,
-                )])));
+                )]))));
             b
-                .add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::WATER, 0.1)));
+                .add_consumer(Consumer::Liquid(ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::WATER), 0.1)));
             config.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1053:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Crafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1070 — GenericCrafter
@@ -4358,7 +4722,7 @@ impl Blocks {
             b.ambient_sound_volume = 0.07;
             b.subclass = Some("GenericCrafter".into());
             config.craft_effect = "smeltsmoke".into();
-            config.output_items = Some(vec![ItemStack::new(Items::SILICON, 1)]);
+            config.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::SILICON), 1));
             config.craft_time = 40.0;
             config.drawer = Drawer::multi(vec![
                 DrawDefault::default().into(),
@@ -4366,24 +4730,26 @@ impl Blocks {
             ]);
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 30),
-                ItemStack::new(Items::LEAD, 25),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 25),
+            ]);
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                    ItemStack::new(Items::COAL, 1),
-                    ItemStack::new(Items::SAND, 2),
-                ])));
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                    ItemStackRef::from_item(registry.item_reference(Items::COAL), 1),
+                    ItemStackRef::from_item(registry.item_reference(Items::SAND), 2),
+                ]))));
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.50, 0.0, false)));
             config.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1070:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Crafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1086 — AttributeCrafter
@@ -4407,7 +4773,7 @@ impl Blocks {
             b.ambient_sound_volume = 0.07;
             b.subclass = Some("AttributeCrafter".into());
             config.crafter.craft_effect = "smeltsmoke".into();
-            config.crafter.output_items = Some(vec![ItemStack::new(Items::SILICON, 8)]);
+            config.crafter.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::SILICON), 8));
             config.crafter.craft_time = 90.0;
             config.boost_scale = 0.15;
             config.output_scale = 0.15;
@@ -4417,27 +4783,29 @@ impl Blocks {
             ]);
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TITANIUM, 120),
-                ItemStack::new(Items::METAGLASS, 80),
-                ItemStack::new(Items::PLASTANIUM, 35),
-                ItemStack::new(Items::SILICON, 60),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 120),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 35),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 60),
+            ]);
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                    ItemStack::new(Items::COAL, 4),
-                    ItemStack::new(Items::SAND, 6),
-                    ItemStack::new(Items::PYRATITE, 1),
-                ])));
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                    ItemStackRef::from_item(registry.item_reference(Items::COAL), 4),
+                    ItemStackRef::from_item(registry.item_reference(Items::SAND), 6),
+                    ItemStackRef::from_item(registry.item_reference(Items::PYRATITE), 1),
+                ]))));
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(4.0, 0.0, false)));
             config.crafter.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1086:27"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::AttributeCrafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::AttributeCrafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1105 — GenericCrafter
@@ -4460,7 +4828,7 @@ impl Blocks {
             b.ambient_sound_volume = 0.07;
             b.subclass = Some("GenericCrafter".into());
             config.craft_effect = "smeltsmoke".into();
-            config.output_items = Some(vec![ItemStack::new(Items::METAGLASS, 1)]);
+            config.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 1));
             config.craft_time = 30.0;
             config.drawer = Drawer::multi(vec![
                 DrawDefault::default().into(),
@@ -4468,25 +4836,27 @@ impl Blocks {
             ]);
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 60),
-                ItemStack::new(Items::GRAPHITE, 30),
-                ItemStack::new(Items::LEAD, 30),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 60),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 30),
+            ]);
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                    ItemStack::new(Items::LEAD, 1),
-                    ItemStack::new(Items::SAND, 1),
-                ])));
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                    ItemStackRef::from_item(registry.item_reference(Items::LEAD), 1),
+                    ItemStackRef::from_item(registry.item_reference(Items::SAND), 1),
+                ]))));
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.60, 0.0, false)));
             config.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1105:16"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Crafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1120 — GenericCrafter
@@ -4510,7 +4880,7 @@ impl Blocks {
             b.has_liquids = true;
             b.subclass = Some("GenericCrafter".into());
             config.craft_time = 60.0;
-            config.output_items = Some(vec![ItemStack::new(Items::PLASTANIUM, 1)]);
+            config.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 1));
             config.craft_effect = "formsmoke".into();
             config.update_effect = "plasticburn".into();
             config.drawer = Drawer::multi(vec![
@@ -4519,28 +4889,29 @@ impl Blocks {
             ]);
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 80),
-                ItemStack::new(Items::LEAD, 115),
-                ItemStack::new(Items::GRAPHITE, 60),
-                ItemStack::new(Items::TITANIUM, 80),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 115),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 60),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 80),
+            ]);
             b
-                .add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::OIL, 0.25)));
+                .add_consumer(Consumer::Liquid(ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::OIL), 0.25)));
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(3.0, 0.0, false)));
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                    Items::TITANIUM,
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::TITANIUM),
                     2,
-                )])));
+                )]))));
             config.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1120:32"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Crafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1138 — GenericCrafter
@@ -4564,7 +4935,7 @@ impl Blocks {
             b.item_capacity = 30;
             b.subclass = Some("GenericCrafter".into());
             config.craft_effect = "smeltsmoke".into();
-            config.output_items = Some(vec![ItemStack::new(Items::PHASE_FABRIC, 1)]);
+            config.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 1));
             config.craft_time = 120.0;
             config.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
@@ -4573,25 +4944,27 @@ impl Blocks {
             ]);
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 130),
-                ItemStack::new(Items::LEAD, 120),
-                ItemStack::new(Items::THORIUM, 75),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 130),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 120),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 75),
+            ]);
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                    ItemStack::new(Items::THORIUM, 4),
-                    ItemStack::new(Items::SAND, 10),
-                ])));
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                    ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 4),
+                    ItemStackRef::from_item(registry.item_reference(Items::SAND), 10),
+                ]))));
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(5.0, 0.0, false)));
             config.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1138:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Crafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1156 — GenericCrafter
@@ -4612,7 +4985,7 @@ impl Blocks {
             b.item_capacity = 20;
             b.subclass = Some("GenericCrafter".into());
             config.craft_effect = "smeltsmoke".into();
-            config.output_items = Some(vec![ItemStack::new(Items::SURGE_ALLOY, 1)]);
+            config.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 1));
             config.craft_time = 75.0;
             config.drawer = Drawer::multi(vec![
                 DrawDefault::default().into(),
@@ -4620,27 +4993,29 @@ impl Blocks {
             ]);
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 80),
-                ItemStack::new(Items::LEAD, 80),
-                ItemStack::new(Items::THORIUM, 70),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 70),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(4.0, 0.0, false)));
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                    ItemStack::new(Items::COPPER, 3),
-                    ItemStack::new(Items::LEAD, 4),
-                    ItemStack::new(Items::TITANIUM, 2),
-                    ItemStack::new(Items::SILICON, 3),
-                ])));
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                    ItemStackRef::from_item(registry.item_reference(Items::COPPER), 3),
+                    ItemStackRef::from_item(registry.item_reference(Items::LEAD), 4),
+                    ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 2),
+                    ItemStackRef::from_item(registry.item_reference(Items::SILICON), 3),
+                ]))));
             config.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1156:24"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Crafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1170 — GenericCrafter
@@ -4666,42 +5041,43 @@ impl Blocks {
             b.env_enabled = env::ANY;
             b.draw_liquid_light = true;
             b.liquid_capacity = 36.0;
-            b.light_liquid = Some(Liquids::CRYOFLUID);
+            b.light_liquid = Some(registry.liquid_builtin_reference(Liquids::CRYOFLUID));
             b.subclass = Some("GenericCrafter".into());
-            config.output_liquids = Some(vec![LiquidStack::new(Liquids::CRYOFLUID, 12.0 / 60.0)]);
+            config.output_liquids = Some(vec![LiquidStack::new(registry.liquid_builtin_reference(Liquids::CRYOFLUID), 12.0 / 60.0)]);
             config.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
-                DrawLiquidTile::new(Liquids::WATER).into(),
-                DrawLiquidTile::new(Liquids::CRYOFLUID).into(),
+                DrawLiquidTile::new(registry.liquid_builtin_reference(Liquids::WATER)).into(),
+                DrawLiquidTile::new(registry.liquid_builtin_reference(Liquids::CRYOFLUID)).into(),
                 DrawDefault::default().into(),
             ]);
             config.craft_time = 120.0;
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 65),
-                ItemStack::new(Items::SILICON, 40),
-                ItemStack::new(Items::TITANIUM, 60),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 65),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 60),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.0, 0.0, false)));
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                    Items::TITANIUM,
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::TITANIUM),
                     1,
-                )])));
+                )]))));
             b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                    Liquids::WATER,
+                    registry.liquid_builtin_reference(Liquids::WATER),
                     12.0 / 60.0,
                 )));
             config.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1170:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Crafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1191 — GenericCrafter
@@ -4724,28 +5100,30 @@ impl Blocks {
             b.ambient_sound = "loopMachineSpin".into();
             b.ambient_sound_volume = 0.1;
             b.subclass = Some("GenericCrafter".into());
-            config.output_items = Some(vec![ItemStack::new(Items::PYRATITE, 1)]);
+            config.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::PYRATITE), 1));
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 50),
-                ItemStack::new(Items::LEAD, 25),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 25),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.20, 0.0, false)));
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                    ItemStack::new(Items::COAL, 1),
-                    ItemStack::new(Items::LEAD, 2),
-                    ItemStack::new(Items::SAND, 2),
-                ])));
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                    ItemStackRef::from_item(registry.item_reference(Items::COAL), 1),
+                    ItemStackRef::from_item(registry.item_reference(Items::LEAD), 2),
+                    ItemStackRef::from_item(registry.item_reference(Items::SAND), 2),
+                ]))));
             config.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1191:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Crafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1206 — GenericCrafter
@@ -4768,27 +5146,29 @@ impl Blocks {
             b.ambient_sound = "loopMachineSpin".into();
             b.ambient_sound_volume = 0.12;
             b.subclass = Some("GenericCrafter".into());
-            config.output_items = Some(vec![ItemStack::new(Items::BLAST_COMPOUND, 1)]);
+            config.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::BLAST_COMPOUND), 1));
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 30),
-                ItemStack::new(Items::TITANIUM, 20),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 20),
+            ]);
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                    ItemStack::new(Items::PYRATITE, 1),
-                    ItemStack::new(Items::SPORE_POD, 1),
-                ])));
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                    ItemStackRef::from_item(registry.item_reference(Items::PYRATITE), 1),
+                    ItemStackRef::from_item(registry.item_reference(Items::SPORE_POD), 1),
+                ]))));
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.40, 0.0, false)));
             config.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1206:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Crafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1220 — GenericCrafter
@@ -4808,7 +5188,7 @@ impl Blocks {
             b.has_liquids = true;
             b.has_power = true;
             b.subclass = Some("GenericCrafter".into());
-            config.output_liquids = Some(vec![LiquidStack::new(Liquids::SLAG, 12.0 / 60.0)]);
+            config.output_liquids = Some(vec![LiquidStack::new(registry.liquid_builtin_reference(Liquids::SLAG), 12.0 / 60.0)]);
             config.craft_time = 10.0;
             config.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
@@ -4817,25 +5197,26 @@ impl Blocks {
             ]);
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 30),
-                ItemStack::new(Items::LEAD, 35),
-                ItemStack::new(Items::GRAPHITE, 45),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 35),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 45),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.0, 0.0, false)));
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                    Items::SCRAP,
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::SCRAP),
                     1,
-                )])));
+                )]))));
             config.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1220:18"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Crafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1233 — Separator
@@ -4851,12 +5232,12 @@ impl Blocks {
             b.has_power = true;
             b.size = 2;
             b.subclass = Some("Separator".into());
-            config.results = vec![
-                ItemStack::new(Items::COPPER, 5),
-                ItemStack::new(Items::LEAD, 3),
-                ItemStack::new(Items::GRAPHITE, 2),
-                ItemStack::new(Items::TITANIUM, 2),
-            ];
+            config.results = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 5),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 3),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 2),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 2),
+            ]);
             config.craft_time = 35.0;
             config.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
@@ -4871,30 +5252,27 @@ impl Blocks {
             ]);
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 30),
-                ItemStack::new(Items::TITANIUM, 25),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 25),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.1, 0.0, false)));
             b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                    Liquids::SLAG,
+                    registry.liquid_builtin_reference(Liquids::SLAG),
                     4.0 / 60.0,
                 )));
             initialize(&mut b, items, liquids);
             config.consumed_items = b
-                .find_consumer(|consumer| matches!(consumer, Consumer::Items(_)))
-                .map(|consumer| {
-                    let consumer = consumer.borrow();
-                    let Consumer::Items(items) = &*consumer else { unreachable!() };
-                    items.items.clone()
-                });
+                .find_consumer(|consumer| matches!(consumer, Consumer::Items(_)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1233:21"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Separator(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Separator(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1251 — Separator
@@ -4911,12 +5289,12 @@ impl Blocks {
             b.size = 3;
             b.item_capacity = 20;
             b.subclass = Some("Separator".into());
-            config.results = vec![
-                ItemStack::new(Items::SAND, 2),
-                ItemStack::new(Items::GRAPHITE, 1),
-                ItemStack::new(Items::TITANIUM, 1),
-                ItemStack::new(Items::THORIUM, 1),
-            ];
+            config.results = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SAND), 2),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 1),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 1),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 1),
+            ]);
             config.craft_time = 15.0;
             config.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
@@ -4931,34 +5309,30 @@ impl Blocks {
             ]);
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::PLASTANIUM, 40),
-                ItemStack::new(Items::TITANIUM, 100),
-                ItemStack::new(Items::SILICON, 150),
-                ItemStack::new(Items::THORIUM, 80),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 80),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(4.0, 0.0, false)));
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                    Items::SCRAP,
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::SCRAP),
                     1,
-                )])));
+                )]))));
             b
-                .add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::SLAG, 0.12)));
+                .add_consumer(Consumer::Liquid(ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::SLAG), 0.12)));
             initialize(&mut b, items, liquids);
             config.consumed_items = b
-                .find_consumer(|consumer| matches!(consumer, Consumer::Items(_)))
-                .map(|consumer| {
-                    let consumer = consumer.borrow();
-                    let Consumer::Items(items) = &*consumer else { unreachable!() };
-                    items.items.clone()
-                });
+                .find_consumer(|consumer| matches!(consumer, Consumer::Items(_)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1251:24"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Separator(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Separator(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1271 — GenericCrafter
@@ -4981,7 +5355,7 @@ impl Blocks {
             b.has_power = true;
             b.subclass = Some("GenericCrafter".into());
             config.craft_time = 20.0;
-            config.output_liquids = Some(vec![LiquidStack::new(Liquids::OIL, 18.0 / 60.0)]);
+            config.output_liquids = Some(vec![LiquidStack::new(registry.liquid_builtin_reference(Liquids::OIL), 18.0 / 60.0)]);
             config.craft_effect = "none".into();
             config.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
@@ -4996,24 +5370,25 @@ impl Blocks {
             ]);
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 35),
-                ItemStack::new(Items::SILICON, 30),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 35),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 30),
+            ]);
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                    Items::SPORE_POD,
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::SPORE_POD),
                     1,
-                )])));
+                )]))));
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.7, 0.0, false)));
             config.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1271:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Crafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1295 — GenericCrafter
@@ -5034,7 +5409,7 @@ impl Blocks {
             b.ambient_sound = "loopGrind".into();
             b.ambient_sound_volume = 0.025;
             b.subclass = Some("GenericCrafter".into());
-            config.output_items = Some(vec![ItemStack::new(Items::SAND, 1)]);
+            config.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::SAND), 1));
             config.craft_effect = "pulverize".into();
             config.craft_time = 40.0;
             config.update_effect = "pulverizeSmall".into();
@@ -5050,24 +5425,25 @@ impl Blocks {
             ]);
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 30),
-                ItemStack::new(Items::LEAD, 25),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 25),
+            ]);
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                    Items::SCRAP,
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::SCRAP),
                     1,
-                )])));
+                )]))));
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.50, 0.0, false)));
             config.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1295:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Crafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1313 — GenericCrafter
@@ -5090,26 +5466,28 @@ impl Blocks {
             b.rotate_draw = false;
             b.subclass = Some("GenericCrafter".into());
             config.craft_effect = "coalSmeltsmoke".into();
-            config.output_items = Some(vec![ItemStack::new(Items::COAL, 1)]);
+            config.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::COAL), 1));
             config.craft_time = 30.0;
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TITANIUM, 20),
-                ItemStack::new(Items::GRAPHITE, 40),
-                ItemStack::new(Items::LEAD, 30),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 20),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 30),
+            ]);
             b
-                .add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::OIL, 0.1)));
+                .add_consumer(Consumer::Liquid(ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::OIL), 0.1)));
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.7, 0.0, false)));
             config.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1313:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Crafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1326 — Incinerator
@@ -5126,18 +5504,20 @@ impl Blocks {
             b.subclass = Some("Incinerator".into());
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 5),
-                ItemStack::new(Items::LEAD, 15),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 5),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 15),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.50, 0.0, false)));
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1326:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Incinerator(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Incinerator(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1335 — GenericCrafter
@@ -5160,15 +5540,15 @@ impl Blocks {
             b.env_disabled = env::NONE;
             b.item_capacity = 30;
             b.fog_radius = 3;
-            b.research_cost = Some(vec![
-                ItemStack::new(Items::BERYLLIUM, 150),
-                ItemStack::new(Items::GRAPHITE, 50),
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 50),
             ]);
             b.ambient_sound = "loopSmelter".into();
             b.ambient_sound_volume = 0.12;
             b.subclass = Some("GenericCrafter".into());
             config.craft_effect = "none".into();
-            config.output_items = Some(vec![ItemStack::new(Items::SILICON, 4)]);
+            config.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::SILICON), 4));
             config.craft_time = 50.0;
             config.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
@@ -5177,24 +5557,26 @@ impl Blocks {
             ]);
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::BERYLLIUM, 70),
-                ItemStack::new(Items::GRAPHITE, 80),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 70),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 80),
+            ]);
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                    ItemStack::new(Items::GRAPHITE, 1),
-                    ItemStack::new(Items::SAND, 4),
-                ])));
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                    ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 1),
+                    ItemStackRef::from_item(registry.item_reference(Items::SAND), 4),
+                ]))));
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(5.0, 0.0, false)));
             config.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1335:29"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Crafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1356 — GenericCrafter
@@ -5225,7 +5607,7 @@ impl Blocks {
             config.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
                 {
-                    let mut draw = DrawLiquidTile::new(Liquids::WATER);
+                    let mut draw = DrawLiquidTile::new(registry.liquid_builtin_reference(Liquids::WATER));
                     draw.padding = 2.0;
                     draw.into()
                 },
@@ -5251,21 +5633,21 @@ impl Blocks {
                 },
             ]);
             config.output_liquids = Some(vec![
-                LiquidStack::new(Liquids::OZONE, 4.0 / 60.0),
-                LiquidStack::new(Liquids::HYDROGEN, 6.0 / 60.0),
+                LiquidStack::new(registry.liquid_builtin_reference(Liquids::OZONE), 4.0 / 60.0),
+                LiquidStack::new(registry.liquid_builtin_reference(Liquids::HYDROGEN), 6.0 / 60.0),
             ]);
             config.liquid_output_directions = vec![1, 3];
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 50),
-                ItemStack::new(Items::GRAPHITE, 40),
-                ItemStack::new(Items::BERYLLIUM, 130),
-                ItemStack::new(Items::TUNGSTEN, 80),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 130),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 80),
+            ]);
             b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                    Liquids::WATER,
+                    registry.liquid_builtin_reference(Liquids::WATER),
                     10.0 / 60.0,
                 )));
             b
@@ -5274,9 +5656,11 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1356:24"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Crafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1400 — HeatCrafter
@@ -5299,16 +5683,16 @@ impl Blocks {
             b.liquid_capacity = 60.0;
             b.ambient_sound = "loopExtract".into();
             b.ambient_sound_volume = 0.06;
-            b.research_cost = Some(vec![
-                ItemStack::new(Items::SILICON, 2000),
-                ItemStack::new(Items::OXIDE, 900),
-                ItemStack::new(Items::BERYLLIUM, 2400),
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 2000),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 900),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 2400),
             ]);
             b.subclass = Some("HeatCrafter".into());
             config.crafter.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
                 {
-                    let mut draw = DrawLiquidTile::new(Liquids::NITROGEN);
+                    let mut draw = DrawLiquidTile::new(registry.liquid_builtin_reference(Liquids::NITROGEN));
                     draw.padding = 4.1;
                     draw.into()
                 },
@@ -5328,23 +5712,25 @@ impl Blocks {
             config.max_efficiency = 1.0;
             config.heat_requirement = 24.0;
             config.crafter.output_liquids =
-                Some(vec![LiquidStack::new(Liquids::NITROGEN, 16.0 / 60.0)]);
+                Some(vec![LiquidStack::new(registry.liquid_builtin_reference(Liquids::NITROGEN), 16.0 / 60.0)]);
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::OXIDE, 60),
-                ItemStack::new(Items::BERYLLIUM, 180),
-                ItemStack::new(Items::SILICON, 150),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 60),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 180),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 150),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(2.0, 0.0, false)));
             config.crafter.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1400:35"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatCrafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::HeatCrafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1429 — HeatProducer
@@ -5373,7 +5759,7 @@ impl Blocks {
             b.region_rotated1 = 2;
             b.liquid_capacity = 30.0;
             b.subclass = Some("HeatProducer".into());
-            config.crafter.output_items = Some(vec![ItemStack::new(Items::OXIDE, 1)]);
+            config.crafter.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 1));
             config.crafter.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
                 DrawLiquidRegion::default().into(),
@@ -5384,31 +5770,32 @@ impl Blocks {
             config.heat_output = 5.0;
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TUNGSTEN, 120),
-                ItemStack::new(Items::GRAPHITE, 80),
-                ItemStack::new(Items::SILICON, 100),
-                ItemStack::new(Items::BERYLLIUM, 120),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 120),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 120),
+            ]);
             b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                    Liquids::OZONE,
+                    registry.liquid_builtin_reference(Liquids::OZONE),
                     2.0 / 60.0,
                 )));
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                    Items::BERYLLIUM,
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM),
                     1,
-                )])));
+                )]))));
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.5, 0.0, false)));
             config.crafter.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1429:28"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatProducer(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::HeatProducer(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1452 — HeatProducer
@@ -5447,20 +5834,22 @@ impl Blocks {
             config.heat_output = 3.0;
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TUNGSTEN, 30),
-                ItemStack::new(Items::OXIDE, 30),
-                ItemStack::new(Items::BERYLLIUM, 30),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 30),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(100.0 / 60.0, 0.0, false)));
             config.crafter.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1452:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatProducer(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::HeatProducer(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1467 — HeatProducer
@@ -5488,38 +5877,40 @@ impl Blocks {
             b.rotate_draw = false;
             b.region_rotated1 = 1;
             b.ambient_sound = "loopHum".into();
-            b.research_cost = Some(vec![
-                ItemStack::new(Items::TUNGSTEN, 1200),
-                ItemStack::new(Items::OXIDE, 900),
-                ItemStack::new(Items::BERYLLIUM, 2400),
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 1200),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 900),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 2400),
             ]);
             b.subclass = Some("HeatProducer".into());
             config.crafter.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
-                DrawLiquidTile::new(Liquids::SLAG).into(),
+                DrawLiquidTile::new(registry.liquid_builtin_reference(Liquids::SLAG)).into(),
                 DrawDefault::default().into(),
                 DrawHeatOutput::default().into(),
             ]);
             config.heat_output = 8.0;
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TUNGSTEN, 50),
-                ItemStack::new(Items::OXIDE, 20),
-                ItemStack::new(Items::BERYLLIUM, 20),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 20),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 20),
+            ]);
             b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                    Liquids::SLAG,
+                    registry.liquid_builtin_reference(Liquids::SLAG),
                     40.0 / 60.0,
                 )));
             config.crafter.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1467:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatProducer(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::HeatProducer(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1485 — HeatProducer
@@ -5555,23 +5946,24 @@ impl Blocks {
             config.crafter.craft_time = 60.0 * 8.0;
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::OXIDE, 30),
-                ItemStack::new(Items::CARBIDE, 30),
-                ItemStack::new(Items::BERYLLIUM, 30),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 30),
+            ]);
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                    Items::PHASE_FABRIC,
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC),
                     1,
-                )])));
+                )]))));
             config.crafter.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1485:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatProducer(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::HeatProducer(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1496 — HeatConductor
@@ -5597,16 +5989,18 @@ impl Blocks {
             ]);
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TUNGSTEN, 10),
-                ItemStack::new(Items::GRAPHITE, 10),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 10),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 10),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1496:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatConductor(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::HeatConductor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1507 — HeatConductor
@@ -5632,19 +6026,21 @@ impl Blocks {
             ]);
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SURGE_ALLOY, 3),
-                ItemStack::new(Items::GRAPHITE, 8),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 3),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 8),
+            ]);
             b
                 .research_cost_multipliers
-                .insert(Items::GRAPHITE, 7.0);
+                .insert(registry.item_reference(Items::GRAPHITE), 7.0);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1507:31"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatConductor(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::HeatConductor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1519 — HeatConductor
@@ -5683,16 +6079,18 @@ impl Blocks {
             config.split_heat = true;
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TUNGSTEN, 15),
-                ItemStack::new(Items::GRAPHITE, 10),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 15),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 10),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1519:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatConductor(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::HeatConductor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1531 — ItemIncinerator
@@ -5706,15 +6104,17 @@ impl Blocks {
             b.subclass = Some("ItemIncinerator".into());
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::TUNGSTEN, 15)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 15)]);
             b
-                .add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::SLAG, 0.0)));
+                .add_consumer(Consumer::Liquid(ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::SLAG), 0.0)));
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1531:27"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::ItemIncinerator(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::ItemIncinerator(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1537 — HeatCrafter
@@ -5738,7 +6138,7 @@ impl Blocks {
             b.ambient_sound_volume = 0.09;
             b.subclass = Some("HeatCrafter".into());
             config.crafter.craft_effect = "none".into();
-            config.crafter.output_items = Some(vec![ItemStack::new(Items::CARBIDE, 1)]);
+            config.crafter.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 1));
             config.crafter.craft_time = 60.0 * 2.25 / 4.0;
             config.crafter.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
@@ -5750,25 +6150,27 @@ impl Blocks {
             config.max_efficiency = 1.0;
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TUNGSTEN, 110),
-                ItemStack::new(Items::THORIUM, 150),
-                ItemStack::new(Items::OXIDE, 60),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 110),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 60),
+            ]);
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                    ItemStack::new(Items::TUNGSTEN, 2),
-                    ItemStack::new(Items::GRAPHITE, 3),
-                ])));
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                    ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 2),
+                    ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 3),
+                ]))));
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(2.0, 0.0, false)));
             config.crafter.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1537:27"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatCrafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::HeatCrafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1556 — GenericCrafter
@@ -5790,7 +6192,7 @@ impl Blocks {
             config.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
                 {
-                    let mut draw = DrawLiquidRegion::new(Liquids::SLAG);
+                    let mut draw = DrawLiquidRegion::new(registry.liquid_builtin_reference(Liquids::SLAG));
                     draw.alpha = 0.7;
                     draw.into()
                 },
@@ -5842,34 +6244,35 @@ impl Blocks {
                 DrawDefault::default().into(),
             ]);
             config.craft_time = 60.0 * 2.0;
-            config.output_liquids = Some(vec![LiquidStack::new(Liquids::GALLIUM, 1.0 / 60.0)]);
+            config.output_liquids = Some(vec![LiquidStack::new(registry.liquid_builtin_reference(Liquids::GALLIUM), 1.0 / 60.0)]);
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::DebugOnly;
-            b.requirements = vec![
-                ItemStack::new(Items::CARBIDE, 70),
-                ItemStack::new(Items::GRAPHITE, 60),
-                ItemStack::new(Items::SILICON, 40),
-                ItemStack::new(Items::OXIDE, 40),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 70),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 60),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 40),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(2.0 / 60.0, 0.0, false)));
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                    Items::SAND,
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::SAND),
                     1,
-                )])));
+                )]))));
             b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                    Liquids::SLAG,
+                    registry.liquid_builtin_reference(Liquids::SLAG),
                     40.0 / 60.0,
                 )));
             config.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1556:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Crafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Crafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1587 — HeatCrafter
@@ -5894,7 +6297,7 @@ impl Blocks {
             config.heat_requirement = 40.0;
             config.max_efficiency = 1.0;
             config.crafter.craft_time = 60.0 * 3.0 / 4.0;
-            config.crafter.output_items = Some(vec![ItemStack::new(Items::SURGE_ALLOY, 1)]);
+            config.crafter.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 1));
             config.crafter.craft_effect = "block-effect-4e03d7783ad581a4".into();
             config.crafter.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
@@ -5910,7 +6313,7 @@ impl Blocks {
                     draw.amount = 3;
                     draw.into()
                 },
-                DrawLiquidRegion::new(Liquids::SLAG).into(),
+                DrawLiquidRegion::new(registry.liquid_builtin_reference(Liquids::SLAG)).into(),
                 DrawDefault::default().into(),
                 DrawHeatInput::default().into(),
                 {
@@ -5927,20 +6330,19 @@ impl Blocks {
             ]);
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 100),
-                ItemStack::new(Items::GRAPHITE, 80),
-                ItemStack::new(Items::TUNGSTEN, 80),
-                ItemStack::new(Items::OXIDE, 80),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 80),
+            ]);
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                    Items::SILICON,
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::SILICON),
                     3,
-                )])));
+                )]))));
             b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                    Liquids::SLAG,
+                    registry.liquid_builtin_reference(Liquids::SLAG),
                     160.0 / 60.0,
                 )));
             b
@@ -5949,9 +6351,11 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1587:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatCrafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::HeatCrafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1623 — HeatCrafter
@@ -5976,7 +6380,7 @@ impl Blocks {
             config.max_efficiency = 1.0;
             config.crafter.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
-                DrawLiquidTile::new(Liquids::CYANOGEN).into(),
+                DrawLiquidTile::new(registry.liquid_builtin_reference(Liquids::CYANOGEN)).into(),
                 {
                     let mut draw = DrawParticles::default();
                     draw.color = Color::rgba8888(0x89e8b6ff);
@@ -5998,35 +6402,36 @@ impl Blocks {
                 },
             ]);
             config.crafter.output_liquids =
-                Some(vec![LiquidStack::new(Liquids::CYANOGEN, 12.0 / 60.0)]);
+                Some(vec![LiquidStack::new(registry.liquid_builtin_reference(Liquids::CYANOGEN), 12.0 / 60.0)]);
             config.crafter.craft_time = 80.0 / 4.0;
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::CARBIDE, 80),
-                ItemStack::new(Items::SILICON, 120),
-                ItemStack::new(Items::BERYLLIUM, 140),
-                ItemStack::new(Items::OXIDE, 40),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 120),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 140),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 40),
+            ]);
             b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                    Liquids::ARKYCITE,
+                    registry.liquid_builtin_reference(Liquids::ARKYCITE),
                     160.0 / 60.0,
                 )));
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                    Items::GRAPHITE,
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE),
                     1,
-                )])));
+                )]))));
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(2.0, 0.0, false)));
             config.crafter.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1623:31"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatCrafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::HeatCrafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1655 — HeatCrafter
@@ -6051,7 +6456,7 @@ impl Blocks {
             config.heat_requirement = 32.0;
             config.max_efficiency = 1.0;
             config.crafter.craft_time = 60.0 * 2.0 / 4.0;
-            config.crafter.output_items = Some(vec![ItemStack::new(Items::PHASE_FABRIC, 1)]);
+            config.crafter.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 1));
             config.crafter.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
                 {
@@ -6080,20 +6485,20 @@ impl Blocks {
             ]);
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::CARBIDE, 90),
-                ItemStack::new(Items::SILICON, 100),
-                ItemStack::new(Items::THORIUM, 100),
-                ItemStack::new(Items::TUNGSTEN, 200),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 90),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 200),
+            ]);
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                    ItemStack::new(Items::THORIUM, 2),
-                    ItemStack::new(Items::SAND, 6),
-                ])));
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                    ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 2),
+                    ItemStackRef::from_item(registry.item_reference(Items::SAND), 6),
+                ]))));
             b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                    Liquids::OZONE,
+                    registry.liquid_builtin_reference(Liquids::OZONE),
                     8.0 / 60.0,
                 )));
             b
@@ -6102,9 +6507,11 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1655:28"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatCrafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::HeatCrafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1689 — HeatProducer
@@ -6130,32 +6537,33 @@ impl Blocks {
             b.subclass = Some("HeatProducer".into());
             config.crafter.craft_time = 60.0 * 10.0;
             config.crafter.craft_effect = "block-effect-92d9c8b88fe3cf9a".into();
-            config.crafter.output_items = Some(vec![ItemStack::new(Items::FISSILE_MATTER, 1)]);
+            config.crafter.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::FISSILE_MATTER), 1));
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::DebugOnly;
-            b.requirements = vec![
-                ItemStack::new(Items::OXIDE, 70),
-                ItemStack::new(Items::GRAPHITE, 20),
-                ItemStack::new(Items::CARBIDE, 10),
-                ItemStack::new(Items::THORIUM, 80),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 70),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 20),
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 10),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 80),
+            ]);
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                    Items::THORIUM,
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::THORIUM),
                     3,
-                )])));
+                )]))));
             b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                    Liquids::NITROGEN,
+                    registry.liquid_builtin_reference(Liquids::NITROGEN),
                     1.0 / 60.0,
                 )));
             config.crafter.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1689:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatProducer(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::HeatProducer(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1708 — Wall
@@ -6176,12 +6584,14 @@ impl Blocks {
             b.subclass = Some("Wall".into());
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::COPPER, 6)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::COPPER), 6)]);
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1708:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1714 — Wall
@@ -6203,12 +6613,14 @@ impl Blocks {
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements =
-                ItemStack::mult(&all[Self::COPPER_WALL as usize].requirements, 4.0);
+                ItemStackRef::mult(&all[Self::COPPER_WALL as usize].requirements, 4.0, &registry.item_builtin_reference(Items::COPPER));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1714:27"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1720 — Wall
@@ -6228,12 +6640,14 @@ impl Blocks {
             b.subclass = Some("Wall".into());
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::TITANIUM, 6)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 6)]);
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1720:24"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1725 — Wall
@@ -6255,12 +6669,14 @@ impl Blocks {
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements =
-                ItemStack::mult(&all[Self::TITANIUM_WALL as usize].requirements, 4.0);
+                ItemStackRef::mult(&all[Self::TITANIUM_WALL as usize].requirements, 4.0, &registry.item_builtin_reference(Items::COPPER));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1725:29"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1731 — Wall
@@ -6283,15 +6699,17 @@ impl Blocks {
             b.subclass = Some("Wall".into());
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::PLASTANIUM, 5),
-                ItemStack::new(Items::METAGLASS, 2),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 5),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 2),
+            ]);
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1731:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1739 — Wall
@@ -6316,12 +6734,14 @@ impl Blocks {
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements =
-                ItemStack::mult(&all[Self::PLASTANIUM_WALL as usize].requirements, 4.0);
+                ItemStackRef::mult(&all[Self::PLASTANIUM_WALL as usize].requirements, 4.0, &registry.item_builtin_reference(Items::COPPER));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1739:31"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1748 — Wall
@@ -6341,12 +6761,14 @@ impl Blocks {
             b.subclass = Some("Wall".into());
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::THORIUM, 6)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 6)]);
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1748:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1753 — Wall
@@ -6368,12 +6790,14 @@ impl Blocks {
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements =
-                ItemStack::mult(&all[Self::THORIUM_WALL as usize].requirements, 4.0);
+                ItemStackRef::mult(&all[Self::THORIUM_WALL as usize].requirements, 4.0, &registry.item_builtin_reference(Items::COPPER));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1753:28"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1759 — Wall
@@ -6395,12 +6819,14 @@ impl Blocks {
             config.flash_hit = true;
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::PHASE_FABRIC, 6)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 6)]);
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1759:21"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1766 — Wall
@@ -6424,12 +6850,14 @@ impl Blocks {
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements =
-                ItemStack::mult(&all[Self::PHASE_WALL as usize].requirements, 4.0);
+                ItemStackRef::mult(&all[Self::PHASE_WALL as usize].requirements, 4.0, &registry.item_builtin_reference(Items::COPPER));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1766:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1774 — Wall
@@ -6450,12 +6878,14 @@ impl Blocks {
             config.lightning_chance = 0.05;
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::SURGE_ALLOY, 6)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 6)]);
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1774:21"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1780 — Wall
@@ -6478,12 +6908,14 @@ impl Blocks {
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements =
-                ItemStack::mult(&all[Self::SURGE_WALL as usize].requirements, 4.0);
+                ItemStackRef::mult(&all[Self::SURGE_WALL as usize].requirements, 4.0, &registry.item_builtin_reference(Items::COPPER));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1780:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1787 — Door
@@ -6506,13 +6938,15 @@ impl Blocks {
             b.subclass = Some("Door".into());
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TITANIUM, 6),
-                ItemStack::new(Items::SILICON, 4),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 6),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 4),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1787:16"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Door(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1792 — Door
@@ -6536,10 +6970,12 @@ impl Blocks {
             b.subclass = Some("Door".into());
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = ItemStack::mult(&all[Self::DOOR as usize].requirements, 4.0);
+            b.requirements = ItemStackRef::mult(&all[Self::DOOR as usize].requirements, 4.0, &registry.item_builtin_reference(Items::COPPER));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1792:21"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Door(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1800 — Wall
@@ -6561,12 +6997,14 @@ impl Blocks {
             b.subclass = Some("Wall".into());
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::SCRAP, 6)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::SCRAP), 6)]);
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1800:21"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1807 — Wall
@@ -6590,12 +7028,14 @@ impl Blocks {
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements =
-                ItemStack::mult(&all[Self::SCRAP_WALL as usize].requirements, 4.0);
+                ItemStackRef::mult(&all[Self::SCRAP_WALL as usize].requirements, 4.0, &registry.item_builtin_reference(Items::COPPER));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1807:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1815 — Wall
@@ -6619,12 +7059,14 @@ impl Blocks {
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements =
-                ItemStack::mult(&all[Self::SCRAP_WALL as usize].requirements, 9.0);
+                ItemStackRef::mult(&all[Self::SCRAP_WALL as usize].requirements, 9.0, &registry.item_builtin_reference(Items::COPPER));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1815:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1823 — Wall
@@ -6647,12 +7089,14 @@ impl Blocks {
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements =
-                ItemStack::mult(&all[Self::SCRAP_WALL as usize].requirements, 16.0);
+                ItemStackRef::mult(&all[Self::SCRAP_WALL as usize].requirements, 16.0, &registry.item_builtin_reference(Items::COPPER));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1823:29"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1830 — Thruster
@@ -6675,10 +7119,12 @@ impl Blocks {
             b.subclass = Some("Thruster".into());
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::SandboxOnly;
-            b.requirements = vec![ItemStack::new(Items::SCRAP, 96)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::SCRAP), 96)]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1830:20"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Thruster(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1836 — Wall
@@ -6700,12 +7146,14 @@ impl Blocks {
             b.subclass = Some("Wall".into());
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 6)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 6)]);
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1836:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1843 — Wall
@@ -6729,12 +7177,14 @@ impl Blocks {
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements =
-                ItemStack::mult(&all[Self::BERYLLIUM_WALL as usize].requirements, 4.0);
+                ItemStackRef::mult(&all[Self::BERYLLIUM_WALL as usize].requirements, 4.0, &registry.item_builtin_reference(Items::COPPER));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1843:30"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1851 — Wall
@@ -6756,12 +7206,14 @@ impl Blocks {
             b.subclass = Some("Wall".into());
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::TUNGSTEN, 6)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 6)]);
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1851:24"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1858 — Wall
@@ -6785,12 +7237,14 @@ impl Blocks {
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements =
-                ItemStack::mult(&all[Self::TUNGSTEN_WALL as usize].requirements, 4.0);
+                ItemStackRef::mult(&all[Self::TUNGSTEN_WALL as usize].requirements, 4.0, &registry.item_builtin_reference(Items::COPPER));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1858:29"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1866 — AutoDoor
@@ -6818,13 +7272,15 @@ impl Blocks {
             b.subclass = Some("AutoDoor".into());
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TUNGSTEN, 24),
-                ItemStack::new(Items::SILICON, 24),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 24),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 24),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1866:21"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::AutoDoor(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1873 — Wall
@@ -6842,24 +7298,26 @@ impl Blocks {
             b.env_enabled = env::ANY;
             b.health = 250 * 4;
             b.armor = 20.0;
-            b.research_cost = Some(vec![
-                ItemStack::new(Items::SURGE_ALLOY, 20),
-                ItemStack::new(Items::TUNGSTEN, 100),
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 20),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 100),
             ]);
             b.subclass = Some("Wall".into());
             config.lightning_chance = 0.05;
             config.lightning_damage = 30.0;
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SURGE_ALLOY, 6),
-                ItemStack::new(Items::TUNGSTEN, 2),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 6),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 2),
+            ]);
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1873:31"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1882 — Wall
@@ -6878,9 +7336,9 @@ impl Blocks {
             b.health = 250 * 4 * 4;
             b.armor = 20.0;
             b.size = 2;
-            b.research_cost = Some(vec![
-                ItemStack::new(Items::SURGE_ALLOY, 40),
-                ItemStack::new(Items::TUNGSTEN, 200),
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 200),
             ]);
             b.subclass = Some("Wall".into());
             config.lightning_chance = 0.05;
@@ -6888,12 +7346,14 @@ impl Blocks {
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements =
-                ItemStack::mult(&all[Self::REINFORCED_SURGE_WALL as usize].requirements, 4.0);
+                ItemStackRef::mult(&all[Self::REINFORCED_SURGE_WALL as usize].requirements, 4.0, &registry.item_builtin_reference(Items::COPPER));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1882:36"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1892 — Wall
@@ -6914,15 +7374,17 @@ impl Blocks {
             b.subclass = Some("Wall".into());
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::THORIUM, 6),
-                ItemStack::new(Items::CARBIDE, 6),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 6),
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 6),
+            ]);
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1892:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1898 — Wall
@@ -6945,12 +7407,14 @@ impl Blocks {
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements =
-                ItemStack::mult(&all[Self::CARBIDE_WALL as usize].requirements, 4.0);
+                ItemStackRef::mult(&all[Self::CARBIDE_WALL as usize].requirements, 4.0, &registry.item_builtin_reference(Items::COPPER));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1898:28"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Wall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1905 — ShieldWall
@@ -6978,18 +7442,20 @@ impl Blocks {
             config.wall.chance_deflect = 8.0;
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::PHASE_FABRIC, 20),
-                ItemStack::new(Items::SURGE_ALLOY, 12),
-                ItemStack::new(Items::BERYLLIUM, 12),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 20),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 12),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 12),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(3.0 / 60.0, 0.0, false)));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1905:24"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::ShieldWall(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1921 — MendProjector
@@ -7018,21 +7484,23 @@ impl Blocks {
             config.phase_range_boost = 20.0;
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 30),
-                ItemStack::new(Items::COPPER, 25),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 25),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.3, 0.0, false)));
             {
-                let mut c = ConsumeItems::new(vec![ItemStack::new(Items::SILICON, 1)]);
+                let mut c = ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::SILICON), 1)]));
                 c.base = c.base.boost();
                 b.add_consumer(Consumer::Items(c));
             }
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1921:18"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Mend(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1934 — MendProjector
@@ -7060,23 +7528,25 @@ impl Blocks {
             config.phase_boost = 15.0;
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 100),
-                ItemStack::new(Items::TITANIUM, 25),
-                ItemStack::new(Items::SILICON, 40),
-                ItemStack::new(Items::COPPER, 50),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 25),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 50),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.5, 0.0, false)));
             {
-                let mut c = ConsumeItems::new(vec![ItemStack::new(Items::PHASE_FABRIC, 1)]);
+                let mut c = ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 1)]));
                 c.base = c.base.boost();
                 b.add_consumer(Consumer::Items(c));
             }
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1934:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Mend(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1946 — OverdriveProjector
@@ -7100,23 +7570,25 @@ impl Blocks {
             b.subclass = Some("OverdriveProjector".into());
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 100),
-                ItemStack::new(Items::TITANIUM, 75),
-                ItemStack::new(Items::SILICON, 75),
-                ItemStack::new(Items::PLASTANIUM, 30),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 75),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 75),
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 30),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(3.50, 0.0, false)));
             {
-                let mut c = ConsumeItems::new(vec![ItemStack::new(Items::PHASE_FABRIC, 1)]);
+                let mut c = ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 1)]));
                 c.base = c.base.boost();
                 b.add_consumer(Consumer::Items(c));
             }
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1946:30"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Overdrive(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1954 — OverdriveProjector
@@ -7144,24 +7616,26 @@ impl Blocks {
             config.has_boost = false;
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 200),
-                ItemStack::new(Items::TITANIUM, 130),
-                ItemStack::new(Items::SILICON, 130),
-                ItemStack::new(Items::PLASTANIUM, 80),
-                ItemStack::new(Items::SURGE_ALLOY, 120),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 130),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 130),
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 120),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(10.0, 0.0, false)));
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                    ItemStack::new(Items::PHASE_FABRIC, 1),
-                    ItemStack::new(Items::SILICON, 1),
-                ])));
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                    ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 1),
+                    ItemStackRef::from_item(registry.item_reference(Items::SILICON), 1),
+                ]))));
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1954:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Overdrive(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1966 — ForceProjector
@@ -7188,7 +7662,7 @@ impl Blocks {
             config.cooldown_liquid = 1.2;
             config.cooldown_broken_base = 0.35;
             {
-                let c = ConsumeItems::new(vec![ItemStack::new(Items::PHASE_FABRIC, 1)]);
+                let c = ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 1)]));
                 let c = b.add_consumer(Consumer::Items(c));
                 {
                     let mut base = c.base_mut();
@@ -7199,18 +7673,20 @@ impl Blocks {
             }
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 100),
-                ItemStack::new(Items::TITANIUM, 75),
-                ItemStack::new(Items::SILICON, 125),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 75),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 125),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(4.0, 0.0, false)));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1966:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Force(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1980 — ShockMine
@@ -7227,13 +7703,15 @@ impl Blocks {
             b.subclass = Some("ShockMine".into());
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 25),
-                ItemStack::new(Items::SILICON, 12),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 25),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 12),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1980:21"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::ShockMine(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1990 — Radar
@@ -7248,22 +7726,24 @@ impl Blocks {
             b.fog_radius = 10;
             b.outline_color = Color::rgba8888(0x4a4b53ff);
             b.fog_radius = 34;
-            b.research_cost = Some(vec![
-                ItemStack::new(Items::SILICON, 70),
-                ItemStack::new(Items::GRAPHITE, 70),
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 70),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 70),
             ]);
             b.subclass = Some("Radar".into());
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::FogOnly;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 60),
-                ItemStack::new(Items::GRAPHITE, 50),
-                ItemStack::new(Items::BERYLLIUM, 10),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 60),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 10),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(0.6, 0.0, false)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1990:17"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Radar(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:1999 — BuildTurret
@@ -7278,21 +7758,23 @@ impl Blocks {
             b.subclass = Some("BuildTurret".into());
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 150),
-                ItemStack::new(Items::OXIDE, 40),
-                ItemStack::new(Items::THORIUM, 60),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 60),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(3.0, 0.0, false)));
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::NITROGEN,
+                registry.liquid_builtin_reference(Liquids::NITROGEN),
                 3.0 / 60.0,
             )));
             config.base.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:1999:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::BuildTurret(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2011 — RegenProjector
@@ -7316,25 +7798,27 @@ impl Blocks {
             b.subclass = Some("RegenProjector".into());
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 80),
-                ItemStack::new(Items::TUNGSTEN, 60),
-                ItemStack::new(Items::OXIDE, 40),
-                ItemStack::new(Items::BERYLLIUM, 80),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 60),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 80),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(1.0, 0.0, false)));
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::HYDROGEN,
+                registry.liquid_builtin_reference(Liquids::HYDROGEN),
                 1.0 / 60.0,
             )));
             {
-                let mut c = ConsumeItems::new(vec![ItemStack::new(Items::PHASE_FABRIC, 1)]);
+                let mut c = ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 1)]));
                 c.base = c.base.boost();
                 b.add_consumer(Consumer::Items(c));
             }
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2011:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Regen(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2040 — ShockwaveTower
@@ -7348,19 +7832,21 @@ impl Blocks {
             b.subclass = Some("ShockwaveTower".into());
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SURGE_ALLOY, 50),
-                ItemStack::new(Items::SILICON, 150),
-                ItemStack::new(Items::OXIDE, 30),
-                ItemStack::new(Items::TUNGSTEN, 100),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 100),
+            ]);
             b.add_consumer(Consumer::Liquids(ConsumeLiquids::new(vec![
-                LiquidStack::new(Liquids::CYANOGEN, 1.5 / 60.0),
+                LiquidStack::new(registry.liquid_builtin_reference(Liquids::CYANOGEN), 1.5 / 60.0),
             ])));
             b.add_consumer(Consumer::Power(ConsumePower::new(100.0 / 60.0, 0.0, false)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2040:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::Shockwave(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2050 — BaseShield
@@ -7377,11 +7863,13 @@ impl Blocks {
             b.subclass = Some("BaseShield".into());
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::EditorOnly;
-            b.requirements = vec![];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![]);
             b.add_consumer(Consumer::Power(ConsumePower::new(5.0, 0.0, false)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2050:27"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::BaseShield(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2058 — BaseShield
@@ -7398,11 +7886,13 @@ impl Blocks {
             b.subclass = Some("BaseShield".into());
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::EditorOnly;
-            b.requirements = vec![];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![]);
             b.add_consumer(Consumer::Power(ConsumePower::new(5.0, 0.0, false)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2058:32"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::BaseShield(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2070 — Conveyor
@@ -7421,20 +7911,22 @@ impl Blocks {
             b.unloadable = false;
             b.no_update_disabled = false;
             b.health = 45;
-            b.research_cost = Some(vec![ItemStack::new(Items::COPPER, 5)]);
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::COPPER), 5)]);
             b.subclass = Some("Conveyor".into());
             config.speed = 0.035;
             config.displayed_speed = 5.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::COPPER, 1)];
-            b.requirements.sort_by_key(|stack| stack.item);
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::COPPER), 1)]);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2070:20"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics.pending_content_initialization.push(reference.clone());
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Conveyor(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Conveyor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2078 — Conveyor
@@ -7458,18 +7950,20 @@ impl Blocks {
             config.displayed_speed = 10.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 1),
-                ItemStack::new(Items::LEAD, 1),
-                ItemStack::new(Items::TITANIUM, 1),
-            ];
-            b.requirements.sort_by_key(|stack| stack.item);
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 1),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 1),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 1),
+            ]);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2078:28"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics.pending_content_initialization.push(reference.clone());
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Conveyor(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Conveyor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2085 — StackConveyor
@@ -7495,17 +7989,19 @@ impl Blocks {
             config.speed = 4.0 / 60.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::PLASTANIUM, 1),
-                ItemStack::new(Items::SILICON, 1),
-                ItemStack::new(Items::GRAPHITE, 1),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 1),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 1),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 1),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2085:30"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::StackConveyor(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::StackConveyor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2092 — ArmoredConveyor
@@ -7530,18 +8026,20 @@ impl Blocks {
             config.displayed_speed = 10.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::PLASTANIUM, 1),
-                ItemStack::new(Items::THORIUM, 1),
-                ItemStack::new(Items::METAGLASS, 1),
-            ];
-            b.requirements.sort_by_key(|stack| stack.item);
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 1),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 1),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 1),
+            ]);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2092:27"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics.pending_content_initialization.push(reference.clone());
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ArmoredConveyor(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::ArmoredConveyor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2099 — Junction
@@ -7564,13 +8062,15 @@ impl Blocks {
             config.capacity = 6;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::COPPER, 3)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::COPPER), 3)]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2099:20"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Junction(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Junction(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2107 — BufferedItemBridge
@@ -7607,17 +8107,19 @@ impl Blocks {
             config.buffer_capacity = 14;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 6),
-                ItemStack::new(Items::COPPER, 6),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 6),
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 6),
+            ]);
             config.bridge.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2107:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::BufferedItemBridge(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::BufferedItemBridge(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2117 — ItemBridge
@@ -7651,20 +8153,22 @@ impl Blocks {
             config.pulse = true;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::PHASE_FABRIC, 5),
-                ItemStack::new(Items::SILICON, 7),
-                ItemStack::new(Items::LEAD, 10),
-                ItemStack::new(Items::GRAPHITE, 10),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 5),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 7),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 10),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 10),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(0.30, 0.0, false)));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2117:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ItemBridge(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::ItemBridge(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2129 — Sorter
@@ -7687,16 +8191,18 @@ impl Blocks {
             b.subclass = Some("Sorter".into());
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 2),
-                ItemStack::new(Items::COPPER, 2),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 2),
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 2),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2129:18"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Sorter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Sorter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2134 — Sorter
@@ -7720,16 +8226,18 @@ impl Blocks {
             config.invert = true;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 2),
-                ItemStack::new(Items::COPPER, 2),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 2),
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 2),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2134:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Sorter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Sorter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2140 — Router
@@ -7751,13 +8259,15 @@ impl Blocks {
             b.subclass = Some("Router".into());
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::COPPER, 3)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::COPPER), 3)]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2140:18"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Router(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Router(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2145 — Router
@@ -7780,16 +8290,18 @@ impl Blocks {
             b.subclass = Some("Router".into());
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 4),
-                ItemStack::new(Items::COPPER, 4),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 4),
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 4),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2145:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Router(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Router(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2151 — OverflowGate
@@ -7812,16 +8324,18 @@ impl Blocks {
             b.subclass = Some("OverflowGate".into());
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 2),
-                ItemStack::new(Items::COPPER, 4),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 2),
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 4),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2151:24"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::OverflowGate(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::OverflowGate(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2156 — OverflowGate
@@ -7845,16 +8359,18 @@ impl Blocks {
             config.invert = true;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 2),
-                ItemStack::new(Items::COPPER, 4),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 2),
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 4),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2156:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::OverflowGate(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::OverflowGate(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2162 — Unloader
@@ -7880,23 +8396,25 @@ impl Blocks {
             config.speed = 60.0 / 11.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TITANIUM, 25),
-                ItemStack::new(Items::SILICON, 30),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 25),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 30),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2162:20"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Unloader(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Unloader(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2168 — MassDriver
         {
             let id = registry.register(ContentType::Block, "mass-driver")?;
             let mut b = Block::new(id, "mass-driver");
-            let mut config = MassDriver::default();
+            let mut config = MassDriver::with_defaults(registry);
             config.apply(&mut b);
             b.update = true;
             b.solid = true;
@@ -7913,19 +8431,21 @@ impl Blocks {
             config.range = 440.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TITANIUM, 125),
-                ItemStack::new(Items::SILICON, 75),
-                ItemStack::new(Items::LEAD, 125),
-                ItemStack::new(Items::THORIUM, 50),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 125),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 75),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 125),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 50),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(1.75, 0.0, false)));
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2168:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::MassDriver(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::MassDriver(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2179 — Duct
@@ -7950,19 +8470,21 @@ impl Blocks {
             b.draw_cached = true;
             b.building_cache_layer = BuildingCacheLayer::Under;
             b.health = 90;
-            b.research_cost = Some(vec![ItemStack::new(Items::BERYLLIUM, 5)]);
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 5)]);
             b.subclass = Some("Duct".into());
             config.speed = 4.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 1)];
-            b.requirements.sort_by_key(|stack| stack.item);
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 1)]);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2179:16"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics.pending_content_initialization.push(reference.clone());
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Duct(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Duct(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2186 — Duct
@@ -7987,26 +8509,28 @@ impl Blocks {
             b.draw_cached = true;
             b.building_cache_layer = BuildingCacheLayer::Under;
             b.health = 140;
-            b.research_cost = Some(vec![
-                ItemStack::new(Items::BERYLLIUM, 300),
-                ItemStack::new(Items::TUNGSTEN, 100),
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 300),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 100),
             ]);
             b.subclass = Some("Duct".into());
             config.speed = 4.0;
             config.armored = true;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::BERYLLIUM, 2),
-                ItemStack::new(Items::TUNGSTEN, 1),
-            ];
-            b.requirements.sort_by_key(|stack| stack.item);
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 2),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 1),
+            ]);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2186:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics.pending_content_initialization.push(reference.clone());
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Duct(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Duct(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2194 — DuctRouter
@@ -8033,18 +8557,20 @@ impl Blocks {
             b.health = 90;
             b.region_rotated1 = 1;
             b.solid = false;
-            b.research_cost = Some(vec![ItemStack::new(Items::BERYLLIUM, 30)]);
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 30)]);
             b.subclass = Some("DuctRouter".into());
             config.speed = 4.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 10)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 10)]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2194:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::DuctRouter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::DuctRouter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2203 — OverflowDuct
@@ -8074,16 +8600,18 @@ impl Blocks {
             config.speed = 4.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 8),
-                ItemStack::new(Items::BERYLLIUM, 8),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 8),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 8),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2203:24"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::OverflowDuct(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::OverflowDuct(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2211 — OverflowDuct
@@ -8114,16 +8642,18 @@ impl Blocks {
             config.invert = true;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 8),
-                ItemStack::new(Items::BERYLLIUM, 8),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 8),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 8),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2211:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::OverflowDuct(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::OverflowDuct(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2220 — DuctBridge
@@ -8154,14 +8684,16 @@ impl Blocks {
             config.speed = 4.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 15)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 15)]);
             config.bridge.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2220:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::DuctBridge(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::DuctBridge(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2229 — DirectionalUnloader
@@ -8193,17 +8725,19 @@ impl Blocks {
             config.speed = 4.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 20),
-                ItemStack::new(Items::SILICON, 20),
-                ItemStack::new(Items::TUNGSTEN, 10),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 20),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 20),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 10),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2229:24"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::DirectionalUnloader(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::DirectionalUnloader(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2238 — StackConveyor
@@ -8229,9 +8763,9 @@ impl Blocks {
             b.consumes_power = true;
             b.conductive_power = true;
             b.under_bullets = true;
-            b.research_cost = Some(vec![
-                ItemStack::new(Items::SURGE_ALLOY, 30),
-                ItemStack::new(Items::TUNGSTEN, 80),
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 80),
             ]);
             b.subclass = Some("StackConveyor".into());
             config.speed = 5.0 / 60.0;
@@ -8239,17 +8773,19 @@ impl Blocks {
             config.base_efficiency = 1.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SURGE_ALLOY, 1),
-                ItemStack::new(Items::TUNGSTEN, 1),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 1),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 1),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(1.0 / 60.0, 0.0, false)));
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2238:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::StackConveyor(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::StackConveyor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2256 — StackRouter
@@ -8286,17 +8822,19 @@ impl Blocks {
             config.base_efficiency = 1.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SURGE_ALLOY, 5),
-                ItemStack::new(Items::TUNGSTEN, 1),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 5),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 1),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(3.0 / 60.0, 0.0, false)));
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2256:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::StackRouter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::StackRouter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2271 — UnitCargoLoader
@@ -8311,29 +8849,31 @@ impl Blocks {
             b.ambient_sound = "loopUnitBuilding".into();
             b.size = 3;
             b.item_capacity = 200;
-            b.research_cost = Some(vec![
-                ItemStack::new(Items::SILICON, 2500),
-                ItemStack::new(Items::SURGE_ALLOY, 20),
-                ItemStack::new(Items::OXIDE, 30),
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 2500),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 20),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 30),
             ]);
             b.subclass = Some("UnitCargoLoader".into());
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 80),
-                ItemStack::new(Items::SURGE_ALLOY, 50),
-                ItemStack::new(Items::OXIDE, 20),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 20),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(8.0 / 60.0, 0.0, false)));
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::NITROGEN,
+                registry.liquid_builtin_reference(Liquids::NITROGEN),
                 10.0 / 60.0,
             )));
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2271:27"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             config.unit_build_time = 60.0 * 8.0;
-            cargo.definitions.insert(reference.object_id(), Definition::new(reference, CargoDefinition::Loader(config)));
+            cargo.definitions.insert(reference.object_id(), Definition::new(reference.clone(), CargoDefinition::Loader(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2286 — UnitCargoUnloadPoint
@@ -8350,21 +8890,23 @@ impl Blocks {
             b.flags = vec![BlockFlag::UnitCargoUnloadPoint];
             b.size = 2;
             b.item_capacity = 100;
-            b.research_cost = Some(vec![
-                ItemStack::new(Items::SILICON, 3000),
-                ItemStack::new(Items::OXIDE, 20),
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 3000),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 20),
             ]);
             b.subclass = Some("UnitCargoUnloadPoint".into());
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 60),
-                ItemStack::new(Items::TUNGSTEN, 60),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 60),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 60),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2286:32"));
             registry.bind_block(reference.clone());
-            cargo.definitions.insert(reference.object_id(), Definition::new(reference, CargoDefinition::UnloadPoint(config)));
+            let builtin_reference = reference.clone();
+            cargo.definitions.insert(reference.object_id(), Definition::new(reference.clone(), CargoDefinition::UnloadPoint(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2299 — Pump
@@ -8386,14 +8928,16 @@ impl Blocks {
             config.pump_amount = 7.0 / 60.0;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 15),
-                ItemStack::new(Items::METAGLASS, 10),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 15),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 10),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2299:26"));
             registry.bind_block(reference.clone());
-            production.blocks.insert(reference.object_id(), Definition::new(reference, ProductionBlock::Pump(config)));
+            let builtin_reference = reference.clone();
+            production.blocks.insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Pump(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2305 — Pump
@@ -8417,18 +8961,20 @@ impl Blocks {
             config.pump_amount = 0.2;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 70),
-                ItemStack::new(Items::METAGLASS, 50),
-                ItemStack::new(Items::SILICON, 20),
-                ItemStack::new(Items::TITANIUM, 35),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 70),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 20),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 35),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.3, 0.0, false)));
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2305:22"));
             registry.bind_block(reference.clone());
-            production.blocks.insert(reference.object_id(), Definition::new(reference, ProductionBlock::Pump(config)));
+            let builtin_reference = reference.clone();
+            production.blocks.insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Pump(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2314 — Pump
@@ -8452,19 +8998,21 @@ impl Blocks {
             config.pump_amount = 0.22;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 80),
-                ItemStack::new(Items::METAGLASS, 90),
-                ItemStack::new(Items::SILICON, 30),
-                ItemStack::new(Items::TITANIUM, 40),
-                ItemStack::new(Items::THORIUM, 35),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 90),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 35),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.3, 0.0, false)));
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2314:23"));
             registry.bind_block(reference.clone());
-            production.blocks.insert(reference.object_id(), Definition::new(reference, ProductionBlock::Pump(config)));
+            let builtin_reference = reference.clone();
+            production.blocks.insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Pump(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2323 — Conduit
@@ -8495,14 +9043,16 @@ impl Blocks {
             b.subclass = Some("Conduit".into());
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::METAGLASS, 1)];
-            b.requirements.sort_by_key(|stack| stack.item);
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 1)]);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2323:19"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics.pending_content_initialization.push(reference.clone());
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Conduit(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Conduit(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2330 — Conduit
@@ -8534,17 +9084,19 @@ impl Blocks {
             b.subclass = Some("Conduit".into());
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TITANIUM, 2),
-                ItemStack::new(Items::METAGLASS, 1),
-            ];
-            b.requirements.sort_by_key(|stack| stack.item);
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 2),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 1),
+            ]);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2330:24"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics.pending_content_initialization.push(reference.clone());
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Conduit(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Conduit(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2338 — ArmoredConduit
@@ -8577,18 +9129,20 @@ impl Blocks {
             config.leaks = false;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::THORIUM, 2),
-                ItemStack::new(Items::METAGLASS, 1),
-                ItemStack::new(Items::PLASTANIUM, 1),
-            ];
-            b.requirements.sort_by_key(|stack| stack.item);
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 2),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 1),
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 1),
+            ]);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2338:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics.pending_content_initialization.push(reference.clone());
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ArmoredConduit(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::ArmoredConduit(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2346 — LiquidRouter
@@ -8614,16 +9168,18 @@ impl Blocks {
             b.subclass = Some("LiquidRouter".into());
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 4),
-                ItemStack::new(Items::METAGLASS, 2),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 4),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 2),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2346:24"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidRouter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::LiquidRouter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2355 — LiquidRouter
@@ -8647,16 +9203,18 @@ impl Blocks {
             b.subclass = Some("LiquidRouter".into());
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TITANIUM, 10),
-                ItemStack::new(Items::METAGLASS, 15),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 10),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 15),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2355:27"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidRouter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::LiquidRouter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2362 — LiquidRouter
@@ -8681,16 +9239,18 @@ impl Blocks {
             b.subclass = Some("LiquidRouter".into());
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TITANIUM, 30),
-                ItemStack::new(Items::METAGLASS, 40),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 40),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2362:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidRouter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::LiquidRouter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2370 — LiquidJunction
@@ -8712,16 +9272,18 @@ impl Blocks {
             b.subclass = Some("LiquidJunction".into());
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 4),
-                ItemStack::new(Items::METAGLASS, 8),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 4),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 8),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2370:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidJunction));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::LiquidJunction));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2375 — LiquidBridge
@@ -8764,17 +9326,19 @@ impl Blocks {
             config.bridge.no_accept_disabled = true;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 4),
-                ItemStack::new(Items::METAGLASS, 8),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 4),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 8),
+            ]);
             config.bridge.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2375:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidBridge(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::LiquidBridge(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2387 — LiquidBridge
@@ -8818,20 +9382,22 @@ impl Blocks {
             config.bridge.no_accept_disabled = true;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::PHASE_FABRIC, 5),
-                ItemStack::new(Items::SILICON, 7),
-                ItemStack::new(Items::METAGLASS, 20),
-                ItemStack::new(Items::TITANIUM, 10),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 5),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 7),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 20),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 10),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(0.30, 0.0, false)));
             config.bridge.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2387:24"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidBridge(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::LiquidBridge(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2404 — Pump
@@ -8854,20 +9420,22 @@ impl Blocks {
             config.pump_amount = 80.0 / 60.0 / 4.0;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::BERYLLIUM, 40),
-                ItemStack::new(Items::TUNGSTEN, 30),
-                ItemStack::new(Items::SILICON, 20),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 20),
+            ]);
             b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                    Liquids::HYDROGEN,
+                    registry.liquid_builtin_reference(Liquids::HYDROGEN),
                     1.5 / 60.0,
                 )));
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2404:26"));
             registry.bind_block(reference.clone());
-            production.blocks.insert(reference.object_id(), Definition::new(reference, ProductionBlock::Pump(config)));
+            let builtin_reference = reference.clone();
+            production.blocks.insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Pump(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2413 — ArmoredConduit
@@ -8904,14 +9472,16 @@ impl Blocks {
             config.leaks = true;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 2)];
-            b.requirements.sort_by_key(|stack| stack.item);
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 2)]);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2413:29"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics.pending_content_initialization.push(reference.clone());
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ArmoredConduit(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::ArmoredConduit(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2425 — LiquidJunction
@@ -8943,16 +9513,18 @@ impl Blocks {
             b.subclass = Some("LiquidJunction".into());
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 4),
-                ItemStack::new(Items::BERYLLIUM, 8),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 4),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 8),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2425:36"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidJunction));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::LiquidJunction));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2435 — DirectionLiquidBridge
@@ -8989,10 +9561,10 @@ impl Blocks {
             config.bridge.range = 4;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 8),
-                ItemStack::new(Items::BERYLLIUM, 20),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 8),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 20),
+            ]);
             {
                 let conduit = all.current_ref(Self::REINFORCED_CONDUIT);
                 let mut definition = logistics.definitions[&conduit.object_id()].borrow_mut();
@@ -9003,9 +9575,11 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2435:35"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::DirectionLiquidBridge(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::DirectionLiquidBridge(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2449 — LiquidRouter
@@ -9034,16 +9608,18 @@ impl Blocks {
             config.liquid_padding = 3.0 / 4.0;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 8),
-                ItemStack::new(Items::BERYLLIUM, 4),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 8),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 4),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2449:34"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidRouter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::LiquidRouter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2461 — LiquidRouter
@@ -9070,16 +9646,18 @@ impl Blocks {
             config.liquid_padding = 6.0 / 4.0;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TUNGSTEN, 10),
-                ItemStack::new(Items::BERYLLIUM, 16),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 10),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 16),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2461:37"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidRouter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::LiquidRouter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2471 — LiquidRouter
@@ -9105,16 +9683,18 @@ impl Blocks {
             config.liquid_padding = 2.0;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TUNGSTEN, 40),
-                ItemStack::new(Items::BERYLLIUM, 50),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 50),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2471:32"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidRouter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::LiquidRouter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2483 — PowerNode
@@ -9147,17 +9727,19 @@ impl Blocks {
             config.laser_range = 6.0;
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 2),
-                ItemStack::new(Items::LEAD, 6),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 2),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 6),
+            ]);
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2483:21"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::PowerNode(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::PowerNode(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2491 — PowerNode
@@ -9189,18 +9771,20 @@ impl Blocks {
             config.laser_range = 15.0;
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TITANIUM, 5),
-                ItemStack::new(Items::LEAD, 10),
-                ItemStack::new(Items::SILICON, 3),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 5),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 10),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 3),
+            ]);
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2491:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::PowerNode(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::PowerNode(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2498 — PowerNode
@@ -9233,19 +9817,21 @@ impl Blocks {
             config.laser_range = 40.0;
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TITANIUM, 7),
-                ItemStack::new(Items::LEAD, 10),
-                ItemStack::new(Items::SILICON, 15),
-                ItemStack::new(Items::SURGE_ALLOY, 15),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 7),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 10),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 15),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 15),
+            ]);
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2498:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::PowerNode(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::PowerNode(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2506 — PowerDiode
@@ -9265,17 +9851,19 @@ impl Blocks {
             b.subclass = Some("PowerDiode".into());
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 10),
-                ItemStack::new(Items::PLASTANIUM, 5),
-                ItemStack::new(Items::METAGLASS, 10),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 10),
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 5),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 10),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2506:17"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::PowerDiode(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::PowerDiode(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2510 — Battery
@@ -9301,18 +9889,20 @@ impl Blocks {
             b.subclass = Some("Battery".into());
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 5),
-                ItemStack::new(Items::LEAD, 20),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 5),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 20),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(0.0, 4000.0, true)));
             config.init();
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2510:19"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Battery(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Battery(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2516 — Battery
@@ -9339,19 +9929,21 @@ impl Blocks {
             b.subclass = Some("Battery".into());
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TITANIUM, 20),
-                ItemStack::new(Items::LEAD, 50),
-                ItemStack::new(Items::SILICON, 30),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 20),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 30),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(0.0, 50000.0, true)));
             config.init();
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2516:24"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Battery(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Battery(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2523 — ConsumeGenerator
@@ -9380,26 +9972,28 @@ impl Blocks {
             config.generator.explosion_fireballs = 3;
             config
                 .item_duration_multipliers
-                .insert(Items::PYRATITE, 3.0);
+                .borrow_mut().insert(registry.item_builtin_reference(Items::PYRATITE), 3.0);
             config.generator.drawer = Drawer::multi(vec![
                 DrawDefault::default().into(),
                 DrawWarmupRegion::default().into(),
             ]);
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 25),
-                ItemStack::new(Items::LEAD, 15),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 25),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 15),
+            ]);
             b.add_consumer(Consumer::ItemFlammable(ConsumeItemFlammable::default()));
             b.add_consumer(Consumer::ItemExplode(ConsumeItemExplode::default()));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2523:31"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ConsumeGenerator(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::ConsumeGenerator(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2543 — ThermalGenerator
@@ -9428,20 +10022,22 @@ impl Blocks {
             config.effect_chance = 0.011;
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 40),
-                ItemStack::new(Items::GRAPHITE, 35),
-                ItemStack::new(Items::LEAD, 50),
-                ItemStack::new(Items::SILICON, 35),
-                ItemStack::new(Items::METAGLASS, 40),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 35),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 35),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 40),
+            ]);
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2543:28"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ThermalGenerator(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::ThermalGenerator(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2554 — ConsumeGenerator
@@ -9472,7 +10068,7 @@ impl Blocks {
             config.generator.explosion_fireballs = 6;
             config
                 .item_duration_multipliers
-                .insert(Items::PYRATITE, 3.0);
+                .borrow_mut().insert(registry.item_builtin_reference(Items::PYRATITE), 3.0);
             config.generator.drawer = Drawer::multi(vec![
                 DrawDefault::default().into(),
                 DrawWarmupRegion::default().into(),
@@ -9492,22 +10088,24 @@ impl Blocks {
             ]);
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 35),
-                ItemStack::new(Items::GRAPHITE, 25),
-                ItemStack::new(Items::LEAD, 40),
-                ItemStack::new(Items::SILICON, 30),
-            ];
-            b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::WATER, 0.1)));
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 35),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 25),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 30),
+            ]);
+            b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::WATER), 0.1)));
             b.add_consumer(Consumer::ItemFlammable(ConsumeItemFlammable::default()));
             b.add_consumer(Consumer::ItemExplode(ConsumeItemExplode::default()));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2554:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ConsumeGenerator(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::ConsumeGenerator(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2589 — ConsumeGenerator
@@ -9541,28 +10139,29 @@ impl Blocks {
             ]);
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 70),
-                ItemStack::new(Items::TITANIUM, 50),
-                ItemStack::new(Items::LEAD, 100),
-                ItemStack::new(Items::SILICON, 65),
-                ItemStack::new(Items::METAGLASS, 50),
-            ];
-            b.add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                Items::PYRATITE,
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 70),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 65),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 50),
+            ]);
+            b.add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::PYRATITE),
                 1,
-            )])));
+            )]))));
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::CRYOFLUID,
+                registry.liquid_builtin_reference(Liquids::CRYOFLUID),
                 0.1,
             )));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2589:33"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ConsumeGenerator(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::ConsumeGenerator(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2606 — ConsumeGenerator
@@ -9588,28 +10187,30 @@ impl Blocks {
             config.generate_effect = "generatespark".into();
             config
                 .item_duration_multipliers
-                .insert(Items::PHASE_FABRIC, 210.0 / 14.0);
+                .borrow_mut().insert(registry.item_builtin_reference(Items::PHASE_FABRIC), 210.0 / 14.0);
             config.generator.drawer = Drawer::multi(vec![
                 DrawDefault::default().into(),
                 DrawWarmupRegion::default().into(),
             ]);
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 100),
-                ItemStack::new(Items::SILICON, 75),
-                ItemStack::new(Items::PHASE_FABRIC, 25),
-                ItemStack::new(Items::PLASTANIUM, 75),
-                ItemStack::new(Items::THORIUM, 50),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 75),
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 25),
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 75),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 50),
+            ]);
             b.add_consumer(Consumer::ItemRadioactive(ConsumeItemRadioactive::default()));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2606:24"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ConsumeGenerator(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::ConsumeGenerator(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2619 — SolarGenerator
@@ -9633,16 +10234,18 @@ impl Blocks {
             config.generator.power_production = 0.12;
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 10),
-                ItemStack::new(Items::SILICON, 8),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 10),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 8),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2619:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::SolarGenerator(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::SolarGenerator(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2624 — SolarGenerator
@@ -9667,17 +10270,19 @@ impl Blocks {
             config.generator.power_production = 1.6;
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 60),
-                ItemStack::new(Items::SILICON, 70),
-                ItemStack::new(Items::PHASE_FABRIC, 15),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 60),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 70),
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 15),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2624:27"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::SolarGenerator(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::SolarGenerator(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2630 — NuclearReactor
@@ -9725,20 +10330,19 @@ impl Blocks {
             config.generator.explosion_fireballs = 11;
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 300),
-                ItemStack::new(Items::SILICON, 200),
-                ItemStack::new(Items::GRAPHITE, 150),
-                ItemStack::new(Items::THORIUM, 150),
-                ItemStack::new(Items::METAGLASS, 50),
-            ];
-            b.add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                Items::THORIUM,
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 300),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 50),
+            ]);
+            b.add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::THORIUM),
                 1,
-            )])));
+            )]))));
             {
                 let mut c =
-                    ConsumeLiquid::new(Liquids::CRYOFLUID, config.heating / config.coolant_power);
+                    ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::CRYOFLUID), config.heating / config.coolant_power);
                 c.base = c.base.update(false);
                 b.add_consumer(Consumer::Liquid(c));
             }
@@ -9746,9 +10350,11 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2630:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::NuclearReactor(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::NuclearReactor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2650 — ImpactReactor
@@ -9797,30 +10403,31 @@ impl Blocks {
             config.item_duration = 140.0;
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 500),
-                ItemStack::new(Items::SILICON, 300),
-                ItemStack::new(Items::GRAPHITE, 400),
-                ItemStack::new(Items::THORIUM, 100),
-                ItemStack::new(Items::SURGE_ALLOY, 250),
-                ItemStack::new(Items::METAGLASS, 250),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 500),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 300),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 400),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 250),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(25.0, 0.0, false)));
-            b.add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                Items::BLAST_COMPOUND,
+            b.add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::BLAST_COMPOUND),
                 1,
-            )])));
+            )]))));
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::CRYOFLUID,
+                registry.liquid_builtin_reference(Liquids::CRYOFLUID),
                 0.25,
             )));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2650:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ImpactReactor(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::ImpactReactor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2667 — BeamNode
@@ -9844,18 +10451,20 @@ impl Blocks {
             b.outputs_power = true;
             b.health = 90;
             b.fog_radius = 1;
-            b.research_cost = Some(vec![ItemStack::new(Items::BERYLLIUM, 5)]);
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 5)]);
             b.crush_fragile = true;
             b.subclass = Some("BeamNode".into());
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 8)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 8)]);
             b.add_consumer(Consumer::Power(ConsumePower::new(0.0, 1000.0, true)));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2667:20"));
             registry.bind_block(reference.clone());
-            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::BeamNode(config)));
+            let builtin_reference = reference.clone();
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::BeamNode(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2679 — BeamNode
@@ -9883,17 +10492,19 @@ impl Blocks {
             b.subclass = Some("BeamNode".into());
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::BERYLLIUM, 30),
-                ItemStack::new(Items::OXIDE, 10),
-                ItemStack::new(Items::SILICON, 10),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 10),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 10),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(0.0, 40000.0, true)));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2679:21"));
             registry.bind_block(reference.clone());
-            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::BeamNode(config)));
+            let builtin_reference = reference.clone();
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::BeamNode(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2690 — LongPowerNode
@@ -9915,19 +10526,21 @@ impl Blocks {
             b.subclass = Some("LongPowerNode".into());
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::BERYLLIUM, 250),
-                ItemStack::new(Items::SILICON, 250),
-                ItemStack::new(Items::OXIDE, 150),
-                ItemStack::new(Items::CARBIDE, 75),
-                ItemStack::new(Items::SURGE_ALLOY, 75),
-                ItemStack::new(Items::PHASE_FABRIC, 75),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 75),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 75),
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 75),
+            ]);
             initialize(&mut b, items, liquids);
             config.node.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2690:20"));
             registry.bind_block(reference.clone());
-            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LongPowerNode(config)));
+            let builtin_reference = reference.clone();
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::LongPowerNode(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2704 — ThermalGenerator
@@ -9953,7 +10566,7 @@ impl Blocks {
             b.has_liquids = true;
             b.liquid_capacity = 20.0;
             b.fog_radius = 3;
-            b.research_cost = Some(vec![ItemStack::new(Items::BERYLLIUM, 15)]);
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 15)]);
             b.subclass = Some("ThermalGenerator".into());
             config.attribute = Attribute::STEAM;
             config.display_efficiency_scale = 1.0 / 9.0;
@@ -9967,17 +10580,19 @@ impl Blocks {
                 draw.blur_thresh = 0.01;
                 draw.into()
             }]);
-            config.output_liquid = Some(LiquidStack::new(Liquids::WATER, 5.0 / 60.0 / 9.0));
+            config.output_liquid = Some(LiquidStack::new(registry.liquid_builtin_reference(Liquids::WATER), 5.0 / 60.0 / 9.0));
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 60)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 60)]);
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2704:28"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ThermalGenerator(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::ThermalGenerator(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2729 — ConsumeGenerator
@@ -9995,11 +10610,11 @@ impl Blocks {
             b.sync = true;
             b.base_explosiveness = 5.0;
             b.flags = vec![BlockFlag::Generator];
-            b.research_cost = Some(vec![
-                ItemStack::new(Items::GRAPHITE, 2000),
-                ItemStack::new(Items::TUNGSTEN, 1000),
-                ItemStack::new(Items::OXIDE, 10),
-                ItemStack::new(Items::SILICON, 1500),
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 2000),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 1000),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 10),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 1500),
             ]);
             b.size = 3;
             b.liquid_capacity = 20.0 * 5.0;
@@ -10017,7 +10632,7 @@ impl Blocks {
                 },
                 DrawRegion::new("-mid").into(),
                 {
-                    let mut draw = DrawLiquidTile::new(Liquids::ARKYCITE);
+                    let mut draw = DrawLiquidTile::new(registry.liquid_builtin_reference(Liquids::ARKYCITE));
                     draw.padding = 37.0 / 4.0;
                     draw.into()
                 },
@@ -10033,23 +10648,25 @@ impl Blocks {
             config.generate_effect = "none".into();
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 40),
-                ItemStack::new(Items::TUNGSTEN, 20),
-                ItemStack::new(Items::OXIDE, 40),
-                ItemStack::new(Items::SILICON, 30),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 20),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 30),
+            ]);
             b.add_consumer(Consumer::Liquids(ConsumeLiquids::new(vec![
-                LiquidStack::new(Liquids::OZONE, 2.0 / 60.0),
-                LiquidStack::new(Liquids::ARKYCITE, 40.0 / 60.0),
+                LiquidStack::new(registry.liquid_builtin_reference(Liquids::OZONE), 2.0 / 60.0),
+                LiquidStack::new(registry.liquid_builtin_reference(Liquids::ARKYCITE), 40.0 / 60.0),
             ])));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2729:37"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ConsumeGenerator(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::ConsumeGenerator(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2751 — ConsumeGenerator
@@ -10086,7 +10703,7 @@ impl Blocks {
                 },
                 DrawRegion::new("-mid").into(),
                 {
-                    let mut draw = DrawLiquidTile::new(Liquids::ARKYCITE);
+                    let mut draw = DrawLiquidTile::new(registry.liquid_builtin_reference(Liquids::ARKYCITE));
                     draw.padding = 38.0 / 4.0;
                     draw.into()
                 },
@@ -10099,34 +10716,36 @@ impl Blocks {
                     draw.into()
                 },
             ]);
-            config.output_liquid = Some(LiquidStack::new(Liquids::WATER, 20.0 / 60.0));
+            config.output_liquid = Some(LiquidStack::new(registry.liquid_builtin_reference(Liquids::WATER), 20.0 / 60.0));
             config.generate_effect = "none".into();
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 100),
-                ItemStack::new(Items::CARBIDE, 60),
-                ItemStack::new(Items::OXIDE, 60),
-                ItemStack::new(Items::SILICON, 100),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 60),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 60),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 100),
+            ]);
             b.add_consumer(Consumer::Liquids(ConsumeLiquids::new(vec![
-                LiquidStack::new(Liquids::SLAG, 20.0 / 60.0),
-                LiquidStack::new(Liquids::ARKYCITE, 40.0 / 60.0),
+                LiquidStack::new(registry.liquid_builtin_reference(Liquids::SLAG), 20.0 / 60.0),
+                LiquidStack::new(registry.liquid_builtin_reference(Liquids::ARKYCITE), 40.0 / 60.0),
             ])));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2751:30"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ConsumeGenerator(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::ConsumeGenerator(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2781 — VariableReactor
         {
             let id = registry.register(ContentType::Block, "flux-reactor")?;
             let mut b = Block::new(id, "flux-reactor");
-            let mut config = crate::world::blocks::power::VariableReactor::default();
+            let mut config = crate::world::blocks::power::VariableReactor::new(registry);
             config.apply(&mut b);
             config.generator.power_production = 18000.0 / 60.0;
             config.max_heat = 150.0;
@@ -10150,20 +10769,20 @@ impl Blocks {
             b.subclass = Some("VariableReactor".into());
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 240),
-                ItemStack::new(Items::CARBIDE, 60),
-                ItemStack::new(Items::OXIDE, 80),
-                ItemStack::new(Items::SILICON, 480),
-                ItemStack::new(Items::SURGE_ALLOY, 120),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 240),
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 60),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 480),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 120),
+            ]);
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::CYANOGEN,
+                registry.liquid_builtin_reference(Liquids::CYANOGEN),
                 9.0 / 60.0,
             )));
             config.generator.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
-                DrawLiquidTile::new(Liquids::CYANOGEN).into(),
+                DrawLiquidTile::new(registry.liquid_builtin_reference(Liquids::CYANOGEN)).into(),
                 DrawRegion::new("-mid").into(),
                 {
                     let mut draw = DrawSoftParticles::default();
@@ -10186,7 +10805,9 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2781:23"));
             registry.bind_block(reference.clone());
-            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::VariableReactor(config)));
+            let builtin_reference = reference.clone();
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::VariableReactor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2817 — HeaterGenerator
@@ -10195,7 +10816,7 @@ impl Blocks {
             let mut b = Block::new(id, "neoplasia-reactor");
             let mut config = crate::world::blocks::power::HeaterGenerator::default();
             config.apply(&mut b);
-            config.consumer.output_liquid = Some(LiquidStack::new(Liquids::NEOPLASM, 20.0 / 60.0));
+            config.consumer.output_liquid = Some(LiquidStack::new(registry.liquid_builtin_reference(Liquids::NEOPLASM), 20.0 / 60.0));
             config.consumer.explode_on_full = true;
             config.heat_output = 60.0;
             config.consumer.item_duration = 60.0 * 3.0;
@@ -10206,14 +10827,14 @@ impl Blocks {
             config.consumer.generator.power_production = 140.0;
             config.consumer.generator.explosion_puddles = 80;
             config.consumer.generator.explosion_puddle_range = crate::world::TILE_SIZE * 7.0;
-            config.consumer.generator.explosion_puddle_liquid = Some(Liquids::NEOPLASM);
+            config.consumer.generator.explosion_puddle_liquid = Some(registry.liquid_builtin_reference(Liquids::NEOPLASM));
             config.consumer.generator.explosion_puddle_amount = 200.0;
             config.consumer.generator.explosion_min_warmup = 0.5;
             config.consumer.consume_effect = "neoplasia-reactor-consume".into();
             config.consumer.generator.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
                 {
-                    let mut draw = DrawLiquidTile::new(Liquids::ARKYCITE);
+                    let mut draw = DrawLiquidTile::new(registry.liquid_builtin_reference(Liquids::ARKYCITE));
                     draw.padding = 3.0;
                     draw.into()
                 },
@@ -10268,31 +10889,32 @@ impl Blocks {
             b.subclass = Some("HeaterGenerator".into());
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TUNGSTEN, 750),
-                ItemStack::new(Items::CARBIDE, 300),
-                ItemStack::new(Items::OXIDE, 150),
-                ItemStack::new(Items::SILICON, 500),
-                ItemStack::new(Items::PHASE_FABRIC, 150),
-                ItemStack::new(Items::SURGE_ALLOY, 200),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 750),
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 300),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 500),
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 200),
+            ]);
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::ARKYCITE,
+                registry.liquid_builtin_reference(Liquids::ARKYCITE),
                 80.0 / 60.0,
             )));
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::WATER,
+                registry.liquid_builtin_reference(Liquids::WATER),
                 10.0 / 60.0,
             )));
-            b.add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                Items::PHASE_FABRIC,
+            b.add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC),
                 1,
-            )])));
+            )]))));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2817:28"));
             registry.bind_block(reference.clone());
-            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::HeaterGenerator(config)));
+            let builtin_reference = reference.clone();
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::HeaterGenerator(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2884 — Drill
@@ -10311,15 +10933,15 @@ impl Blocks {
             b.flags = vec![BlockFlag::Drill];
             b.size = 2;
             b.env_enabled ^= env::SPACE;
-            b.research_cost = Some(vec![ItemStack::new(Items::COPPER, 10)]);
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::COPPER), 10)]);
             b.subclass = Some("Drill".into());
             config.tier = 2;
             config.drill_time = 600.0;
             b.category = Category::Production;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::COPPER, 12)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::COPPER), 12)]);
             {
-                let mut c = ConsumeLiquid::new(Liquids::WATER, 0.05);
+                let mut c = ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::WATER), 0.05);
                 c.base = c.base.boost();
                 b.add_consumer(Consumer::Liquid(c));
             }
@@ -10327,7 +10949,9 @@ impl Blocks {
             config.init(&b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2884:27"));
             registry.bind_block(reference.clone());
-            production.blocks.insert(reference.object_id(), Definition::new(reference, ProductionBlock::Drill(config)));
+            let builtin_reference = reference.clone();
+            production.blocks.insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Drill(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2896 — Drill
@@ -10350,12 +10974,12 @@ impl Blocks {
             config.drill_time = 400.0;
             b.category = Category::Production;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 18),
-                ItemStack::new(Items::GRAPHITE, 10),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 18),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 10),
+            ]);
             {
-                let mut c = ConsumeLiquid::new(Liquids::WATER, 3.5 / 60.0);
+                let mut c = ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::WATER), 3.5 / 60.0);
                 c.base = c.base.boost();
                 b.add_consumer(Consumer::Liquid(c));
             }
@@ -10363,7 +10987,9 @@ impl Blocks {
             config.init(&b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2896:26"));
             registry.bind_block(reference.clone());
-            production.blocks.insert(reference.object_id(), Definition::new(reference, ProductionBlock::Drill(config)));
+            let builtin_reference = reference.clone();
+            production.blocks.insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Drill(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2905 — Drill
@@ -10389,16 +11015,16 @@ impl Blocks {
             config.drill_effect = "mineBig".into();
             b.category = Category::Production;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 35),
-                ItemStack::new(Items::GRAPHITE, 30),
-                ItemStack::new(Items::SILICON, 30),
-                ItemStack::new(Items::TITANIUM, 20),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 35),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 20),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.10, 0.0, false)));
             {
-                let mut c = ConsumeLiquid::new(Liquids::WATER, 0.08);
+                let mut c = ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::WATER), 0.08);
                 c.base = c.base.boost();
                 b.add_consumer(Consumer::Liquid(c));
             }
@@ -10406,7 +11032,9 @@ impl Blocks {
             config.init(&b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2905:22"));
             registry.bind_block(reference.clone());
-            production.blocks.insert(reference.object_id(), Definition::new(reference, ProductionBlock::Drill(config)));
+            let builtin_reference = reference.clone();
+            production.blocks.insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Drill(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2918 — Drill
@@ -10438,16 +11066,16 @@ impl Blocks {
             config.liquid_boost_intensity = 1.8;
             b.category = Category::Production;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 65),
-                ItemStack::new(Items::SILICON, 60),
-                ItemStack::new(Items::TITANIUM, 50),
-                ItemStack::new(Items::THORIUM, 75),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 65),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 60),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 75),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(3.0, 0.0, false)));
             {
-                let mut c = ConsumeLiquid::new(Liquids::WATER, 0.1);
+                let mut c = ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::WATER), 0.1);
                 c.base = c.base.boost();
                 b.add_consumer(Consumer::Liquid(c));
             }
@@ -10455,14 +11083,16 @@ impl Blocks {
             config.init(&b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2918:22"));
             registry.bind_block(reference.clone());
-            production.blocks.insert(reference.object_id(), Definition::new(reference, ProductionBlock::Drill(config)));
+            let builtin_reference = reference.clone();
+            production.blocks.insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Drill(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2939 — SolidPump
         {
             let id = registry.register(ContentType::Block, "water-extractor")?;
             let mut b = Block::new(id, "water-extractor");
-            let mut config = SolidPump::new(&mut b, Liquids::WATER);
+            let mut config = SolidPump::new(&mut b, registry.liquid_builtin_reference(Liquids::WATER));
             b.update = true;
             b.solid = true;
             b.has_liquids = true;
@@ -10478,26 +11108,28 @@ impl Blocks {
             b.liquid_capacity = 40.0;
             b.env_required |= env::GROUND_WATER;
             b.subclass = Some("SolidPump".into());
-            config.result = Liquids::WATER;
+            config.result = registry.liquid_builtin_reference(Liquids::WATER);
             config.pump.pump_amount = 0.11;
             config.rotate_speed = 1.4;
             config.attribute = Some(Attribute::WATER);
             b.category = Category::Production;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::METAGLASS, 30),
-                ItemStack::new(Items::GRAPHITE, 30),
-                ItemStack::new(Items::LEAD, 30),
-                ItemStack::new(Items::COPPER, 30),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 30),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.5, 0.0, false)));
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2939:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::SolidPump(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::SolidPump(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2952 — AttributeCrafter
@@ -10522,14 +11154,14 @@ impl Blocks {
             b.ambient_sound = "loopCultivator".into();
             b.ambient_sound_volume = 0.075;
             b.subclass = Some("AttributeCrafter".into());
-            config.crafter.output_items = Some(vec![ItemStack::new(Items::SPORE_POD, 1)]);
+            config.crafter.output_item = Some(ItemStackRef::from_item(registry.item_reference(Items::SPORE_POD), 1));
             config.crafter.craft_time = 100.0;
             config.crafter.craft_effect = "none".into();
             config.attribute = Attribute::SPORES;
             config.crafter.legacy_read_warmup = true;
             config.crafter.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
-                DrawLiquidTile::new(Liquids::WATER).into(),
+                DrawLiquidTile::new(registry.liquid_builtin_reference(Liquids::WATER)).into(),
                 DrawDefault::default().into(),
                 DrawCultivator::default().into(),
                 DrawRegion::new("-top").into(),
@@ -10537,32 +11169,34 @@ impl Blocks {
             config.max_boost = 2.0;
             b.category = Category::Production;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 25),
-                ItemStack::new(Items::LEAD, 25),
-                ItemStack::new(Items::SILICON, 10),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 25),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 25),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 10),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(80.0 / 60.0, 0.0, false)));
             b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                    Liquids::WATER,
+                    registry.liquid_builtin_reference(Liquids::WATER),
                     18.0 / 60.0,
                 )));
             config.crafter.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2952:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::AttributeCrafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::AttributeCrafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:2983 — Fracker
         {
             let id = registry.register(ContentType::Block, "oil-extractor")?;
             let mut b = Block::new(id, "oil-extractor");
-            let pump = SolidPump::new(&mut b, Liquids::WATER);
+            let pump = SolidPump::new(&mut b, registry.liquid_builtin_reference(Liquids::WATER));
             let mut config = Fracker::new(&mut b, pump);
             b.update = true;
             b.solid = true;
@@ -10582,7 +11216,7 @@ impl Blocks {
             b.size = 3;
             b.liquid_capacity = 40.0;
             b.subclass = Some("Fracker".into());
-            config.pump.result = Liquids::OIL;
+            config.pump.result = registry.liquid_builtin_reference(Liquids::OIL);
             config.pump.update_effect = "pulverize".into();
             config.pump.update_effect_chance = 0.05;
             config.pump.pump.pump_amount = 0.25;
@@ -10591,28 +11225,29 @@ impl Blocks {
             config.item_use_time = 60.0;
             b.category = Category::Production;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 150),
-                ItemStack::new(Items::GRAPHITE, 175),
-                ItemStack::new(Items::LEAD, 115),
-                ItemStack::new(Items::THORIUM, 115),
-                ItemStack::new(Items::SILICON, 75),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 175),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 115),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 115),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 75),
+            ]);
             b
-                .add_consumer(Consumer::Items(ConsumeItems::new(vec![ItemStack::new(
-                    Items::SAND,
+                .add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::SAND),
                     1,
-                )])));
+                )]))));
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(3.0, 0.0, false)));
             b
-                .add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::WATER, 0.15)));
+                .add_consumer(Consumer::Liquid(ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::WATER), 0.15)));
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:2983:24"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::Fracker(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::Fracker(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3000 — AttributeCrafter
@@ -10646,7 +11281,7 @@ impl Blocks {
                 DrawBlurSpin::new("-rotator", 6.0).into(),
                 DrawRegion::new("-mid").into(),
                 {
-                    let mut draw = DrawLiquidTile::new(Liquids::WATER);
+                    let mut draw = DrawLiquidTile::new(registry.liquid_builtin_reference(Liquids::WATER));
                     draw.padding = 38.0 / 4.0;
                     draw.into()
                 },
@@ -10655,29 +11290,31 @@ impl Blocks {
             config.crafter.craft_time = 120.0;
             config.boost_scale = 1.0 / 9.0;
             config.crafter.output_liquids =
-                Some(vec![LiquidStack::new(Liquids::WATER, 30.0 / 60.0)]);
+                Some(vec![LiquidStack::new(registry.liquid_builtin_reference(Liquids::WATER), 30.0 / 60.0)]);
             b.category = Category::Production;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 20),
-                ItemStack::new(Items::BERYLLIUM, 60),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 20),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 60),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.5, 0.0, false)));
             config.crafter.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3000:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::AttributeCrafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::AttributeCrafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3021 — WallCrafter
         {
             let id = registry.register(ContentType::Block, "cliff-crusher")?;
             let mut b = Block::new(id, "cliff-crusher");
-            let mut config = WallCrafter::new(&mut b, Items::SAND);
+            let mut config = WallCrafter::new(&mut b, registry.item_builtin_reference(Items::SAND));
             b.has_items = true;
             b.rotate = true;
             b.update = true;
@@ -10688,38 +11325,40 @@ impl Blocks {
             b.flags = vec![BlockFlag::Drill];
             b.size = 2;
             b.fog_radius = 2;
-            b.research_cost = Some(vec![
-                ItemStack::new(Items::BERYLLIUM, 100),
-                ItemStack::new(Items::GRAPHITE, 40),
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 40),
             ]);
             b.ambient_sound = "loopDrill".into();
             b.ambient_sound_volume = 0.04;
             b.subclass = Some("WallCrafter".into());
             config.drill_time = 110.0;
             config.attribute = Attribute::SAND;
-            config.output = Items::SAND;
+            config.output = registry.item_builtin_reference(Items::SAND);
             b.category = Category::Production;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 25),
-                ItemStack::new(Items::BERYLLIUM, 20),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 25),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 20),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(11.0 / 60.0, 0.0, false)));
             initialize(&mut b, items, liquids);
             config.init(&b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3021:24"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::WallCrafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::WallCrafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3035 — WallCrafter
         {
             let id = registry.register(ContentType::Block, "large-cliff-crusher")?;
             let mut b = Block::new(id, "large-cliff-crusher");
-            let mut config = WallCrafter::new(&mut b, Items::SAND);
+            let mut config = WallCrafter::new(&mut b, registry.item_builtin_reference(Items::SAND));
             b.has_items = true;
             b.rotate = true;
             b.update = true;
@@ -10736,9 +11375,9 @@ impl Blocks {
             b.subclass = Some("WallCrafter".into());
             config.drill_time = 48.0;
             config.attribute = Attribute::SAND;
-            config.output = Items::SAND;
+            config.output = registry.item_builtin_reference(Items::SAND);
             {
-                let c = ConsumeItems::new(vec![ItemStack::new(Items::GRAPHITE, 1)]);
+                let c = ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 1)]));
                 let c = b.add_consumer(Consumer::Items(c));
                 {
                     let mut base = c.base_mut();
@@ -10750,26 +11389,28 @@ impl Blocks {
             config.boost_item_use_time = 60.0 / 0.75;
             b.category = Category::Production;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 80),
-                ItemStack::new(Items::SURGE_ALLOY, 15),
-                ItemStack::new(Items::BERYLLIUM, 100),
-                ItemStack::new(Items::TUNGSTEN, 50),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 15),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 50),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.0, 0.0, false)));
             b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                    Liquids::HYDROGEN,
+                    registry.liquid_builtin_reference(Liquids::HYDROGEN),
                     1.0 / 60.0,
                 )));
             initialize(&mut b, items, liquids);
             config.init(&b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3035:29"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::WallCrafter(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::WallCrafter(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3057 — BeamDrill
@@ -10790,18 +11431,18 @@ impl Blocks {
             b.flags = vec![BlockFlag::Drill];
             b.size = 2;
             b.fog_radius = 3;
-            b.research_cost = Some(vec![ItemStack::new(Items::BERYLLIUM, 10)]);
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 10)]);
             b.subclass = Some("BeamDrill".into());
             config.drill_time = 160.0;
             config.tier = 3;
             config.range = 5;
             b.category = Category::Production;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 40)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 40)]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.15, 0.0, false)));
             {
-                let mut c = ConsumeLiquid::new(Liquids::HYDROGEN, 0.25 / 60.0);
+                let mut c = ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::HYDROGEN), 0.25 / 60.0);
                 c.base = c.base.boost();
                 b.add_consumer(Consumer::Liquid(c));
             }
@@ -10811,9 +11452,11 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3057:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::BeamDrill(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::BeamDrill(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3071 — BeamDrill
@@ -10835,11 +11478,11 @@ impl Blocks {
             b.size = 3;
             b.fog_radius = 4;
             b.item_capacity = 20;
-            b.research_cost = Some(vec![
-                ItemStack::new(Items::SILICON, 1500),
-                ItemStack::new(Items::OXIDE, 200),
-                ItemStack::new(Items::BERYLLIUM, 3000),
-                ItemStack::new(Items::TUNGSTEN, 1200),
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 1500),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 3000),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 1200),
             ]);
             b.subclass = Some("BeamDrill".into());
             config.drill_time = 100.0;
@@ -10848,21 +11491,21 @@ impl Blocks {
             config.laser_width = 0.7;
             b.category = Category::Production;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 100),
-                ItemStack::new(Items::OXIDE, 25),
-                ItemStack::new(Items::BERYLLIUM, 100),
-                ItemStack::new(Items::TUNGSTEN, 70),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 25),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 70),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.8, 0.0, false)));
             b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                    Liquids::HYDROGEN,
+                    registry.liquid_builtin_reference(Liquids::HYDROGEN),
                     0.5 / 60.0,
                 )));
             {
-                let mut c = ConsumeLiquid::new(Liquids::NITROGEN, 3.0 / 60.0);
+                let mut c = ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::NITROGEN), 3.0 / 60.0);
                 c.base = c.base.boost();
                 b.add_consumer(Consumer::Liquid(c));
             }
@@ -10872,9 +11515,11 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3071:27"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::BeamDrill(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::BeamDrill(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3089 — BurstDrill
@@ -10903,25 +11548,25 @@ impl Blocks {
             config.drill.tier = 6;
             config.drill.drill_effect = "block-effect-0631bc4e2b1b99ee".into();
             config.shake = 4.0;
-            config.drill.blocked_items = vec![Items::THORIUM];
-            config.drill.drill_multipliers.insert(Items::BERYLLIUM, 2.0);
+            config.drill.blocked_items = vec![registry.item_builtin_reference(Items::THORIUM)];
+            config.drill.drill_multipliers.borrow_mut().insert(registry.item_builtin_reference(Items::BERYLLIUM), 2.0);
             config.drill.liquid_boost_intensity = 1.75;
             b.category = Category::Production;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 70),
-                ItemStack::new(Items::BERYLLIUM, 90),
-                ItemStack::new(Items::GRAPHITE, 60),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 70),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 90),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 60),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(160.0 / 60.0, 0.0, false)));
             b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                    Liquids::WATER,
+                    registry.liquid_builtin_reference(Liquids::WATER),
                     10.0 / 60.0,
                 )));
             {
-                let mut c = ConsumeLiquid::new(Liquids::OZONE, 3.0 / 60.0);
+                let mut c = ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::OZONE), 3.0 / 60.0);
                 c.base = c.base.boost();
                 b.add_consumer(Consumer::Liquid(c));
             }
@@ -10929,9 +11574,11 @@ impl Blocks {
             config.drill.init(&b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3089:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::BurstDrill(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::BurstDrill(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3112 — BurstDrill
@@ -10963,25 +11610,25 @@ impl Blocks {
             config.arrow_spacing = 5.0;
             config.arrows = 2;
             config.glow_color.a = 0.6;
-            config.drill.drill_multipliers.insert(Items::BERYLLIUM, 2.0);
+            config.drill.drill_multipliers.borrow_mut().insert(registry.item_builtin_reference(Items::BERYLLIUM), 2.0);
             config.drill.liquid_boost_intensity = 2.0;
             b.category = Category::Production;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 300),
-                ItemStack::new(Items::OXIDE, 20),
-                ItemStack::new(Items::TUNGSTEN, 250),
-                ItemStack::new(Items::THORIUM, 150),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 300),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 20),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 150),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(6.0, 0.0, false)));
             b
                 .add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                    Liquids::HYDROGEN,
+                    registry.liquid_builtin_reference(Liquids::HYDROGEN),
                     4.0 / 60.0,
                 )));
             {
-                let mut c = ConsumeLiquid::new(Liquids::CYANOGEN, 0.75 / 60.0);
+                let mut c = ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::CYANOGEN), 0.75 / 60.0);
                 c.base = c.base.boost();
                 b.add_consumer(Consumer::Liquid(c));
             }
@@ -10989,9 +11636,11 @@ impl Blocks {
             config.drill.init(&b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3112:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::BurstDrill(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::BurstDrill(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3145 — CoreBlock
@@ -11039,16 +11688,18 @@ impl Blocks {
             config.unit_type = registry.unit_reference(UnitTypes::ALPHA);
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::CoreZoneOnly;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 1000),
-                ItemStack::new(Items::LEAD, 800),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 1000),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 800),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3145:21"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Core(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Core(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3159 — CoreBlock
@@ -11095,17 +11746,19 @@ impl Blocks {
             config.thruster_length = 34.0 / 4.0;
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 3000),
-                ItemStack::new(Items::LEAD, 3000),
-                ItemStack::new(Items::SILICON, 2000),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 3000),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 3000),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 2000),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3159:26"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Core(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Core(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3172 — CoreBlock
@@ -11152,18 +11805,20 @@ impl Blocks {
             config.thruster_length = 40.0 / 4.0;
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 8000),
-                ItemStack::new(Items::LEAD, 8000),
-                ItemStack::new(Items::SILICON, 5000),
-                ItemStack::new(Items::THORIUM, 4000),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 8000),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 8000),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 5000),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 4000),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3172:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Core(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Core(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3185 — CoreBlock
@@ -11216,17 +11871,19 @@ impl Blocks {
             config.requires_core_zone = true;
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 1000),
-                ItemStack::new(Items::SILICON, 1000),
-                ItemStack::new(Items::BERYLLIUM, 800),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 1000),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 1000),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 800),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3185:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Core(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Core(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3207 — CoreBlock
@@ -11277,19 +11934,21 @@ impl Blocks {
             config.requires_core_zone = true;
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 4000),
-                ItemStack::new(Items::BERYLLIUM, 4000),
-                ItemStack::new(Items::TUNGSTEN, 3000),
-                ItemStack::new(Items::OXIDE, 1000),
-            ];
-            b.research_cost_multipliers.insert(Items::SILICON, 0.5);
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 4000),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 4000),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 3000),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 1000),
+            ]);
+            b.research_cost_multipliers.insert(registry.item_reference(Items::SILICON), 0.5);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3207:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Core(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Core(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3225 — CoreBlock
@@ -11340,20 +11999,22 @@ impl Blocks {
             config.requires_core_zone = true;
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::BERYLLIUM, 6000),
-                ItemStack::new(Items::SILICON, 5000),
-                ItemStack::new(Items::TUNGSTEN, 5000),
-                ItemStack::new(Items::CARBIDE, 3000),
-                ItemStack::new(Items::OXIDE, 3000),
-            ];
-            b.research_cost_multipliers.insert(Items::SILICON, 0.4);
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 6000),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 5000),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 5000),
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 3000),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 3000),
+            ]);
+            b.research_cost_multipliers.insert(registry.item_reference(Items::SILICON), 0.4);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3225:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Core(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Core(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3243 — StorageBlock
@@ -11379,13 +12040,15 @@ impl Blocks {
             b.subclass = Some("StorageBlock".into());
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::TITANIUM, 100)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 100)]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3243:21"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Storage(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Storage(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3250 — StorageBlock
@@ -11411,16 +12074,18 @@ impl Blocks {
             b.subclass = Some("StorageBlock".into());
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TITANIUM, 250),
-                ItemStack::new(Items::THORIUM, 125),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 125),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3250:17"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Storage(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Storage(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3257 — StorageBlock
@@ -11447,16 +12112,18 @@ impl Blocks {
             config.core_merge = false;
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TUNGSTEN, 30),
-                ItemStack::new(Items::GRAPHITE, 40),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 40),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3257:31"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Storage(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Storage(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3265 — StorageBlock
@@ -11483,17 +12150,19 @@ impl Blocks {
             config.core_merge = false;
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TUNGSTEN, 125),
-                ItemStack::new(Items::THORIUM, 70),
-                ItemStack::new(Items::BERYLLIUM, 100),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 125),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 70),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 100),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3265:27"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Storage(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Storage(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3276 — ItemTurret
@@ -11526,10 +12195,12 @@ impl Blocks {
             b.subclass = Some("ItemTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::COPPER, 35)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::COPPER), 35)]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3276:15"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Item(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3351 — ItemTurret
@@ -11563,13 +12234,15 @@ impl Blocks {
             b.subclass = Some("ItemTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 85),
-                ItemStack::new(Items::LEAD, 45),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 85),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 45),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3351:19"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Item(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3437 — ItemTurret
@@ -11601,13 +12274,15 @@ impl Blocks {
             b.subclass = Some("ItemTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 25),
-                ItemStack::new(Items::GRAPHITE, 22),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 25),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 22),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3437:18"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Item(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3481 — ItemTurret
@@ -11639,13 +12314,15 @@ impl Blocks {
             b.subclass = Some("ItemTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 40),
-                ItemStack::new(Items::GRAPHITE, 17),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 17),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3481:16"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Item(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3547 — LiquidTurret
@@ -11679,14 +12356,16 @@ impl Blocks {
             b.subclass = Some("LiquidTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::METAGLASS, 45),
-                ItemStack::new(Items::LEAD, 75),
-                ItemStack::new(Items::COPPER, 25),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 45),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 75),
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 25),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3547:16"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Liquid(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3579 — PowerTurret
@@ -11718,16 +12397,18 @@ impl Blocks {
             b.subclass = Some("PowerTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 60),
-                ItemStack::new(Items::LEAD, 70),
-                ItemStack::new(Items::SILICON, 60),
-                ItemStack::new(Items::TITANIUM, 30),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 60),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 70),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 60),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 30),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(6.0, 0.0, false)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3579:18"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Power(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3620 — PowerTurret
@@ -11760,21 +12441,23 @@ impl Blocks {
             b.subclass = Some("PowerTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 50),
-                ItemStack::new(Items::LEAD, 50),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 50),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(3.3, 0.0, false)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3620:15"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Power(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3662 — TractorBeamTurret
         {
             let id = registry.register(ContentType::Block, "parallax")?;
             let mut b = Block::new(id, "parallax");
-            let mut config = TractorBeamTurret::new(&mut b);
+            let mut config = TractorBeamTurret::new(&mut b, registry);
             b.update = true;
             b.solid = true;
             b.outline_icon = true;
@@ -11793,17 +12476,19 @@ impl Blocks {
             config.rotate_speed = 12.0;
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 160),
-                ItemStack::new(Items::TITANIUM, 110),
-                ItemStack::new(Items::GRAPHITE, 50),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 160),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 110),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 50),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(3.3, 0.0, false)));
             config.init(&mut b, |block| initialize(block, items, liquids));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3662:20"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register_tractor(&reference, config);
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3677 — ItemTurret
@@ -11837,15 +12522,17 @@ impl Blocks {
             b.subclass = Some("ItemTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 35),
-                ItemStack::new(Items::TITANIUM, 35),
-                ItemStack::new(Items::PLASTANIUM, 45),
-                ItemStack::new(Items::SILICON, 30),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 35),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 35),
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 45),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 30),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3677:19"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Item(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3753 — ItemTurret
@@ -11878,14 +12565,16 @@ impl Blocks {
             b.subclass = Some("ItemTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 100),
-                ItemStack::new(Items::GRAPHITE, 80),
-                ItemStack::new(Items::TITANIUM, 50),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 50),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3753:17"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Item(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3858 — PointDefenseTurret
@@ -11910,19 +12599,21 @@ impl Blocks {
             config.reload = 8.0;
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 130),
-                ItemStack::new(Items::THORIUM, 80),
-                ItemStack::new(Items::PHASE_FABRIC, 40),
-                ItemStack::new(Items::TITANIUM, 40),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 130),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 40),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(8.0, 0.0, false)));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3858:19"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register_point(&reference, config);
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3872 — LiquidTurret
@@ -11956,15 +12647,17 @@ impl Blocks {
             b.subclass = Some("LiquidTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::METAGLASS, 100),
-                ItemStack::new(Items::LEAD, 400),
-                ItemStack::new(Items::TITANIUM, 250),
-                ItemStack::new(Items::THORIUM, 100),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 400),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 100),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3872:19"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Liquid(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3937 — ItemTurret
@@ -11998,14 +12691,16 @@ impl Blocks {
             b.subclass = Some("ItemTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 225),
-                ItemStack::new(Items::GRAPHITE, 225),
-                ItemStack::new(Items::THORIUM, 100),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 225),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 225),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 100),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3937:16"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Item(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:3977 — ItemTurret
@@ -12038,14 +12733,16 @@ impl Blocks {
             b.subclass = Some("ItemTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 150),
-                ItemStack::new(Items::GRAPHITE, 135),
-                ItemStack::new(Items::TITANIUM, 60),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 135),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 60),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:3977:18"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Item(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:4110 — ItemTurret
@@ -12078,14 +12775,16 @@ impl Blocks {
             b.subclass = Some("ItemTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 200),
-                ItemStack::new(Items::TITANIUM, 125),
-                ItemStack::new(Items::PLASTANIUM, 80),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 125),
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 80),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:4110:19"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Item(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:4228 — ItemTurret
@@ -12120,17 +12819,19 @@ impl Blocks {
             b.subclass = Some("ItemTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 1000),
-                ItemStack::new(Items::METAGLASS, 600),
-                ItemStack::new(Items::SURGE_ALLOY, 300),
-                ItemStack::new(Items::PLASTANIUM, 200),
-                ItemStack::new(Items::SILICON, 600),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 1000),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 600),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 300),
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 600),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(10.0, 0.0, false)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:4228:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Item(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:4273 — ItemTurret
@@ -12164,16 +12865,18 @@ impl Blocks {
             b.subclass = Some("ItemTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 900),
-                ItemStack::new(Items::GRAPHITE, 300),
-                ItemStack::new(Items::SURGE_ALLOY, 250),
-                ItemStack::new(Items::PLASTANIUM, 175),
-                ItemStack::new(Items::THORIUM, 250),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 900),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 300),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 175),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 250),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:4273:19"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Item(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:4341 — LaserTurret
@@ -12207,17 +12910,19 @@ impl Blocks {
             b.subclass = Some("LaserTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 1200),
-                ItemStack::new(Items::LEAD, 350),
-                ItemStack::new(Items::GRAPHITE, 300),
-                ItemStack::new(Items::SURGE_ALLOY, 325),
-                ItemStack::new(Items::SILICON, 325),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 1200),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 350),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 300),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 325),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 325),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(17.0, 0.0, false)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:4341:20"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Laser(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:4378 — ItemTurret
@@ -12253,14 +12958,16 @@ impl Blocks {
             b.subclass = Some("ItemTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::BERYLLIUM, 150),
-                ItemStack::new(Items::SILICON, 150),
-                ItemStack::new(Items::GRAPHITE, 125),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 125),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:4378:18"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Item(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:4490 — ItemTurret
@@ -12294,15 +13001,17 @@ impl Blocks {
             b.subclass = Some("ItemTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::BERYLLIUM, 150),
-                ItemStack::new(Items::SILICON, 200),
-                ItemStack::new(Items::GRAPHITE, 200),
-                ItemStack::new(Items::TUNGSTEN, 50),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 50),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:4490:19"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Item(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:4580 — ContinuousLiquidTurret
@@ -12334,24 +13043,26 @@ impl Blocks {
             b.liquid_capacity = 50.0;
             b.scaled_health = 210.0;
             b.size = 3;
-            b.research_cost = Some(vec![
-                ItemStack::new(Items::TUNGSTEN, 400),
-                ItemStack::new(Items::SILICON, 400),
-                ItemStack::new(Items::OXIDE, 80),
-                ItemStack::new(Items::BERYLLIUM, 800),
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 400),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 400),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 800),
             ]);
             b.subclass = Some("ContinuousLiquidTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TUNGSTEN, 150),
-                ItemStack::new(Items::SILICON, 200),
-                ItemStack::new(Items::OXIDE, 40),
-                ItemStack::new(Items::BERYLLIUM, 400),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 400),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:4580:21"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::ContinuousLiquid(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:4666 — ItemTurret
@@ -12384,18 +13095,20 @@ impl Blocks {
             b.subclass = Some("ItemTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TUNGSTEN, 250),
-                ItemStack::new(Items::SILICON, 300),
-                ItemStack::new(Items::THORIUM, 400),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 300),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 400),
+            ]);
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::HYDROGEN,
+                registry.liquid_builtin_reference(Liquids::HYDROGEN),
                 5.0 / 60.0,
             )));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:4666:17"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Item(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:4873 — ItemTurret
@@ -12428,15 +13141,17 @@ impl Blocks {
             b.subclass = Some("ItemTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::THORIUM, 50),
-                ItemStack::new(Items::OXIDE, 50),
-                ItemStack::new(Items::SILICON, 200),
-                ItemStack::new(Items::BERYLLIUM, 350),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 350),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:4873:20"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Item(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:5057 — PowerTurret
@@ -12473,16 +13188,18 @@ impl Blocks {
             b.subclass = Some("PowerTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SURGE_ALLOY, 100),
-                ItemStack::new(Items::SILICON, 200),
-                ItemStack::new(Items::GRAPHITE, 250),
-                ItemStack::new(Items::OXIDE, 40),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 40),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(5.0, 0.0, false)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:5057:19"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Power(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:5180 — ContinuousTurret
@@ -12516,20 +13233,22 @@ impl Blocks {
             b.subclass = Some("ContinuousTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 250),
-                ItemStack::new(Items::GRAPHITE, 200),
-                ItemStack::new(Items::OXIDE, 50),
-                ItemStack::new(Items::CARBIDE, 90),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 90),
+            ]);
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::NITROGEN,
+                registry.liquid_builtin_reference(Liquids::NITROGEN),
                 6.0 / 60.0,
             )));
             b.add_consumer(Consumer::Power(ConsumePower::new(200.0 / 60.0, 0.0, false)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:5180:18"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Continuous(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:5245 — ItemTurret
@@ -12563,16 +13282,18 @@ impl Blocks {
             b.subclass = Some("ItemTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 450),
-                ItemStack::new(Items::GRAPHITE, 400),
-                ItemStack::new(Items::TUNGSTEN, 500),
-                ItemStack::new(Items::OXIDE, 100),
-                ItemStack::new(Items::CARBIDE, 200),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 450),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 400),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 500),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 200),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:5245:18"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Item(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:5689 — ItemTurret
@@ -12606,16 +13327,18 @@ impl Blocks {
             b.subclass = Some("ItemTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::OXIDE, 200),
-                ItemStack::new(Items::SURGE_ALLOY, 400),
-                ItemStack::new(Items::SILICON, 800),
-                ItemStack::new(Items::CARBIDE, 500),
-                ItemStack::new(Items::PHASE_FABRIC, 300),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 400),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 800),
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 500),
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 300),
+            ]);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:5689:17"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Item(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:5959 — PowerTurret
@@ -12649,17 +13372,19 @@ impl Blocks {
             b.subclass = Some("PowerTurret".into());
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::CARBIDE, 200),
-                ItemStack::new(Items::BERYLLIUM, 1000),
-                ItemStack::new(Items::SILICON, 500),
-                ItemStack::new(Items::GRAPHITE, 500),
-                ItemStack::new(Items::PHASE_FABRIC, 200),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 1000),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 500),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 500),
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 200),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(40.0, 0.0, false)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:5959:18"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.turrets.register(&reference, TurretDefinition::Power(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6302 — UnitFactory
@@ -12694,15 +13419,17 @@ impl Blocks {
             b.subclass = Some("UnitFactory".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 50),
-                ItemStack::new(Items::LEAD, 120),
-                ItemStack::new(Items::SILICON, 80),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 120),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 80),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(1.2, 0.0, false)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6302:25"));
             registry.bind_block(reference.clone());
-            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Factory(config))));
+            let builtin_reference = reference.clone();
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Factory(config))));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6314 — UnitFactory
@@ -12737,15 +13464,17 @@ impl Blocks {
             b.subclass = Some("UnitFactory".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 60),
-                ItemStack::new(Items::LEAD, 70),
-                ItemStack::new(Items::SILICON, 60),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 60),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 70),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 60),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(1.2, 0.0, false)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6314:22"));
             registry.bind_block(reference.clone());
-            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Factory(config))));
+            let builtin_reference = reference.clone();
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Factory(config))));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6325 — UnitFactory
@@ -12780,15 +13509,17 @@ impl Blocks {
             b.subclass = Some("UnitFactory".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 150),
-                ItemStack::new(Items::LEAD, 130),
-                ItemStack::new(Items::METAGLASS, 120),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 130),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 120),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(1.2, 0.0, false)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6325:24"));
             registry.bind_block(reference.clone());
-            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Factory(config))));
+            let builtin_reference = reference.clone();
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Factory(config))));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6336 — Reconstructor
@@ -12815,19 +13546,21 @@ impl Blocks {
             b.subclass = Some("Reconstructor".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 200),
-                ItemStack::new(Items::LEAD, 120),
-                ItemStack::new(Items::SILICON, 90),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 120),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 90),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(3.0, 0.0, false)));
-            b.add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                ItemStack::new(Items::SILICON, 40),
-                ItemStack::new(Items::GRAPHITE, 40),
-            ])));
+            b.add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 40),
+            ]))));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6336:33"));
             registry.bind_block(reference.clone());
-            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
+            let builtin_reference = reference.clone();
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6356 — Reconstructor
@@ -12854,21 +13587,23 @@ impl Blocks {
             b.subclass = Some("Reconstructor".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 650),
-                ItemStack::new(Items::SILICON, 450),
-                ItemStack::new(Items::TITANIUM, 350),
-                ItemStack::new(Items::THORIUM, 650),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 650),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 450),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 350),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 650),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(6.0, 0.0, false)));
-            b.add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                ItemStack::new(Items::SILICON, 130),
-                ItemStack::new(Items::TITANIUM, 80),
-                ItemStack::new(Items::METAGLASS, 40),
-            ])));
+            b.add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 130),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 40),
+            ]))));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6356:39"));
             registry.bind_block(reference.clone());
-            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
+            let builtin_reference = reference.clone();
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6376 — Reconstructor
@@ -12895,27 +13630,29 @@ impl Blocks {
             b.subclass = Some("Reconstructor".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 2000),
-                ItemStack::new(Items::SILICON, 1000),
-                ItemStack::new(Items::TITANIUM, 2000),
-                ItemStack::new(Items::THORIUM, 750),
-                ItemStack::new(Items::PLASTANIUM, 450),
-                ItemStack::new(Items::PHASE_FABRIC, 600),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 2000),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 1000),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 2000),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 750),
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 450),
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 600),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(13.0, 0.0, false)));
-            b.add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                ItemStack::new(Items::SILICON, 850),
-                ItemStack::new(Items::TITANIUM, 750),
-                ItemStack::new(Items::PLASTANIUM, 650),
-            ])));
+            b.add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 850),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 750),
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 650),
+            ]))));
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::CRYOFLUID,
+                registry.liquid_builtin_reference(Liquids::CRYOFLUID),
                 1.0,
             )));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6376:36"));
             registry.bind_block(reference.clone());
-            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
+            let builtin_reference = reference.clone();
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6398 — Reconstructor
@@ -12942,28 +13679,30 @@ impl Blocks {
             b.subclass = Some("Reconstructor".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 4000),
-                ItemStack::new(Items::SILICON, 3000),
-                ItemStack::new(Items::THORIUM, 1000),
-                ItemStack::new(Items::PLASTANIUM, 600),
-                ItemStack::new(Items::PHASE_FABRIC, 600),
-                ItemStack::new(Items::SURGE_ALLOY, 800),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 4000),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 3000),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 1000),
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 600),
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 600),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 800),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(25.0, 0.0, false)));
-            b.add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                ItemStack::new(Items::SILICON, 1000),
-                ItemStack::new(Items::PLASTANIUM, 600),
-                ItemStack::new(Items::SURGE_ALLOY, 500),
-                ItemStack::new(Items::PHASE_FABRIC, 350),
-            ])));
+            b.add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 1000),
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 600),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 500),
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 350),
+            ]))));
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::CRYOFLUID,
+                registry.liquid_builtin_reference(Liquids::CRYOFLUID),
                 3.0,
             )));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6398:34"));
             registry.bind_block(reference.clone());
-            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
+            let builtin_reference = reference.clone();
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6420 — RepairTurret
@@ -12980,15 +13719,17 @@ impl Blocks {
             b.subclass = Some("RepairTurret".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 30),
-                ItemStack::new(Items::COPPER, 30),
-                ItemStack::new(Items::SILICON, 20),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 20),
+            ]);
             config.init(&mut b, |block| initialize(block, items, liquids));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6420:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::RepairTurret(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6430 — RepairTurret
@@ -13010,15 +13751,17 @@ impl Blocks {
             b.subclass = Some("RepairTurret".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 90),
-                ItemStack::new(Items::THORIUM, 80),
-                ItemStack::new(Items::PLASTANIUM, 60),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 90),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::PLASTANIUM), 60),
+            ]);
             config.init(&mut b, |block| initialize(block, items, liquids));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6430:24"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::RepairTurret(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6448 — UnitFactory
@@ -13050,23 +13793,25 @@ impl Blocks {
             b.ambient_sound_volume = 0.09;
             b.size = 3;
             b.configurable = false;
-            b.research_cost = Some(vec![
-                ItemStack::new(Items::BERYLLIUM, 200),
-                ItemStack::new(Items::GRAPHITE, 80),
-                ItemStack::new(Items::SILICON, 80),
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 80),
             ]);
             b.fog_radius = 3;
             b.subclass = Some("UnitFactory".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 200),
-                ItemStack::new(Items::BERYLLIUM, 150),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 150),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(1.5, 0.0, false)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6448:26"));
             registry.bind_block(reference.clone());
-            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Factory(config))));
+            let builtin_reference = reference.clone();
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Factory(config))));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6459 — UnitFactory
@@ -13103,14 +13848,16 @@ impl Blocks {
             b.subclass = Some("UnitFactory".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 250),
-                ItemStack::new(Items::BERYLLIUM, 200),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 200),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(1.5, 0.0, false)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6459:26"));
             registry.bind_block(reference.clone());
-            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Factory(config))));
+            let builtin_reference = reference.clone();
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Factory(config))));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6471 — UnitFactory
@@ -13147,15 +13894,17 @@ impl Blocks {
             b.subclass = Some("UnitFactory".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 200),
-                ItemStack::new(Items::BERYLLIUM, 250),
-                ItemStack::new(Items::TUNGSTEN, 10),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 10),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(1.5, 0.0, false)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6471:26"));
             registry.bind_block(reference.clone());
-            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Factory(config))));
+            let builtin_reference = reference.clone();
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Factory(config))));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6482 — Reconstructor
@@ -13183,23 +13932,25 @@ impl Blocks {
             b.subclass = Some("Reconstructor".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::BERYLLIUM, 200),
-                ItemStack::new(Items::TUNGSTEN, 80),
-                ItemStack::new(Items::SILICON, 100),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 100),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(3.0, 0.0, false)));
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::HYDROGEN,
+                registry.liquid_builtin_reference(Liquids::HYDROGEN),
                 3.0 / 60.0,
             )));
-            b.add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                ItemStack::new(Items::SILICON, 40),
-                ItemStack::new(Items::TUNGSTEN, 30),
-            ])));
+            b.add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 30),
+            ]))));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6482:28"));
             registry.bind_block(reference.clone());
-            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
+            let builtin_reference = reference.clone();
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6500 — Reconstructor
@@ -13223,33 +13974,35 @@ impl Blocks {
             b.ambient_sound = "loopUnitBuilding".into();
             b.configurable = true;
             b.size = 3;
-            b.research_cost = Some(vec![
-                ItemStack::new(Items::BERYLLIUM, 500),
-                ItemStack::new(Items::TUNGSTEN, 200),
-                ItemStack::new(Items::SILICON, 300),
-                ItemStack::new(Items::OXIDE, 80),
+            b.research_cost = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 500),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 300),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 80),
             ]);
             b.subclass = Some("Reconstructor".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::BERYLLIUM, 250),
-                ItemStack::new(Items::TUNGSTEN, 120),
-                ItemStack::new(Items::SILICON, 150),
-                ItemStack::new(Items::OXIDE, 15),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 120),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 15),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(2.5, 0.0, false)));
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::HYDROGEN,
+                registry.liquid_builtin_reference(Liquids::HYDROGEN),
                 3.0 / 60.0,
             )));
-            b.add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                ItemStack::new(Items::SILICON, 60),
-                ItemStack::new(Items::TUNGSTEN, 40),
-            ])));
+            b.add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 60),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 40),
+            ]))));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6500:28"));
             registry.bind_block(reference.clone());
-            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
+            let builtin_reference = reference.clone();
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6519 — Reconstructor
@@ -13277,23 +14030,25 @@ impl Blocks {
             b.subclass = Some("Reconstructor".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::BERYLLIUM, 250),
-                ItemStack::new(Items::TUNGSTEN, 175),
-                ItemStack::new(Items::SILICON, 150),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 175),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 150),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(2.5, 0.0, false)));
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::HYDROGEN,
+                registry.liquid_builtin_reference(Liquids::HYDROGEN),
                 3.0 / 60.0,
             )));
-            b.add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                ItemStack::new(Items::SILICON, 50),
-                ItemStack::new(Items::TUNGSTEN, 40),
-            ])));
+            b.add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 40),
+            ]))));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6519:28"));
             registry.bind_block(reference.clone());
-            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
+            let builtin_reference = reference.clone();
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6537 — Reconstructor
@@ -13320,25 +14075,27 @@ impl Blocks {
             b.subclass = Some("Reconstructor".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::THORIUM, 250),
-                ItemStack::new(Items::OXIDE, 200),
-                ItemStack::new(Items::TUNGSTEN, 200),
-                ItemStack::new(Items::SILICON, 400),
-            ];
-            b.research_cost_multipliers.insert(Items::THORIUM, 0.2);
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 400),
+            ]);
+            b.research_cost_multipliers.insert(registry.item_reference(Items::THORIUM), 0.2);
             b.add_consumer(Consumer::Power(ConsumePower::new(4.5, 0.0, false)));
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::NITROGEN,
+                registry.liquid_builtin_reference(Liquids::NITROGEN),
                 10.0 / 60.0,
             )));
-            b.add_consumer(Consumer::Items(ConsumeItems::new(vec![
-                ItemStack::new(Items::THORIUM, 80),
-                ItemStack::new(Items::SILICON, 100),
-            ])));
+            b.add_consumer(Consumer::Items(ConsumeItems::new(ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 100),
+            ]))));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6537:29"));
             registry.bind_block(reference.clone());
-            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
+            let builtin_reference = reference.clone();
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Reconstructor(config))));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6558 — UnitAssembler
@@ -13370,20 +14127,22 @@ impl Blocks {
             b.subclass = Some("UnitAssembler".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::THORIUM, 500),
-                ItemStack::new(Items::OXIDE, 150),
-                ItemStack::new(Items::CARBIDE, 80),
-                ItemStack::new(Items::SILICON, 650),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 500),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 650),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(2.5, 0.0, false)));
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::CYANOGEN,
+                registry.liquid_builtin_reference(Liquids::CYANOGEN),
                 9.0 / 60.0,
             )));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6558:25"));
             registry.bind_block(reference.clone());
-            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Assembler(config))));
+            let builtin_reference = reference.clone();
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Assembler(config))));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6573 — UnitAssembler
@@ -13414,21 +14173,23 @@ impl Blocks {
             b.subclass = Some("UnitAssembler".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::CARBIDE, 100),
-                ItemStack::new(Items::OXIDE, 200),
-                ItemStack::new(Items::TUNGSTEN, 550),
-                ItemStack::new(Items::SILICON, 900),
-                ItemStack::new(Items::THORIUM, 400),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 550),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 900),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 400),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(2.5, 0.0, false)));
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::CYANOGEN,
+                registry.liquid_builtin_reference(Liquids::CYANOGEN),
                 12.0 / 60.0,
             )));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6573:25"));
             registry.bind_block(reference.clone());
-            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Assembler(config))));
+            let builtin_reference = reference.clone();
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Assembler(config))));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6587 — UnitAssembler
@@ -13459,21 +14220,23 @@ impl Blocks {
             b.subclass = Some("UnitAssembler".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::CARBIDE, 200),
-                ItemStack::new(Items::THORIUM, 600),
-                ItemStack::new(Items::OXIDE, 200),
-                ItemStack::new(Items::TUNGSTEN, 550),
-                ItemStack::new(Items::SILICON, 1000),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 600),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 550),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 1000),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(3.0, 0.0, false)));
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::CYANOGEN,
+                registry.liquid_builtin_reference(Liquids::CYANOGEN),
                 12.0 / 60.0,
             )));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6587:25"));
             registry.bind_block(reference.clone());
-            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Assembler(config))));
+            let builtin_reference = reference.clone();
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::Assembler(config))));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6603 — UnitAssemblerModule
@@ -13494,16 +14257,18 @@ impl Blocks {
             b.subclass = Some("UnitAssemblerModule".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::CARBIDE, 300),
-                ItemStack::new(Items::THORIUM, 500),
-                ItemStack::new(Items::OXIDE, 250),
-                ItemStack::new(Items::PHASE_FABRIC, 400),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 300),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 500),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 400),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(3.5, 0.0, false)));
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6603:32"));
             registry.bind_block(reference.clone());
-            payloads.definitions.insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::AssemblerModule(config))));
+            let builtin_reference = reference.clone();
+            payloads.definitions.insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Units(crate::world::blocks::units::UnitDefinition::AssemblerModule(config))));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6612 — RepairTower
@@ -13517,20 +14282,22 @@ impl Blocks {
             b.subclass = Some("RepairTower".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 90),
-                ItemStack::new(Items::SILICON, 90),
-                ItemStack::new(Items::TUNGSTEN, 80),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 90),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 90),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 80),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(1.0, 0.0, false)));
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::OZONE,
+                registry.liquid_builtin_reference(Liquids::OZONE),
                 3.0 / 60.0,
             )));
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6612:27"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::RepairTower(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6626 — PayloadConveyor
@@ -13551,17 +14318,19 @@ impl Blocks {
             b.subclass = Some("PayloadConveyor".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 10),
-                ItemStack::new(Items::COPPER, 10),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 10),
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 10),
+            ]);
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6626:27"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             payloads
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Conveyor(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Conveyor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6631 — PayloadRouter
@@ -13586,17 +14355,19 @@ impl Blocks {
             b.subclass = Some("PayloadRouter".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 15),
-                ItemStack::new(Items::COPPER, 10),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 15),
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 10),
+            ]);
             config.conveyor.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6631:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             payloads
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Router(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Router(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6636 — PayloadConveyor
@@ -13621,14 +14392,16 @@ impl Blocks {
             config.move_time = 35.0;
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::TUNGSTEN, 10)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 10)]);
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6636:37"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             payloads
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Conveyor(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Conveyor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6645 — PayloadRouter
@@ -13657,14 +14430,16 @@ impl Blocks {
             config.conveyor.move_time = 35.0;
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::TUNGSTEN, 15)];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 15)]);
             config.conveyor.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6645:35"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             payloads
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Router(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Router(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6654 — PayloadMassDriver
@@ -13697,21 +14472,23 @@ impl Blocks {
             config.max_payload_size = 2.5;
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::TUNGSTEN, 40),
-                ItemStack::new(Items::SILICON, 50),
-                ItemStack::new(Items::GRAPHITE, 20),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 40),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 20),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(0.5, 0.0, false)));
             initialize(&mut b, items, liquids);
             config.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6654:29"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             payloads.definitions.insert(
                 reference.object_id(),
-                Definition::new(reference, PayloadDefinition::Extra(PayloadExtraDefinition::MassDriver(config))),
+                Definition::new(reference.clone(), PayloadDefinition::Extra(PayloadExtraDefinition::MassDriver(config))),
             );
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6666 — PayloadMassDriver
@@ -13743,23 +14520,25 @@ impl Blocks {
             config.max_payload_size = 4.0;
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::PHASE_FABRIC, 10),
-                ItemStack::new(Items::TUNGSTEN, 120),
-                ItemStack::new(Items::SILICON, 150),
-                ItemStack::new(Items::GRAPHITE, 60),
-                ItemStack::new(Items::OXIDE, 30),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 10),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 120),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 60),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 30),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(3.0, 0.0, false)));
             initialize(&mut b, items, liquids);
             config.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6666:34"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             payloads.definitions.insert(
                 reference.object_id(),
-                Definition::new(reference, PayloadDefinition::Extra(PayloadExtraDefinition::MassDriver(config))),
+                Definition::new(reference.clone(), PayloadDefinition::Extra(PayloadExtraDefinition::MassDriver(config))),
             );
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6677 — PayloadDeconstructor
@@ -13792,21 +14571,23 @@ impl Blocks {
             config.max_payload_size = 3.0;
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::BERYLLIUM, 70),
-                ItemStack::new(Items::SILICON, 70),
-                ItemStack::new(Items::OXIDE, 25),
-                ItemStack::new(Items::GRAPHITE, 50),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 70),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 70),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 25),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 50),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(1.0, 0.0, false)));
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6677:30"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             payloads.definitions.insert(
                 reference.object_id(),
-                Definition::new(reference, PayloadDefinition::Extra(PayloadExtraDefinition::Deconstructor(config))),
+                Definition::new(reference.clone(), PayloadDefinition::Extra(PayloadExtraDefinition::Deconstructor(config))),
             );
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6691 — PayloadDeconstructor
@@ -13838,21 +14619,23 @@ impl Blocks {
             config.deconstruct_speed = 6.0;
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::BERYLLIUM, 250),
-                ItemStack::new(Items::OXIDE, 100),
-                ItemStack::new(Items::SILICON, 250),
-                ItemStack::new(Items::CARBIDE, 50),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::CARBIDE), 50),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(3.0, 0.0, false)));
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6691:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             payloads.definitions.insert(
                 reference.object_id(),
-                Definition::new(reference, PayloadDefinition::Extra(PayloadExtraDefinition::Deconstructor(config))),
+                Definition::new(reference.clone(), PayloadDefinition::Extra(PayloadExtraDefinition::Deconstructor(config))),
             );
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6702 — Constructor
@@ -13893,19 +14676,21 @@ impl Blocks {
             ];
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 50),
-                ItemStack::new(Items::BERYLLIUM, 75),
-                ItemStack::new(Items::TUNGSTEN, 40),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 75),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 40),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(2.5, 0.0, false)));
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6702:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             payloads
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Constructor(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Constructor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6714 — Constructor
@@ -13939,20 +14724,22 @@ impl Blocks {
             config.min_block_size = 3;
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 150),
-                ItemStack::new(Items::OXIDE, 100),
-                ItemStack::new(Items::TUNGSTEN, 200),
-                ItemStack::new(Items::THORIUM, 80),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::OXIDE), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 80),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(5.0, 0.0, false)));
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6714:28"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             payloads
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Constructor(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Constructor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6726 — PayloadLoader
@@ -13982,20 +14769,22 @@ impl Blocks {
             config.payload.region_suffix = "-dark".into();
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 80),
-                ItemStack::new(Items::SILICON, 160),
-                ItemStack::new(Items::TUNGSTEN, 90),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 160),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 90),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(2.0, 0.0, false)));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6726:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             payloads
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Loader(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Loader(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6735 — PayloadUnloader
@@ -14029,20 +14818,22 @@ impl Blocks {
             config.loader.payload.region_suffix = "-dark".into();
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 140),
-                ItemStack::new(Items::SILICON, 220),
-                ItemStack::new(Items::TUNGSTEN, 180),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 140),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 220),
+                ItemStackRef::from_item(registry.item_reference(Items::TUNGSTEN), 180),
+            ]);
             b
                 .add_consumer(Consumer::Power(ConsumePower::new(2.0, 0.0, false)));
             config.loader.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6735:27"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             payloads
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Unloader(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Unloader(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6747 — PowerSource
@@ -14055,12 +14846,14 @@ impl Blocks {
             b.subclass = Some("PowerSource".into());
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::SandboxOnly;
-            b.requirements = vec![];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![]);
             config.node.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6747:23"));
             registry.bind_block(reference.clone());
-            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::PowerSource(config)));
+            let builtin_reference = reference.clone();
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::PowerSource(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6753 — PowerVoid
@@ -14073,11 +14866,13 @@ impl Blocks {
             b.subclass = Some("PowerVoid".into());
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::SandboxOnly;
-            b.requirements = vec![];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6753:21"));
             registry.bind_block(reference.clone());
-            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::PowerVoid(config)));
+            let builtin_reference = reference.clone();
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::PowerVoid(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6758 — ItemSource
@@ -14090,11 +14885,13 @@ impl Blocks {
             b.subclass = Some("ItemSource".into());
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::SandboxOnly;
-            b.requirements = vec![];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6758:22"));
             registry.bind_block(reference.clone());
-            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ItemSource(config)));
+            let builtin_reference = reference.clone();
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::ItemSource(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6763 — ItemVoid
@@ -14107,11 +14904,13 @@ impl Blocks {
             b.subclass = Some("ItemVoid".into());
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::SandboxOnly;
-            b.requirements = vec![];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6763:20"));
             registry.bind_block(reference.clone());
-            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::ItemVoid(config)));
+            let builtin_reference = reference.clone();
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::ItemVoid(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6768 — LiquidSource
@@ -14135,13 +14934,15 @@ impl Blocks {
             b.subclass = Some("LiquidSource".into());
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::SandboxOnly;
-            b.requirements = vec![];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![]);
             let config=crate::world::blocks::sandbox::LiquidSource;
             config.apply(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6768:24"));
             registry.bind_block(reference.clone());
-            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidSource(config)));
+            let builtin_reference = reference.clone();
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::LiquidSource(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6774 — LiquidVoid
@@ -14159,13 +14960,15 @@ impl Blocks {
             b.subclass = Some("LiquidVoid".into());
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::SandboxOnly;
-            b.requirements = vec![];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![]);
             let config=crate::world::blocks::sandbox::LiquidVoid;
             config.apply(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6774:22"));
             registry.bind_block(reference.clone());
-            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LiquidVoid(config)));
+            let builtin_reference = reference.clone();
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::LiquidVoid(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6780 — PayloadSource
@@ -14197,14 +15000,16 @@ impl Blocks {
             b.subclass = Some("PayloadSource".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::SandboxOnly;
-            b.requirements = vec![];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6780:25"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             payloads.definitions.insert(
                 reference.object_id(),
-                Definition::new(reference, PayloadDefinition::Extra(PayloadExtraDefinition::Source(config))),
+                Definition::new(reference.clone(), PayloadDefinition::Extra(PayloadExtraDefinition::Source(config))),
             );
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6786 — PayloadVoid
@@ -14228,13 +15033,15 @@ impl Blocks {
             b.subclass = Some("PayloadVoid".into());
             b.category = Category::Units;
             b.build_visibility = BuildVisibility::SandboxOnly;
-            b.requirements = vec![];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6786:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             payloads
                 .definitions
-                .insert(reference.object_id(), Definition::new(reference, PayloadDefinition::Void(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), PayloadDefinition::Void(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6792 — HeatProducer
@@ -14275,14 +15082,16 @@ impl Blocks {
             config.warmup_rate = 1000.0;
             b.category = Category::Crafting;
             b.build_visibility = BuildVisibility::SandboxOnly;
-            b.requirements = vec![];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![]);
             config.crafter.init(&mut b, None, None);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6792:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             production
                 .blocks
-                .insert(reference.object_id(), Definition::new(reference, ProductionBlock::HeatProducer(config)));
+                .insert(reference.object_id(), Definition::new(reference.clone(), ProductionBlock::HeatProducer(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6806 — TargetDummy
@@ -14304,11 +15113,13 @@ impl Blocks {
             b.subclass = Some("TargetDummy".into());
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::SandboxOnly;
-            b.requirements = vec![];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6806:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             defense.register(&reference, DefenseBlock::TargetDummy(config));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6813 — LightBlock
@@ -14328,17 +15139,19 @@ impl Blocks {
             config.radius = 140.0;
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::LightingOnly;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 12),
-                ItemStack::new(Items::SILICON, 8),
-                ItemStack::new(Items::LEAD, 8),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 12),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 8),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 8),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(0.05, 0.0, false)));
             config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6813:23"));
             registry.bind_block(reference.clone());
-            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Light(config)));
+            let builtin_reference = reference.clone();
+            logic_definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogicDefinition::Light(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6824 — LegacyMechPad
@@ -14349,6 +15162,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::LegacyMechPad);
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6825 — LegacyUnitFactory
@@ -14359,6 +15174,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::LegacyUnitFactory);
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6826 — LegacyUnitFactory
@@ -14369,6 +15186,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6826:9"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6829 — LegacyUnitFactory
@@ -14379,6 +15198,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6829:9"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6833 — LegacyCommandCenter
@@ -14390,6 +15211,8 @@ impl Blocks {
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6833:9"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6840 — LaunchPad
@@ -14406,18 +15229,20 @@ impl Blocks {
             b.subclass = Some("LaunchPad".into());
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::LegacyLaunchPadOnly;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 350),
-                ItemStack::new(Items::SILICON, 140),
-                ItemStack::new(Items::LEAD, 200),
-                ItemStack::new(Items::TITANIUM, 150),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 350),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 140),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 150),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(4.0, 0.0, false)));
-            b.requirements.sort_by_key(|stack| stack.item);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6840:21"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics.pending_content_initialization.push(reference.clone());
-            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LaunchPad(config)));
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::LaunchPad(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6850 — LaunchPad
@@ -14427,7 +15252,7 @@ impl Blocks {
             let mut config = crate::world::blocks::campaign::LaunchPad::default();
             config.apply(&mut b);
             config.launch_time = 60.0 * 30.0;
-            config.draw_liquid = Some(Liquids::OIL);
+            config.draw_liquid = Some(registry.liquid_builtin_reference(Liquids::OIL));
             b.size = 4;
             b.item_capacity = 100;
             b.liquid_capacity = 40.0;
@@ -14435,29 +15260,31 @@ impl Blocks {
             b.subclass = Some("LaunchPad".into());
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::NotLegacyLaunchPadOnly;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 350),
-                ItemStack::new(Items::SILICON, 250),
-                ItemStack::new(Items::LEAD, 300),
-                ItemStack::new(Items::TITANIUM, 200),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 350),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 250),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 300),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 200),
+            ]);
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::OIL,
+                registry.liquid_builtin_reference(Liquids::OIL),
                 9.0 / 60.0,
             )));
             b.add_consumer(Consumer::Power(ConsumePower::new(8.0, 0.0, false)));
-            b.requirements.sort_by_key(|stack| stack.item);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6850:29"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics.pending_content_initialization.push(reference.clone());
-            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LaunchPad(config)));
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::LaunchPad(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6862 — LandingPad
         {
             let id = registry.register(ContentType::Block, "landing-pad")?;
             let mut b = Block::new(id, "landing-pad");
-            let mut config = crate::world::blocks::campaign::LandingPad::default();
+            let mut config = crate::world::blocks::campaign::LandingPad::new(registry.liquid_builtin_reference(Liquids::WATER));
             config.apply(&mut b);
             config.cooling_effect = "landing-pad-cooling".into();
             config.consume_liquid_amount = 1500.0;
@@ -14467,16 +15294,18 @@ impl Blocks {
             b.subclass = Some("LandingPad".into());
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::NotLegacyLaunchPadOnly;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 200),
-                ItemStack::new(Items::GRAPHITE, 100),
-                ItemStack::new(Items::TITANIUM, 100),
-            ];
-            b.requirements.sort_by_key(|stack| stack.item);
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 100),
+            ]);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6862:22"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics.pending_content_initialization.push(reference.clone());
-            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::LandingPad(config)));
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::LandingPad(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6873 — Accelerator
@@ -14494,20 +15323,22 @@ impl Blocks {
             b.subclass = Some("Accelerator".into());
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::CampaignOnly;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 16000),
-                ItemStack::new(Items::SILICON, 11000),
-                ItemStack::new(Items::THORIUM, 13000),
-                ItemStack::new(Items::TITANIUM, 12000),
-                ItemStack::new(Items::SURGE_ALLOY, 6000),
-                ItemStack::new(Items::PHASE_FABRIC, 5000),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 16000),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 11000),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 13000),
+                ItemStackRef::from_item(registry.item_reference(Items::TITANIUM), 12000),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 6000),
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 5000),
+            ]);
             b.add_consumer(Consumer::Power(ConsumePower::new(10.0, 0.0, false)));
-            b.requirements.sort_by_key(|stack| stack.item);
+            b.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6873:37"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
             logistics.pending_content_initialization.push(reference.clone());
-            logistics.definitions.insert(reference.object_id(), Definition::new(reference, LogisticsBlock::Accelerator(config)));
+            logistics.definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogisticsBlock::Accelerator(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6887 — MessageBlock
@@ -14525,14 +15356,16 @@ impl Blocks {
             b.subclass = Some("MessageBlock".into());
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 5),
-                ItemStack::new(Items::COPPER, 5),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 5),
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 5),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6887:19"));
             registry.bind_block(reference.clone());
-            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Message(config)));
+            let builtin_reference = reference.clone();
+            logic_definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogicDefinition::Message(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6891 — SwitchBlock
@@ -14548,13 +15381,15 @@ impl Blocks {
             b.subclass = Some("SwitchBlock".into());
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 5),
-                ItemStack::new(Items::COPPER, 5),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 5),
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 5),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6891:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6895 — LogicBlock
@@ -14577,15 +15412,17 @@ impl Blocks {
             config.instructions_per_tick = 2;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::COPPER, 90),
-                ItemStack::new(Items::LEAD, 50),
-                ItemStack::new(Items::SILICON, 50),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 90),
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 50),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6895:26"));
             registry.bind_block(reference.clone());
-            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Processor(config)));
+            let builtin_reference = reference.clone();
+            logic_definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogicDefinition::Processor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6902 — LogicBlock
@@ -14609,16 +15446,18 @@ impl Blocks {
             config.range = 8.0 * 22.0;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 320),
-                ItemStack::new(Items::SILICON, 80),
-                ItemStack::new(Items::GRAPHITE, 60),
-                ItemStack::new(Items::THORIUM, 50),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 320),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 60),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 50),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6902:26"));
             registry.bind_block(reference.clone());
-            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Processor(config)));
+            let builtin_reference = reference.clone();
+            logic_definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogicDefinition::Processor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6910 — LogicBlock
@@ -14643,20 +15482,22 @@ impl Blocks {
             config.range = 8.0 * 42.0;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 450),
-                ItemStack::new(Items::SILICON, 150),
-                ItemStack::new(Items::THORIUM, 75),
-                ItemStack::new(Items::SURGE_ALLOY, 50),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 450),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::THORIUM), 75),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 50),
+            ]);
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(
-                Liquids::CRYOFLUID,
+                registry.liquid_builtin_reference(Liquids::CRYOFLUID),
                 0.08,
             )));
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6910:26"));
             registry.bind_block(reference.clone());
-            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Processor(config)));
+            let builtin_reference = reference.clone();
+            logic_definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogicDefinition::Processor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6921 — MemoryBlock
@@ -14675,15 +15516,17 @@ impl Blocks {
             config.memory_capacity = 64;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 30),
-                ItemStack::new(Items::SILICON, 30),
-                ItemStack::new(Items::COPPER, 30),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 30),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6921:22"));
             registry.bind_block(reference.clone());
-            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Memory(config)));
+            let builtin_reference = reference.clone();
+            logic_definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogicDefinition::Memory(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6927 — MemoryBlock
@@ -14703,16 +15546,18 @@ impl Blocks {
             config.memory_capacity = 512;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 80),
-                ItemStack::new(Items::SILICON, 80),
-                ItemStack::new(Items::PHASE_FABRIC, 30),
-                ItemStack::new(Items::COPPER, 30),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 80),
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 30),
+                ItemStackRef::from_item(registry.item_reference(Items::COPPER), 30),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6927:22"));
             registry.bind_block(reference.clone());
-            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Memory(config)));
+            let builtin_reference = reference.clone();
+            logic_definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogicDefinition::Memory(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6934 — LogicDisplay
@@ -14732,15 +15577,17 @@ impl Blocks {
             config.display_size = 80;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 100),
-                ItemStack::new(Items::SILICON, 50),
-                ItemStack::new(Items::METAGLASS, 50),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 50),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 50),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6934:24"));
             registry.bind_block(reference.clone());
-            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Display(config)));
+            let builtin_reference = reference.clone();
+            logic_definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogicDefinition::Display(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6942 — LogicDisplay
@@ -14760,16 +15607,18 @@ impl Blocks {
             config.display_size = 176;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 200),
-                ItemStack::new(Items::SILICON, 150),
-                ItemStack::new(Items::METAGLASS, 100),
-                ItemStack::new(Items::PHASE_FABRIC, 75),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 200),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 150),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 100),
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 75),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6942:29"));
             registry.bind_block(reference.clone());
-            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Display(config)));
+            let builtin_reference = reference.clone();
+            logic_definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogicDefinition::Display(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6950 — TileableLogicDisplay
@@ -14789,17 +15638,19 @@ impl Blocks {
             config.display.display_size = 32;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::LEAD, 8),
-                ItemStack::new(Items::SILICON, 8),
-                ItemStack::new(Items::METAGLASS, 8),
-                ItemStack::new(Items::PHASE_FABRIC, 3),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::LEAD), 8),
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 8),
+                ItemStackRef::from_item(registry.item_reference(Items::METAGLASS), 8),
+                ItemStackRef::from_item(registry.item_reference(Items::PHASE_FABRIC), 3),
+            ]);
             initialize(&mut b, items, liquids);
             config.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6950:28"));
             registry.bind_block(reference.clone());
-            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::TileableDisplay(config)));
+            let builtin_reference = reference.clone();
+            logic_definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogicDefinition::TileableDisplay(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6954 — CanvasBlock
@@ -14818,15 +15669,17 @@ impl Blocks {
             config.padding = 7.0 / 4.0 * 2.0;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 10),
-                ItemStack::new(Items::BERYLLIUM, 10),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 10),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 10),
+            ]);
             initialize(&mut b, items, liquids);
             config.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6954:18"));
             registry.bind_block(reference.clone());
-            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Canvas(config)));
+            let builtin_reference = reference.clone();
+            logic_definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogicDefinition::Canvas(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6963 — CanvasBlock
@@ -14850,16 +15703,18 @@ impl Blocks {
             ];
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::SILICON, 15),
-                ItemStack::new(Items::BERYLLIUM, 15),
-                ItemStack::new(Items::SURGE_ALLOY, 5),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::SILICON), 15),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 15),
+                ItemStackRef::from_item(registry.item_reference(Items::SURGE_ALLOY), 5),
+            ]);
             initialize(&mut b, items, liquids);
             config.init(&mut b);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6963:23"));
             registry.bind_block(reference.clone());
-            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Canvas(config)));
+            let builtin_reference = reference.clone();
+            logic_definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogicDefinition::Canvas(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6992 — MessageBlock
@@ -14879,14 +15734,16 @@ impl Blocks {
             b.subclass = Some("MessageBlock".into());
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
-                ItemStack::new(Items::GRAPHITE, 10),
-                ItemStack::new(Items::BERYLLIUM, 5),
-            ];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![
+                ItemStackRef::from_item(registry.item_reference(Items::GRAPHITE), 10),
+                ItemStackRef::from_item(registry.item_reference(Items::BERYLLIUM), 5),
+            ]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6992:29"));
             registry.bind_block(reference.clone());
-            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Message(config)));
+            let builtin_reference = reference.clone();
+            logic_definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogicDefinition::Message(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:6998 — LogicBlock
@@ -14915,11 +15772,13 @@ impl Blocks {
             config.range = f32::MAX;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::WorldProcessorOnly;
-            b.requirements = vec![];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:6998:26"));
             registry.bind_block(reference.clone());
-            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Processor(config)));
+            let builtin_reference = reference.clone();
+            logic_definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogicDefinition::Processor(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:7011 — MemoryBlock
@@ -14941,11 +15800,13 @@ impl Blocks {
             config.memory_capacity = 512;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::WorldProcessorOnly;
-            b.requirements = vec![];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:7011:21"));
             registry.bind_block(reference.clone());
-            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Memory(config)));
+            let builtin_reference = reference.clone();
+            logic_definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogicDefinition::Memory(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:7020 — MessageBlock
@@ -14965,11 +15826,13 @@ impl Blocks {
             b.subclass = Some("MessageBlock".into());
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::WorldProcessorOnly;
-            b.requirements = vec![];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:7020:24"));
             registry.bind_block(reference.clone());
-            logic_definitions.insert(reference.object_id(), Definition::new(reference, LogicDefinition::Message(config)));
+            let builtin_reference = reference.clone();
+            logic_definitions.insert(reference.object_id(), Definition::new(reference.clone(), LogicDefinition::Message(config)));
+            registry.bind_builtin_block(builtin_reference);
         }
 
         // Blocks.java:7027 — SwitchBlock
@@ -14987,10 +15850,12 @@ impl Blocks {
             b.subclass = Some("SwitchBlock".into());
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::WorldProcessorOnly;
-            b.requirements = vec![];
+            b.requirements = ItemStackArrayRef::from_stacks(vec![]);
             initialize(&mut b, items, liquids);
             let reference = all.declare(b, BlockClass::Anonymous("mindustry/content/Blocks.java:7027:23"));
             registry.bind_block(reference.clone());
+            let builtin_reference = reference.clone();
+            registry.bind_builtin_block(builtin_reference);
         }
         for (target_id, liquid_id, floor_id) in [
             (Self::DARKSAND_TAINTED_WATER, Self::TAINTED_WATER, Self::DARKSAND),
@@ -15002,7 +15867,7 @@ impl Blocks {
             let floor_ref = all.current_ref(floor_id);
             let (variants, status, liquid_drop, cache_layer) = {
                 let liquid = environment.floor(&liquid_ref).unwrap();
-                (all.resolve(&floor_ref).variants, liquid.status, liquid.liquid_drop,
+                (all.resolve(&floor_ref).variants, liquid.status.clone(), liquid.liquid_drop.clone(),
                     all.resolve(&liquid_ref).cache_layer)
             };
             let mut definition = environment.definitions[&target_ref.object_id()].borrow_mut();
@@ -15019,11 +15884,11 @@ impl Blocks {
         crate::world::blocks::units::content::install(
             &mut all,
             &mut payloads,
-            items.len(),
+            items,
             registry,
             |block| initialize(block, items, liquids),
         );
-        crate::content::block_defenses::install(&mut all, &mut defense, |block| {
+        crate::content::block_defenses::install(&mut all, &mut defense, registry, |block| {
             initialize(block, items, liquids)
         });
         let air = all.current_ref(Self::AIR);
@@ -15056,8 +15921,8 @@ impl Blocks {
     }
     pub fn into_world(
         self,
-        items: Vec<crate::type_::Item>,
-        liquids: Vec<crate::type_::Liquid>,
+        items: crate::type_::ItemStore,
+        liquids: crate::type_::LiquidStore,
     ) -> crate::core::World {
         let mut world = crate::core::World::new(self.all, items.len(), liquids.len());
         for id in Self::BUILD1..=Self::BUILD16 {
@@ -15075,8 +15940,8 @@ impl Blocks {
         world
     }
 }
-fn initialize(block: &mut Block, items: &[Item], liquids: &[Liquid]) {
-    block.requirements.sort_by_key(|stack| stack.item);
+fn initialize(block: &mut Block, items: &crate::type_::ItemStore, liquids: &crate::type_::LiquidStore) {
+    block.requirements.borrow_mut().sort_by_key(|stack| items.resolve(stack.as_ref().unwrap().borrow().item.as_ref().unwrap()).id);
     // Sorter's installed Item configuration is an UnlockableContent handler.
     // Other definitions that already declare logic_configurable retain it.
     let item_configuration = block.subclass.as_deref() == Some("Sorter");
@@ -15114,9 +15979,9 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
-                (Items::COPPER, {
+                (registry.item_builtin_reference(Items::COPPER), {
                     let bullet_id =
-                        combat.allocate_definition((BasicBulletType::new(2.5, 9.0)).into());
+                        combat.allocate_definition((BasicBulletType::new(2.5, 9.0, registry)).into());
                     {
                         let value = 7.0;
                         let BulletDefinition::Basic(bullet) =
@@ -15209,9 +16074,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::GRAPHITE, {
+                (registry.item_builtin_reference(Items::GRAPHITE), {
                     let bullet_id =
-                        combat.allocate_definition((BasicBulletType::new(3.5, 18.0)).into());
+                        combat.allocate_definition((BasicBulletType::new(3.5, 18.0, registry)).into());
                     {
                         let value = 9.0;
                         let BulletDefinition::Basic(bullet) =
@@ -15322,9 +16187,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::SILICON, {
+                (registry.item_builtin_reference(Items::SILICON), {
                     let bullet_id =
-                        combat.allocate_definition((BasicBulletType::new(3.0, 12.0)).into());
+                        combat.allocate_definition((BasicBulletType::new(3.0, 12.0, registry)).into());
                     {
                         let value = 7.0;
                         let BulletDefinition::Basic(bullet) =
@@ -15512,9 +16377,9 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
-                (Items::SCRAP, {
+                (registry.item_builtin_reference(Items::SCRAP), {
                     let bullet_id =
-                        combat.allocate_definition((FlakBulletType::new(4.0, 3.0)).into());
+                        combat.allocate_definition((FlakBulletType::new(4.0, 3.0, registry)).into());
                     {
                         let value = 60.0;
                         let BulletDefinition::Flak(bullet) =
@@ -15634,9 +16499,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::LEAD, {
+                (registry.item_builtin_reference(Items::LEAD), {
                     let bullet_id =
-                        combat.allocate_definition((FlakBulletType::new(4.2, 3.0)).into());
+                        combat.allocate_definition((FlakBulletType::new(4.2, 3.0, registry)).into());
                     {
                         let value = 60.0;
                         let BulletDefinition::Flak(bullet) =
@@ -15711,9 +16576,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::METAGLASS, {
+                (registry.item_builtin_reference(Items::METAGLASS), {
                     let bullet_id =
-                        combat.allocate_definition((FlakBulletType::new(4.0, 3.0)).into());
+                        combat.allocate_definition((FlakBulletType::new(4.0, 3.0, registry)).into());
                     {
                         let value = Pal::GLASS_AMMO_BACK;
                         let BulletDefinition::Flak(bullet) =
@@ -15852,7 +16717,7 @@ impl Blocks {
                     {
                         let value = Some({
                             let bullet_id =
-                                combat.allocate_definition((BasicBulletType::new(3.0, 5.0)).into());
+                                combat.allocate_definition((BasicBulletType::new(3.0, 5.0, registry)).into());
                             {
                                 let value = 5.0;
                                 let BulletDefinition::Basic(bullet) =
@@ -15998,9 +16863,9 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
-                (Items::COAL, {
+                (registry.item_builtin_reference(Items::COAL), {
                     let bullet_id =
-                        combat.allocate_definition((BulletType::new(3.35, 17.0)).into());
+                        combat.allocate_definition((BulletType::new(3.35, 17.0, registry)).into());
                     {
                         let value = 3.0;
                         let BulletDefinition::Base(bullet) =
@@ -16083,7 +16948,7 @@ impl Blocks {
                         bullet.despawn_effect = value;
                     }
                     {
-                        let value = StatusEffects::BURNING;
+                        let value = Some(registry.status_builtin_reference(StatusEffects::BURNING));
                         let BulletDefinition::Base(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
                         else {
@@ -16102,8 +16967,8 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::PYRATITE, {
-                    let bullet_id = combat.allocate_definition((BulletType::new(4.0, 30.0)).into());
+                (registry.item_builtin_reference(Items::PYRATITE), {
+                    let bullet_id = combat.allocate_definition((BulletType::new(4.0, 30.0, registry)).into());
                     {
                         let value = 10.0;
                         let BulletDefinition::Base(bullet) =
@@ -16186,7 +17051,7 @@ impl Blocks {
                         bullet.despawn_effect = value;
                     }
                     {
-                        let value = StatusEffects::BURNING;
+                        let value = Some(registry.status_builtin_reference(StatusEffects::BURNING));
                         let BulletDefinition::Base(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
                         else {
@@ -16235,9 +17100,9 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
-                (Items::GRAPHITE, {
+                (registry.item_builtin_reference(Items::GRAPHITE), {
                     let bullet_id =
-                        combat.allocate_definition((ArtilleryBulletType::new(3.0, 20.0)).into());
+                        combat.allocate_definition((ArtilleryBulletType::new(3.0, 20.0, registry)).into());
                     {
                         let value = 0.8;
                         let BulletDefinition::Artillery(bullet) =
@@ -16348,9 +17213,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::SILICON, {
+                (registry.item_builtin_reference(Items::SILICON), {
                     let bullet_id =
-                        combat.allocate_definition((ArtilleryBulletType::new(3.0, 20.0)).into());
+                        combat.allocate_definition((ArtilleryBulletType::new(3.0, 20.0, registry)).into());
                     {
                         let value = 0.8;
                         let BulletDefinition::Artillery(bullet) =
@@ -16515,9 +17380,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::PYRATITE, {
+                (registry.item_builtin_reference(Items::PYRATITE), {
                     let bullet_id =
-                        combat.allocate_definition((ArtilleryBulletType::new(3.0, 25.0)).into());
+                        combat.allocate_definition((ArtilleryBulletType::new(3.0, 25.0, registry)).into());
                     {
                         let value = "blastExplosion".into();
                         let BulletDefinition::Artillery(bullet) =
@@ -16591,7 +17456,7 @@ impl Blocks {
                         bullet.splash_damage = value;
                     }
                     {
-                        let value = StatusEffects::BURNING;
+                        let value = Some(registry.status_builtin_reference(StatusEffects::BURNING));
                         let BulletDefinition::Artillery(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
                         else {
@@ -16712,9 +17577,9 @@ impl Blocks {
             let TurretDefinition::Liquid(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
-                (Liquids::WATER, {
+                (registry.liquid_builtin_reference(Liquids::WATER), {
                     let bullet_id = combat.allocate_definition(
-                        (LiquidBulletType::new(Some(&world.liquids[Liquids::WATER as usize])))
+                        (LiquidBulletType::new(Some(world.liquids.resolve(&registry.liquid_builtin_reference(Liquids::WATER))), registry))
                             .into(),
                     );
                     {
@@ -16746,9 +17611,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Liquids::SLAG, {
+                (registry.liquid_builtin_reference(Liquids::SLAG), {
                     let bullet_id = combat.allocate_definition(
-                        (LiquidBulletType::new(Some(&world.liquids[Liquids::SLAG as usize])))
+                        (LiquidBulletType::new(Some(world.liquids.resolve(&registry.liquid_builtin_reference(Liquids::SLAG))), registry))
                             .into(),
                     );
                     {
@@ -16771,9 +17636,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Liquids::CRYOFLUID, {
+                (registry.liquid_builtin_reference(Liquids::CRYOFLUID), {
                     let bullet_id = combat.allocate_definition(
-                        (LiquidBulletType::new(Some(&world.liquids[Liquids::CRYOFLUID as usize])))
+                        (LiquidBulletType::new(Some(world.liquids.resolve(&registry.liquid_builtin_reference(Liquids::CRYOFLUID))), registry))
                             .into(),
                     );
                     {
@@ -16787,9 +17652,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Liquids::OIL, {
+                (registry.liquid_builtin_reference(Liquids::OIL), {
                     let bullet_id = combat.allocate_definition(
-                        (LiquidBulletType::new(Some(&world.liquids[Liquids::OIL as usize]))).into(),
+                        (LiquidBulletType::new(Some(world.liquids.resolve(&registry.liquid_builtin_reference(Liquids::OIL))), registry)).into(),
                     );
                     {
                         let value = 0.01;
@@ -16851,7 +17716,7 @@ impl Blocks {
             }
             config.charge_sound = "chargeLancer".into();
             config.shoot_type = {
-                let bullet_id = combat.allocate_definition((LaserBulletType::new(140.0)).into());
+                let bullet_id = combat.allocate_definition((LaserBulletType::new(140.0, registry)).into());
                 {
                     let value = vec![
                         {
@@ -16981,7 +17846,7 @@ impl Blocks {
             let TurretDefinition::Power(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
             config.shoot_type = {
-                let bullet_id = combat.allocate_definition((LightningBulletType::default()).into());
+                let bullet_id = combat.allocate_definition((LightningBulletType::with_defaults(registry)).into());
                 {
                     let value = 12.0;
                     let BulletDefinition::Lightning(bullet) =
@@ -17039,7 +17904,7 @@ impl Blocks {
                 {
                     let value = Some({
                         let bullet_id =
-                            combat.allocate_definition((BulletType::new(0.0001, 0.0)).into());
+                            combat.allocate_definition((BulletType::new(0.0001, 0.0, registry)).into());
                         {
                             let value = 10.0;
                             let BulletDefinition::Base(bullet) =
@@ -17068,7 +17933,7 @@ impl Blocks {
                             bullet.despawn_effect = value;
                         }
                         {
-                            let value = StatusEffects::SHOCKED;
+                            let value = Some(registry.status_builtin_reference(StatusEffects::SHOCKED));
                             let BulletDefinition::Base(bullet) =
                                 &mut combat.bullet_types[bullet_id as usize]
                             else {
@@ -17162,9 +18027,9 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
-                (Items::BLAST_COMPOUND, {
+                (registry.item_builtin_reference(Items::BLAST_COMPOUND), {
                     let bullet_id =
-                        combat.allocate_definition((MissileBulletType::new(3.7, 10.0)).into());
+                        combat.allocate_definition((MissileBulletType::new(3.7, 10.0, registry)).into());
                     {
                         let value = 8.0;
                         let BulletDefinition::Missile(bullet) =
@@ -17238,7 +18103,7 @@ impl Blocks {
                         bullet.despawn_effect = value;
                     }
                     {
-                        let value = StatusEffects::BLASTED;
+                        let value = Some(registry.status_builtin_reference(StatusEffects::BLASTED));
                         let BulletDefinition::Missile(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
                         else {
@@ -17284,9 +18149,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::PYRATITE, {
+                (registry.item_builtin_reference(Items::PYRATITE), {
                     let bullet_id =
-                        combat.allocate_definition((MissileBulletType::new(3.7, 12.0)).into());
+                        combat.allocate_definition((MissileBulletType::new(3.7, 12.0, registry)).into());
                     {
                         let value = Pal::LIGHTISH_ORANGE;
                         let BulletDefinition::Missile(bullet) =
@@ -17387,7 +18252,7 @@ impl Blocks {
                         bullet.hit_effect = value;
                     }
                     {
-                        let value = StatusEffects::BURNING;
+                        let value = Some(registry.status_builtin_reference(StatusEffects::BURNING));
                         let BulletDefinition::Missile(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
                         else {
@@ -17397,9 +18262,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::SURGE_ALLOY, {
+                (registry.item_builtin_reference(Items::SURGE_ALLOY), {
                     let bullet_id =
-                        combat.allocate_definition((MissileBulletType::new(3.7, 18.0)).into());
+                        combat.allocate_definition((MissileBulletType::new(3.7, 18.0, registry)).into());
                     {
                         let value = 8.0;
                         let BulletDefinition::Missile(bullet) =
@@ -17573,9 +18438,9 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
-                (Items::COPPER, {
+                (registry.item_builtin_reference(Items::COPPER), {
                     let bullet_id =
-                        combat.allocate_definition((BasicBulletType::new(2.5, 15.0)).into());
+                        combat.allocate_definition((BasicBulletType::new(2.5, 15.0, registry)).into());
                     {
                         let value = 7.0;
                         let BulletDefinition::Basic(bullet) =
@@ -17677,9 +18542,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::GRAPHITE, {
+                (registry.item_builtin_reference(Items::GRAPHITE), {
                     let bullet_id =
-                        combat.allocate_definition((BasicBulletType::new(3.5, 31.0)).into());
+                        combat.allocate_definition((BasicBulletType::new(3.5, 31.0, registry)).into());
                     {
                         let value = 9.0;
                         let BulletDefinition::Basic(bullet) =
@@ -17790,9 +18655,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::PYRATITE, {
+                (registry.item_builtin_reference(Items::PYRATITE), {
                     let bullet_id =
-                        combat.allocate_definition((BasicBulletType::new(3.2, 25.0)).into());
+                        combat.allocate_definition((BasicBulletType::new(3.2, 25.0, registry)).into());
                     {
                         let value = 10.0;
                         let BulletDefinition::Basic(bullet) =
@@ -17839,7 +18704,7 @@ impl Blocks {
                         bullet.back_color = value;
                     }
                     {
-                        let value = StatusEffects::BURNING;
+                        let value = Some(registry.status_builtin_reference(StatusEffects::BURNING));
                         let BulletDefinition::Basic(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
                         else {
@@ -17903,9 +18768,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::SILICON, {
+                (registry.item_builtin_reference(Items::SILICON), {
                     let bullet_id = combat.allocate_definition(
-                        (BasicBulletType::with_sprite(3.0, 23.0, "bullet")).into(),
+                        (BasicBulletType::with_sprite(3.0, 23.0, "bullet", registry)).into(),
                     );
                     {
                         let value = 8.0;
@@ -18035,9 +18900,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::THORIUM, {
+                (registry.item_builtin_reference(Items::THORIUM), {
                     let bullet_id = combat.allocate_definition(
-                        (BasicBulletType::with_sprite(4.0, 28.0, "bullet")).into(),
+                        (BasicBulletType::with_sprite(4.0, 28.0, "bullet", registry)).into(),
                     );
                     {
                         let value = 8.0;
@@ -18213,9 +19078,9 @@ impl Blocks {
             let TurretDefinition::Liquid(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
-                (Liquids::WATER, {
+                (registry.liquid_builtin_reference(Liquids::WATER), {
                     let bullet_id = combat.allocate_definition(
-                        (LiquidBulletType::new(Some(&world.liquids[Liquids::WATER as usize])))
+                        (LiquidBulletType::new(Some(world.liquids.resolve(&registry.liquid_builtin_reference(Liquids::WATER))), registry))
                             .into(),
                     );
                     {
@@ -18310,9 +19175,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Liquids::SLAG, {
+                (registry.liquid_builtin_reference(Liquids::SLAG), {
                     let bullet_id = combat.allocate_definition(
-                        (LiquidBulletType::new(Some(&world.liquids[Liquids::SLAG as usize])))
+                        (LiquidBulletType::new(Some(world.liquids.resolve(&registry.liquid_builtin_reference(Liquids::SLAG))), registry))
                             .into(),
                     );
                     {
@@ -18398,9 +19263,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Liquids::CRYOFLUID, {
+                (registry.liquid_builtin_reference(Liquids::CRYOFLUID), {
                     let bullet_id = combat.allocate_definition(
-                        (LiquidBulletType::new(Some(&world.liquids[Liquids::CRYOFLUID as usize])))
+                        (LiquidBulletType::new(Some(world.liquids.resolve(&registry.liquid_builtin_reference(Liquids::CRYOFLUID))), registry))
                             .into(),
                     );
                     {
@@ -18486,9 +19351,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Liquids::OIL, {
+                (registry.liquid_builtin_reference(Liquids::OIL), {
                     let bullet_id = combat.allocate_definition(
-                        (LiquidBulletType::new(Some(&world.liquids[Liquids::OIL as usize]))).into(),
+                        (LiquidBulletType::new(Some(world.liquids.resolve(&registry.liquid_builtin_reference(Liquids::OIL))), registry)).into(),
                     );
                     {
                         let value = 49.0;
@@ -18627,9 +19492,9 @@ impl Blocks {
             }
             let brange: f32 = config.range + 10.0;
             config.ammo_types = vec![
-                (Items::TITANIUM, {
+                (registry.item_builtin_reference(Items::TITANIUM), {
                     let bullet_id =
-                        combat.allocate_definition((ShrapnelBulletType::default()).into());
+                        combat.allocate_definition((ShrapnelBulletType::with_defaults(registry)).into());
                     {
                         let value = brange;
                         let BulletDefinition::Shrapnel(bullet) =
@@ -18677,9 +19542,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::THORIUM, {
+                (registry.item_builtin_reference(Items::THORIUM), {
                     let bullet_id =
-                        combat.allocate_definition((ShrapnelBulletType::default()).into());
+                        combat.allocate_definition((ShrapnelBulletType::with_defaults(registry)).into());
                     {
                         let value = brange;
                         let BulletDefinition::Shrapnel(bullet) =
@@ -18748,9 +19613,9 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
-                (Items::GRAPHITE, {
+                (registry.item_builtin_reference(Items::GRAPHITE), {
                     let bullet_id =
-                        combat.allocate_definition((ArtilleryBulletType::new(3.0, 40.0)).into());
+                        combat.allocate_definition((ArtilleryBulletType::new(3.0, 40.0, registry)).into());
                     {
                         let value = "block-effect-c710035fa089db4b".into();
                         let BulletDefinition::Artillery(bullet) =
@@ -18888,9 +19753,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::SILICON, {
+                (registry.item_builtin_reference(Items::SILICON), {
                     let bullet_id =
-                        combat.allocate_definition((ArtilleryBulletType::new(3.0, 40.0)).into());
+                        combat.allocate_definition((ArtilleryBulletType::new(3.0, 40.0, registry)).into());
                     {
                         let value = "block-effect-c710035fa089db4b".into();
                         let BulletDefinition::Artillery(bullet) =
@@ -19091,9 +19956,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::PYRATITE, {
+                (registry.item_builtin_reference(Items::PYRATITE), {
                     let bullet_id =
-                        combat.allocate_definition((ArtilleryBulletType::new(3.0, 48.0)).into());
+                        combat.allocate_definition((ArtilleryBulletType::new(3.0, 48.0, registry)).into());
                     {
                         let value = "block-effect-a6255d0d3a472199".into();
                         let BulletDefinition::Artillery(bullet) =
@@ -19167,7 +20032,7 @@ impl Blocks {
                         bullet.splash_damage = value;
                     }
                     {
-                        let value = StatusEffects::BURNING;
+                        let value = Some(registry.status_builtin_reference(StatusEffects::BURNING));
                         let BulletDefinition::Artillery(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
                         else {
@@ -19267,9 +20132,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::BLAST_COMPOUND, {
+                (registry.item_builtin_reference(Items::BLAST_COMPOUND), {
                     let bullet_id = combat.allocate_definition(
-                        (ArtilleryBulletType::with_sprite(2.0, 40.0, "shell")).into(),
+                        (ArtilleryBulletType::with_sprite(2.0, 40.0, "shell", registry)).into(),
                     );
                     {
                         let value = "block-effect-a6255d0d3a472199".into();
@@ -19353,7 +20218,7 @@ impl Blocks {
                         bullet.splash_damage = value;
                     }
                     {
-                        let value = StatusEffects::BLASTED;
+                        let value = Some(registry.status_builtin_reference(StatusEffects::BLASTED));
                         let BulletDefinition::Artillery(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
                         else {
@@ -19426,9 +20291,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::PLASTANIUM, {
+                (registry.item_builtin_reference(Items::PLASTANIUM), {
                     let bullet_id = combat.allocate_definition(
-                        (ArtilleryBulletType::with_sprite(3.4, 40.0, "shell")).into(),
+                        (ArtilleryBulletType::with_sprite(3.4, 40.0, "shell", registry)).into(),
                     );
                     {
                         let value = "block-effect-438fa9fd8ffcc288".into();
@@ -19505,7 +20370,7 @@ impl Blocks {
                     {
                         let value = Some({
                             let bullet_id = combat.allocate_definition(
-                                (BasicBulletType::with_sprite(2.5, 14.0, "bullet")).into(),
+                                (BasicBulletType::with_sprite(2.5, 14.0, "bullet", registry)).into(),
                             );
                             {
                                 let value = 10.0;
@@ -19671,9 +20536,9 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
-                (Items::METAGLASS, {
+                (registry.item_builtin_reference(Items::METAGLASS), {
                     let bullet_id =
-                        combat.allocate_definition((FlakBulletType::new(4.0, 6.0)).into());
+                        combat.allocate_definition((FlakBulletType::new(4.0, 6.0, registry)).into());
                     {
                         let value = 2.0;
                         let BulletDefinition::Flak(bullet) =
@@ -19749,7 +20614,7 @@ impl Blocks {
                     {
                         let value = Some({
                             let bullet_id = combat.allocate_definition(
-                                (BasicBulletType::with_sprite(3.0, 12.0, "bullet")).into(),
+                                (BasicBulletType::with_sprite(3.0, 12.0, "bullet", registry)).into(),
                             );
                             {
                                 let value = 5.0;
@@ -19897,9 +20762,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::BLAST_COMPOUND, {
+                (registry.item_builtin_reference(Items::BLAST_COMPOUND), {
                     let bullet_id =
-                        combat.allocate_definition((FlakBulletType::new(4.0, 8.0)).into());
+                        combat.allocate_definition((FlakBulletType::new(4.0, 8.0, registry)).into());
                     {
                         let value = "shootBig".into();
                         let BulletDefinition::Flak(bullet) =
@@ -19946,7 +20811,7 @@ impl Blocks {
                         bullet.collides_ground = value;
                     }
                     {
-                        let value = StatusEffects::BLASTED;
+                        let value = Some(registry.status_builtin_reference(StatusEffects::BLASTED));
                         let BulletDefinition::Flak(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
                         else {
@@ -20001,9 +20866,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::PLASTANIUM, {
+                (registry.item_builtin_reference(Items::PLASTANIUM), {
                     let bullet_id =
-                        combat.allocate_definition((FlakBulletType::new(4.0, 8.0)).into());
+                        combat.allocate_definition((FlakBulletType::new(4.0, 8.0, registry)).into());
                     {
                         let value = 4.0;
                         let BulletDefinition::Flak(bullet) =
@@ -20034,7 +20899,7 @@ impl Blocks {
                     {
                         let value = Some({
                             let bullet_id = combat.allocate_definition(
-                                (BasicBulletType::with_sprite(2.5, 12.0, "bullet")).into(),
+                                (BasicBulletType::with_sprite(2.5, 12.0, "bullet", registry)).into(),
                             );
                             {
                                 let value = 10.0;
@@ -20182,9 +21047,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::SURGE_ALLOY, {
+                (registry.item_builtin_reference(Items::SURGE_ALLOY), {
                     let bullet_id =
-                        combat.allocate_definition((FlakBulletType::new(4.5, 13.0)).into());
+                        combat.allocate_definition((FlakBulletType::new(4.5, 13.0, registry)).into());
                     {
                         let value = 5.0;
                         let BulletDefinition::Flak(bullet) =
@@ -20373,8 +21238,8 @@ impl Blocks {
             let b = world.blocks.resolve_mut(&reference);
             config.range = 500.0;
             let brange: f32 = config.range;
-            config.ammo_types = vec![(Items::SURGE_ALLOY, {
-                let bullet_id = combat.allocate_definition((RailBulletType::default()).into());
+            config.ammo_types = vec![(registry.item_builtin_reference(Items::SURGE_ALLOY), {
+                let bullet_id = combat.allocate_definition((RailBulletType::with_defaults(registry)).into());
                 {
                     let value = "instShoot".into();
                     let BulletDefinition::Rail(bullet) =
@@ -20526,9 +21391,9 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
-                (Items::GRAPHITE, {
+                (registry.item_builtin_reference(Items::GRAPHITE), {
                     let bullet_id =
-                        combat.allocate_definition((BasicBulletType::new(7.5, 50.0)).into());
+                        combat.allocate_definition((BasicBulletType::new(7.5, 50.0, registry)).into());
                     {
                         let value = 4.8;
                         let BulletDefinition::Basic(bullet) =
@@ -20648,9 +21513,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::THORIUM, {
+                (registry.item_builtin_reference(Items::THORIUM), {
                     let bullet_id =
-                        combat.allocate_definition((BasicBulletType::new(8.0, 80.0)).into());
+                        combat.allocate_definition((BasicBulletType::new(8.0, 80.0, registry)).into());
                     {
                         let value = 5.0;
                         let BulletDefinition::Basic(bullet) =
@@ -20752,9 +21617,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::PYRATITE, {
+                (registry.item_builtin_reference(Items::PYRATITE), {
                     let bullet_id =
-                        combat.allocate_definition((BasicBulletType::new(7.0, 70.0)).into());
+                        combat.allocate_definition((BasicBulletType::new(7.0, 70.0, registry)).into());
                     {
                         let value = 5.0;
                         let BulletDefinition::Basic(bullet) =
@@ -20801,7 +21666,7 @@ impl Blocks {
                         bullet.back_color = value;
                     }
                     {
-                        let value = StatusEffects::BURNING;
+                        let value = Some(registry.status_builtin_reference(StatusEffects::BURNING));
                         let BulletDefinition::Basic(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
                         else {
@@ -20942,7 +21807,7 @@ impl Blocks {
             config.rotate_speed = 1.5;
             config.shoot_type = {
                 let bullet_id =
-                    combat.allocate_definition((ContinuousLaserBulletType::new(78.0)).into());
+                    combat.allocate_definition((ContinuousLaserBulletType::new(78.0, registry)).into());
                 {
                     let value = 200.0;
                     let BulletDefinition::ContinuousLaser(bullet) =
@@ -20971,7 +21836,7 @@ impl Blocks {
                     bullet.hit_color = value;
                 }
                 {
-                    let value = StatusEffects::MELTING;
+                    let value = Some(registry.status_builtin_reference(StatusEffects::MELTING));
                     let BulletDefinition::ContinuousLaser(bullet) =
                         &mut combat.bullet_types[bullet_id as usize]
                     else {
@@ -21056,9 +21921,9 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
-                (Items::BERYLLIUM, {
+                (registry.item_builtin_reference(Items::BERYLLIUM), {
                     let bullet_id =
-                        combat.allocate_definition((BasicBulletType::new(7.5, 85.0)).into());
+                        combat.allocate_definition((BasicBulletType::new(7.5, 85.0, registry)).into());
                     {
                         let value = 12.0;
                         let BulletDefinition::Basic(bullet) =
@@ -21223,9 +22088,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::TUNGSTEN, {
+                (registry.item_builtin_reference(Items::TUNGSTEN), {
                     let bullet_id =
-                        combat.allocate_definition((BasicBulletType::new(8.0, 95.0)).into());
+                        combat.allocate_definition((BasicBulletType::new(8.0, 95.0, registry)).into());
                     {
                         let value = 13.0;
                         let BulletDefinition::Basic(bullet) =
@@ -21408,9 +22273,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::CARBIDE, {
+                (registry.item_builtin_reference(Items::CARBIDE), {
                     let bullet_id = combat
-                        .allocate_definition((BasicBulletType::new(12.0, 325.0 / 0.75)).into());
+                        .allocate_definition((BasicBulletType::new(12.0, 325.0 / 0.75, registry)).into());
                     {
                         let value = 15.0;
                         let BulletDefinition::Basic(bullet) =
@@ -21639,7 +22504,7 @@ impl Blocks {
                     {
                         let value = Some({
                             let bullet_id = combat
-                                .allocate_definition((BasicBulletType::new(8.1, 227.0)).into());
+                                .allocate_definition((BasicBulletType::new(8.1, 227.0, registry)).into());
                             {
                                 let value = 8.0;
                                 let BulletDefinition::Basic(bullet) =
@@ -21828,7 +22693,7 @@ impl Blocks {
             config.target_under_blocks = false;
             config.shake = 1.0;
             config.ammo_per_shot = 2;
-            config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
+            config.drawer = crate::content::turret_drawers::drawer(id, registry).unwrap();
             config.shoot_y = -2.0;
             config.reload = 40.0;
             config.recoil = 2.0;
@@ -21836,7 +22701,7 @@ impl Blocks {
             config.shoot_cone = 3.0;
             config.rotate_speed = 1.5;
             {
-                let mut coolant = ConsumeLiquid::new(Liquids::WATER, 15.0 / 60.0);
+                let mut coolant = ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::WATER), 15.0 / 60.0);
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
@@ -21856,9 +22721,9 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
-                (Items::GRAPHITE, {
+                (registry.item_builtin_reference(Items::GRAPHITE), {
                     let bullet_id =
-                        combat.allocate_definition((BasicBulletType::new(8.0, 41.0)).into());
+                        combat.allocate_definition((BasicBulletType::new(8.0, 41.0, registry)).into());
                     {
                         let value = 4.0;
                         let BulletDefinition::Basic(bullet) =
@@ -22005,9 +22870,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::OXIDE, {
+                (registry.item_builtin_reference(Items::OXIDE), {
                     let bullet_id =
-                        combat.allocate_definition((BasicBulletType::new(8.0, 90.0)).into());
+                        combat.allocate_definition((BasicBulletType::new(8.0, 90.0, registry)).into());
                     {
                         let value = 3.0;
                         let BulletDefinition::Basic(bullet) =
@@ -22154,9 +23019,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::SILICON, {
+                (registry.item_builtin_reference(Items::SILICON), {
                     let bullet_id =
-                        combat.allocate_definition((BasicBulletType::new(8.0, 35.0)).into());
+                        combat.allocate_definition((BasicBulletType::new(8.0, 35.0, registry)).into());
                     {
                         let value = 3.0;
                         let BulletDefinition::Basic(bullet) =
@@ -22348,7 +23213,7 @@ impl Blocks {
             config.shoot_cone = 40.0;
             config.rotate_speed = 3.0;
             {
-                let mut coolant = ConsumeLiquid::new(Liquids::WATER, 15.0 / 60.0);
+                let mut coolant = ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::WATER), 15.0 / 60.0);
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
@@ -22368,7 +23233,7 @@ impl Blocks {
             let TurretDefinition::ContinuousLiquid(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
             config.heat_color = Color::rgba8888(0xfa2859ff);
-            config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
+            config.drawer = crate::content::turret_drawers::drawer(id, registry).unwrap();
             config.liquid_consumed = 18.0 / 60.0;
             config.target_interval = 5.0;
             config.new_target_interval = 30.0;
@@ -22380,9 +23245,9 @@ impl Blocks {
             config.shoot_sound = "none".into();
             config.loop_sound_volume = 1.0;
             config.ammo_types = vec![
-                (Liquids::OZONE, {
+                (registry.liquid_builtin_reference(Liquids::OZONE), {
                     let bullet_id =
-                        combat.allocate_definition((ContinuousFlameBulletType::default()).into());
+                        combat.allocate_definition((ContinuousFlameBulletType::with_defaults(registry)).into());
                     {
                         let value = 60.0;
                         let BulletDefinition::ContinuousFlame(bullet) =
@@ -22475,9 +23340,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Liquids::CYANOGEN, {
+                (registry.liquid_builtin_reference(Liquids::CYANOGEN), {
                     let bullet_id =
-                        combat.allocate_definition((ContinuousFlameBulletType::default()).into());
+                        combat.allocate_definition((ContinuousFlameBulletType::with_defaults(registry)).into());
                     {
                         let value = 130.0;
                         let BulletDefinition::ContinuousFlame(bullet) =
@@ -22630,9 +23495,9 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
-                (Items::THORIUM, {
+                (registry.item_builtin_reference(Items::THORIUM), {
                     let bullet_id = combat.allocate_definition(
-                        (ArtilleryBulletType::with_sprite(2.5, 350.0, "shell")).into(),
+                        (ArtilleryBulletType::with_sprite(2.5, 350.0, "shell", registry)).into(),
                     );
                     {
                         let value = "block-effect-90335a0364f40013".into();
@@ -22782,7 +23647,7 @@ impl Blocks {
                         bullet.hit_sound = value;
                     }
                     {
-                        let value = StatusEffects::BLASTED;
+                        let value = Some(registry.status_builtin_reference(StatusEffects::BLASTED));
                         let BulletDefinition::Artillery(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
                         else {
@@ -22909,9 +23774,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::CARBIDE, {
+                (registry.item_builtin_reference(Items::CARBIDE), {
                     let bullet_id = combat.allocate_definition(
-                        (ArtilleryBulletType::with_sprite(3.25, 700.0, "shell")).into(),
+                        (ArtilleryBulletType::with_sprite(3.25, 700.0, "shell", registry)).into(),
                     );
                     {
                         let value = "block-effect-5a08d965dff91e6f".into();
@@ -23067,7 +23932,7 @@ impl Blocks {
                         bullet.hit_sound = value;
                     }
                     {
-                        let value = StatusEffects::BLASTED;
+                        let value = Some(registry.status_builtin_reference(StatusEffects::BLASTED));
                         let BulletDefinition::Artillery(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
                         else {
@@ -23231,7 +24096,7 @@ impl Blocks {
                     {
                         let value = Some({
                             let bullet_id = combat.allocate_definition(
-                                (ArtilleryBulletType::with_sprite(0.5, 50.0, "shell")).into(),
+                                (ArtilleryBulletType::with_sprite(0.5, 50.0, "shell", registry)).into(),
                             );
                             {
                                 let value = "block-effect-80ee6bccc005b067".into();
@@ -23388,9 +24253,9 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::OXIDE, {
+                (registry.item_builtin_reference(Items::OXIDE), {
                     let bullet_id = combat.allocate_definition(
-                        (ArtilleryBulletType::with_sprite(2.5, 300.0, "shell")).into(),
+                        (ArtilleryBulletType::with_sprite(2.5, 300.0, "shell", registry)).into(),
                     );
                     {
                         let value = "block-effect-bf285b65b8066c69".into();
@@ -23663,7 +24528,7 @@ impl Blocks {
                         bullet.building_damage_multiplier = value;
                     }
                     {
-                        let value = StatusEffects::CORRODED;
+                        let value = Some(registry.status_builtin_reference(StatusEffects::CORRODED));
                         let BulletDefinition::Artillery(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
                         else {
@@ -23692,7 +24557,7 @@ impl Blocks {
                     {
                         let value = Some({
                             let bullet_id =
-                                combat.allocate_definition((EmptyBulletType::default()).into());
+                                combat.allocate_definition((EmptyBulletType::with_defaults(registry)).into());
                             {
                                 let value = 0.0;
                                 let BulletDefinition::Empty(bullet) =
@@ -23741,7 +24606,7 @@ impl Blocks {
                             {
                                 let value = Some({
                                     let bullet_id = combat
-                                        .allocate_definition((EmptyBulletType::default()).into());
+                                        .allocate_definition((EmptyBulletType::with_defaults(registry)).into());
                                     {
                                         let value = 15.0;
                                         let BulletDefinition::Empty(bullet) =
@@ -23876,7 +24741,7 @@ impl Blocks {
             config.shoot_warmup_speed = 0.07;
             config.warmup_maintain_time = 120.0;
             {
-                let mut coolant = ConsumeLiquid::new(Liquids::WATER, 30.0 / 60.0);
+                let mut coolant = ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::WATER), 30.0 / 60.0);
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
@@ -23885,7 +24750,7 @@ impl Blocks {
                 ));
             }
             config.coolant_multiplier = 3.75;
-            config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
+            config.drawer = crate::content::turret_drawers::drawer(id, registry).unwrap();
             config.shoot_warmup_speed = 0.08;
             config.range = 390.0;
             config.init(b, &combat.bullet_types);
@@ -23899,8 +24764,8 @@ impl Blocks {
             let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
             config.ammo_types = vec![
-                (Items::TUNGSTEN, {
-                    let bullet_id = combat.allocate_definition((BasicBulletType::default()).into());
+                (registry.item_builtin_reference(Items::TUNGSTEN), {
+                    let bullet_id = combat.allocate_definition((BasicBulletType::with_defaults(registry)).into());
                     {
                         let value = 65.0;
                         let BulletDefinition::Basic(bullet) =
@@ -24111,8 +24976,8 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::THORIUM, {
-                    let bullet_id = combat.allocate_definition((BasicBulletType::default()).into());
+                (registry.item_builtin_reference(Items::THORIUM), {
+                    let bullet_id = combat.allocate_definition((BasicBulletType::with_defaults(registry)).into());
                     {
                         let value = 90.0;
                         let BulletDefinition::Basic(bullet) =
@@ -24359,8 +25224,8 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::SILICON, {
-                    let bullet_id = combat.allocate_definition((BasicBulletType::default()).into());
+                (registry.item_builtin_reference(Items::SILICON), {
+                    let bullet_id = combat.allocate_definition((BasicBulletType::with_defaults(registry)).into());
                     {
                         let value = 37.0;
                         let BulletDefinition::Basic(bullet) =
@@ -24571,8 +25436,8 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::SURGE_ALLOY, {
-                    let bullet_id = combat.allocate_definition((BasicBulletType::default()).into());
+                (registry.item_builtin_reference(Items::SURGE_ALLOY), {
+                    let bullet_id = combat.allocate_definition((BasicBulletType::with_defaults(registry)).into());
                     {
                         let value = 0.75;
                         let BulletDefinition::Basic(bullet) =
@@ -24847,7 +25712,7 @@ impl Blocks {
                     {
                         let value = Some({
                             let bullet_id =
-                                combat.allocate_definition((BulletType::default()).into());
+                                combat.allocate_definition((BulletType::with_defaults(registry)).into());
                             {
                                 let value = false;
                                 let BulletDefinition::Base(bullet) =
@@ -25029,7 +25894,7 @@ impl Blocks {
             config.shoot_warmup_speed = 0.08;
             config.range = 310.0;
             {
-                let mut coolant = ConsumeLiquid::new(Liquids::WATER, 20.0 / 60.0);
+                let mut coolant = ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::WATER), 20.0 / 60.0);
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
@@ -25050,7 +25915,7 @@ impl Blocks {
             let TurretDefinition::Power(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
             config.shoot_type = {
-                let bullet_id = combat.allocate_definition((BasicBulletType::default()).into());
+                let bullet_id = combat.allocate_definition((BasicBulletType::with_defaults(registry)).into());
                 {
                     let value = "block-effect-a0653db1fec18011".into();
                     let BulletDefinition::Basic(bullet) =
@@ -25288,7 +26153,7 @@ impl Blocks {
                 {
                     let value = Some({
                         let bullet_id =
-                            combat.allocate_definition((BasicBulletType::new(3.0, 35.0)).into());
+                            combat.allocate_definition((BasicBulletType::new(3.0, 35.0, registry)).into());
                         {
                             let value = 9.0;
                             let BulletDefinition::Basic(bullet) =
@@ -25445,7 +26310,7 @@ impl Blocks {
                 {
                     let value = Some({
                         let bullet_id =
-                            combat.allocate_definition((BasicBulletType::new(3.0, 35.0)).into());
+                            combat.allocate_definition((BasicBulletType::new(3.0, 35.0, registry)).into());
                         {
                             let value = 9.0;
                             let BulletDefinition::Basic(bullet) =
@@ -25682,7 +26547,7 @@ impl Blocks {
                 }
                 bullet_id
             };
-            config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
+            config.drawer = crate::content::turret_drawers::drawer(id, registry).unwrap();
             config.heat_requirement = 20.0;
             config.max_heat_efficiency = 1.0;
             config.new_target_interval = 40.0;
@@ -25708,7 +26573,7 @@ impl Blocks {
             let b = world.blocks.resolve_mut(&reference);
             config.shoot_type = {
                 let bullet_id =
-                    combat.allocate_definition((PointLaserBulletType::default()).into());
+                    combat.allocate_definition((PointLaserBulletType::with_defaults(registry)).into());
                 {
                     let value = 210.0;
                     let BulletDefinition::PointLaser(bullet) =
@@ -25738,7 +26603,7 @@ impl Blocks {
                 }
                 bullet_id
             };
-            config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
+            config.drawer = crate::content::turret_drawers::drawer(id, registry).unwrap();
             config.scale_damage_efficiency = true;
             config.shoot_sound = "none".into();
             config.loop_sound_volume = 1.0;
@@ -25762,8 +26627,8 @@ impl Blocks {
             let b = world.blocks.resolve_mut(&reference);
             config.predict_target = false;
             config.ammo_types = vec![
-                (Items::CARBIDE, {
-                    let bullet_id = combat.allocate_definition((BulletType::new(0.0, 0.0)).into());
+                (registry.item_builtin_reference(Items::CARBIDE), {
+                    let bullet_id = combat.allocate_definition((BulletType::new(0.0, 0.0, registry)).into());
                     {
                         let value = "shootBig".into();
                         let BulletDefinition::Base(bullet) =
@@ -25819,8 +26684,8 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::PHASE_FABRIC, {
-                    let bullet_id = combat.allocate_definition((BulletType::new(0.0, 0.0)).into());
+                (registry.item_builtin_reference(Items::PHASE_FABRIC), {
+                    let bullet_id = combat.allocate_definition((BulletType::new(0.0, 0.0, registry)).into());
                     {
                         let value = "shootBig".into();
                         let BulletDefinition::Base(bullet) =
@@ -25885,8 +26750,8 @@ impl Blocks {
                     }
                     bullet_id
                 }),
-                (Items::SURGE_ALLOY, {
-                    let bullet_id = combat.allocate_definition((BulletType::new(0.0, 0.0)).into());
+                (registry.item_builtin_reference(Items::SURGE_ALLOY), {
+                    let bullet_id = combat.allocate_definition((BulletType::new(0.0, 0.0, registry)).into());
                     {
                         let value = "shootBig".into();
                         let BulletDefinition::Base(bullet) =
@@ -25953,7 +26818,7 @@ impl Blocks {
                     bullet_id
                 }),
             ];
-            config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
+            config.drawer = crate::content::turret_drawers::drawer(id, registry).unwrap();
             config.recoil = 0.5;
             config.fog_radius_multiplier = 0.4;
             config.coolant_multiplier = 15.0;
@@ -25973,7 +26838,7 @@ impl Blocks {
             config.shoot_cone = 1.0;
             config.rotate_speed = 0.9;
             {
-                let mut coolant = ConsumeLiquid::new(Liquids::WATER, 15.0 / 60.0);
+                let mut coolant = ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::WATER), 15.0 / 60.0);
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
@@ -25992,9 +26857,9 @@ impl Blocks {
             let mut definition = definition.borrow_mut();
             let TurretDefinition::Item(config) = &mut *definition else { unreachable!() };
             let b = world.blocks.resolve_mut(&reference);
-            config.ammo_types = vec![(Items::SURGE_ALLOY, {
+            config.ammo_types = vec![(registry.item_builtin_reference(Items::SURGE_ALLOY), {
                 let bullet_id =
-                    combat.allocate_definition((BasicBulletType::new(7.0, 250.0)).into());
+                    combat.allocate_definition((BasicBulletType::new(7.0, 250.0, registry)).into());
                 {
                     let value = "large-orb".into();
                     let BulletDefinition::Basic(bullet) =
@@ -26196,7 +27061,7 @@ impl Blocks {
                 {
                     let value = Some({
                         let bullet_id =
-                            combat.allocate_definition((LightningBulletType::default()).into());
+                            combat.allocate_definition((LightningBulletType::with_defaults(registry)).into());
                         {
                             let value = 30.0;
                             let BulletDefinition::Lightning(bullet) =
@@ -26263,7 +27128,7 @@ impl Blocks {
                         {
                             let value = Some({
                                 let bullet_id = combat
-                                    .allocate_definition((BulletType::new(0.0001, 0.0)).into());
+                                    .allocate_definition((BulletType::new(0.0001, 0.0, registry)).into());
                                 {
                                     let value = 10.0;
                                     let BulletDefinition::Base(bullet) =
@@ -26292,7 +27157,7 @@ impl Blocks {
                                     bullet.despawn_effect = value;
                                 }
                                 {
-                                    let value = StatusEffects::SHOCKED;
+                                    let value = Some(registry.status_builtin_reference(StatusEffects::SHOCKED));
                                     let BulletDefinition::Base(bullet) =
                                         &mut combat.bullet_types[bullet_id as usize]
                                     else {
@@ -26382,7 +27247,7 @@ impl Blocks {
             let halo_rot_speed: f32 = 1.0;
             config.shake = 2.0;
             config.ammo_per_shot = 2;
-            config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
+            config.drawer = crate::content::turret_drawers::drawer(id, registry).unwrap();
             config.shoot_warmup_speed = 0.04;
             config.shoot_y = 15.0;
             config.warmup_maintain_time = 120.0;
@@ -26393,7 +27258,7 @@ impl Blocks {
             config.shoot_cone = 30.0;
             config.rotate_speed = 1.5;
             {
-                let mut coolant = ConsumeLiquid::new(Liquids::WATER, 15.0 / 60.0);
+                let mut coolant = ConsumeLiquid::new(registry.liquid_builtin_reference(Liquids::WATER), 15.0 / 60.0);
                 coolant.base.optional = true;
                 coolant.base.booster = true;
                 coolant.base.update = false;
@@ -26429,7 +27294,7 @@ impl Blocks {
             config.loop_sound = "loopMalign".into();
             config.loop_sound_volume = 1.3;
             config.shoot_type = {
-                let bullet_id = combat.allocate_definition((FlakBulletType::new(8.0, 70.0)).into());
+                let bullet_id = combat.allocate_definition((FlakBulletType::new(8.0, 70.0, registry)).into());
                 {
                     let value = "missile-large".into();
                     let BulletDefinition::Flak(bullet) =
@@ -26685,7 +27550,7 @@ impl Blocks {
                 {
                     let value = Some({
                         let bullet_id =
-                            combat.allocate_definition((LightningBulletType::default()).into());
+                            combat.allocate_definition((LightningBulletType::with_defaults(registry)).into());
                         {
                             let value = circle_color;
                             let BulletDefinition::Lightning(bullet) =
@@ -26743,7 +27608,7 @@ impl Blocks {
                 {
                     let value = Some({
                         let bullet_id =
-                            combat.allocate_definition((LaserBulletType::new(65.0)).into());
+                            combat.allocate_definition((LaserBulletType::new(65.0, registry)).into());
                         {
                             let value = vec![
                                 {
@@ -26943,7 +27808,7 @@ impl Blocks {
                 }
                 bullet_id
             };
-            config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
+            config.drawer = crate::content::turret_drawers::drawer(id, registry).unwrap();
             config.velocity_rnd = 0.15;
             config.heat_requirement = 144.0;
             config.max_heat_efficiency = 1.0;
@@ -26984,7 +27849,7 @@ fn pattern_base_mut(pattern: &mut Pattern) -> &mut ShootPattern {
 }
 impl Blocks {
     /// Loads anonymous source effects after the referenced builtin Fx definitions.
-    pub fn load_effects(effects: &mut crate::entities::effect::EffectSystem, liquids: &[Liquid]) {
+    pub fn load_effects(effects: &mut crate::entities::effect::EffectSystem, liquids: &crate::type_::LiquidStore) {
         {
             let child0 = effects
                 .find("lancerLaserCharge")

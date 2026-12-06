@@ -140,7 +140,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             if let Some(owner) = owner {
                 spawn.owner_velocity = Some(owner.vel);
                 spawn.damage_multiplier =
-                    owner.damage_multiplier * self.frame.state.rules.unit_damage(spawn.team);
+                    owner.damage_multiplier * self.frame.state.rules.borrow().unit_damage(spawn.team);
             }
             self.combat.create_internal(
                 self.world,
@@ -158,8 +158,8 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             self.world,
             position,
             self.frame.services.net.client(),
-            self.frame.state.rules.fire,
-            self.frame.state.rules.env,
+            self.frame.state.rules.borrow().fire,
+            self.frame.state.rules.borrow().env,
         ) {
             self.frame.fire_combat_trigger(
                 self.world, &mut self.units, self.combat, crate::game::event_type::Trigger::FireCreate,
@@ -175,11 +175,9 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
         x: f32,
         y: f32,
     ) -> std::io::Result<()> {
-        let liquid_id = definition.liquid.unwrap();
-        let liquid = &self.world.liquids[liquid_id as usize];
+        let liquid_ref = definition.liquid.as_ref().unwrap();
+        let liquid = self.world.liquids.resolve(liquid_ref);
         let color = liquid.color;
-        let extinguishes = liquid.temperature <= 0.5 && liquid.flammability < 0.3;
-        let intensity = 400.0 * (liquid.heat_capacity / 0.4) * (definition.puddle_size / 6.0);
         self.frame
             .emit_plain_effect(&self.world.timers, &definition.hit_effect, x, y, 0.0, color);
         let env = self.combat.environment;
@@ -190,14 +188,14 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             self.frame.services.headless,
         );
         if let Some(position) = self.world.tile_world(x, y).map(|tile| tile.pos()) {
-            crate::entities::Puddles::deposit_with_detached(
+            crate::entities::Puddles::deposit_with_detached_ref(
                 self.world,
                 self.combat,
                 &mut self.units,
                 self.frame,
                 position,
                 position,
-                liquid_id,
+                liquid_ref,
                 definition.puddle_size,
                 true,
                 false,
@@ -206,7 +204,9 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                 self.detached_building.as_deref_mut(),
             )?;
         }
-        if extinguishes {
+        let liquid = self.world.liquids.resolve(liquid_ref);
+        if liquid.temperature <= 0.5 && liquid.flammability < 0.3 {
+            let intensity = 400.0 * (liquid.heat_capacity / 0.4) * (definition.puddle_size / 6.0);
             for (dx, dy) in [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1)] {
                 let position = self
                     .world
@@ -345,7 +345,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
     pub(super) fn damage_multiplier(&self, bullet: &mut Bullet) -> f32 {
         {
             let units = &self.units;
-            let rules = &self.frame.state.rules;
+            let rules = &self.frame.state.rules.borrow();
             if let Some(reference) = &bullet.owner_unit {
                 let unit = units.resolve_ref(self.world, reference, self.detached.as_deref());
                 bullet.owner_damage_multiplier =
@@ -471,11 +471,12 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                 true,
                 self.detached.as_deref_mut(),
             )?;
+            let mut damage_event = self.combat.area_damage_event.clone();
             self.frame.fire_combat_event(
                 self.world,
                 units,
                 self.combat,
-                crate::game::event_type::UnitDamageEvent::default()
+                damage_event
                     .set(reference.clone(), bullet.identity.clone()),
                 self.detached.as_deref_mut(),
                 self.detached_building.as_deref_mut(),
@@ -506,8 +507,8 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                     units,
                     self.combat,
                     &mut crate::game::event_type::UnitBulletDestroyEvent::new(
-                        reference.clone(),
-                        bullet.identity.clone(),
+                        Some(reference.clone()),
+                        Some(bullet.identity.clone()),
                     ),
                     self.detached.as_deref_mut(),
                     self.detached_building.as_deref_mut(),
@@ -531,7 +532,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             );
             unit.vel.add(displacement);
         }
-        if definition.status != 0 {
+        if definition.status.as_ref() != Some(units.status_none()) {
             let targets = units.enemy_units_in_rect(
                 self.world,
                 bullet.team,
@@ -548,16 +549,19 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                     continue;
                 }
                 if Mathf::chance(&mut self.world.rng, definition.status_chance as f64) {
-                    units.apply_status_ref(
-                        self.world,
-                        self.combat,
-                        &reference,
-                        definition.status,
-                        definition.status_duration,
-                        self.frame.state.rules.wave_team,
-                        self.detached.as_deref_mut(),
-                        self.frame,
-                    )?;
+                    if let Some(status) = definition.status.as_ref() {
+                        let wave_team = self.frame.state.rules.borrow().wave_team;
+                        units.apply_status_ref(
+                            self.world,
+                            self.combat,
+                            &reference,
+                            status,
+                            definition.status_duration,
+                            wave_team,
+                            self.detached.as_deref_mut(),
+                            self.frame,
+                        )?;
+                    }
                 }
             }
         }
@@ -697,7 +701,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                 self.frags(bullet, definition, x, y)?;
             }
         }
-        if let Some(liquid_id) = definition.puddle_liquid {
+        if let Some(liquid) = &definition.puddle_liquid {
             for _ in 0..definition.puddles {
                 let px = x + self.world.rng.range(definition.puddle_range);
                 let py = y + self.world.rng.range(definition.puddle_range);
@@ -709,14 +713,14 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                         self.frame.services.net.client(),
                         self.frame.services.headless,
                     );
-                    crate::entities::Puddles::deposit_with_detached(
+                    crate::entities::Puddles::deposit_with_detached_ref(
                         self.world,
                         self.combat,
                         &mut self.units,
                         self.frame,
                         tile,
                         tile,
-                        liquid_id,
+                        liquid,
                         definition.puddle_amount,
                         true,
                         false,
@@ -1088,10 +1092,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
                 self.world,
                 &mut self.units,
                 self.combat,
-                &mut crate::game::event_type::BuildingBulletDestroyEvent {
-                    build: reference.clone(),
-                    bullet: bullet.identity.clone(),
-                },
+                &mut crate::game::event_type::BuildingBulletDestroyEvent::new(Some(reference.clone()), Some(bullet.identity.clone())),
                 self.detached.as_deref_mut(),
                 self.detached_building.as_deref_mut(),
                 Some(bullet),
@@ -1387,7 +1388,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             fire.update_subclass(bullet, delta, self)?;
         }
         if let BulletDefinition::Liquid(liquid_type) = subtype {
-            let liquid = &self.world.liquids[liquid_type.liquid.unwrap() as usize];
+            let liquid = self.world.liquids.resolve(liquid_type.liquid.as_ref().unwrap());
             if liquid.will_boil(
                 self.frame
                     .state
@@ -1547,22 +1548,26 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             unit.impulse(impulse);
         }
         if Mathf::chance(&mut self.world.rng, definition.status_chance as f64) {
-            units.apply_status_ref(
-                self.world,
-                self.combat,
-                &reference,
-                definition.status,
-                definition.status_duration,
-                self.frame.state.rules.wave_team,
-                self.detached.as_deref_mut(),
-                self.frame,
-            )?;
+            if let Some(status) = definition.status.as_ref() {
+                let wave_team = self.frame.state.rules.borrow().wave_team;
+                units.apply_status_ref(
+                    self.world,
+                    self.combat,
+                    &reference,
+                    status,
+                    definition.status_duration,
+                    wave_team,
+                    self.detached.as_deref_mut(),
+                    self.frame,
+                )?;
+            }
         }
+        let mut damage_event = self.combat.bullet_damage_event.clone();
         self.frame.fire_combat_event(
             self.world,
             units,
             self.combat,
-            crate::game::event_type::UnitDamageEvent::default()
+            damage_event
                 .set(reference.clone(), bullet.identity.clone()),
             self.detached.as_deref_mut(),
             self.detached_building.as_deref_mut(),
@@ -1585,8 +1590,8 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
                 units,
                 self.combat,
                 &mut crate::game::event_type::UnitBulletDestroyEvent::new(
-                    reference.clone(),
-                    bullet.identity.clone(),
+                    Some(reference.clone()),
+                    Some(bullet.identity.clone()),
                 ),
                 self.detached.as_deref_mut(),
                 self.detached_building.as_deref_mut(),
@@ -1733,7 +1738,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         if let BulletDefinition::Liquid(liquid_type) =
             &self.combat.bullet_types[bullet.type_id as usize]
         {
-            let liquid = &self.world.liquids[liquid_type.liquid.unwrap() as usize];
+            let liquid = self.world.liquids.resolve(liquid_type.liquid.as_ref().unwrap());
             if !liquid.will_boil(
                 self.frame
                     .state
@@ -1898,10 +1903,10 @@ impl crate::entities::bullet::emp_bullet_type::EmpContext for CombatContext<'_, 
         )?;
         Ok(())
     }
-    fn emp_status(&mut self, id: EntityId, status: ContentId, duration: f32) -> std::io::Result<()> {
+    fn emp_status(&mut self, id: EntityId, status: &crate::type_::StatusEffectRef, duration: f32) -> std::io::Result<()> {
         let reference = self.hit_units.borrow()[&id].clone();
         let units = &mut self.units;
-        let wave_team = self.frame.state.rules.wave_team;
+        let wave_team = self.frame.state.rules.borrow().wave_team;
         units.apply_status_ref(
             self.world,
             self.combat,

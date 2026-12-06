@@ -25,7 +25,7 @@ impl RepairTurret {
         initialize_block(block);
     }
 
-    pub fn append_stats(&self, block: &Block, stats: &mut Stats, liquids: &[Liquid], strength_label: &str) {
+    pub fn append_stats(&self, block: &Block, stats: &mut Stats, liquids: &crate::type_::LiquidStore, strength_label: &str) {
         stats.add_number(
             Stat::RANGE,
             self.repair_radius / TILE_SIZE,
@@ -47,8 +47,8 @@ impl RepairTurret {
                     strength: true,
                     liquids: crate::world::meta::SpeedBoosterLiquids::Static(liquids
                         .iter()
-                        .filter(|liquid| block.consumes_liquid(liquid.id))
-                        .map(|liquid| liquid.id)
+                        .filter(|liquid| block.consumes_liquid(&liquid.reference()))
+                        .map(|liquid| liquid.reference())
                         .collect()),
                 },
             );

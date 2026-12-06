@@ -119,10 +119,12 @@ impl super::Application {
             UiAction::ApplyGameRules => {
                 // PausedDialog's hidden callback assigns the edited copy first.
                 // A failed transmission must not roll back the local Rules.
-                self.logic.state.rules = self.ui.take_game_rules();
+                self.logic.state.rules = mindustry::game::RulesRef::new(self.ui.take_game_rules());
+                self.logic.units.rules = self.logic.state.rules.clone();
+                self.logic.world.processors.rules = self.logic.state.rules.clone();
                 mindustry::net::call::set_rules(
                     &mut self.net,
-                    &self.logic.state.rules,
+                    &self.logic.state.rules.borrow(),
                     &self.content,
                     &self.logic.world.blocks,
                     &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile,
@@ -177,9 +179,9 @@ impl super::Application {
                     self.ui.logic_dialog.applied();
                     return Ok(());
                 }
-                let previous_editor = self.logic.state.rules.editor;
+                let previous_editor = self.logic.state.rules.borrow().editor;
                 if self.ui.logic_dialog.force_editor_submission && self.ui.logic_dialog.edited_code().is_some() {
-                    self.logic.state.rules.editor = true;
+                    self.logic.state.rules.borrow_mut().editor = true;
                 }
                 if let Some((building, configuration)) = self
                     .ui
@@ -200,7 +202,7 @@ impl super::Application {
                     } else {
                         self.submit_tile_configuration(building, configuration)?;
                         // LogicBuild.showEditDialog restores only after successful configure.
-                        self.logic.state.rules.editor = previous_editor;
+                        self.logic.state.rules.borrow_mut().editor = previous_editor;
                     }
                 }
                 self.ui.logic_dialog.applied();
@@ -211,10 +213,10 @@ impl super::Application {
                 let native = self.native.as_ref().unwrap();
                 let size = native.window.inner_size();
                 let lighting = mindustry::graphics::light_renderer::Lighting {
-                    lighting: self.logic.state.is_game() && self.logic.state.rules.lighting,
-                    ambient_light: self.logic.state.rules.ambient_light,
+                    lighting: self.logic.state.is_game() && self.logic.state.rules.borrow().lighting,
+                    ambient_light: self.logic.state.rules.borrow().ambient_light,
                     draw_light: self.ui.settings.settings.get_bool("drawlight"),
-                    enable_light: self.logic.state.is_game() && self.logic.state.rules.lighting,
+                    enable_light: self.logic.state.is_game() && self.logic.state.rules.borrow().lighting,
                     screen_width: size.width, screen_height: size.height,
                 };
                 self.ui.effects.localized = self.ui.settings.settings.get_bool("logiclocalization");

@@ -11,7 +11,7 @@ use crate::{
         pal::Pal,
     },
     type_::{
-        Planet, Sector,
+        Planet, Sector, SectorRef,
         planet::{CloudMeshSpec, PlanetGeneratorKind, PlanetMeshSpec},
     },
     world::meta::{Attribute, env},
@@ -347,14 +347,14 @@ impl Planets {
         );
         planet.has_atmosphere = false;
         planet.update_lighting = false;
-        planet.sectors.push(Sector::new(
+        planet.sectors.push(SectorRef::new(Sector::new(
             planet.id,
             planet.radius,
             Ptile::empty(),
             &PlanetGrid::create(0),
             item_count,
             registry.block_reference(Blocks::CORE_SHARD),
-        ));
+        )));
         planet.cam_radius = 0.68 * scale;
         planet.min_zoom = 0.6;
         planet.draw_orbit = false;

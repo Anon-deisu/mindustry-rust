@@ -9,7 +9,7 @@ use crate::{
         },
         structs::object_map::ObjectMap,
     },
-    content::{Liquids, Planets},
+    content::Planets,
     core::World,
     ctype::ContentRef,
     entities::UnitWorld,
@@ -18,7 +18,7 @@ use crate::{
         DrawList, Drawf, Layer, Pal,
         draw::{Primitive, RegionSource},
     },
-    type_::{Item, Planet, Sector},
+    type_::{Item, ItemRef, Planet, Sector},
     world::{
         Block, Building, BuildingRef, TILE_SIZE,
         blocks::{
@@ -36,7 +36,7 @@ pub struct LandingPad {
     pub arrival_duration: f32,
     pub cooldown_time: f32,
     pub consume_liquid_amount: f32,
-    pub consume_liquid: ContentId,
+    pub consume_liquid: ContentRef,
     pub land_effect: String,
     pub cooling_effect: String,
     pub cooling_effect_chance: f32,
@@ -45,13 +45,13 @@ pub struct LandingPad {
     pub land_sound_volume: f32,
     pub land_sound: String,
 }
-impl Default for LandingPad {
-    fn default() -> Self {
+impl LandingPad {
+    pub fn new(water: ContentRef) -> Self {
         Self {
             arrival_duration: 150.0,
             cooldown_time: 150.0,
             consume_liquid_amount: 100.0,
-            consume_liquid: Liquids::WATER,
+            consume_liquid: water,
             land_effect: "podLandShockwave".into(),
             cooling_effect: "none".into(),
             cooling_effect_chance: 0.2,
@@ -77,7 +77,7 @@ impl LandingPad {
     pub fn init(&self, block: &mut Block) {
         block
             .add_consumer(Consumer::LandingPadLiquid(LandingPadLiquid::new(
-                self.consume_liquid,
+                self.consume_liquid.clone(),
                 self.consume_liquid_amount,
             )));
     }
@@ -87,7 +87,7 @@ impl LandingPad {
     pub fn prepare_consumption(&self, block: &mut Block) {
         for consumer in &block.consumers {
             if let Consumer::LandingPadLiquid(consumer) = &mut *consumer.borrow_mut() {
-                consumer.efficiency_liquid = self.consume_liquid;
+                consumer.efficiency_liquid = self.consume_liquid.clone();
             }
         }
     }
@@ -176,18 +176,20 @@ impl LandingPadQueue {
             return Ok(());
         }
         self.last_update_id = state.update_id;
-        let sector = state.rules.sector.unwrap();
+        let sector = state.rules.borrow().sector.unwrap();
         let imports =
             SectorInfo::get_sector_import_rates(sector, planets, state, world.item_count).to_vec();
-        let info = &mut planets[sector.planet as usize].sectors[sector.id as usize].info;
-        for item in &world.items {
-            let imported_per_frame = imports[item.id as usize] / 60.0;
-            if imported_per_frame > 0.0 {
-                let frames_between_arrival = item_capacity as f32 / imported_per_frame;
-                *info.import_cooldown_timers.entry(item.id).or_insert(0.0) +=
-                    1.0 / frames_between_arrival * delta;
-            } else {
-                info.import_cooldown_timers.insert(item.id, 0.0);
+        {
+            let info = &mut planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut().info;
+            for item in &world.items {
+                let imported_per_frame = imports[item.id as usize] / 60.0;
+                if imported_per_frame > 0.0 {
+                    let frames_between_arrival = item_capacity as f32 / imported_per_frame;
+                    *info.import_cooldown_timers.entry(item.reference()).or_insert(0.0) +=
+                        1.0 / frames_between_arrival * delta;
+                } else {
+                    info.import_cooldown_timers.insert(item.reference(), 0.0);
+                }
             }
         }
         let keys: Vec<_> = self.waiting.keys().cloned().collect();
@@ -195,7 +197,7 @@ impl LandingPadQueue {
             let pads = self.waiting.get_mut(&item).unwrap();
             let mut index = 0;
             while index < pads.len() {
-                if state_for_ref(world, units, &pads[index]).config != Some(item.id()) {
+                if state_for_ref(world, units, &pads[index]).config.as_ref() != Some(&item) {
                     pads.swap_remove(index);
                 } else {
                     index += 1;
@@ -246,12 +248,12 @@ pub trait LandingPadContext {
 
 #[derive(Clone, Debug)]
 pub struct LandingPadBuild {
-    pub config: Option<ContentId>,
+    pub config: Option<ItemRef>,
     pub priority: i32,
     pub cooldown: f32,
     pub land_particle_timer: f32,
     pub arriving_timer: f32,
-    pub arriving: Option<ContentId>,
+    pub arriving: Option<ItemRef>,
     pub liquid_removed: f32,
 }
 impl LandingPadBuild {
@@ -268,16 +270,16 @@ impl LandingPadBuild {
         }
     }
     pub fn accessible(building: &Building, state: &GameState) -> bool {
-        state.rules.editor
-            || state.rules.allow_edit_world_processors
+        state.rules.borrow().editor
+            || state.rules.borrow().allow_edit_world_processors
             || state.is_campaign()
-            || state.rules.infinite_resources
-            || (building.team != state.rules.default_team
-                && !state.rules.pvp
+            || state.rules.borrow().infinite_resources
+            || (building.team != state.rules.borrow().default_team
+                && !state.rules.borrow().pvp
                 && building.team != crate::game::team::DERELICT)
     }
     pub fn is_fake(building: &Building, state: &GameState) -> bool {
-        building.team != state.rules.default_team || !state.is_campaign()
+        building.team != state.rules.borrow().default_team || !state.is_campaign()
     }
     pub fn configure(
         &mut self,
@@ -291,12 +293,12 @@ impl LandingPadBuild {
             || !item.unlocked_now_rules(
                 state.is_campaign(),
                 network_client,
-                &state.rules.researched,
+                &state.rules.borrow().researched,
             )
         {
             return false;
         }
-        self.config = Some(item.id);
+        self.config = Some(item.reference());
         true
     }
     pub fn clear_config(&mut self, building: &Building, state: &GameState) -> bool {
@@ -307,11 +309,11 @@ impl LandingPadBuild {
         true
     }
     pub fn can_redirect_exports(&self, sector: &Sector, state: &GameState) -> bool {
-        self.config.is_some_and(|item| {
+        self.config.as_ref().is_some_and(|item| {
             sector.has_base(state)
-                && Some(sector.key) != state.rules.sector
-                && sector.info.has_export(item)
-                && sector.info.destination != state.rules.sector
+                && Some(sector.key) != state.rules.borrow().sector
+                && sector.info.has_export(item.id())
+                && sector.info.destination != state.rules.borrow().sector
         })
     }
     pub fn accept_item(&self) -> bool {
@@ -339,11 +341,11 @@ impl LandingPadBuild {
         planets: &mut [Planet],
         context: &mut impl LandingPadContext,
     ) {
-        let Some(item) = self.config else {
+        let Some(item) = self.config.clone() else {
             return;
         };
         self.cooldown = 1.0;
-        self.arriving = Some(item);
+        self.arriving = Some(item.clone());
         self.arriving_timer = 0.0;
         self.liquid_removed = 0.0;
         context.sound(
@@ -354,26 +356,26 @@ impl LandingPadBuild {
             land_sound_volume,
         );
         if state.is_campaign() && !Self::is_fake(building, state) {
-            let sector = state.rules.sector.unwrap();
-            planets[sector.planet as usize].sectors[sector.id as usize]
+            let sector = state.rules.borrow().sector.unwrap();
+            planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut()
                 .info
                 .import_cooldown_timers
                 .insert(item, 0.0);
         }
     }
     pub fn write(&self, output: &mut impl Write) -> io::Result<()> {
-        output.write_all(&self.config.unwrap_or(-1).to_be_bytes())?;
+        output.write_all(&self.config.as_ref().map_or(-1, ItemRef::id).to_be_bytes())?;
         output.write_all(&self.priority.to_be_bytes())?;
         output.write_all(&self.cooldown.to_be_bytes())?;
-        output.write_all(&self.arriving.unwrap_or(-1).to_be_bytes())?;
+        output.write_all(&self.arriving.as_ref().map_or(-1, ItemRef::id).to_be_bytes())?;
         output.write_all(&self.arriving_timer.to_be_bytes())?;
         output.write_all(&self.liquid_removed.to_be_bytes())
     }
-    pub fn read(&mut self, input: &mut impl Read, revision: u8) -> io::Result<()> {
+    pub fn read(&mut self, input: &mut impl Read, revision: u8, mut map_item: impl FnMut(ContentId) -> Option<ItemRef>) -> io::Result<()> {
         let mut id = [0; 2];
         input.read_exact(&mut id)?;
         let item = i16::from_be_bytes(id);
-        self.config = (item != -1).then_some(item);
+        self.config = if item == -1 { None } else { map_item(item) };
         let mut bytes = [0; 4];
         input.read_exact(&mut bytes)?;
         self.priority = i32::from_be_bytes(bytes);
@@ -382,7 +384,7 @@ impl LandingPadBuild {
         if revision >= 1 {
             input.read_exact(&mut id)?;
             let item = i16::from_be_bytes(id);
-            self.arriving = (item != -1).then_some(item);
+            self.arriving = if item == -1 { None } else { map_item(item) };
             input.read_exact(&mut bytes)?;
             self.arriving_timer = f32::from_be_bytes(bytes);
             input.read_exact(&mut bytes)?;
@@ -399,7 +401,7 @@ impl LandingPadBuild {
         draw: &mut DrawList,
     ) {
         let block = world.resolve_block(&building.block);
-        let liquid = &world.liquids[config.consume_liquid as usize];
+        let liquid = world.liquids.resolve(&config.consume_liquid);
         let half = block.size as f32 * TILE_SIZE / 2.0 - config.liquid_pad;
         draw.color = config.bottom_color;
         draw.rect(building.x - half, building.y - half, half * 2.0, half * 2.0);
@@ -414,7 +416,7 @@ impl LandingPadBuild {
             .liquids
             .as_ref()
             .unwrap()
-            .get(config.consume_liquid)
+            .get(&config.consume_liquid)
             / block.liquid_capacity;
         for tile in tiled_frames(
             block.size,

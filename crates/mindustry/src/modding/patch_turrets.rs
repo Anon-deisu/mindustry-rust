@@ -35,7 +35,7 @@ impl BlockPatch for TractorBeamTurret {
             "targetAir" => Field::Bool(&mut self.target_air),
             "targetGround" => Field::Bool(&mut self.target_ground),
             "laserColor" => Field::Color(&mut self.laser_color),
-            "status" => Field::Content(&mut self.status, ContentType::Status),
+            "status" => Field::OptionalContentRef(&mut self.status, ContentType::Status),
             "statusDuration" => Field::F32(&mut self.status_duration),
             "statusChance" => Field::F32(&mut self.status_chance),
             "shootSound" => Field::SoundName(&mut self.shoot_sound),
@@ -158,10 +158,9 @@ impl BlockPatch for ItemTurret {
         name: &str,
     ) -> Result<Field<'a>, String> {
         if name == "ammoTypes" {
-            return Ok(Field::ContentMap(
+            return Ok(Field::ResourceBulletMap(
                 &mut self.ammo_types,
                 ContentType::Item,
-                ContentType::Bullet,
             ));
         }
         self.turret.block_field(canonical, name)
@@ -187,10 +186,9 @@ impl BlockPatch for LiquidTurret {
     ) -> Result<Field<'a>, String> {
         match name {
             "extinguish" => Ok(Field::Bool(&mut self.extinguish)),
-            "ammoTypes" => Ok(Field::ContentMap(
+            "ammoTypes" => Ok(Field::ResourceBulletMap(
                 &mut self.ammo_types,
                 ContentType::Liquid,
-                ContentType::Bullet,
             )),
             _ => self.turret.block_field(canonical, name),
         }
@@ -237,10 +235,9 @@ impl BlockPatch for ContinuousLiquidTurret {
         name: &str,
     ) -> Result<Field<'a>, String> {
         Ok(match name {
-            "ammoTypes" => Field::ContentMap(
+            "ammoTypes" => Field::ResourceBulletMap(
                 &mut self.ammo_types,
                 ContentType::Liquid,
-                ContentType::Bullet,
             ),
             "liquidConsumed" => Field::F32(&mut self.liquid_consumed),
             _ => return self.continuous.block_field(canonical, name),

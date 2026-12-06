@@ -46,7 +46,7 @@ impl WorldReloader {
                 logic
                     .players
                     .player_mut(id)
-                    .set_unit(None, &mut logic.world, &mut logic.units, &logic.state.rules)
+                    .set_unit(None, &mut logic.world, &mut logic.units, &logic.state.rules.borrow())
                     .map_err(|error| io::Error::other(error.to_string()))?;
             }
         } else {
@@ -84,10 +84,10 @@ impl WorldReloader {
                 let player = logic.players.player_mut(id);
                 let admin = player.admin;
                 player
-                    .reset(&mut logic.world, &mut logic.units, &logic.state.rules)
+                    .reset(&mut logic.world, &mut logic.units, &logic.state.rules.borrow())
                     .map_err(|error| io::Error::other(error.to_string()))?;
                 player.admin = admin;
-                if logic.state.rules.pvp {
+                if logic.state.rules.borrow().pvp {
                     let team = server.assign_team_with_players(logic, Some(id), &self.players)?;
                     logic.players.player_mut(id).team = team;
                 }

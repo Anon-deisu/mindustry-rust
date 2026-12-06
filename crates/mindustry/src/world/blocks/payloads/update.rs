@@ -3,7 +3,7 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadRouter.java
 // Source: core/src/mindustry/world/blocks/payloads/PayloadVoid.java
 use super::{
-    BlockProducer, Payload, PayloadBlock, PayloadConveyor, PayloadConveyorState, PayloadDefinition,
+    BlockProducer, Payload, PayloadRef, PayloadBlock, PayloadConveyor, PayloadConveyorState, PayloadDefinition,
     PayloadRuntime, PayloadRuntimeError, PayloadState,
 };
 use crate::{
@@ -32,6 +32,96 @@ pub enum PayloadEvent {
 }
 
 impl PayloadRuntime {
+    /// Invoke the original updatePayload virtual method without keeping the
+    /// owning state borrowed while the referenced entity is positioned.
+    pub fn update_payload_ref(
+        world: &mut World,
+        units: &mut UnitWorld,
+        receiver: &crate::world::BuildingRef,
+        mut detached: Option<&mut crate::entities::Unit>,
+    ) {
+        let definition = {
+            let building = resolve_payload_build(world, units, receiver, detached.as_deref());
+            world.payloads.definitions[&building.block.object_id()].clone()
+        };
+        let transform = with_payload_state_base(
+            world, units, receiver, detached.as_deref_mut(),
+            |base, building, state| {
+                let definition = definition.borrow();
+                match (&*definition, state) {
+                    (PayloadDefinition::Conveyor(config), PayloadState::Conveyor(state)) => {
+                        state.payload_transform(config, building, base)
+                    }
+                    (PayloadDefinition::Router(config), PayloadState::Router(state)) => {
+                        state.conveyor.payload_transform(&config.conveyor, building, base)
+                    }
+                    (_, PayloadState::Extra(super::extra_runtime::PayloadExtraState::MassDriver(state))) => {
+                        state.payload_transform(building)
+                    }
+                    (_, state) => state.block_state_mut().payload_transform(building),
+                }
+            },
+        );
+        if let Some((payload, x, y, rotation)) = transform {
+            payload.set(world, units, x, y, rotation, detached, None);
+        }
+    }
+
+    pub fn move_in_payload_ref(
+        world: &mut World,
+        units: &mut UnitWorld,
+        receiver: &crate::world::BuildingRef,
+        definition: &Definition<PayloadDefinition>,
+        delta: f32,
+        rotate: bool,
+        mut detached: Option<&mut crate::entities::Unit>,
+    ) -> bool {
+        if payload_state(world, units, receiver, detached.as_deref()).payload().is_none() {
+            return false;
+        }
+        Self::update_payload_ref(world, units, receiver, detached.as_deref_mut());
+        with_payload_state_base(world, units, receiver, detached, |base, building, state| {
+            state.block_state_mut().move_in_payload_after_update(
+                building, base, payload_block(&definition.borrow()), delta, rotate,
+            )
+        })
+    }
+
+    pub(crate) fn approach_out_ref(
+        world: &mut World,
+        units: &mut UnitWorld,
+        receiver: &crate::world::BuildingRef,
+        definition: &Definition<PayloadDefinition>,
+        delta: f32,
+        mut detached: Option<&mut crate::entities::Unit>,
+    ) -> (Vec2, bool) {
+        Self::update_payload_ref(world, units, receiver, detached.as_deref_mut());
+        with_payload_state_base(world, units, receiver, detached, |base, building, state| {
+            state.block_state_mut().approach_out_after_update(
+                building, base, payload_block(&definition.borrow()), delta,
+            )
+        })
+    }
+
+    pub(crate) fn check_router_match_ref(
+        world: &mut World,
+        units: &mut UnitWorld,
+        receiver: &crate::world::BuildingRef,
+        mut detached: Option<&mut crate::entities::Unit>,
+    ) {
+        let matches = {
+            let building = resolve_payload_build(world, units, receiver, detached.as_deref());
+            let Some(definition) = world.payloads.definitions.get(&building.block.object_id()) else { return; };
+            let definition = definition.borrow();
+            let PayloadDefinition::Router(config) = &*definition else { return; };
+            let PayloadState::Router(state) = payload_state(world, units, receiver, detached.as_deref()) else { unreachable!() };
+            state.check_match(config, world, units, detached.as_deref(), None)
+        };
+        with_payload_state(world, units, receiver, detached.as_deref_mut(), |_, state| {
+            let PayloadState::Router(state) = state else { unreachable!() };
+            state.matches = matches;
+        });
+    }
     pub fn after_handle_payload(
         world: &mut World,
         units: &mut UnitWorld,
@@ -92,7 +182,7 @@ impl PayloadRuntime {
         let building = world.buildings.get_mut(&id).unwrap();
         building.update_time_scale(delta);
         let mut state = ConsumptionState::base(building);
-        state.cheating = game.rules.teams.get(building.team).cheat;
+        state.cheating = game.rules.borrow().teams.get(building.team).cheat;
         state.should_consume = should_consume;
         if producer {
             state.should_consume = building.enabled && recipe.is_some() && world.payloads.states[&id].payload().is_none();
@@ -132,22 +222,20 @@ impl PayloadRuntime {
         {
             return Ok(());
         }
-        let (distance, arrived) = with_payload_state_base(
-            world,
-            units,
-            receiver,
-            detached.as_deref_mut(),
-            |base, building, state| {
-                let guard = definition.borrow();
-                let state = state.block_state_mut();
-                let (dest, arrived) = state.approach_out(building, base, payload_block(&guard), delta);
-                (
-                    ((state.pay_vector.x - dest.x).powi(2) + (state.pay_vector.y - dest.y).powi(2))
-                        .sqrt(),
-                    arrived,
-                )
-            },
-        );
+        let (dest, arrived) = Self::approach_out_ref(world, units, receiver, definition, delta, detached.as_deref_mut());
+        let distance = {
+            let state = payload_state(world, units, receiver, detached.as_deref());
+            let vector = match state {
+                PayloadState::Block(state) | PayloadState::Void(state) => state.pay_vector,
+                PayloadState::Producer(state) => state.payload.pay_vector,
+                PayloadState::Loader(state) => state.base.pay_vector,
+                PayloadState::Unloader(state) => state.loader.base.pay_vector,
+                PayloadState::Units(state) => state.base().pay_vector,
+                PayloadState::Extra(state) => state.base().pay_vector,
+                _ => unreachable!(),
+            };
+            ((vector.x - dest.x).powi(2) + (vector.y - dest.y).powi(2)).sqrt()
+        };
         let building = resolve_payload_build(world, units, receiver, detached.as_deref());
         let (dx, dy) = [(1, 0), (0, 1), (-1, 0), (0, -1)][building.rotation.rem_euclid(4) as usize];
         let stride = world.resolve_block(definition.content_ref()).size / 2 + 1;
@@ -178,113 +266,45 @@ impl PayloadRuntime {
         if arrived {
             if can_move {
                 let front = front.unwrap();
-                let same_team = resolve_payload_build(world, units, receiver, detached.as_deref())
-                    .team
+                let payload = payload_state(world, units, receiver, detached.as_deref()).payload().unwrap().clone();
+                let same_team = resolve_payload_build(world, units, receiver, detached.as_deref()).team
                     == resolve_payload_build(world, units, &front, detached.as_deref()).team;
-                if same_team
-                    && Self::accept_held_payload_ref(
-                        world,
-                        units,
-                        frame,
-                        receiver,
-                        &front,
-                        receiver,
-                        detached.as_deref_mut(),
-                    )?
-                {
-                    let payload = with_payload_state(
-                        world,
-                        units,
-                        receiver,
-                        detached.as_deref_mut(),
-                        |_, state| state.take().unwrap(),
-                    );
-                    world.handle_payload_ref(
-                        &front,
-                        receiver,
-                        payload,
-                        units,
-                        detached.as_deref_mut(),
-                    )?;
-                    Self::after_handle_payload_ref(
-                        world,
-                        units,
-                        combat,
-                        frame,
-                        &front,
-                        delta,
-                        detached.as_deref_mut(),
-                    )?;
+                if same_team && Self::accept_held_payload_ref(
+                    world, units, combat, frame, &payload, &front, receiver, detached.as_deref_mut(),
+                )? {
+                    world.handle_payload_ref(&front, receiver, payload, units, detached.as_deref_mut())?;
+                    Self::after_handle_payload_ref(world, units, combat, frame, &front, delta, detached.as_deref_mut())?;
+                    // movePayload's true continuation clears the current field.
+                    with_payload_state(world, units, receiver, detached.as_deref_mut(), |_, state| { state.take(); });
                 }
             } else if can_dump {
-                let mut payload = with_payload_state(
-                    world,
-                    units,
-                    receiver,
-                    detached.as_deref_mut(),
-                    |_, state| state.take().unwrap(),
-                );
                 let unit_block = matches!(&*definition.borrow(), PayloadDefinition::Units(config) if config.is_unit_block());
-                let rotation = payload.rotation();
-                let (dx, dy) = (
-                    Mathf::cos_deg(rotation) * 0.1,
-                    Mathf::sin_deg(rotation) * 0.1,
-                );
+                let payload = payload_state(world, units, receiver, detached.as_deref()).payload().unwrap().clone();
+                let rotation = payload.rotation_with_detached(world, units, detached.as_deref(), None);
+                let (dx, dy) = (Mathf::cos_deg(rotation) * 0.1, Mathf::sin_deg(rotation) * 0.1);
                 if !unit_block {
-                    payload.set(payload.x() + dx, payload.y() + dy, rotation);
+                    let x = payload.x_with_detached(world, units, detached.as_deref(), None) + dx;
+                    let y = payload.y_with_detached(world, units, detached.as_deref(), None) + dy;
+                    payload.set(world, units, x, y, rotation, detached.as_deref_mut(), None);
                 }
-                if unit_block && frame.services.net.client() {
-                    let Payload::Unit(unit) = &mut payload else {
-                        unreachable!("UnitBlock owns UnitPayload")
-                    };
-                    let accepted = units.check_unit_payload_dump(world, &frame.state, unit);
-                    with_payload_state(
-                        world,
-                        units,
-                        receiver,
-                        detached.as_deref_mut(),
-                        |_, state| state.put(payload),
-                    );
-                    if accepted {
-                        Self::unit_block_spawn_call_ref(
-                            world,
-                            units,
-                            frame,
-                            receiver,
-                            detached.as_deref(),
-                        )?;
+                let current = payload_state(world, units, receiver, detached.as_deref()).payload().unwrap().clone();
+                let dumped = current.dump(world, combat, &mut crate::entities::UnitCombatAccess::new(units),
+                    frame, detached.as_deref_mut(), None).map_err(|error| PayloadRuntimeError::Event {
+                        block: definition.content_ref().id(), error: error.to_string(),
+                    })?;
+                if dumped {
+                    if unit_block {
+                        Self::unit_block_spawn_call_ref(world, units, frame, receiver, detached.as_deref())?;
+                    } else {
+                        with_payload_state(world, units, receiver, detached.as_deref_mut(), |_, state| { state.take(); });
                     }
-                    return Ok(());
-                }
-                match payload.dump(world, units, frame).map_err(|error| {
-                    PayloadRuntimeError::Event {
-                        block: definition.content_ref().id(),
-                        error: error.to_string(),
-                    }
-                })? {
-                    Err(mut payload) => {
-                        if !unit_block {
-                            payload.set(payload.x() - dx, payload.y() - dy, rotation);
-                        }
-                        with_payload_state(
-                            world,
-                            units,
-                            receiver,
-                            detached.as_deref_mut(),
-                            |_, state| state.put(payload),
-                        );
-                    }
-                    Ok(()) => {
-                        if unit_block {
-                            Self::unit_block_spawn_call_ref(
-                                world,
-                                units,
-                                frame,
-                                receiver,
-                                detached.as_deref(),
-                            )?;
-                        }
-                    }
+                } else if !unit_block {
+                    // Java reevaluates payload after dump, including replacement by callbacks.
+                    let current = payload_state(world, units, receiver, detached.as_deref()).payload().unwrap().clone();
+                    let x = current.x_with_detached(world, units, detached.as_deref(), None) - dx;
+                    let y = current.y_with_detached(world, units, detached.as_deref(), None) - dy;
+                    let rotation = current.rotation_with_detached(world, units, detached.as_deref(), None);
+                    current.set(world, units, x, y, rotation, detached.as_deref_mut(), None);
                 }
             }
         }
@@ -319,10 +339,10 @@ impl PayloadRuntime {
                     }
                     state.progress = time % block.move_time;
                 }
-                state.update_payload(block, building, base);
                 building.enabled
             },
         );
+        Self::update_payload_ref(world, units, receiver, detached.as_deref_mut());
         if !enabled {
             return Ok(());
         }
@@ -370,58 +390,23 @@ impl PayloadRuntime {
                         .next
                         .clone();
                     if let Some(next) = next {
-                        if Self::accept_held_payload_ref(
-                            world,
-                            units,
-                            frame,
-                            receiver,
-                            &next,
-                            receiver,
-                            detached.as_deref_mut(),
-                        )? {
-                            let payload = with_payload_state(
-                                world,
-                                units,
-                                receiver,
-                                detached.as_deref_mut(),
-                                |_, state| state.take().unwrap(),
-                            );
-                            world.handle_payload_ref(
-                                &next,
-                                receiver,
-                                payload,
-                                units,
-                                detached.as_deref_mut(),
-                            )?;
-                            Self::after_handle_payload_ref(
-                                world,
-                                units,
-                                combat,
-                                frame,
-                                &next,
-                                delta,
-                                detached.as_deref_mut(),
-                            )?;
+                        let payload = payload_state(world, units, receiver, detached.as_deref()).payload().unwrap().clone();
+                        if Self::accept_held_payload_ref(world, units, combat, frame, &payload, &next, receiver, detached.as_deref_mut())? {
+                            world.handle_payload_ref(&next, receiver, payload, units, detached.as_deref_mut())?;
+                            Self::after_handle_payload_ref(world, units, combat, frame, &next, delta, detached.as_deref_mut())?;
+                            with_payload_state(world, units, receiver, detached.as_deref_mut(), |_, state| { state.take(); });
                         }
                     }
                 } else if !payload_state(world, units, receiver, detached.as_deref())
                     .conveyor()
                     .blocked
                 {
-                    let payload = with_payload_state(
-                        world,
-                        units,
-                        receiver,
-                        detached.as_deref_mut(),
-                        |_, state| state.take().unwrap(),
-                    );
-                    match payload.dump(world, units, frame).map_err(|error| {
-                        PayloadRuntimeError::Event {
-                            block: definition.content_ref().id(),
-                            error: error.to_string(),
-                        }
-                    })? {
-                        Ok(()) => {
+                    let payload = payload_state(world, units, receiver, detached.as_deref()).payload().unwrap().clone();
+                    if payload.dump(world, combat, &mut crate::entities::UnitCombatAccess::new(units),
+                        frame, detached.as_deref_mut(), None).map_err(|error| PayloadRuntimeError::Event {
+                            block: definition.content_ref().id(), error: error.to_string(),
+                        })? {
+                        with_payload_state(world, units, receiver, detached.as_deref_mut(), |_, state| { state.take(); });
                             let building = resolve_payload_build(
                                 world, units, receiver, detached.as_deref(),
                             );
@@ -430,7 +415,7 @@ impl PayloadRuntime {
                                 world,
                                 units,
                                 registry: frame.services.registry,
-                                fog: frame.state.rules.fog,
+                                fog: frame.state.rules.borrow().fog,
                             };
                             frame.services.net_server.sync_building(
                                 frame.services.net,
@@ -459,14 +444,6 @@ impl PayloadRuntime {
                                 block: definition.content_ref().id(),
                                 error: error.to_string(),
                             })?;
-                        }
-                        Err(payload) => with_payload_state(
-                            world,
-                            units,
-                            receiver,
-                            detached.as_deref_mut(),
-                            |_, state| state.put(payload),
-                        ),
                     }
                 }
             }
@@ -663,13 +640,15 @@ impl PayloadRuntime {
                     let state =
                         payload_state(world, units, receiver, detached.as_deref()).conveyor();
                     let next = state.next.clone();
+                    let payload = state.item.as_ref().unwrap().clone();
                     let retry = state.blocked
                         || next.is_none()
                         || !Self::accept_held_payload_ref(
                             world,
                             units,
+                            combat,
                             frame,
-                            receiver,
+                            &payload,
                             next.as_ref().unwrap(),
                             next.as_ref().unwrap(),
                             detached.as_deref_mut(),
@@ -730,59 +709,34 @@ impl PayloadRuntime {
     fn accept_held_payload_ref(
         world: &mut World,
         units: &mut UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-        holder: &crate::world::BuildingRef,
+        payload: &PayloadRef,
         target: &crate::world::BuildingRef,
         source: &crate::world::BuildingRef,
         mut detached: Option<&mut crate::entities::Unit>,
     ) -> Result<bool, PayloadRuntimeError> {
         let (decision, overlay) = world.check_payload_accept_readonly_ref(
-            target,
-            source,
-            payload_state(world, units, holder, detached.as_deref())
-                .payload()
-                .unwrap(),
-            units,
-            &frame.state,
-            detached.as_deref(),
+            target, source, payload, units, &frame.state, detached.as_deref(),
         )?;
         world.apply_payload_acceptance(&decision, units, detached.as_deref_mut());
         if let Some(overlay) = overlay {
-            with_payload_state(world, units, holder, detached.as_deref_mut(), |_, state| {
-                let Payload::Unit(payload) = state.payload_mut().unwrap() else {
-                    unreachable!()
-                };
-                payload.show_overlay(overlay);
-            });
+            let mut value = payload.borrow_mut();
+            let Payload::Unit(value) = &mut *value else { unreachable!() };
+            value.show_overlay(overlay);
         }
         if let super::runtime::PayloadAcceptance::CannotUpgrade { receiver, .. } = &decision {
             let block = resolve_payload_build(world, units, receiver, detached.as_deref()).block.id();
-            frame
-                .fire_trigger_with_detached(
-                    world,
-                    units,
-                    crate::game::event_type::Trigger::CannotUpgrade,
-                    detached.as_deref_mut(),
-                    None,
-                )
-                .map_err(|error| PayloadRuntimeError::Event {
-                    block,
-                    error: error.to_string(),
+            frame.fire_trigger_with_detached(world, units, combat, crate::game::event_type::Trigger::CannotUpgrade,
+                detached.as_deref_mut(), None).map_err(|error| PayloadRuntimeError::Event {
+                    block, error: error.to_string(),
                 })?;
         }
-        let (accepted, cancel) = world.finish_payload_accept(
-            &decision,
-            units,
-            &frame.state,
-            detached.as_deref().as_slice(),
-        );
+        let (accepted, cancel) = world.finish_payload_accept(&decision, units, &frame.state, detached.as_deref().as_slice());
         if cancel {
-            with_payload_state(world, units, holder, detached.as_deref_mut(), |_, state| {
-                let Payload::Unit(payload) = state.payload_mut().unwrap() else {
-                    unreachable!()
-                };
-                payload.show_overlay("cancel");
-            });
+            let mut value = payload.borrow_mut();
+            let Payload::Unit(value) = &mut *value else { unreachable!() };
+            value.show_overlay("cancel");
         }
         Ok(accepted)
     }
@@ -797,7 +751,7 @@ impl PayloadRuntime {
         let payload = payload_state(world, units, receiver, detached.as_deref())
             .payload()
             .unwrap();
-        let geometry = PushGeometry::from_payload(payload, world, units);
+        let geometry = PushGeometry::from_payload(payload, world, units, detached.as_deref());
         push_output_geometry(units, geometry, progress);
     }
 }
@@ -809,15 +763,19 @@ struct PushGeometry {
     radius: f32,
 }
 impl PushGeometry {
-    fn from_payload(payload: &Payload, world: &World, units: &UnitWorld) -> Self {
+    fn from_payload(payload: &PayloadRef, world: &World, units: &UnitWorld, detached: Option<&crate::entities::Unit>) -> Self {
+        let reference = match &*payload.borrow() {
+            Payload::Unit(unit) => Some(unit.unit.clone()),
+            Payload::Build(_) => None,
+        };
         Self {
-            leg_step: match payload {
-                Payload::Unit(unit) => units.resolve_unit_type(unit.unit.type_ref()).allow_leg_step,
-                _ => false,
-            },
-            x: payload.x(),
-            y: payload.y(),
-            radius: payload.size(&world.blocks) / 2.0,
+            leg_step: reference.is_some_and(|reference| {
+                let unit = units.resolve_ref(world, &reference, detached);
+                units.resolve_unit_type(unit.type_ref()).allow_leg_step
+            }),
+            x: payload.x_with_detached(world, units, detached, None),
+            y: payload.y_with_detached(world, units, detached, None),
+            radius: payload.size_with_detached(world, units, detached, None) / 2.0,
         }
     }
 }
@@ -874,11 +832,6 @@ pub(crate) fn payload_state<'a>(
     reference: &crate::world::BuildingRef,
     detached: Option<&'a crate::entities::Unit>,
 ) -> &'a PayloadState {
-    if let Some(payload) =
-        detached.and_then(|unit| crate::world::building_ref::find_in_unit(unit, reference))
-    {
-        return payload.payloads.as_deref().unwrap();
-    }
     if let Some((&id, _)) = world
         .buildings
         .iter()
@@ -887,8 +840,7 @@ pub(crate) fn payload_state<'a>(
         return &world.payloads.states[&id];
     }
     world
-        .building_ref_parts(units)
-        .find_payload(reference)
+        .building_owned_state(reference)
         .unwrap()
         .payloads
         .as_deref()

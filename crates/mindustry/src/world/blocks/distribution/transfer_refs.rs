@@ -20,12 +20,11 @@ use crate::{
                 turrets::TurretDefinition,
             },
             payloads::{
-                BuildPayload,
+                BuildingOwnedState,
                 runtime::{PayloadDefinition, PayloadState},
             },
             production::runtime::{ProductionBlock, ProductionState},
         },
-        building_ref::find_in_unit,
         edges,
     },
 };
@@ -66,14 +65,9 @@ impl<'a, 'units> TransferView<'a, 'units> {
     pub fn reference(&self, key: RefKey) -> BuildingRef {
         self.references.borrow()[&key.0].clone()
     }
-    pub fn payload(&self, key: RefKey) -> Option<&'a BuildPayload> {
+    pub fn payload(&self, key: RefKey) -> Option<&'a BuildingOwnedState> {
         let reference = self.reference(key);
-        self.detached_unit
-            .and_then(|unit| find_in_unit(unit, &reference))
-            .or_else(|| {
-                block_unit_world::building_ref_parts(self.world, self.access)
-                    .find_payload(&reference)
-            })
+        self.world.building_owned_state(&reference)
     }
     pub fn state(&self, key: RefKey) -> Option<&'a LogisticsState> {
         super::state_refs::state(
@@ -138,6 +132,7 @@ impl<'a, 'units> TransferView<'a, 'units> {
 }
 
 impl ItemWorldView<RefKey> for TransferView<'_, '_> {
+    fn items(&self) -> &crate::type_::ItemStore { &self.world.items }
     fn building(&self, key: RefKey) -> &Building {
         resolve_building(
             self.world,
@@ -195,7 +190,7 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
         &self,
         destination: RefKey,
         source: RefKey,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         context: ItemContext<'_>,
     ) -> bool {
         let building = self.building(destination);
@@ -289,6 +284,7 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
                     self.world.resolve_block(&building.block),
                     building,
                     item,
+                    &self.world.items,
                 )
             }
             Some(LogisticsState::DuctBridge(state)) => {
@@ -386,7 +382,7 @@ pub fn accept_item_ref(
     frame: &UnitFrameContext<'_, '_>,
     destination: &BuildingRef,
     source: &BuildingRef,
-    item: ContentId,
+    item: &crate::ctype::ContentRef,
     detached_unit: Option<&Unit>,
     detached_building: Option<&Building>,
 ) -> bool {
@@ -396,7 +392,7 @@ pub fn accept_item_ref(
         view.capture(source),
         item,
         ItemContext {
-            rules: &frame.state.rules,
+            rules: &frame.state.rules.borrow(),
         },
     )
 }
@@ -408,7 +404,7 @@ pub fn handle_item_ref(
     frame: &mut UnitFrameContext<'_, '_>,
     destination: &BuildingRef,
     source: &BuildingRef,
-    item: ContentId,
+    item: &crate::ctype::ContentRef,
     mut detached_unit: Option<&mut Unit>,
     mut detached_building: Option<&mut Building>,
 ) -> io::Result<()> {
@@ -448,10 +444,11 @@ pub fn handle_item_ref(
         .as_ref()
         .is_some_and(|definition| matches!(&*definition.borrow(), TurretDefinition::Item(_)))
     {
-        if item == crate::content::Items::PYRATITE {
+        if item == &frame.services.registry.item_builtin_reference(crate::content::Items::PYRATITE) {
             frame.fire_trigger_with_detached(
                 world,
                 access,
+                combat,
                 crate::game::event_type::Trigger::FlameAmmo,
                 detached_unit.as_deref_mut(),
                 detached_building.as_deref_mut(),
@@ -470,6 +467,7 @@ pub fn handle_item_ref(
             frame.fire_trigger_with_detached(
                 world,
                 access,
+                combat,
                 crate::game::event_type::Trigger::ResupplyTurret,
                 detached_unit.as_deref_mut(),
                 detached_building.as_deref_mut(),
@@ -616,7 +614,7 @@ pub fn handle_item_ref(
                             &mut rotation,
                             true,
                             ItemContext {
-                                rules: &frame.state.rules,
+                                rules: &frame.state.rules.borrow(),
                             },
                         )
                     }
@@ -636,7 +634,7 @@ pub fn handle_item_ref(
                                     &mut rotation,
                                     true,
                                     ItemContext {
-                                        rules: &frame.state.rules,
+                                        rules: &frame.state.rules.borrow(),
                                     },
                                 )
                                 .unwrap(),
@@ -769,7 +767,7 @@ pub(crate) fn can_dump(
     view: &TransferView<'_, '_>,
     source: RefKey,
     destination: RefKey,
-    item: ContentId,
+    item: &crate::ctype::ContentRef,
 ) -> bool {
     let building = view.building(source);
     if let Some(definition) = view
@@ -778,8 +776,8 @@ pub(crate) fn can_dump(
         .blocks
         .get(&building.block.object_id())
     {
-        if let ProductionBlock::Separator(config) = &*definition.borrow() {
-            return !config.consumes_item(item);
+        if let ProductionBlock::Separator(_) = &*definition.borrow() {
+            return !view.world.resolve_block(&building.block).consumes_item(item);
         }
     }
     match view.state(source) {
@@ -806,7 +804,7 @@ pub fn dump_item_ref(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
-    item: Option<ContentId>,
+    item: Option<&crate::ctype::ContentRef>,
     mut detached_unit: Option<&mut Unit>,
     mut detached_building: Option<&mut Building>,
 ) -> io::Result<bool> {
@@ -825,7 +823,9 @@ pub fn dump_item_ref(
         return Ok(false);
     }
     let dump = building.cdump as usize;
-    let item_count = world.items.len();
+    // Java captures content.items().items and its size before visiting neighbors.
+    let item_array = world.items.snapshot_membership();
+    let item_count = item_array.len();
     let mut i = 0;
     loop {
         let building = resolve_building(
@@ -839,9 +839,17 @@ pub fn dump_item_ref(
             break;
         }
         let target = building.proximity[(i + dump) % building.proximity.len()].clone();
-        let range = item.map_or(0..item_count, |item| item as usize..item as usize + 1);
-        for item in range {
-            let item = item as ContentId;
+        let range = if item.is_some() { 0..1 } else { 0..item_count };
+        for index in range {
+            if item.is_none() && !resolve_building(
+                world, access, source, detached_unit.as_deref(), detached_building.as_deref(),
+            ).items.as_ref().unwrap().has_id(index as ContentId) {
+                continue;
+            }
+            let item = match item {
+                Some(reference) => reference,
+                None => &item_array[index],
+            };
             let accepted = {
                 let view = TransferView::new(
                     world,
@@ -851,13 +859,12 @@ pub fn dump_item_ref(
                 );
                 let from = view.capture(source);
                 let to = view.capture(&target);
-                view.building(from).items.as_ref().unwrap().has(item)
-                    && view.accept_item(
+                view.accept_item(
                         to,
                         from,
                         item,
                         ItemContext {
-                            rules: &frame.state.rules,
+                            rules: &frame.state.rules.borrow(),
                         },
                     )
                     && can_dump(&view, from, to, item)
@@ -913,7 +920,7 @@ pub fn dump_accumulate_ref(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     source: &BuildingRef,
-    item: Option<ContentId>,
+    item: Option<&crate::ctype::ContentRef>,
     delta: f32,
     mut detached_unit: Option<&mut Unit>,
     mut detached_building: Option<&mut Building>,
@@ -989,9 +996,7 @@ fn turret_state<'a>(
     detached_unit: Option<&'a Unit>,
     detached_building: Option<&'a Building>,
 ) -> &'a crate::world::blocks::defense::turrets::TurretBuild {
-    let payload = detached_unit
-        .and_then(|unit| find_in_unit(unit, reference))
-        .or_else(|| block_unit_world::building_ref_parts(world, access).find_payload(reference));
+    let payload = world.building_owned_state(reference);
     if let Some(payload) = payload {
         payload.defense.as_ref().unwrap().turret.as_ref().unwrap()
     } else {
@@ -1006,14 +1011,9 @@ fn turret_state_mut<'a>(
     detached_unit: Option<&'a mut Unit>,
     detached_building: Option<&'a mut Building>,
 ) -> &'a mut crate::world::blocks::defense::turrets::TurretBuild {
-    let carried = detached_unit
-        .as_deref()
-        .and_then(|unit| find_in_unit(unit, reference))
-        .or_else(|| block_unit_world::building_ref_parts(world, access).find_payload(reference))
-        .is_some();
+    let carried = world.building_owned_state(reference).is_some();
     if carried {
-        block_unit_world::building_ref_parts_mut(world, access)
-            .find_payload(reference, detached_unit, None)
+        world.building_owned_state_mut(reference)
             .unwrap()
             .defense
             .as_mut()

@@ -2,7 +2,8 @@
 // Source: core/src/mindustry/type/Liquid.java (drawPuddle)
 // Source: core/src/mindustry/type/CellLiquid.java (drawPuddle)
 use crate::{
-    ContentId, EntityId, TilePosition,
+    EntityId, TilePosition,
+    ctype::ContentRef,
     arc::{
         graphics::Color,
         math::{Mathf, Rand, Vec2, geom::Rect},
@@ -39,13 +40,13 @@ pub struct Puddle {
     pub y_target: f32,
     pub amount: f32,
     pub tile: TilePosition,
-    pub liquid: ContentId,
+    pub liquid: Option<ContentRef>,
 }
 impl Puddle {
     pub fn new(
         id: EntityId,
         tile: TilePosition,
-        liquid: ContentId,
+        liquid: Option<ContentRef>,
         amount: f32,
         x: f32,
         y: f32,
@@ -93,7 +94,7 @@ impl Puddle {
         self.set_id(entity_group::next_id());
         self.last_ripple = time + random.random_max(40.0);
         self.last_updated = 0;
-        self.liquid = -1;
+        self.liquid = None;
         self.tile = -1;
         self.update_spacing = 0;
         self.update_time = 0.0;
@@ -121,7 +122,7 @@ impl Puddle {
         Self::after_sync_ref(world, &identity);
     }
     pub fn after_sync_ref(world: &mut World, identity: &EntityHandle) {
-        if world.puddles.resolve(identity).liquid >= 0 {
+        if world.puddles.resolve(identity).liquid.is_some() {
             Puddles::register_ref(world, identity);
         }
     }
@@ -146,12 +147,8 @@ impl Puddle {
         context: PuddleContext,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
-        let (position, liquid_id) = {
-            let puddle = world.puddles.resolve(identity);
-            (puddle.tile, puddle.liquid)
-        };
-        // ContentId -1 is the generated TypeIO null-liquid representation.
-        if liquid_id < 0 {
+        let position = world.puddles.resolve(identity).tile;
+        if world.puddles.resolve(identity).liquid.is_none() {
             Puddles::remove_ref(world, identity, frame.services);
             return Ok(());
         }
@@ -159,11 +156,11 @@ impl Puddle {
             Puddles::remove_ref(world, identity, frame.services);
             return Ok(());
         };
-        let liquid = world.liquids[liquid_id as usize].clone();
         {
+            let viscosity = world.liquids.resolve(world.puddles.resolve(identity).liquid.as_ref().unwrap()).viscosity;
             let puddle = world.puddles.resolve_mut(identity);
             let add_speed = if puddle.accepting > 0.0 { 3.0 } else { 0.0 };
-            puddle.amount -= context.delta * (1.0 - liquid.viscosity) / (5.0 + add_speed);
+            puddle.amount -= context.delta * (1.0 - viscosity) / (5.0 + add_speed);
             puddle.amount += puddle.accepting;
             puddle.amount = Mathf::min(puddle.amount, Puddles::MAX_LIQUID);
             puddle.accepting = 0.0;
@@ -180,19 +177,20 @@ impl Puddle {
                     .tile(tile.x() as i32 + dx, tile.y() as i32 + dy)
                     .filter(|other| {
                         other.block == world.block_ref(crate::content::Blocks::AIR)
-                            || liquid.move_through_blocks
+                            || world.liquids.resolve(world.puddles.resolve(identity).liquid.as_ref().unwrap()).move_through_blocks
                     })
                     .map(|other| other.pos());
                 if let Some(other) = other {
                     targets += 1;
-                    Puddles::deposit(
+                    let liquid_ref = world.puddles.resolve(identity).liquid.as_ref().unwrap().clone();
+                    Puddles::deposit_ref(
                         world,
                         combat,
                         &mut UnitCombatAccess::new(units),
                         frame,
                         other,
                         position,
-                        liquid_id,
+                        &liquid_ref,
                         deposited,
                         false,
                         false,
@@ -203,7 +201,7 @@ impl Puddle {
             }
             world.puddles.resolve_mut(identity).amount -= deposited * targets as f32;
         }
-        if liquid.cap_puddles {
+        if world.liquids.resolve(world.puddles.resolve(identity).liquid.as_ref().unwrap()).cap_puddles {
             let puddle = world.puddles.resolve_mut(identity);
             puddle.amount = Mathf::clamp_range(puddle.amount, 0.0, Puddles::MAX_LIQUID);
         }
@@ -232,11 +230,12 @@ impl Puddle {
                 {
                     continue;
                 }
+                let effect = world.liquids.resolve(world.puddles.resolve(identity).liquid.as_ref().unwrap()).effect.clone();
                 units.apply_status_ref(
                     world,
                     combat,
                     &reference,
-                    liquid.effect,
+                    &effect,
                     120.0,
                     context.wave_team,
                     None,
@@ -250,10 +249,10 @@ impl Puddle {
                     units.resolve_unit_type(unit.type_ref()).ripple_scale,
                 );
                 if velocity2 > 0.1 * 0.1 {
-                    Puddles::effect(world, frame, "ripple", unit_x, unit_y, ripple_scale, liquid.color);
+                    Puddles::effect(world, frame, "ripple", unit_x, unit_y, ripple_scale, world.liquids.resolve(world.puddles.resolve(identity).liquid.as_ref().unwrap()).color);
                 }
             }
-            if liquid.temperature > 0.7 && world.resolve_tile(&tile).build.is_some() && chance(&mut world.rng, 0.5) {
+            if world.liquids.resolve(world.puddles.resolve(identity).liquid.as_ref().unwrap()).temperature > 0.7 && world.resolve_tile(&tile).build.is_some() && chance(&mut world.rng, 0.5) {
                 if Fires::create_for_environment(
                     world,
                     Some(position),
@@ -271,17 +270,18 @@ impl Puddle {
             // BuildingComp.puddleOn is empty in the fixed upstream and has no
             // overriding classes; the liquid's real building reaction runs below.
         }
-        if !context.headless && liquid.particle_effect != "none" {
+        if !context.headless && world.liquids.resolve(world.puddles.resolve(identity).liquid.as_ref().unwrap()).particle_effect != "none" {
+            let particle_spacing = world.liquids.resolve(world.puddles.resolve(identity).liquid.as_ref().unwrap()).particle_spacing;
             let puddle = world.puddles.resolve_mut(identity);
             puddle.effect_time += context.delta;
-            if puddle.effect_time >= liquid.particle_spacing {
+            if puddle.effect_time >= particle_spacing {
                 let size = Mathf::clamp(puddle.amount / (Puddles::MAX_LIQUID / 1.5)) * 4.0;
                 let effect_x = x + world.rng.range(size);
                 let effect_y = y + world.rng.range(size);
                 Puddles::effect(
                     world,
                     frame,
-                    &liquid.particle_effect,
+                    &world.liquids.resolve(world.puddles.resolve(identity).liquid.as_ref().unwrap()).particle_effect,
                     effect_x,
                     effect_y,
                     0.0,
@@ -291,10 +291,12 @@ impl Puddle {
             }
         }
         world.puddles.resolve_mut(identity).update_time -= context.delta;
-        if let Some(cell) = &liquid.cell {
+        if world.liquids.resolve(world.puddles.resolve(identity).liquid.as_ref().unwrap()).cell.is_some() {
             let amount = world.puddles.resolve(identity).amount;
             let mut access = UnitCombatAccess::new(units);
-            cell.update(
+            let liquid_ref = world.puddles.resolve(identity).liquid.as_ref().unwrap().clone();
+            let neoplasm = frame.services.registry.liquid_builtin_reference(Liquids::NEOPLASM);
+            crate::type_::CellLiquid::update(
                 &mut CellPuddleWorld {
                     world,
                     combat,
@@ -303,12 +305,12 @@ impl Puddle {
                     context,
                 },
                 position,
-                liquid_id,
+                &liquid_ref,
                 amount,
                 Puddles::MAX_LIQUID,
                 context.delta,
                 context.fire_enabled,
-                Liquids::NEOPLASM,
+                &neoplasm,
             )?;
         }
         Ok(())
@@ -317,7 +319,7 @@ impl Puddle {
     pub fn draw(&self, world: &World, draw: &mut DrawList) {
         draw.z = Layer::DEBRIS - 1.0;
         let tile = world.tile_at(self.tile).unwrap();
-        let liquid = &world.liquids[self.liquid as usize];
+        let liquid = world.liquids.resolve(self.liquid.as_ref().unwrap());
         let fraction = Mathf::clamp(self.amount / (Puddles::MAX_LIQUID / 1.5));
         let magnitude = if world.floor(&tile.floor).unwrap().is_liquid {
             0.8
@@ -329,12 +331,12 @@ impl Puddle {
         draw.color.shift_value(-0.05);
         circle(
             draw,
-            self.x + Mathf::sin_scaled(world.time + self.liquid as f32 * 532.0, scale, magnitude),
-            self.y + Mathf::sin_scaled(world.time + self.liquid as f32 * 53.0, scale, magnitude),
+            self.x + Mathf::sin_scaled(world.time + liquid.id as f32 * 532.0, scale, magnitude),
+            self.y + Mathf::sin_scaled(world.time + liquid.id as f32 * 53.0, scale, magnitude),
             fraction * 8.0,
         );
         let length = fraction * 6.0;
-        let mut random = Rand::new(self.liquid as i64);
+        let mut random = Rand::new(liquid.id as i64);
         for i in 0..3 {
             let mut vector = Vec2::ZERO;
             vector.trns(random.random_max(360.0), random.random_max(length));

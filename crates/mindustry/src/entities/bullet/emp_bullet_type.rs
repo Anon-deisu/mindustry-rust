@@ -39,7 +39,7 @@ pub trait EmpContext: LineQueryContext {
     fn emp_heal(&mut self, id: EntityId, amount: f32) -> io::Result<()>;
     fn emp_damage_building(&mut self, id: EntityId, amount: f32) -> io::Result<()>;
     fn emp_damage_unit(&mut self, id: EntityId, amount: f32) -> io::Result<()>;
-    fn emp_status(&mut self, id: EntityId, status: ContentId, duration: f32) -> io::Result<()>;
+    fn emp_status(&mut self, id: EntityId, status: &crate::type_::StatusEffectRef, duration: f32) -> io::Result<()>;
     fn emp_chance(&mut self, chance: f32) -> bool;
     fn emp_effect(
         &mut self,
@@ -67,16 +67,16 @@ pub struct EmpBulletType {
     pub unit_damage_scl: f32,
 }
 
-impl Default for EmpBulletType {
-    fn default() -> Self {
-        Self::new()
+impl EmpBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(registry)
     }
 }
 
 impl EmpBulletType {
-    pub fn new() -> Self {
+    pub fn new(registry: &crate::content::ContentRegistry) -> Self {
         Self {
-            basic: BasicBulletType::default(),
+            basic: BasicBulletType::with_defaults(registry),
             radius: 100.0,
             time_increase: 2.5,
             time_duration: 60.0 * 10.0,
@@ -223,7 +223,9 @@ impl EmpBulletType {
                 );
                 context.emp_damage_unit(other.id, self.damage * self.unit_damage_scl)?;
                 if context.emp_chance(self.status_chance) {
-                    context.emp_status(other.id, self.status, self.status_duration)?;
+                    if let Some(status) = self.status.as_ref() {
+                        context.emp_status(other.id, status, self.status_duration)?;
+                    }
                 }
             }
         }

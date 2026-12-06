@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/BaseTurret.java
 use crate::{
     entities::target_priority,
-    type_::Liquid,
+    type_::{Liquid, LiquidStore},
     world::{
         Building,
         consumers::{Consumer, ConsumerContext, ConsumerRef, ConsumptionState},
@@ -27,8 +27,8 @@ impl TurretCoolant {
             let consumer = self.0.borrow();
             match &*consumer {
                 Consumer::Coolant(c) => return c.consumes(liquid),
-                Consumer::Liquid(c) => return c.consumes(liquid.id),
-                Consumer::LandingPadLiquid(c) => return c.liquid.consumes(liquid.id),
+                Consumer::Liquid(c) => return c.consumes(&liquid.reference()),
+                Consumer::LandingPadLiquid(c) => return c.liquid.consumes(&liquid.reference()),
                 Consumer::LiquidFlammable(c) => return c.consumes(liquid),
                 Consumer::LiquidFilter(c) => c.filter,
                 _ => unreachable!("Turret coolant is ConsumeLiquidBase"),
@@ -52,22 +52,22 @@ impl TurretCoolant {
             _ => unreachable!("Turret coolant is ConsumeLiquidBase"),
         }
     }
-    pub fn efficiency(&self, building: &Building, delta: f32, liquids: &[Liquid]) -> f32 {
-        self.0.efficiency(building, delta, ConsumptionState::base(building), ConsumerContext { items: &[], liquids })
+    pub fn efficiency(&self, building: &Building, delta: f32, items: &crate::type_::ItemStore, liquids: &crate::type_::LiquidStore) -> f32 {
+        self.0.efficiency(building, delta, ConsumptionState::base(building), ConsumerContext { items, liquids })
     }
-    pub fn update(&self, building: &mut Building, delta: f32, liquids: &[Liquid]) {
-        self.0.update(building, delta, ConsumerContext { items: &[], liquids });
+    pub fn update(&self, building: &mut Building, delta: f32, items: &crate::type_::ItemStore, liquids: &crate::type_::LiquidStore) {
+        self.0.update(building, delta, ConsumerContext { items, liquids });
     }
-    pub fn heat_capacity(&self, building: &Building, liquids: &[Liquid]) -> f32 {
+    pub fn heat_capacity(&self, building: &Building, liquids: &crate::type_::LiquidStore) -> f32 {
         let is_filter = self.0.is_liquid_filter();
         if is_filter {
             let liquid = crate::world::consumers::consume_liquid_filter::get_consumed(
                 building, liquids, |liquid| self.consumes(liquid),
             ).unwrap();
-            liquids[liquid as usize].heat_capacity
+            liquids.resolve(&liquid).heat_capacity
         } else {
             let current = building.liquids.as_ref().unwrap().current();
-            if self.consumes(&liquids[current as usize]) { liquids[current as usize].heat_capacity } else { 0.4 }
+            if self.consumes(liquids.resolve(current)) { liquids.resolve(current).heat_capacity } else { 0.4 }
         }
     }
 }

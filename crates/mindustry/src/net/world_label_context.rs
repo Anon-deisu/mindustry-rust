@@ -29,7 +29,7 @@ impl WorldLabelContext for NetworkWorldLabelContext<'_> {
         connection: ConnectionId,
         entity: &SyncEntity,
     ) -> io::Result<()> {
-        let session = self.net.connections.get_mut(&connection).ok_or_else(|| {
+        let mut session = self.net.connections.get_mut(&connection).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotConnected,
                 "WorldLabel target session was retired",

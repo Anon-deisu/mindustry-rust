@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/game/Schematic.java
-use crate::{ctype::ContentRef, io::type_io::Object, type_::ItemSeq, world::BlockStore};
+use crate::{ctype::ContentRef, io::type_io::Object, type_::{ItemSeq, ItemStore}, world::BlockStore};
 use std::{
     collections::HashMap,
     io,
@@ -70,10 +70,10 @@ impl Schematic {
                 .map_or(0.0, |power| power.power().usage)
         })
     }
-    pub fn requirements(&self, blocks: &BlockStore, item_count: usize) -> ItemSeq {
-        let mut requirements = ItemSeq::new(item_count);
+    pub fn requirements(&self, blocks: &BlockStore, items: &ItemStore) -> ItemSeq {
+        let mut requirements = ItemSeq::new(items.len());
         for tile in &self.tiles {
-            requirements.add_stacks(&blocks.resolve(&tile.block).requirements);
+            requirements.add_stacks(&blocks.resolve(&tile.block).requirements, |item| items.resolve(item).id);
         }
         requirements
     }

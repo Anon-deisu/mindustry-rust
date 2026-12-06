@@ -145,7 +145,7 @@ impl super::Application {
             world: &self.logic.world,
             units: &self.logic.units,
             network_client: self.logic.network_client,
-            researched: &self.logic.state.rules.researched,
+            researched: &self.logic.state.rules.borrow().researched,
             tech_node: &|key| mindustry::content::runtime_context::read_tech_node(
                 &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
                 &self.planets.all, &self.sector_presets.all, key,
@@ -417,7 +417,7 @@ impl super::Application {
                 let clipboard = self.clipboard_text()?;
                 self.ui.wave_info.set_clipboard_available(clipboard.as_deref());
                 self.ui.wave_info.show(
-                    &self.logic.state.rules, &mut self.waves, &self.content,
+                    &self.logic.state.rules.borrow(), &mut self.waves, &self.content,
                     &self.logic.units, self.native.as_ref().unwrap().renderer.font_metrics(),
                 ).map_err(io::Error::other)?;
                 self.ui.editor.menu_shown = false;
@@ -499,21 +499,23 @@ impl super::Application {
     }
 
     fn save_editor_map(&mut self) -> Result<mindustry::maps::Map, Box<dyn Error>> {
-        let is_editor = self.logic.state.rules.editor;
+        let is_editor = self.logic.state.rules.borrow().editor;
         let mut validation_failed = false;
         let result = (|| -> Result<mindustry::maps::Map, Box<dyn Error>> {
-            let rules = &mut self.logic.state.rules;
-            rules.editor = false;
-            rules.allow_edit_rules = false;
-            rules.objective_flags.clear();
-            for index in 0..rules.objectives.all().len() {
-                rules.objectives.get_ref(index as i32).unwrap().borrow_mut().kind.reset();
+            {
+                let mut rules = self.logic.state.rules.borrow_mut();
+                rules.editor = false;
+                rules.allow_edit_rules = false;
+                rules.objective_flags.clear();
+                for index in 0..rules.objectives.all().len() {
+                    rules.objectives.get_ref(index as i32).unwrap().borrow_mut().kind.reset();
+                }
             }
             self.logic.state.stats = mindustry::game::GameStats::default();
             self.ui.editor.editor.tags.insert(
                 "rules".into(),
                 mindustry::io::json_io::write(
-                    &self.logic.state.rules,
+                    &*self.logic.state.rules.borrow(),
                     &self.content,
                     &self.logic.world.blocks,
                     &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile,
@@ -528,7 +530,7 @@ impl super::Application {
                     None,
                     &mut self.logic.world,
                     &mut self.logic.units,
-                    &self.logic.state.rules,
+                    &self.logic.state.rules.borrow(),
                 )?;
             let player_unit = self
                 .logic
@@ -599,7 +601,7 @@ impl super::Application {
             Ok(map)
         })();
         if result.is_ok() || validation_failed {
-            self.logic.state.rules.editor = is_editor;
+            self.logic.state.rules.borrow_mut().editor = is_editor;
         }
         result
     }
@@ -626,6 +628,8 @@ impl super::Application {
             let map = &maps[index];
             let registry = services.registry;
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
                 detached_turrets: Vec::new(),
                 state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
                 players: &mut logic.players, effects: &mut logic.effects,
@@ -633,7 +637,7 @@ impl super::Application {
             };
             let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
             let stone = logic.world.block_ref(mindustry::content::Blocks::STONE);
-            editor.editor.begin_edit_map(&mut logic.world, registry, &logic.weather.definitions, map, stone,
+            editor.editor.begin_edit_map(&mut logic.world, registry, map, stone,
                 &mut logic.combat, &mut access, &mut frame)
         })?;
         self.map_render_dirty = true;
@@ -649,6 +653,8 @@ impl super::Application {
         self.with_editor_simulation(|editor, logic, services| {
             let registry = services.registry;
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
                 detached_turrets: Vec::new(),
                 state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
                 players: &mut logic.players, effects: &mut logic.effects,
@@ -656,7 +662,7 @@ impl super::Application {
             };
             let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
             let stone = logic.world.block_ref(mindustry::content::Blocks::STONE);
-            editor.editor.begin_edit_map(&mut logic.world, registry, &logic.weather.definitions, &map,
+            editor.editor.begin_edit_map(&mut logic.world, registry, &map,
                 stone, &mut logic.combat, &mut access, &mut frame)
         })?;
         self.map_render_dirty = true;
@@ -668,10 +674,14 @@ impl super::Application {
             return Err("@editor.errorimage".into());
         }
         let map = mindustry::io::map_io::read_map_info(path, &self.logic.world, &self.content)?;
-        self.logic.state.rules = map.rules(&self.content, &mut self.waves, &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal })?;
+        self.logic.state.rules = mindustry::game::RulesRef::new(map.rules(&self.content, &mut self.waves, &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal })?);
+        self.logic.units.rules = self.logic.state.rules.clone();
+        self.logic.world.processors.rules = self.logic.state.rules.clone();
         self.with_editor_simulation(|editor, logic, services| {
             let registry = services.registry;
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
                 detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
@@ -686,7 +696,6 @@ impl super::Application {
             editor.begin_edit_map(
                 &mut logic.world,
                 registry,
-                &logic.weather.definitions,
                 &map,
                 &mut logic.combat,
                 &mut access,
@@ -710,19 +719,23 @@ impl super::Application {
                     value.tags.insert("name".into(), name.clone());
                     value.tags.insert("description".into(), String::new());
                 }
-                let context = SchematicLibraryContext {
-                    registry: &self.content,
-                    blocks: &self.logic.world.blocks,
-                    world: &self.logic.world,
-                    units: &self.logic.units,
-                    network_client: self.logic.network_client,
-                    researched: &self.logic.state.rules.researched,
-                    tech_node: &|key| mindustry::content::runtime_context::read_tech_node(
-                        &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
-                        &self.planets.all, &self.sector_presets.all, key,
-                    ),
+                let result = {
+                    let rules = self.logic.state.rules.borrow();
+                    let context = SchematicLibraryContext {
+                        registry: &self.content,
+                        blocks: &self.logic.world.blocks,
+                        world: &self.logic.world,
+                        units: &self.logic.units,
+                        network_client: self.logic.network_client,
+                        researched: &rules.researched,
+                        tech_node: &|key| mindustry::content::runtime_context::read_tech_node(
+                            &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
+                            &self.planets.all, &self.sector_presets.all, key,
+                        ),
+                    };
+                    self.schematics.add(schematic.clone(), &context)
                 };
-                if let Err(error) = self.schematics.add(schematic.clone(), &context) {
+                if let Err(error) = result {
                     self.ui.show_error_message(error.to_string());
                 }
                 self.ui.show_info_fade("@schematic.saved");
@@ -736,21 +749,25 @@ impl super::Application {
             SchematicCommand::ReplaceCaptured => {
                 let target = self.ui.schematics.capture_replacement().clone();
                 let schematic = self.ui.schematics.captured_schematic().clone();
-                let context = SchematicLibraryContext {
-                    registry: &self.content,
-                    blocks: &self.logic.world.blocks,
-                    world: &self.logic.world,
-                    units: &self.logic.units,
-                    network_client: self.logic.network_client,
-                    researched: &self.logic.state.rules.researched,
-                    tech_node: &|key| mindustry::content::runtime_context::read_tech_node(
-                        &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
-                        &self.planets.all, &self.sector_presets.all, key,
-                    ),
+                let result = {
+                    let rules = self.logic.state.rules.borrow();
+                    let context = SchematicLibraryContext {
+                        registry: &self.content,
+                        blocks: &self.logic.world.blocks,
+                        world: &self.logic.world,
+                        units: &self.logic.units,
+                        network_client: self.logic.network_client,
+                        researched: &rules.researched,
+                        tech_node: &|key| mindustry::content::runtime_context::read_tech_node(
+                            &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
+                            &self.planets.all, &self.sector_presets.all, key,
+                        ),
+                    };
+                    let renderer = &mut self.native.as_mut().unwrap().renderer;
+                    self.schematics.overwrite(&target, &schematic, &context,
+                        |schematic| renderer.dispose_schematic_preview(schematic))
                 };
-                let renderer = &mut self.native.as_mut().unwrap().renderer;
-                if let Err(error) = self.schematics.overwrite(&target, &schematic, &context,
-                    |schematic| renderer.dispose_schematic_preview(schematic)) {
+                if let Err(error) = result {
                     self.ui.show_error_message(error.to_string());
                 }
                 self.ui.show_info_fade("@schematic.saved");
@@ -920,7 +937,7 @@ impl super::Application {
             world: &self.logic.world,
             units: &self.logic.units,
             network_client: self.logic.network_client,
-            researched: &self.logic.state.rules.researched,
+            researched: &self.logic.state.rules.borrow().researched,
             tech_node: &|key| mindustry::content::runtime_context::read_tech_node(
                 &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
                 &self.planets.all, &self.sector_presets.all, key,
@@ -1679,16 +1696,17 @@ impl super::Application {
     pub(super) fn restart_command(&mut self, command: RestartCommand) -> io::Result<()> {
         match command {
             RestartCommand::Won => {
-                self.fire_native_ui_event(&mut mindustry::game::event_type::WinEvent)?
+                self.fire_native_ui_event(&mut mindustry::game::event_type::WinEvent::new())?
             }
             RestartCommand::Lost => {
-                self.fire_native_ui_event(&mut mindustry::game::event_type::LoseEvent)?
+                self.fire_native_ui_event(&mut mindustry::game::event_type::LoseEvent::new())?
             }
             RestartCommand::ContinueCampaign(previous) => {
                 self.ui.restart.hide(&mut self.ui.hud.shown);
                 self.show_campaign()?;
                 let planet = &self.planets.all[previous.planet as usize];
-                let sector = &planet.sectors[previous.id as usize];
+                let sector_borrow = planet.sectors[previous.id as usize].borrow();
+                let sector = &*sector_borrow;
                 if planet.allow_campaign_rules
                     && sector.info.attempts >= 2
                     && planet.campaign_rules.difficulty == mindustry::game::Difficulty::Normal
@@ -1725,6 +1743,8 @@ impl super::Application {
     pub(super) fn fire_native_ui_event<E: 'static>(&mut self, event: &mut E) -> io::Result<()> {
         self.with_simulation(|logic, services| {
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                weather: &mut logic.weather,
                 detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,

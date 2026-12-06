@@ -19,28 +19,38 @@ pub fn sense(
         output.setnum(
             unit.payloads
                 .iter()
-                .filter(|payload| matches!(payload, Payload::Build(payload) if &payload.build.block == reference))
+                .filter(|payload| {
+                    let body = payload.borrow();
+                    let Payload::Build(build) = &*body else { return false };
+                    let build = build.build.clone();
+                    drop(body);
+                    &world.resolve_building_ref(units, &build, None).block == reference
+                })
                 .count() as f64,
         );
         return;
     }
     if let LogicObject::UnitType(reference) = property {
         output.setnum(unit.payloads.iter().filter(|payload| {
-            matches!(payload, Payload::Unit(payload) if payload.unit.type_ref.as_ref() == Some(reference))
+            let body = payload.borrow();
+            let Payload::Unit(unit) = &*body else { return false };
+            let unit = unit.unit.clone();
+            drop(body);
+            units.resolve_ref(world, &unit, None).type_ref.as_ref() == Some(reference)
         }).count() as f64);
         return;
     }
-    if let LogicObject::Content { kind, id } = property {
-        let value = match kind {
-            0 if unit.stack.item == *id => unit.stack.amount as f64,
-            5 => unit
-                .statuses
-                .iter()
-                .find(|entry| entry.borrow().effect == *id)
-                .map_or(0.0, |entry| (entry.borrow().time / 60.0) as f64),
-            _ => f64::NAN,
-        };
-        output.setnum(value);
+    if let LogicObject::Item(item) = property {
+        let stack = unit.stack.borrow();
+        output.setnum(if stack.item.as_ref() == Some(item) { stack.amount as f64 } else { f64::NAN });
+        return;
+    }
+    if let LogicObject::Status(effect) = property {
+        output.setnum((unit.get_duration(effect) / 60.0) as f64);
+        return;
+    }
+    if let LogicObject::Content { .. } = property {
+        output.setnum(f64::NAN);
         return;
     }
     let LogicObject::Access(access) = property else {
@@ -53,16 +63,25 @@ pub fn sense(
             return;
         }
         LAccess::FirstItem => {
-            output.setobj((unit.stack.amount != 0).then_some(LogicObject::Content {
-                kind: 0,
-                id: unit.stack.item,
-            }));
+            let stack = unit.stack.borrow();
+            output.setobj(if stack.amount == 0 { None } else { stack.item.clone().map(LogicObject::Item) });
             return;
         }
         LAccess::PayloadType => {
-            output.setobj(unit.payloads.last().and_then(|p| match p {
-                Payload::Unit(p) => p.unit.type_ref.clone().map(LogicObject::UnitType),
-                Payload::Build(p) => Some(LogicObject::Block(p.build.block.clone())),
+            output.setobj(unit.payloads.last().and_then(|payload| {
+                let body = payload.borrow();
+                match &*body {
+                    Payload::Unit(unit) => {
+                        let unit = unit.unit.clone();
+                        drop(body);
+                        units.resolve_ref(world, &unit, None).type_ref.clone().map(LogicObject::UnitType)
+                    }
+                    Payload::Build(build) => {
+                        let build = build.build.clone();
+                        drop(body);
+                        Some(LogicObject::Block(world.resolve_building_ref(units, &build, None).block.clone()))
+                    }
+                }
             }));
             return;
         }
@@ -91,7 +110,7 @@ pub fn sense(
     }
     let def = units.resolve_unit_type(unit.type_ref());
     let value = match access {
-        LAccess::TotalItems => unit.stack.amount as f64,
+        LAccess::TotalItems => unit.stack.borrow().amount as f64,
         LAccess::ItemCapacity => def.item_capacity as f64,
         LAccess::Rotation => unit.rotation as f64,
         LAccess::Health => unit.health as f64,
@@ -150,7 +169,7 @@ pub fn sense(
         }
         LAccess::Speed => (def.speed * 60.0 / 8.0 * unit.speed_multiplier) as f64,
         LAccess::PayloadCount => unit.payloads.len() as f64,
-        LAccess::TotalPayload => (unit.payload_used(&world.blocks) / 64.0) as f64,
+        LAccess::TotalPayload => (unit.payload_used(world, units) / 64.0) as f64,
         LAccess::PayloadCapacity => (def.payload_capacity / 64.0) as f64,
         LAccess::Size => (unit.hit_size / 8.0) as f64,
         LAccess::Color => {

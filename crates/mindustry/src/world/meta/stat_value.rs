@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/world/meta/StatValue.java
 use super::StatUnit;
-use crate::{ContentId, type_::ItemStack, world::{blocks::payloads::PayloadContent, consumers::{ConsumerRef, RequirementArray}}};
+use crate::{ContentId, ctype::ContentValue, type_::ItemStack, world::{blocks::payloads::PayloadContent, consumers::{ConsumerRef, RequirementArray}}};
 
 /// StatValues.boosters/speedBoosters retain their predicate receiver until display.
 /// Static registrations retain their explicit content selection instead.
@@ -8,15 +8,15 @@ use crate::{ContentId, type_::ItemStack, world::{blocks::payloads::PayloadConten
 pub enum SpeedBoosterLiquids {
     Consumer(ConsumerRef),
     Block(crate::ctype::ContentRef),
-    Static(Vec<ContentId>),
+    Static(Vec<crate::type_::LiquidRef>),
 }
 
 impl SpeedBoosterLiquids {
     pub fn accepts(&self, world: &crate::core::World, liquid: &crate::type_::Liquid) -> bool {
         match self {
             Self::Consumer(consumer) => consumer.accepts_liquid(liquid),
-            Self::Block(block) => world.resolve_block(block).consumes_liquid(liquid.id),
-            Self::Static(liquids) => liquids.contains(&liquid.id),
+            Self::Block(block) => world.resolve_block(block).consumes_liquid(&liquid.reference()),
+            Self::Static(liquids) => liquids.contains(&liquid.reference()),
         }
     }
 }
@@ -24,7 +24,7 @@ impl SpeedBoosterLiquids {
 /// Semantic stat cells consumed by the native content-information table.
 #[derive(Clone, Debug)]
 pub enum StatValue {
-    StatusEffect { status: crate::ContentId, duration: f32, chance: f32 },
+    StatusEffect { status: crate::type_::StatusEffectRef, duration: f32, chance: f32 },
     Boosters { reload: f32, max_used: f32, multiplier: f32, base_reload: bool, liquids: SpeedBoosterLiquids },
     UnitAbilities {
         unit: crate::ctype::ContentRef,
@@ -33,15 +33,15 @@ pub enum StatValue {
         unit: crate::ctype::ContentRef,
     },
     StatusEffects {
-        effects: Vec<ContentId>,
+        effects: Vec<crate::type_::StatusEffectRef>,
     },
     Ammo {
-        entries: Vec<(PayloadContent, ContentId)>,
+        entries: Vec<(ContentValue, ContentId)>,
         show_unit: bool,
         block_name: Option<String>,
     },
     UnitPlans {
-        plans: Vec<(crate::ctype::ContentRef, f32, RequirementArray<ItemStack>)>,
+        plans: Vec<(crate::ctype::ContentRef, f32, crate::type_::ItemStackArrayRef)>,
     },
     UnitUpgrades {
         upgrades: Vec<[crate::ctype::ContentRef; 2]>,
@@ -51,20 +51,20 @@ pub enum StatValue {
             crate::ctype::ContentRef,
             f32,
             RequirementArray<crate::type_::PayloadStack>,
-            RequirementArray<ItemStack>,
+            crate::type_::ItemStackArrayRef,
             RequirementArray<crate::type_::LiquidStack>,
         )>,
     },
     ItemFilter {
-        items: Vec<ContentId>,
+        items: Vec<crate::ctype::ContentRef>,
         time_period: f32,
     },
     ItemEfficiency {
-        entries: Vec<(ContentId, f32, f32)>,
+        entries: Vec<(crate::ctype::ContentRef, f32, f32)>,
         time_period: f32,
     },
     ItemPercent {
-        item: ContentId,
+        item: crate::ctype::ContentRef,
         percent: i32,
         display_name: bool,
     },
@@ -72,7 +72,7 @@ pub enum StatValue {
         drill_time: f32,
         hardness_multiplier: f32,
         size: f32,
-        multipliers: Option<Vec<(ContentId, f32)>>,
+        multipliers: Option<Vec<(crate::ctype::ContentRef, f32)>>,
         blocks: Vec<crate::ctype::ContentRef>,
     },
     SpeedBoosters {
@@ -88,7 +88,7 @@ pub enum StatValue {
         time_period: f32,
         speed_boost: f32,
         range_boost: f32,
-        stacks: RequirementArray<ItemStack>,
+        stacks: crate::type_::ItemStackArrayRef,
     },
     Number {
         value: f32,
@@ -112,13 +112,13 @@ pub enum StatValue {
     Bool(bool),
     Text(String),
     Items {
-        stacks: Vec<ItemStack>,
+        stacks: crate::type_::ItemStackArrayRef,
         display_name: bool,
         time_period: Option<f32>,
     },
     /// ConsumeItems' StatValue captures the original ItemStack[] object.
     RequiredItems {
-        stacks: RequirementArray<ItemStack>,
+        stacks: crate::type_::ItemStackArrayRef,
         display_name: bool,
         time_period: Option<f32>,
     },
@@ -137,7 +137,7 @@ pub enum StatValue {
         contents: Vec<PayloadContent>,
     },
     Liquid {
-        liquid: ContentId,
+        liquid: crate::type_::LiquidRef,
         amount: f32,
         per_second: bool,
     },
@@ -157,7 +157,7 @@ impl StatValue {
             | Self::SpeedBoosters { liquids: SpeedBoosterLiquids::Block(block), .. } => visitor(block),
             Self::Ammo { entries, .. } => {
                 for (content, _) in entries {
-                    if let PayloadContent::Block(block) = content { visitor(block); }
+                    if let ContentValue::Block(block) = content { visitor(block); }
                 }
             }
             Self::Drillables { blocks, .. } => {

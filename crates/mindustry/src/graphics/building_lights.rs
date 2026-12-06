@@ -166,10 +166,11 @@ pub(crate) fn draw_base_light(
     let block = world.resolve_block(&building.block);
     if block.has_liquids && block.draw_liquid_light {
         let module = building.liquids.as_ref().unwrap();
-        let liquid = &world.liquids[block.light_liquid.unwrap_or_else(|| module.current()) as usize];
+        let liquid_ref = block.light_liquid.as_ref().unwrap_or_else(|| module.current());
+        let liquid = world.liquids.resolve(liquid_ref);
         if liquid.light_color.a > 0.001 {
             building.visual_liquid = Mathf::lerp_delta(
-                building.visual_liquid, if module.get(liquid.id) >= 0.01 { 1.0 } else { 0.0 },
+                building.visual_liquid, if module.get(liquid_ref) >= 0.01 { 1.0 } else { 0.0 },
                 0.06, delta,
             );
             if building.visual_liquid > 0.01 {

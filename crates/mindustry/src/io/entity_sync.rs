@@ -269,7 +269,7 @@ fn write_unit_sync_view(
             Field::Payloads => {
                 output.write_i32(unit.payloads.len() as i32)?;
                 for payload in &unit.payloads {
-                    writer.write_payload_scoped(&mut output, Some(payload), scope)?;
+                    writer.write_payload_scoped(&mut output, Some(&payload), scope)?;
                 }
             }
             Field::Plans => type_io::write_plans_queue_net(
@@ -280,7 +280,7 @@ fn write_unit_sync_view(
             Field::Rotation => output.write_f32(unit.rotation)?,
             Field::Shield => output.write_f32(unit.shield_comp.shield)?,
             Field::SpawnedByCore => output.write_bool(unit.spawned_by_core)?,
-            Field::Stack => type_io::write_items(&mut output, &unit.stack)?,
+            Field::Stack => type_io::write_items(&mut output, &unit.stack, |item| writer.world.items.resolve(item).id)?,
             Field::Statuses => {
                 output.write_i32(unit.statuses.len() as i32)?;
                 for reference in &unit.statuses {
@@ -288,7 +288,7 @@ fn write_unit_sync_view(
                     entity_save::write_status(
                         &mut output,
                         &status,
-                        units.status_effect(status.effect).dynamic,
+                        units.status_effect(status.effect.as_ref().unwrap()).dynamic,
                     )?;
                 }
             }
@@ -429,6 +429,8 @@ fn read_unit_sync_owned(
     let added = created && !already_removed;
     if added {
         let mut frame = UnitFrameContext {
+            event_owners: crate::core::simulation_events::EventOwners::default(),
+            weather: &mut logic.weather,
             state: &mut logic.state,
             paths: &mut logic.pathfinder,
             fog: &mut logic.fog,
@@ -489,6 +491,8 @@ pub fn after_unit_sync(
     if let UnitControllerKind::Player(player) = kind {
         let player = player.clone();
         let mut frame = UnitFrameContext {
+            event_owners: crate::core::simulation_events::EventOwners::default(),
+            weather: &mut logic.weather,
             detached_turrets: Vec::new(),
             state: &mut logic.state,
             paths: &mut logic.pathfinder,
@@ -502,6 +506,7 @@ pub fn after_unit_sync(
         frame.set_player_unit(
             &mut logic.world,
             &mut logic.units,
+            &mut logic.combat,
             &player,
             Some(reference.clone()),
         )?;
@@ -511,7 +516,7 @@ pub fn after_unit_sync(
             // controller is null. It does not replace an existing synced AI.
             logic
                 .units
-                .reset_controller_ref(&mut logic.world, reference, &logic.state.rules)
+                .reset_controller_ref(&mut logic.world, reference, &logic.state.rules.borrow())
                 .map_err(io::Error::other)?;
         }
         let mut controller = logic
@@ -520,7 +525,7 @@ pub fn after_unit_sync(
             .unwrap();
         let unit = logic.units.resolve_ref(&logic.world, reference, None);
         let definition = logic.units.resolve_unit_type(unit.type_ref());
-        controller.bind_sync_unit(unit, definition, &logic.state.rules);
+        controller.bind_sync_unit(unit, definition, &logic.state.rules.borrow());
         logic
             .units
             .put_controller_ref(&mut logic.world, reference, controller);
@@ -550,7 +555,7 @@ pub fn read_unit_sync_fields(
         world: &logic.world,
         units: &logic.units,
         registry,
-        fog: logic.state.rules.fog,
+        fog: logic.state.rules.borrow().fog,
     }
     .class_id(unit)?;
     let layout = layout(class)?;
@@ -693,15 +698,7 @@ pub fn read_unit_sync_fields(
             }
             Field::Payloads => {
                 let count = input.read_i32()?;
-                let old = std::mem::take(
-                    &mut logic
-                        .units
-                        .resolve_ref_mut(&mut logic.world, reference, None)
-                        .payloads,
-                );
-                for payload in old {
-                    logic.units.retire_payload(&mut logic.world, payload);
-                }
+                logic.units.resolve_ref(&logic.world, reference, None).payloads.clear();
                 for _ in 0..count {
                     let payload = with_entity_reader(logic, registry, &header, services, |reader| {
                         reader.read_payload(&mut input)
@@ -760,14 +757,10 @@ pub fn read_unit_sync_fields(
                     .spawned_by_core = input.read_bool()?
             }
             Field::Stack => {
-                let mut stack = type_io::read_items(&mut input)?;
-                stack.item = header
-                    .map_id(registry, ContentType::Item, stack.item)
-                    .unwrap_or(-1);
-                logic
-                    .units
-                    .resolve_ref_mut(&mut logic.world, reference, None)
-                    .stack = stack;
+                let item = header.map_id(registry, ContentType::Item, input.read_i16()?)
+                    .map(|id| registry.item_reference(id));
+                let amount = input.read_i32()?;
+                logic.units.resolve_ref_mut(&mut logic.world, reference, None).stack.set(item, amount);
             }
             Field::Statuses => {
                 let count = input.read_i32()?;
@@ -869,6 +862,8 @@ fn with_entity_reader<T>(
 ) -> io::Result<T> {
     let mut power_graphs = Vec::new();
     let mut frame = UnitFrameContext {
+        event_owners: crate::core::simulation_events::EventOwners::default(),
+        weather: &mut logic.weather,
         detached_turrets: Vec::new(),
         state: &mut logic.state,
         paths: &mut logic.pathfinder,
@@ -883,10 +878,10 @@ fn with_entity_reader<T>(
         world: &mut logic.world,
         power_graphs: &mut power_graphs,
         units: &mut logic.units,
+        combat: &mut logic.combat,
         registry,
         header,
         lifecycle: &mut frame,
-        weathers: &logic.weather.definitions,
         time: logic.time.time,
     });
     for graph in power_graphs {

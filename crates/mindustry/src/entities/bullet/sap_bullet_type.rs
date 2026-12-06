@@ -41,15 +41,15 @@ pub struct SapBulletType {
     pub sprite: String,
 }
 
-impl Default for SapBulletType {
-    fn default() -> Self {
-        Self::new()
+impl SapBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(registry)
     }
 }
 
 impl SapBulletType {
-    pub fn new() -> Self {
-        let mut base = BulletType::default();
+    pub fn new(registry: &crate::content::ContentRegistry) -> Self {
+        let mut base = BulletType::with_defaults(registry);
         base.speed = 0.0;
         base.despawn_effect = "none".into();
         base.pierce = true;
@@ -57,7 +57,7 @@ impl SapBulletType {
         base.hit_size = 0.0;
         base.hittable = false;
         base.hit_effect = "hitLiquid".into();
-        base.status = crate::content::StatusEffects::SAPPED;
+        base.status = Some(registry.status_builtin_reference(crate::content::StatusEffects::SAPPED));
         base.light_color = Pal::SAP;
         base.light_opacity = 0.6;
         base.status_duration = 60.0 * 3.0;

@@ -18,9 +18,7 @@ use crate::{
         meta::{stat_values, SpeedBoosterLiquids, Stat, StatUnit, StatValue, Stats},
         Block,
     },
-    ContentId,
 };
-use std::collections::BTreeMap;
 
 impl ProductionRuntime {
     pub fn compute_stats(
@@ -54,14 +52,15 @@ impl ProductionRuntime {
         };
         let block = world.resolve_block(reference);
         if let Some(crafter) = definition.crafter() {
-            if (block.has_items && block.item_capacity > 0) || crafter.output_items.is_some() {
+            if (block.has_items && block.item_capacity > 0) || !crafter.output_items.is_null() {
                 stats.add_number(
                     Stat::PRODUCTION_TIME,
                     crafter.craft_time / 60.0,
                     StatUnit::SECONDS,
                 );
             }
-            if let Some(outputs) = &crafter.output_items {
+            if !crafter.output_items.is_null() {
+                let outputs = &crafter.output_items;
                 stats.add(
                     Stat::OUTPUT,
                     StatValue::Items {
@@ -217,7 +216,7 @@ impl ProductionRuntime {
                 );
             }
             ProductionBlock::WallCrafter(crafter) => {
-                stats.add_item(Stat::OUTPUT, crafter.output);
+                stats.add_item(Stat::OUTPUT, crafter.output.clone());
                 stats.add_attribute(Stat::TILES, crafter.attribute, block.floating, 1.0, false);
                 stats.add_number(
                     Stat::DRILL_SPEED,
@@ -258,7 +257,7 @@ fn append_solid_pump(stats: &mut Stats, block: &Block, pump: &super::SolidPump) 
     stats.remove(&Stat::OUTPUT);
     stats.add_liquid(
         Stat::OUTPUT,
-        pump.result,
+        pump.result.clone(),
         60.0 * pump.pump.pump_amount,
         true,
     );
@@ -284,17 +283,17 @@ fn append_drillables(
     hardness_multiplier: f32,
     size: f32,
     tier: i32,
-    blocked: &[ContentId],
-    multipliers: &BTreeMap<ContentId, f32>,
+    blocked: &[crate::type_::ItemRef],
+    multipliers: &crate::type_::item::ItemMultiplierMap,
     walls: bool,
     is_menu: bool,
 ) {
     let mut blocks = Vec::new();
     for block in world.blocks.active() {
-        let Some(item) = block.item_drop else {
+        let Some(item) = block.item_drop.as_ref() else {
             continue;
         };
-        if world.items[item as usize].hardness > tier || blocked.contains(&item) {
+        if world.items.resolve(item).hardness > tier || blocked.contains(item) {
             continue;
         }
         if walls {
@@ -321,8 +320,9 @@ fn append_drillables(
             size,
             multipliers: Some(
                 multipliers
+                    .borrow()
                     .iter()
-                    .map(|(&id, &value)| (id, value))
+                    .map(|(item, &value)| (item.clone(), value))
                     .collect(),
             ),
             blocks,

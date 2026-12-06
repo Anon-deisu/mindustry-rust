@@ -143,7 +143,7 @@ pub fn read_call(
                     input,
                     world,
                     units,
-                    &frame.state.rules,
+                    &frame.state.rules.borrow(),
                     frame.services.player_units,
                 )?;
                 let rotation = input.read_i8()?;
@@ -186,7 +186,7 @@ pub fn read_call(
                     input,
                     world,
                     units,
-                    &frame.state.rules,
+                    &frame.state.rules.borrow(),
                     frame.services.player_units,
                 )?;
                 Ok((tile, block, builder))

@@ -49,15 +49,16 @@ impl ReloadTurretBuild {
         building: &mut Building,
         delta: f32,
         ammo_reload_multiplier: f32,
-        liquids: &[Liquid],
+        items: &crate::type_::ItemStore,
+        liquids: &crate::type_::LiquidStore,
         random: &mut Rand,
         mut effect: impl FnMut(&str, f32, f32),
     ) {
         if let Some(coolant) = &config.coolant {
-            if coolant.efficiency(building, delta, liquids) > 0.0 && building.efficiency > 0.0 {
+            if coolant.efficiency(building, delta, items, liquids) > 0.0 && building.efficiency > 0.0 {
                 let capacity = coolant.heat_capacity(building, liquids);
-                let amount = coolant.amount() * coolant.efficiency(building, delta, liquids);
-                coolant.update(building, delta, liquids);
+                let amount = coolant.amount() * coolant.efficiency(building, delta, items, liquids);
+                coolant.update(building, delta, items, liquids);
                 self.reload_counter += amount
                     * building.edelta(delta)
                     * capacity

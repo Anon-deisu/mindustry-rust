@@ -4,7 +4,7 @@
 //! scheduling and remaining build/research/UI listeners need their application owners.
 use super::{Achievement, AchievementBook, AchievementContext, GameService, SStat, StatState};
 use crate::{
-    ContentId, TeamId,
+    TeamId,
     arc::settings::Settings,
     content::{Planets, UnitTypes},
     core::World,
@@ -105,7 +105,7 @@ impl<S: GameService> ServiceRuntime<S> {
     pub fn unit_destroyed(
         &mut self,
         unit: &Unit,
-        boss_status: ContentId,
+        boss_status: &crate::type_::StatusEffectRef,
         state: &GameState,
         player_team: TeamId,
     ) {
@@ -126,7 +126,7 @@ impl<S: GameService> ServiceRuntime<S> {
         settings: &mut Settings,
         context: &AchievementContext<'_>,
     ) -> io::Result<()> {
-        if state.is_campaign() && unit.team == state.rules.default_team {
+        if state.is_campaign() && unit.team == state.rules.borrow().default_team {
             if self
                 .units_built
                 .insert(unit_types.resolve(unit.type_ref()).name.clone())
@@ -232,7 +232,7 @@ impl<S: GameService> ServiceRuntime<S> {
     }
 
     pub fn item_launched_count(&mut self, event: &LaunchItemEvent) {
-        self.stats.add(SStat::ItemsLaunched, event.stack.amount);
+        self.stats.add(SStat::ItemsLaunched, event.stack().borrow().amount);
     }
 
     pub fn wave(&mut self, state: &GameState, context: &AchievementContext<'_>) {
@@ -261,7 +261,7 @@ impl<S: GameService> ServiceRuntime<S> {
     }
 
     pub fn win(&mut self, state: &GameState) {
-        if state.rules.pvp {
+        if state.rules.borrow().pvp {
             self.stats.increment(SStat::PvpsWon);
         }
     }
@@ -289,21 +289,21 @@ impl<S: GameService> ServiceRuntime<S> {
     ) {
         let played = sector.is_being_played(state, network_client);
         if played || network_client {
-            if state.wave <= 5 && state.rules.attack_mode {
+            if state.wave <= 5 && state.rules.borrow().attack_mode {
                 self.complete(Achievement::DefeatAttack5Waves, context);
             }
             if state.stats.buildings_destroyed == 0 {
                 self.complete(Achievement::CaptureNoBlocksBroken, context);
             }
         }
-        if state.rules.attack_mode {
+        if state.rules.borrow().attack_mode {
             self.stats.increment(SStat::AttacksWon);
         }
         if !played && !network_client {
             self.complete(Achievement::CaptureBackground, context);
         }
         if sector.key.planet == Planets::SERPULO
-            && planet.sectors.iter().all(|sector| sector.has_base(state))
+            && planet.sectors.iter().map(crate::type_::SectorRef::borrow).all(|sector| sector.has_base(state))
         {
             self.complete(Achievement::CaptureAllSectors, context);
         }
@@ -318,7 +318,7 @@ impl<S: GameService> ServiceRuntime<S> {
         if sector.key.planet == Planets::SERPULO {
             let amount = planet
                 .sectors
-                .iter()
+                .iter().map(crate::type_::SectorRef::borrow)
                 .filter(|sector| sector.has_base(state))
                 .count() as i32;
             self.stats.set(
@@ -344,7 +344,7 @@ impl<S: GameService> ServiceRuntime<S> {
         let mut items = 0i32;
         let live_core = state
             .teams
-            .cores(state.rules.default_team)
+            .cores(state.rules.borrow().default_team)
             .first()
             .and_then(|reference| {
                 world
@@ -354,6 +354,7 @@ impl<S: GameService> ServiceRuntime<S> {
             });
         for planet in planets {
             for sector in &planet.sectors {
+                let sector = &*sector.borrow();
                 if sector.has_base(state) {
                     for value in sector.info.production.values() {
                         if value.mean > 0.0 {
@@ -362,7 +363,7 @@ impl<S: GameService> ServiceRuntime<S> {
                     }
                     items = items.wrapping_add(
                         sector
-                            .items(state, network_client, world.item_count, live_core)
+                            .items(state, network_client, &world.items, live_core)
                             .total,
                     );
                 }
@@ -421,7 +422,7 @@ impl<S: GameService> ServiceRuntime<S> {
             let core = world.resolve_building_ref(units, reference, None);
             if world.items.iter().all(|item| {
                 !item.is_on_planet(Some(state.get_planet()), Planets::SUN)
-                    || core.items.as_ref().unwrap().get(item.id)
+                    || core.items.as_ref().unwrap().get(&item.reference())
                         >= world.resolve_block(&core.block).item_capacity
             }) {
                 self.complete(Achievement::FillCoreAllCampaign, context);

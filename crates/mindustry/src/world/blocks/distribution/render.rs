@@ -39,10 +39,10 @@ pub(crate) fn sprite(
 }
 pub(crate) fn item_icon(
     world: &World,
-    item: ContentId,
+    item: &crate::ctype::ContentRef,
     regions: &impl RegionSource,
 ) -> TextureRegion {
-    let content = &world.items[item as usize].unlockable;
+    let content = &world.items.resolve(item).unlockable;
     if let Some(icon) = &content.full_icon {
         return icon.clone();
     }
@@ -169,8 +169,8 @@ impl LogisticsRuntime {
                 draw.z = Layer::BLOCK;
                 sprite(regions, draw, &block.name, building.x, building.y, 0.0);
                 draw.color = state
-                    .sort_item
-                    .map_or(Color::CLEAR, |item| world.items[item as usize].color);
+                    .sort_item.as_ref()
+                    .map_or(Color::CLEAR, |item| world.items.resolve(item).color);
                 let center = format!("{}-center", block.name);
                 sprite(
                     regions,
@@ -201,8 +201,8 @@ impl LogisticsRuntime {
                     building.y,
                     rotation as f32 * 90.0,
                 );
-                if let Some(item) = state.unload_item {
-                    draw.color = world.items[item as usize].color;
+                if let Some(item) = &state.unload_item {
+                    draw.color = world.items.resolve(item).color;
                     let center = format!("{}-center", block.name);
                     sprite(
                         regions,
@@ -270,7 +270,7 @@ impl LogisticsRuntime {
                     rotation as f32 * 90.0,
                 );
                 for i in 0..state.len {
-                    if state.ids[i] < 0 {
+                    if state.ids[i].is_none() {
                         continue;
                     }
                     let angle = rotation as f32 * 90.0;
@@ -283,7 +283,7 @@ impl LogisticsRuntime {
                         + cos * state.xs[i] * TILE_SIZE / 2.0;
                     draw.z = Layer::BLOCK - 0.1
                         + (ix / world.unit_width() + iy / world.unit_height()) * 0.01;
-                    let icon = item_icon(world, state.ids[i], regions);
+                    let icon = item_icon(world, state.ids[i].as_ref().unwrap(), regions);
                     draw.sprite(icon.name, ix, iy, ITEM_DRAW_SIZE, ITEM_DRAW_SIZE, 0.0);
                 }
                 true
@@ -315,7 +315,7 @@ impl LogisticsRuntime {
                         }
                     }
                     if !under {
-                        if let Some(item) = state.current {
+                        if let Some(item) = &state.current {
                             draw.z = Layer::BLOCK_UNDER + 0.1;
                             let offset = state.item_offset(config, rotation, TILE_SIZE);
                             let icon = item_icon(world, item, regions);
@@ -381,7 +381,7 @@ impl LogisticsRuntime {
                 );
                 draw.z = Layer::BLOCK_UNDER + 0.1;
                 for i in 0..4 {
-                    if let Some(item) = state.item_data[i] {
+                    if let Some(item) = &state.item_data[i] {
                         let offset = state.item_offset(config, i, TILE_SIZE);
                         let icon = item_icon(world, item, regions);
                         draw.sprite(
@@ -418,8 +418,8 @@ impl LogisticsRuntime {
             (LogisticsBlock::DuctRouter(_), LogisticsState::DuctRouter(state)) => {
                 draw.z = Layer::BLOCK;
                 sprite(regions, draw, &block.name, building.x, building.y, 0.0);
-                if let Some(item) = state.sort_item {
-                    draw.color = world.items[item as usize].color;
+                if let Some(item) = &state.sort_item {
+                    draw.color = world.items.resolve(item).color;
                     sprite(regions, draw, "center", building.x, building.y, 0.0);
                     draw.color = Color::WHITE;
                 } else {
@@ -440,8 +440,8 @@ impl LogisticsRuntime {
                 if phase.cached() {
                     draw.z = Layer::BLOCK;
                     sprite(regions, draw, &block.name, building.x, building.y, 0.0);
-                    if let Some(item) = state.router.sort_item {
-                        draw.color = world.items[item as usize].color;
+                    if let Some(item) = &state.router.sort_item {
+                        draw.color = world.items.resolve(item).color;
                         sprite(regions, draw, "center", building.x, building.y, 0.0);
                         draw.color = Color::WHITE;
                     } else {
@@ -507,8 +507,8 @@ impl LogisticsRuntime {
             }
             (LogisticsBlock::Sorter(_), LogisticsState::Sorter(state)) => {
                 draw.z = Layer::BLOCK;
-                if let Some(item) = state.sort_item {
-                    draw.color = world.items[item as usize].color;
+                if let Some(item) = &state.sort_item {
+                    draw.color = world.items.resolve(item).color;
                     let r = TILE_SIZE / 2.0 - 0.00001;
                     draw.rect(building.x - r, building.y - r, r * 2.0, r * 2.0);
                     draw.color = Color::WHITE;

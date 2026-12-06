@@ -23,7 +23,7 @@ pub fn read_call(
         RpcId::BuildingControlSelect => {
             let (player, build) = packet.read(|input| {
                 let player = match connection {
-                    Some(connection) => frame.services.net.connections[&connection].player,
+                    Some(connection) => frame.services.net.connections.get(&connection).unwrap().player,
                     None => {
                         let id = input.read_i32()?;
                         frame.players.player_group.contains(id).then_some(id)
@@ -39,7 +39,7 @@ pub fn read_call(
         RpcId::UnitBuildingControlSelect => {
             let (unit, build) = packet.read(|input| {
                 let unit = player_serialization::read_unit_reference(
-                    input, world, units, &frame.state.rules, frame.services.player_units,
+                    input, world, units, &frame.state.rules.borrow(), frame.services.player_units,
                 )?;
                 let build = world.build_at(input.read_i32()?).map(|build| build.object_ref());
                 Ok((unit, build))

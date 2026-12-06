@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/production/WallCrafter.java
 use super::{BuildingLease, ProductionBlock, ProductionContext, approach};
 use crate::{
-    ContentId,
+    type_::ItemRef,
     core::World,
     world::{
         Block, Building, Definition, TileRef, TILE_SIZE,
@@ -17,7 +17,7 @@ pub struct WallCrafter {
     pub update_effect: String,
     pub rotate_speed: f32,
     pub attribute: usize,
-    pub output: ContentId,
+    pub output: ItemRef,
     pub boost_item_use_time: f32,
     pub item_boost_intensity: f32,
     pub item_consumer: Option<ConsumerRef>,
@@ -25,7 +25,7 @@ pub struct WallCrafter {
     pub timer_use: usize,
 }
 impl WallCrafter {
-    pub fn new(block: &mut Block, sand: ContentId) -> Self {
+    pub fn new(block: &mut Block, sand: ItemRef) -> Self {
         let timer_use = block.timers as usize;
         block.timers += 1;
         block.has_items = true;
@@ -120,7 +120,7 @@ impl WallCrafterBuild {
         }
     }
     pub fn should_consume(&self, block: &WallCrafter, base: &Block) -> bool {
-        self.base.items.as_ref().unwrap().get(block.output) < base.item_capacity
+        self.base.items.as_ref().unwrap().get(&block.output) < base.item_capacity
     }
     pub fn update_tile(
         &mut self,
@@ -210,9 +210,9 @@ impl WallCrafterBuild {
                     let ProductionBlock::WallCrafter(block) = &*original else {
                         unreachable!()
                     };
-                    block.output
+                    block.output.clone()
                 };
-                context.offload(&mut self.base, output)?;
+                context.offload(&mut self.base, &output)?;
                 let original = definition.borrow();
                 let ProductionBlock::WallCrafter(block) = &*original else {
                     unreachable!()
@@ -230,9 +230,9 @@ impl WallCrafterBuild {
                 let ProductionBlock::WallCrafter(block) = &*original else {
                     unreachable!()
                 };
-                block.output
+                block.output.clone()
             };
-            context.dump(&mut self.base, Some(output))?;
+            context.dump(&mut self.base, Some(&output))?;
         }
         Ok(())
     }

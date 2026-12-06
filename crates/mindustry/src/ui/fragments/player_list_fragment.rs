@@ -111,8 +111,8 @@ impl PlayerListFragment {
         self.local_admin = local.admin;
         self.local_team = local.team;
         self.allow_team_switch =
-            !state.is_campaign() && (state.rules.pvp || state.rules.infinite_resources);
-        self.fog_pvp = state.rules.fog && state.rules.pvp;
+            !state.is_campaign() && (state.rules.borrow().pvp || state.rules.borrow().infinite_resources);
+        self.fog_pvp = state.rules.borrow().fog && state.rules.borrow().pvp;
         self.players = players
             .into_iter()
             .map(|player| {

@@ -32,7 +32,7 @@ use crate::{
     game::MapMarkers,
     maps::Map,
     modding::{
-        data::Asset, data_asset_cache::DataAssetCache, data_manager::DataAssetRuntime,
+        data_asset_cache::DataAssetCache, data_manager::DataAssetRuntime,
         data_patcher::PatchContext,
     },
 };
@@ -58,9 +58,8 @@ pub struct NetworkWriteContext<'a> {
 /// The original mutable DataPatchLoadEvent and application UUID source.
 /// Asset installation itself uses DataManager, not an application replacement.
 pub trait NetworkReadHooks {
-    fn block_post_init(&self, block: &mut crate::world::Block, items: &[crate::type_::Item]);
+    fn block_post_init(&self, block: &mut crate::world::Block, items: &crate::type_::ItemStore);
     fn random_uuid(&mut self) -> String;
-    fn data_patch_load_event(&mut self, assets: &mut Vec<Asset>) -> io::Result<()>;
     /// Temporarily borrows the application's real synchronous event/network/
     /// renderer services after the data-asset installation phase has finished.
     fn with_runtime_services(
@@ -106,7 +105,7 @@ pub fn write_world(
     context: &mut NetworkWriteContext<'_>,
 ) -> io::Result<()> {
     if logic.state.is_campaign() {
-        logic.state.rules.researched.clear();
+        logic.state.rules.borrow_mut().researched.clear();
         for kind in ContentType::ALL {
             for id in 0..context.registry.count(kind) {
                 let key = ContentKey {
@@ -119,9 +118,9 @@ pub fn write_world(
                     } else if kind == ContentType::Team {
                         ContentValue::TeamEntry(context.registry.team_entry_reference(key.id))
                     } else {
-                        ContentValue::Other(key)
+                        context.registry.value(key)
                     };
-                    logic.state.rules.researched.insert(content);
+                    logic.state.rules.borrow_mut().researched.insert(content);
                 }
             }
         }
@@ -134,7 +133,7 @@ pub fn write_world(
         false,
         context.asset_cache,
     )?;
-    output.write_utf(&json_io::write(&logic.state.rules, context.registry, &logic.world.blocks, &|reference| logic.world.resolve_building_ref(&logic.units, reference, None).tile).map_err(invalid)?)?;
+    output.write_utf(&json_io::write(&*logic.state.rules.borrow(), context.registry, &logic.world.blocks, &|reference| logic.world.resolve_building_ref(&logic.units, reference, None).tile).map_err(invalid)?)?;
     output.write_utf(&serde_json::to_string(&logic.state.map_locales).map_err(invalid)?)?;
     let tags = logic
         .state
@@ -170,12 +169,12 @@ pub fn write_world(
         world: &logic.world,
         units: &logic.units,
         registry: context.registry,
-        fog: logic.state.rules.fog,
+        fog: logic.state.rules.borrow().fog,
     };
     save_version::write_map(&mut output, &building_save::capture_map(&writer)?)?;
 
     let filter = |logic: &Logic, unit: &Unit| !unit_in_fog_to(logic, unit, player_team);
-    let unit_filter = if logic.state.rules.fog {
+    let unit_filter = if logic.state.rules.borrow().fog {
         Some(&filter as &dyn Fn(&Logic, &Unit) -> bool)
     } else {
         None
@@ -207,7 +206,9 @@ pub fn read_world(
 
     let rules_json = input.read_utf()?;
     context.asset_runtime.with_map_resources(&mut |resources| {
-        logic.state.rules = json_io::read(&rules_json, context.registry, &crate::io::json_io::JsonReadContext { building: &|position| logic.world.current_build_ref(position), marker_textures: resources.marker_textures, unit_internal: &|reference| logic.units.resolve_unit_type(reference).internal }).map_err(invalid)?;
+        logic.state.rules = crate::game::RulesRef::new(json_io::read(&rules_json, context.registry, &crate::io::json_io::JsonReadContext { building: &|position| logic.world.current_build_ref(position), marker_textures: resources.marker_textures, unit_internal: &|reference| logic.units.resolve_unit_type(reference).internal }).map_err(invalid)?);
+        logic.units.rules = logic.state.rules.clone();
+        logic.world.processors.rules = logic.state.rules.clone();
         Ok(())
     })?;
     let locales =
@@ -242,14 +243,14 @@ pub fn read_world(
     let previous_id = *context.local_player;
     let mut player = logic.players.player_mut(previous_id);
     player
-        .reset(&mut logic.world, &mut logic.units, &logic.state.rules)
+        .reset(&mut logic.world, &mut logic.units, &logic.state.rules.borrow())
         .map_err(io::Error::other)?;
     player_serialization::read_player(
         &mut player,
         &mut logic.world,
         &mut logic.units,
         &mut input,
-        &logic.state.rules,
+        &logic.state.rules.borrow(),
         context.player_units,
     )?;
     drop(player);
@@ -271,6 +272,8 @@ pub fn read_world(
         let time = logic.time.time;
         let mut access = UnitCombatAccess::new(&mut logic.units);
         let mut frame = UnitFrameContext {
+            event_owners: crate::core::simulation_events::EventOwners::default(),
+            weather: &mut logic.weather,
             detached_turrets: Vec::new(),
             state: &mut logic.state,
             paths: &mut logic.pathfinder,
@@ -284,7 +287,6 @@ pub fn read_world(
         map_io::install_stored_map(
             &mut logic.world,
             registry,
-            &logic.weather.definitions,
             &header,
             &stored,
             13,
@@ -372,13 +374,22 @@ fn read_patches(
     input: &mut Reads<&mut dyn Read>,
     context: &mut NetworkReadContext<'_>,
 ) -> io::Result<()> {
-    let mut assets = data_patches::read_data_patches(input, 13, context.asset_cache, || {
+    let assets = data_patches::read_data_patches(input, 13, context.asset_cache, || {
         context.hooks.random_uuid()
     })?;
-    context.hooks.data_patch_load_event(&mut assets)?;
+    context.asset_runtime.with_map_resources(&mut |resources| {
+        context.hooks.with_runtime_services(
+            logic,
+            context.registry,
+            resources,
+            context.player_units,
+            *context.local_player,
+            &mut |logic, services| save_runtime::fire_data_patch_load(logic, services, &assets),
+        )
+    })?;
     let planet = context
         .registry
-        .name(ContentType::Planet, logic.state.rules.planet)
+        .name(ContentType::Planet, logic.state.rules.borrow().planet)
         .map(str::to_owned);
     let data = logic.state.data.clone();
     if let Some(runtime) = context.asset_runtime.as_native() {
@@ -436,7 +447,7 @@ fn read_patches(
 
 /// UnitComp.inFogTo, including its perimeter test for hit sizes above 16.
 pub(crate) fn unit_in_fog_to(logic: &Logic, unit: &Unit, viewer: TeamId) -> bool {
-    if unit.team == viewer || !logic.state.rules.fog {
+    if unit.team == viewer || !logic.state.rules.borrow().fog {
         return false;
     }
     let visible = |x, y| {
@@ -444,7 +455,7 @@ pub(crate) fn unit_in_fog_to(logic: &Logic, unit: &Unit, viewer: TeamId) -> bool
             Some(viewer),
             x,
             y,
-            &logic.state.rules,
+            &logic.state.rules.borrow(),
             logic.state.is_campaign(),
         )
     };

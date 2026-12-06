@@ -96,7 +96,7 @@ impl BlockFrame<'_> {
             let context = BuildingDrawContext {
                 fog: self.fog,
                 campaign: self.game.is_campaign(),
-                rules: &self.game.rules,
+                rules: &self.game.rules.borrow(),
                 editor: self.game.is_editor(),
                 animate_shields: self.settings.get_bool("animatedwater"),
                 delta: self.delta,
@@ -130,7 +130,7 @@ impl BlockFrame<'_> {
     pub(crate) fn draw_mask(
         &mut self, renderer: &mut Renderer, kind: BlockMaskKind, view: Viewport, transform: &Mat,
     ) -> Result<(), Box<dyn Error>> {
-        let rules = &self.game.rules;
+        let rules = &self.game.rules.borrow();
         let planets = self.planets;
         let darkness = |world: &World, x, y| crate::map_darkness(world, rules, planets, x, y);
         let updates = self.blocks.prepare_block_mask(

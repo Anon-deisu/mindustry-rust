@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/production/BeamDrill.java
 use super::{BuildingLease, ProductionBlock, ProductionContext, approach, lerp_delta, read_f32};
 use crate::{
-    ContentId,
+    type_::ItemRef,
     core::World,
     world::{
         Block, Building, Definition, Tile, TileRef,
@@ -9,7 +9,6 @@ use crate::{
     },
 };
 use std::{
-    collections::BTreeMap,
     io::{Read, Write},
 };
 
@@ -19,8 +18,8 @@ pub struct BeamDrill {
     pub tier: i32,
     pub laser_width: f32,
     pub optional_boost_intensity: f32,
-    pub drill_multipliers: BTreeMap<ContentId, f32>,
-    pub blocked_items: Vec<ContentId>,
+    pub drill_multipliers: crate::type_::item::ItemMultiplierMap,
+    pub blocked_items: Vec<ItemRef>,
     pub glow_intensity: f32,
     pub pulse_intensity: f32,
     pub glow_scl: f32,
@@ -56,7 +55,7 @@ impl BeamDrill {
             tier: 1,
             laser_width: 0.65,
             optional_boost_intensity: 2.5,
-            drill_multipliers: BTreeMap::new(),
+            drill_multipliers: Default::default(),
             blocked_items: Vec::new(),
             glow_intensity: 0.2,
             pulse_intensity: 0.07,
@@ -80,8 +79,9 @@ impl BeamDrill {
             heat_color: crate::arc::graphics::Color::new(1.0, 0.35, 0.35, 0.9),
         }
     }
-    pub fn get_drill_time(&self, item: Option<ContentId>) -> f32 {
-        let multiplier = match item.and_then(|item| self.drill_multipliers.get(&item)) {
+    pub fn get_drill_time(&self, item: Option<&ItemRef>) -> f32 {
+        let multipliers = self.drill_multipliers.borrow();
+        let multiplier = match item.and_then(|item| multipliers.get(item)) {
             Some(multiplier) => *multiplier,
             None => 1.0,
         };
@@ -120,11 +120,11 @@ impl BeamDrill {
                 if let Some(tile) = world.tile(start.0 + dx * distance, start.1 + dy * distance) {
                     if world.solid(tile.x as i32, tile.y as i32) {
                         if let Some(item) = wall_drop(world, tile) {
-                            if world.items[item as usize].hardness <= self.tier
+                            if world.items.resolve(&item).hardness <= self.tier
                                 && !self.blocked_items.contains(&item)
                             {
                                 scan.facing_amount += 1;
-                                if scan.last_item.is_some() && scan.last_item != Some(item) {
+                                if scan.last_item.is_some() && scan.last_item.as_ref() != Some(&item) {
                                     multiple = true;
                                 }
                                 scan.last_item = Some(item);
@@ -145,15 +145,15 @@ impl BeamDrill {
         scan
     }
 }
-pub fn wall_drop(world: &World, tile: &Tile) -> Option<ContentId> {
+pub fn wall_drop(world: &World, tile: &Tile) -> Option<ItemRef> {
     let block = world.resolve_block(&tile.block);
     if !block.solid {
         return None;
     }
-    block.item_drop.or_else(|| {
+    block.item_drop.clone().or_else(|| {
         let overlay = world.floor(&tile.overlay).unwrap();
         if overlay.wall_ore && !block.synthetic() {
-            world.resolve_block(&tile.overlay).item_drop
+            world.resolve_block(&tile.overlay).item_drop.clone()
         } else {
             None
         }
@@ -167,7 +167,7 @@ pub struct BeamTarget {
 pub struct BeamFacing {
     pub lasers: Vec<(i32, i32)>,
     pub facing: Vec<Option<BeamTarget>>,
-    pub last_item: Option<ContentId>,
+    pub last_item: Option<ItemRef>,
     pub facing_amount: i32,
 }
 #[derive(Default)]
@@ -212,7 +212,7 @@ impl BeamDrillBuild {
             let ProductionBlock::BeamDrill(block) = &*config else { unreachable!() };
             (
                 1.0 + (block.optional_boost_intensity - 1.0) * self.base.optional_efficiency,
-                block.get_drill_time(self.state.facing.last_item),
+                block.get_drill_time(self.state.facing.last_item.as_ref()),
             )
         };
         self.state.boost_warmup = lerp_delta(
@@ -233,8 +233,8 @@ impl BeamDrillBuild {
                     < context.block(definition.content_ref()).item_capacity
                 {
                     if let Some(item) = drop {
-                        self.base.items.as_mut().unwrap().add(item, 1);
-                        context.produced(&mut self.base, item, 1)?;
+                        self.base.items.as_mut().unwrap().add(&item, 1);
+                        context.produced(&mut self.base, &item, 1)?;
                     }
                 }
             }

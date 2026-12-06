@@ -100,14 +100,14 @@ pub fn marker_content_icon(
 ) -> Option<crate::graphics::draw::TextureRegion> {
     use crate::ctype::{ContentType, ContentValue};
     let icon = match value {
+        ContentValue::Item(reference) => &world.items.resolve(reference).full_icon,
+        ContentValue::Liquid(reference) => &world.liquids.resolve(reference).full_icon,
+        ContentValue::Status(reference) => &units.status_effects.resolve(reference).full_icon,
         ContentValue::Block(reference) => &world.resolve_block(reference).full_icon,
         ContentValue::Unit(reference) => &units.resolve_unit_type(reference).full_icon,
         ContentValue::Weather(reference) => &crate::type_::Weather::resolve(weathers, reference).full_icon,
         ContentValue::TeamEntry(reference) => &world.team_entries.resolve(reference).full_icon,
         ContentValue::Other(key) => match key.content_type {
-            ContentType::Item => &world.items[key.id as usize].full_icon,
-            ContentType::Liquid => &world.liquids[key.id as usize].full_icon,
-            ContentType::Status => &units.status_effects[key.id as usize].full_icon,
             ContentType::Unit => &units.unit_type(key.id).full_icon,
             ContentType::Weather => &weathers[key.id as usize].full_icon,
             ContentType::Sector => &presets[key.id as usize].full_icon,

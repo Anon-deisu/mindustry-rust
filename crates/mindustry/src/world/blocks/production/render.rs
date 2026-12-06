@@ -143,7 +143,7 @@ impl ProductionRuntime {
             context.warmup = *warmup;
             context.output_liquids = crafter.output_liquids.as_deref().unwrap_or(&[]);
             context.liquid_output_directions = &crafter.liquid_output_directions;
-            context.liquid_drop = context.output_liquids.first().map(|stack| stack.liquid);
+            context.liquid_drop = context.output_liquids.first().map(|stack| stack.liquid.clone());
             match definition {
                 ProductionBlock::HeatCrafter(heat) => {
                     let state = heat_state.unwrap();
@@ -173,7 +173,7 @@ impl ProductionRuntime {
                 context.warmup = *warmup;
                 context.total_progress = *total_progress;
                 context.progress = (*cons_timer / pump.consume_time).clamp(0.0, 1.0);
-                context.liquid_drop = *liquid_drop;
+                context.liquid_drop = liquid_drop.clone();
                 &pump.drawer
             }
             ProductionBlock::Separator(separator) => {
@@ -430,8 +430,8 @@ impl ProductionRuntime {
                     &regions.region(&format!("{}-liquid", block.name)),
                     x,
                     y,
-                    building.liquids.as_ref().unwrap().get(pump.result) / block.liquid_capacity,
-                    world.liquids[pump.result as usize].color,
+                    building.liquids.as_ref().unwrap().get(&pump.result) / block.liquid_capacity,
+                    world.liquids.resolve(&pump.result).color,
                     0.0,
                 );
                 Drawf::spin_sprite(
@@ -500,7 +500,7 @@ impl ProductionRuntime {
                         x,
                         y,
                         module.get(current) / block.liquid_capacity,
-                        world.liquids[current as usize].color,
+                        world.liquids.resolve(current).color,
                         0.0,
                     );
                 }
@@ -606,7 +606,7 @@ impl ProductionRuntime {
         if let Some(pump) = inherited_pump {
             let liquid_drop = match state {
                 ProductionState::SolidPump { liquid_drop, .. }
-                | ProductionState::Fracker { liquid_drop, .. } => *liquid_drop,
+                | ProductionState::Fracker { liquid_drop, .. } => liquid_drop.clone(),
                 _ => unreachable!(),
             };
             let context = DrawContext {
@@ -635,7 +635,7 @@ fn draw_drill_item(
     let block = world.resolve_block(&building.block);
     if drill.draw_mine_item {
         if let Some((ore, _)) = drill.count_ore(drill_samples(world, building, drill)) {
-            draw.color = world.items[ore.item as usize].color;
+            draw.color = world.items.resolve(&ore.item).color;
             let name = format!("{}-item", block.name);
             let name = if regions.has_region(&name) {
                 name
@@ -788,7 +788,7 @@ fn draw_beam(
             draw.z = Layer::EFFECT;
             draw.stroke = state.warmup;
             random.set_state(index as i64, building.id as i64);
-            let color = world.items[item as usize].color;
+            let color = world.items.resolve(&item).color;
             let mut spark = beam.spark_color;
             spark.lerp(beam.boost_heat_color, state.boost_warmup);
             for _ in 0..beam.sparks {

@@ -3,7 +3,7 @@ use super::ItemWorld;
 use super::ItemWorldView;
 use crate::world::ItemContext;
 use crate::{
-    ContentId, TilePosition,
+    TilePosition,
     world::{Block, meta::BlockGroup},
 };
 #[derive(Clone, Debug)]
@@ -41,9 +41,13 @@ impl OverflowDuct {
 #[derive(Clone, Debug, Default)]
 pub struct OverflowDuctBuild {
     pub progress: f32,
-    pub current: Option<ContentId>,
+    pub current: Option<crate::ctype::ContentRef>,
 }
 impl OverflowDuctBuild {
+    pub fn visit_resource_refs(&self, visit: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        if let Some(reference) = &self.current { visit(reference); }
+    }
+
     pub fn update(
         &mut self,
         config: &OverflowDuct,
@@ -53,7 +57,8 @@ impl OverflowDuctBuild {
         item_context: ItemContext<'_>,
     ) {
         self.progress += world.building(position).edelta(delta) / config.speed * 2.0;
-        if let Some(item) = self.current {
+        if let Some(item) = self.current.clone() {
+            let item = &item;
             if self.progress >= 1.0 - 1.0 / config.speed {
                 if let Some(target) = self.target(config, world, position, item_context) {
                     world.handle_item(target, position, item, item_context);
@@ -68,7 +73,7 @@ impl OverflowDuctBuild {
             self.progress = 0.0;
         }
         if self.current.is_none() && world.building(position).items.as_ref().unwrap().total() > 0 {
-            self.current = world.building(position).items.as_ref().unwrap().first();
+            self.current = world.building(position).items.as_ref().unwrap().first(world.items());
         }
     }
     pub fn target(
@@ -78,7 +83,7 @@ impl OverflowDuctBuild {
         position: TilePosition,
         item_context: ItemContext<'_>,
     ) -> Option<TilePosition> {
-        let item = self.current?;
+        let item = self.current.as_ref()?;
         let b = world.building(position);
         let rotation = b.rotation;
         let accepts = |id| {
@@ -128,12 +133,12 @@ impl OverflowDuctBuild {
         &mut self,
         world: &mut impl ItemWorld<K>,
         position: K,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
     ) {
         self.handle_item_building(world.building_mut(position), item);
     }
-    pub fn handle_item_building(&mut self, building: &mut crate::world::Building, item: ContentId) {
-        self.current = Some(item);
+    pub fn handle_item_building(&mut self, building: &mut crate::world::Building, item: &crate::ctype::ContentRef) {
+        self.current = Some(item.clone());
         self.progress = -1.0;
         let b = building;
         b.items.as_mut().unwrap().add(item, 1);
@@ -143,7 +148,7 @@ impl OverflowDuctBuild {
         &mut self,
         world: &mut impl ItemWorld,
         position: TilePosition,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         amount: i32,
     ) -> i32 {
         self.remove_stack_from_building(world.building_mut(position), item, amount)
@@ -151,11 +156,11 @@ impl OverflowDuctBuild {
     pub fn remove_stack_from_building(
         &mut self,
         building: &mut crate::world::Building,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         amount: i32,
     ) -> i32 {
         let removed = building.remove_stack(item, amount);
-        if self.current == Some(item) {
+        if self.current.as_ref() == Some(item) {
             self.current = None;
         }
         removed
@@ -164,10 +169,10 @@ impl OverflowDuctBuild {
         &mut self,
         world: &mut impl ItemWorld,
         position: TilePosition,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         amount: i32,
     ) {
         world.building_mut(position).handle_stack(item, amount);
-        self.current = Some(item);
+        self.current = Some(item.clone());
     }
 }

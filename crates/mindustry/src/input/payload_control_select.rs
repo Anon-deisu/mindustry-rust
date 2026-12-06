@@ -9,10 +9,9 @@ use crate::{
         CombatWorld, UnitRef, UnitWorld,
         application_tasks::ApplicationTask,
         comp::payload_comp::PayloadUnitIdTask,
-        entity_group,
         units::unit_controller::UnitControllerKind,
     },
-    world::{BuildingRef, blocks::payloads::{Payload, UnitPayload}},
+    world::{BuildingRef, blocks::payloads::{Payload, PayloadRef, UnitPayload}},
 };
 use std::io;
 
@@ -35,24 +34,20 @@ pub fn on_control_select(
         _ => None,
     };
     if let Some(player) = player {
-        frame.set_player_unit(world, units, &player, None)?;
+        frame.set_player_unit(world, units, combat, &player, None)?;
     }
     units.remove_ref(world, combat, frame.services, reference, None);
-    let mut controller = units.take_controller_ref(world, reference);
-    let (mut unit, _) = units.take_group_unit(reference);
     if frame.services.net.client() {
-        unit.set_id(entity_group::next_id());
-        if let Some(controller) = &mut controller {
-            controller.set_unit(unit.id);
-        }
+        units.run_payload_unit_id_task(world, PayloadUnitIdTask {
+            unit: reference.clone(),
+        });
     } else {
         world.app_tasks.post(ApplicationTask::PayloadUnitId(PayloadUnitIdTask {
             unit: reference.clone(),
         }));
     }
-    let mut payload = UnitPayload::new(unit);
-    payload.controller_state = controller;
+    let payload = PayloadRef::new(Payload::Unit(UnitPayload::new(reference.clone())));
     world.control_select_unit_payload_ref(
-        building, Payload::Unit(payload), source_position, units, frame,
+        building, payload, source_position, units, frame,
     ).map_err(io::Error::other)
 }

@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use super::{AbilityData, AbilityUnit, AbilityWorld, ShieldEffectData, StatusFieldWorld};
 use crate::{
-    ContentId, TeamId,
+    TeamId, type_::StatusEffectRef,
     arc::{
         graphics::Color,
         math::{Angles, Mathf},
@@ -87,7 +87,7 @@ pub struct EnergyFieldAbility {
     pub heal_effect: String,
     pub hit_effect: String,
     pub damage_effect: String,
-    pub status: ContentId,
+    pub status: Option<StatusEffectRef>,
     pub shoot_sound: String,
     pub status_duration: f32,
     pub x: f32,
@@ -113,8 +113,8 @@ pub struct EnergyFieldAbility {
     pub cur_stroke: Cell<f32>,
     pub any_nearby: Cell<bool>,
 }
-impl Default for EnergyFieldAbility {
-    fn default() -> Self {
+impl EnergyFieldAbility {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
         Self {
             base: AbilityData::default(),
             damage: 1.0,
@@ -123,7 +123,7 @@ impl Default for EnergyFieldAbility {
             heal_effect: "heal".into(),
             hit_effect: "hitLaserBlast".into(),
             damage_effect: "chainLightning".into(),
-            status: StatusEffects::ELECTRIFIED,
+            status: Some(registry.status_builtin_reference(StatusEffects::ELECTRIFIED)),
             shoot_sound: "shootEnergyField".into(),
             status_duration: 360.0,
             x: 0.0,
@@ -152,12 +152,12 @@ impl Default for EnergyFieldAbility {
     }
 }
 impl EnergyFieldAbility {
-    pub fn new(damage: f32, reload: f32, range: f32) -> Self {
+    pub fn new(damage: f32, reload: f32, range: f32, registry: &crate::content::ContentRegistry) -> Self {
         Self {
             damage,
             reload,
             range,
-            ..Self::default()
+            ..Self::with_defaults(registry)
         }
     }
     pub fn update<W: EnergyFieldWorld>(
@@ -258,7 +258,9 @@ impl EnergyFieldAbility {
                     self.any_nearby.set(true);
                     world.energy_damage(unit, &reference, damage)?;
                     if let AbilityHealthRef::Unit(ref target) = reference {
-                        world.apply_status(unit, target, self.status, self.status_duration)?;
+                        if let Some(status) = self.status.as_ref() {
+                            world.apply_status(unit, target, status, self.status_duration)?;
+                        }
                     }
                     let hit = world.energy_target(unit, &reference);
                     let (owner_x, owner_y) = unit.position();

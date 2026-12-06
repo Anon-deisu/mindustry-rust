@@ -8,7 +8,7 @@ use crate::{
         math::{Mathf, Rand},
         scene::ui::text_field::{TextField, TextFieldCommand, TextFieldFilter, TextFieldStyle},
     },
-    content::{Blocks, ContentRegistry, StatusEffects},
+    content::{Blocks, ContentRegistry},
     core::World,
     entities::UnitWorld,
     game::{Rules, SpawnGroup, SpawnGroupRef, SpawnGroups, Team, Waves},
@@ -91,7 +91,7 @@ enum Popup {
     Confirm(bool),
     Sort,
     Units(UnitChoice, Vec<ContentRef>),
-    Effects(SpawnGroupRef),
+    Effects(SpawnGroupRef, Vec<crate::type_::StatusEffectRef>),
     Team(SpawnGroupRef),
     Spawn(SpawnGroupRef, Vec<SpawnChoice>, usize, bool),
 }
@@ -260,7 +260,7 @@ impl WaveInfoDialog {
         self.visible.clear();
         for reference in self.graph.groups.iter() {
             let mut g = reference.borrow_mut();
-            if g.effect == Some(StatusEffects::NONE) { g.effect = None; }
+            if g.effect.as_ref() == Some(units.status_none()) { g.effect = None; }
             if (self.search >= 0 && g.get_spawned(self.search) <= 0)
                 || self.filter_type.as_ref().is_some_and(|t| g.unit_type_ref().as_ref() != Some(t))
             {
@@ -569,14 +569,10 @@ impl WaveInfoDialog {
                 );
                 out
             }
-            Popup::Effects(_) => std::iter::once(("@settings.resetKey".into(), true))
-                .chain(
-                    units
-                        .status_effects
-                        .iter()
-                        .filter(|e| !e.is_hidden() && !e.reactive)
-                        .map(|e| (e.unlockable.localized_name.clone(), true)),
-                )
+            Popup::Effects(_, references) => std::iter::once(("@settings.resetKey".into(), true))
+                .chain(references.iter().map(|reference| {
+                    (units.status_effects.resolve(reference).unlockable.localized_name.clone(), true)
+                }))
                 .collect(),
             Popup::Team(_) => std::iter::once(("@none".into(), true))
                 .chain(Team::base_teams().iter().map(|t| (t.name.clone(), true)))
@@ -597,7 +593,7 @@ impl WaveInfoDialog {
     }
     fn popup_columns(&self) -> usize {
         match self.popup {
-            Some(Popup::Units(..) | Popup::Effects(_)) => 3,
+            Some(Popup::Units(..) | Popup::Effects(..)) => 3,
             Some(Popup::Spawn(..)) => 4,
             Some(Popup::Team(_)) => 7,
             _ => 1,
@@ -633,7 +629,7 @@ impl WaveInfoDialog {
         let b = self.popup_bounds();
         let s = self.frame.scale;
         let cols = match self.popup {
-            Some(Popup::Units(..) | Popup::Effects(_)) => 3,
+            Some(Popup::Units(..) | Popup::Effects(..)) => 3,
             Some(Popup::Spawn(..)) => 4,
             Some(Popup::Team(_)) => 7,
             _ => 1,
@@ -965,7 +961,15 @@ impl WaveInfoDialog {
                         Some(Hit::Copy(k)) => self
                             .copy_group(k, registry, units, metrics)
                             .map_err(invalid)?,
-                        Some(Hit::Effect(k)) => self.open(Popup::Effects(k)),
+                        Some(Hit::Effect(k)) => {
+                            let references = units.status_effects.active_refs().iter()
+                                .filter(|reference| {
+                                    let effect = units.status_effects.resolve(reference);
+                                    !effect.is_hidden() && !effect.reactive
+                                })
+                                .cloned().collect();
+                            self.open(Popup::Effects(k, references));
+                        },
                         Some(Hit::Unit(k)) => self.open_units(UnitChoice::Change(k), registry, units),
                         Some(Hit::Remove(k)) => {
                             let index = self.graph.groups.iter()
@@ -977,9 +981,9 @@ impl WaveInfoDialog {
                         Some(Hit::Guardian(k)) => {
                             {
                                 let mut group = k.borrow_mut();
-                                group.effect = if group.effect == Some(StatusEffects::BOSS) {
+                                group.effect = if group.effect.as_ref() == Some(&units.boss_status) {
                                     None
-                                } else { Some(StatusEffects::BOSS) };
+                                } else { Some(units.boss_status.clone()) };
                             }
                             self.rebuild(units, metrics);
                         }
@@ -1097,21 +1101,12 @@ impl WaveInfoDialog {
                 }
                 self.rebuild(units, metrics);
             }
-            Popup::Effects(k) => {
-                let value = if index == 0 {
+            Popup::Effects(k, references) => {
+                k.borrow_mut().effect = if index == 0 {
                     None
                 } else {
-                    Some(
-                        units
-                            .status_effects
-                            .iter()
-                            .filter(|e| !e.is_hidden() && !e.reactive)
-                            .nth(index - 1)
-                            .unwrap()
-                            .id,
-                    )
+                    Some(references[index - 1].clone())
                 };
-                k.borrow_mut().effect = value;
                 self.rebuild(units, metrics);
             }
             Popup::Team(k) => {
@@ -1285,8 +1280,8 @@ impl WaveInfoDialog {
                     Hit::Remove(_) => self.draw_icon(list, styles, *b, "cancel"),
                     Hit::Effect(k) => {
                         let g = k.borrow();
-                        if let Some(status) = g.effect {
-                            let icon = units.status_effects[status as usize]
+                        if let Some(status) = &g.effect {
+                            let icon = units.status_effects.resolve(status)
                                 .ui_icon
                                 .as_ref()
                                 .unwrap();
@@ -1309,7 +1304,7 @@ impl WaveInfoDialog {
                         styles,
                         *b,
                         label,
-                        k.borrow().effect == Some(StatusEffects::BOSS),
+                        k.borrow().effect.as_ref() == Some(&units.boss_status),
                         true,
                     ),
                     Hit::Team(k) => {
@@ -1383,18 +1378,11 @@ impl WaveInfoDialog {
                             units.resolve_unit_type(&references[i - offset]).ui_icon.as_ref()
                         }
                     }
-                    Popup::Effects(_) => {
+                    Popup::Effects(_, references) => {
                         if i == 0 {
                             None
                         } else {
-                            units
-                                .status_effects
-                                .iter()
-                                .filter(|e| !e.is_hidden() && !e.reactive)
-                                .nth(i - 1)
-                                .unwrap()
-                                .ui_icon
-                                .as_ref()
+                            units.status_effects.resolve(&references[i - 1]).ui_icon.as_ref()
                         }
                     }
                     _ => None,

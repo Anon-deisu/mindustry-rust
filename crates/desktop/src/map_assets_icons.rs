@@ -18,7 +18,7 @@ use mindustry::{
         unit_icons::RgbaImage,
     },
     modding::{
-        data::{Asset, ImageAsset},
+        data::{Asset, AssetRef, ImageAsset},
         data_asset_cache::DataAssetCache,
         data_patcher::PatchTarget,
     },
@@ -34,7 +34,7 @@ use std::{
 /// Generated outputs go to the canonical asset list, never back into that map.
 struct ContentSpriteSaver<'a> {
     renderer: &'a Renderer,
-    assets: &'a mut Vec<Asset>,
+    assets: &'a mut Vec<AssetRef>,
     cache: &'a mut DataAssetCache,
     inputs: HashMap<String, usize>,
     pixels: HashMap<String, RgbaImage>,
@@ -72,7 +72,8 @@ impl ContentIconPacker for ContentSpriteSaver<'_> {
         let Some(&index) = self.inputs.get(name) else {
             return Ok(blank_pixmap());
         };
-        let Asset::Image(asset) = &self.assets[index] else {
+        let body = self.assets[index].borrow();
+        let Asset::Image(asset) = &*body else {
             unreachable!("The saver input map indexes ImageAsset entries")
         };
         let decoded = (|| -> Result<RgbaImage, Box<dyn Error>> {
@@ -114,7 +115,7 @@ impl ContentIconPacker for ContentSpriteSaver<'_> {
                 .write_image(&image.pixels, image.width, image.height, image::ExtendedColorType::Rgba8)
                 .map_err(io::Error::other)?;
             asset.base.update_data(&bytes, self.cache)?;
-            self.assets.push(Asset::Image(asset));
+            self.assets.push(AssetRef::new(Asset::Image(asset)));
             self.packed += 1;
             Ok(())
         })();
@@ -168,31 +169,23 @@ impl Application {
 
         let mut content_to_pack = Vec::new();
         {
-            let data = owner.borrow();
             for target in all_content {
                 let key = target.key();
-                let path = if let PatchTarget::Block(reference) = &target {
-                    self.logic.world.resolve_block(reference).minfo.asset.as_deref()
+                let asset = if let PatchTarget::Block(reference) = &target {
+                    self.logic.world.resolve_block(reference).minfo.asset.clone()
                 } else if let PatchTarget::TeamEntry(reference) = &target {
-                    self.logic.world.team_entries.resolve(reference).minfo.asset.as_deref()
+                    self.logic.world.team_entries.resolve(reference).minfo.asset.clone()
                 } else { match key.content_type {
-                    ContentType::Item => self.logic.world.items[key.id as usize].minfo.asset.as_deref(),
-                    ContentType::Liquid => self.logic.world.liquids[key.id as usize].minfo.asset.as_deref(),
-                    ContentType::Status => self.logic.units.status_effects[key.id as usize].minfo.asset.as_deref(),
+                    ContentType::Item => self.logic.world.items[key.id as usize].minfo.asset.clone(),
+                    ContentType::Liquid => self.logic.world.liquids[key.id as usize].minfo.asset.clone(),
+                    ContentType::Status => self.logic.units.status_effects[key.id as usize].minfo.asset.clone(),
                     other => return Err(io::Error::new(
                         io::ErrorKind::Unsupported,
                         format!("Editor sprite generation for {} is not implemented", other.name()),
                     )),
                 }};
-                let Some(path) = path else { continue };
-                let asset = data.assets.iter().find_map(|asset| match asset {
-                    Asset::Content(asset)
-                        if asset.base.path == path
-                            && asset.content_type == key.content_type
-                            && asset.content.as_ref() == Some(&target) => Some(asset),
-                    _ => None,
-                }).unwrap();
-                content_to_pack.push((target, asset.hash_data()));
+                let Some(asset) = asset else { continue };
+                content_to_pack.push((target, asset.content().hash_data()));
             }
         }
 
@@ -201,7 +194,8 @@ impl Application {
             let existing_hashes: HashSet<_> = content_to_pack.iter().map(|(_, hash)| hash.as_str()).collect();
             let mut images_with_hashes = HashSet::new();
             data.assets.retain(|asset| {
-                let Asset::Image(image) = asset else { return true };
+                let body = asset.borrow();
+                let Asset::Image(image) = &*body else { return true };
                 if !image.is_generated() {
                     return true;
                 }
@@ -214,7 +208,7 @@ impl Application {
             content_to_pack.retain(|(_, hash)| !images_with_hashes.contains(hash));
 
             let inputs = data.assets.iter().enumerate().filter_map(|(index, asset)| {
-                match asset {
+                match &*asset.borrow() {
                     Asset::Image(image) => Some((format!("dp-{}", image.base.name), index)),
                     _ => None,
                 }

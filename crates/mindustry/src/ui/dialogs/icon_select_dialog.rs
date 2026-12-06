@@ -129,7 +129,7 @@ impl IconSelectDialog {
                     && (self.allow_locked
                         || context.content_value(&value).unlocked_rules(
                             context.logic.network_client,
-                            &context.logic.state.rules.researched,
+                            &context.logic.state.rules.borrow().researched,
                         ))
                 {
                     self.cells.push(Cell {

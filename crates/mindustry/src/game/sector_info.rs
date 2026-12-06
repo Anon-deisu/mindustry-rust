@@ -4,7 +4,7 @@ use crate::{
     arc::{math::windowed_mean::WindowedMean, util::interval::Interval},
     content::{Blocks, ContentRegistry},
     ctype::{ContentRef, ContentType, ContentValue},
-    type_::{ItemSeq, ItemStack, SectorId},
+    type_::{ItemRef, ItemSeq, ItemStackRef, SectorId},
     world::BlockStore,
 };
 use std::collections::HashMap;
@@ -64,7 +64,7 @@ pub struct SectorInfo {
     pub content_icon: Option<ContentValue>,
     pub wave_version: i32,
     pub shown: bool,
-    pub import_cooldown_timers: HashMap<ContentId, f32>,
+    pub import_cooldown_timers: HashMap<ItemRef, f32>,
     pub import_rate_cache: Option<Vec<f32>>,
     pub last_imported: ItemSeq,
     time: Interval,
@@ -137,8 +137,9 @@ impl SectorInfo {
     pub fn handle_item_export(&mut self, item: ContentId, amount: i32) {
         self.export.entry(item).or_default().counter += amount as f32;
     }
-    pub fn handle_stack_export(&mut self, stack: ItemStack) {
-        self.handle_item_export(stack.item, stack.amount);
+    pub fn handle_stack_export(&mut self, stack: &ItemStackRef, items: &crate::type_::ItemStore) {
+        let stack = stack.borrow();
+        self.handle_item_export(items.resolve(stack.item.as_ref().unwrap()).id, stack.amount);
     }
     pub fn handle_item_import(&mut self, item: ContentId, amount: i32) {
         self.imports.entry(item).or_default().counter += amount as f32;
@@ -202,10 +203,10 @@ impl SectorInfo {
         destination: SectorId,
         planet: &'a crate::type_::Planet,
         state: &super::GameState,
-    ) -> Vec<&'a crate::type_::Sector> {
+    ) -> Vec<std::cell::Ref<'a, crate::type_::Sector>> {
         planet
             .sectors
-            .iter()
+            .iter().map(crate::type_::SectorRef::borrow)
             .filter(|sector| {
                 sector.has_base(state)
                     && sector.key != destination
@@ -226,7 +227,7 @@ impl SectorInfo {
             state,
             item_count,
         );
-        planets[destination.planet as usize].sectors[destination.id as usize]
+        planets[destination.planet as usize].sectors[destination.id as usize].borrow_mut()
             .info
             .import_rate_cache = Some(rates);
     }
@@ -235,19 +236,18 @@ impl SectorInfo {
         planets: &'a mut [crate::type_::Planet],
         state: &super::GameState,
         item_count: usize,
-    ) -> &'a [f32] {
-        if planets[destination.planet as usize].sectors[destination.id as usize]
+    ) -> std::cell::Ref<'a, [f32]> {
+        if planets[destination.planet as usize].sectors[destination.id as usize].borrow()
             .info
             .import_rate_cache
             .is_none()
         {
             Self::refresh_sector_import_rates(destination, planets, state, item_count);
         }
-        planets[destination.planet as usize].sectors[destination.id as usize]
-            .info
-            .import_rate_cache
-            .as_ref()
-            .unwrap()
+        std::cell::Ref::map(
+            planets[destination.planet as usize].sectors[destination.id as usize].borrow(),
+            |sector| sector.info.import_rate_cache.as_deref().unwrap(),
+        )
     }
     pub fn get_sector_import_rate(
         destination: SectorId,
@@ -270,6 +270,7 @@ impl SectorInfo {
             .sectors
             .split_at_mut(destination.id as usize);
         let (current, after) = current_and_after.split_first_mut().unwrap();
+        let mut current = current.borrow_mut();
         let info = &mut current.info;
         // The original getImportRate initializes the cache only when a timed
         // refresh actually encounters an import. Keep the same allocation;
@@ -279,6 +280,7 @@ impl SectorInfo {
             rates.get_or_insert_with(|| {
                 let mut rates = vec![0.0; item_count];
                 for source in before.iter().chain(after.iter()) {
+                    let source = source.borrow();
                     if source.has_base(state)
                         && source.info.destination == Some(destination)
                         && source.info.any_exports()
@@ -369,7 +371,7 @@ impl SectorInfo {
         allow_waves: bool,
         capture_wave: Option<i32>,
     ) {
-        if !state.teams.cores(state.rules.wave_team).is_empty() {
+        if !state.teams.cores(state.rules.borrow().wave_team).is_empty() {
             self.attack = true;
             if !allow_waves {
                 self.win_wave = 0;
@@ -384,23 +386,23 @@ impl SectorInfo {
             }
         }
         state.wave = self.wave;
-        state.rules.waves = self.waves;
-        state.rules.wave_spacing = self.wave_spacing;
-        state.rules.win_wave = self.win_wave;
-        state.rules.attack_mode = self.attack;
-        if let Some(reference) = state.teams.cores(state.rules.default_team).first() {
+        state.rules.borrow_mut().waves = self.waves;
+        state.rules.borrow_mut().wave_spacing = self.wave_spacing;
+        state.rules.borrow_mut().win_wave = self.win_wave;
+        state.rules.borrow_mut().attack_mode = self.attack;
+        if let Some(reference) = state.teams.cores(state.rules.borrow().default_team).first() {
             let capacity = core_storage_capacity(world, units, reference);
-            let storage = world
-                .resolve_building_ref_mut(units, reference, None)
+            let mut storage = world
+                .resolve_building_ref(units, reference, None)
                 .items
-                .as_mut()
-                .unwrap();
+                .as_ref()
+                .unwrap().share();
             storage.clear();
-            self.items.each(|item, amount| storage.add(item, amount));
+            self.items.each(&world.items, |item, amount| storage.add(&item, amount));
             let mut stored = Vec::new();
-            storage.each(|item, amount| stored.push((item, amount)));
+            storage.each(&world.items, |item, amount| stored.push((item, amount)));
             for (item, amount) in stored {
-                storage.set(item, amount.clamp(0, capacity));
+                storage.set(&item, amount.clamp(0, capacity));
             }
         }
     }
@@ -415,7 +417,7 @@ impl SectorInfo {
         launch_pad_efficiencies: impl IntoIterator<Item = f32>,
     ) {
         self.items.clear();
-        let cores = state.teams.cores(state.rules.default_team);
+        let cores = state.teams.cores(state.rules.borrow().default_team);
         let core = cores
             .first()
             .map(|reference| world.resolve_building_ref(units, reference, None));
@@ -423,17 +425,17 @@ impl SectorInfo {
             let storage = core.items.as_ref().unwrap();
             for index in 0..storage.length() {
                 self.items
-                    .set(index as ContentId, storage.get(index as ContentId));
+                    .set(index as ContentId, storage.get_id(index as ContentId));
             }
             if self.spawn_position == 0 {
                 self.spawn_position = core.pos();
             }
         }
-        self.wave_spacing = state.rules.wave_spacing;
+        self.wave_spacing = state.rules.borrow().wave_spacing;
         self.wave = state.wave;
-        self.win_wave = state.rules.win_wave;
-        self.waves = state.rules.waves;
-        self.attack = state.rules.attack_mode;
+        self.win_wave = state.rules.borrow().win_wave;
+        self.waves = state.rules.borrow().waves;
+        self.attack = state.rules.borrow().attack_mode;
         self.has_core = core.is_some();
         self.best_core_type = if core.is_none() {
             world.block_ref(Blocks::AIR)
@@ -456,7 +458,7 @@ impl SectorInfo {
         self.last_width = world.width();
         self.last_height = world.height();
         self.light_coverage = 0.0;
-        if let Some(team) = state.teams.get(state.rules.default_team) {
+        if let Some(team) = state.teams.get(state.rules.borrow().default_team) {
             for &id in team.buildings().iter() {
                 let building = &world.buildings[&id];
                 let block = world.resolve_block(&building.block);
@@ -481,7 +483,7 @@ impl SectorInfo {
             self.export.clear();
         }
     }
-    pub fn to_json(&self, registry: &ContentRegistry, blocks: &BlockStore) -> Result<serde_json::Value, String> {
+    pub fn to_json(&self, registry: &ContentRegistry, blocks: &BlockStore, item_defs: &crate::type_::ItemStore) -> Result<serde_json::Value, String> {
         use serde_json::{Map, Value};
         let mut object = Map::new();
         macro_rules! fields { ($($field:ident => $name:literal),* $(,)?) => { $(object.insert($name.into(), serde_json::to_value(&self.$field).map_err(|e| e.to_string())?);)* }; }
@@ -505,7 +507,7 @@ impl SectorInfo {
             }
             object.insert(field.into(), Value::Object(values));
         }
-        object.insert("items".into(), self.items.to_json(registry));
+        object.insert("items".into(), self.items.to_json(item_defs));
         object.insert(
             "bestCoreType".into(),
             blocks.resolve(&self.best_core_type).name.clone().into(),
@@ -541,9 +543,9 @@ impl SectorInfo {
             },
         );
         let mut timers = Map::new();
-        for (&item, &time) in &self.import_cooldown_timers {
+        for (item, &time) in &self.import_cooldown_timers {
             timers.insert(
-                content_name(registry, ContentType::Item, item)?.into(),
+                item.declared_name().into(),
                 time.into(),
             );
         }
@@ -553,6 +555,7 @@ impl SectorInfo {
     pub fn from_json(
         value: &serde_json::Value,
         registry: &ContentRegistry,
+        item_defs: &crate::type_::ItemStore,
     ) -> Result<Self, String> {
         let object = value.as_object().ok_or("SectorInfo must be an object")?;
         let mut info = Self::new(registry.count(ContentType::Item), registry.block_reference(Blocks::CORE_SHARD));
@@ -594,7 +597,7 @@ impl SectorInfo {
             }
         }
         if let Some(value) = object.get("items") {
-            info.items.read_json(value, registry)?;
+            info.items.read_json(value, item_defs)?;
         }
         if let Some(value) = object.get("bestCoreType") {
             let name = value
@@ -652,7 +655,8 @@ impl SectorInfo {
                 info.import_cooldown_timers.insert(
                     registry
                         .id(ContentType::Item, name)
-                        .unwrap_or(crate::content::Items::COPPER),
+                        .map(|id| registry.item_reference(id))
+                        .unwrap_or_else(|| registry.item_builtin_reference(crate::content::Items::COPPER)),
                     serde_json::from_value(value.clone()).map_err(|e| e.to_string())?,
                 );
             }
@@ -677,6 +681,8 @@ fn content_value_name<'a>(
     content: &'a ContentValue,
 ) -> Result<&'a str, String> {
     match content {
+        ContentValue::Item(reference) | ContentValue::Liquid(reference)
+            | ContentValue::Status(reference) => Ok(reference.declared_name()),
         ContentValue::Block(reference) => Ok(&blocks.resolve(reference).name),
         ContentValue::Unit(reference) => Ok(reference.declared_name()),
         ContentValue::Weather(reference) => Ok(reference.declared_name()),

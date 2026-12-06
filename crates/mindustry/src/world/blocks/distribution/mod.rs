@@ -99,6 +99,7 @@ impl<K: Copy + Eq, T: ItemWorldView<K> + ?Sized> TransportWorldView<K> for T {
 /// Runtime dispatch boundary for actual building subclasses. Accept/handle
 /// calls must dispatch to the destination's implementation, not just inventory.
 pub trait ItemWorldView<K: Copy + Eq = TilePosition> {
+    fn items(&self) -> &crate::type_::ItemStore;
     fn building(&self, position: K) -> &Building;
     /// Compare a cached tile target with the actual source object.
     fn same_at(&self, object: K, tile: TilePosition) -> bool {
@@ -116,7 +117,7 @@ pub trait ItemWorldView<K: Copy + Eq = TilePosition> {
         &self,
         destination: K,
         source: K,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         item_context: crate::world::ItemContext<'_>,
     ) -> bool;
 }
@@ -127,7 +128,7 @@ pub trait ItemWorld<K: Copy + Eq = TilePosition>: ItemWorldView<K> {
         &mut self,
         destination: K,
         source: K,
-        item: ContentId,
+        item: &crate::ctype::ContentRef,
         item_context: crate::world::ItemContext<'_>,
     );
 }

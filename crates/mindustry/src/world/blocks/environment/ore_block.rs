@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/world/blocks/environment/OreBlock.java
 use super::OverlayFloor;
-use crate::{ContentId, arc::graphics::Color, world::BlockKind};
+use crate::{type_::ItemRef, arc::graphics::Color, world::BlockKind};
 use crate::{ctype::ContentRef, world::Block};
 
 #[derive(Debug)]
@@ -11,11 +11,12 @@ impl OreBlock {
     pub fn new(
         block: &mut Block,
         air: &ContentRef,
-        item: ContentId,
+        item: ItemRef,
         localized_name: impl Into<String>,
         color: Color,
+        registry: &crate::content::ContentRegistry,
     ) -> Self {
-        let overlay = OverlayFloor::new(block, air);
+        let overlay = OverlayFloor::new(block, air, registry);
         block.kind = BlockKind::OreBlock;
         block.item_drop = Some(item);
         block.variants = 3;
@@ -27,7 +28,7 @@ impl OreBlock {
     pub fn setup(
         &mut self,
         block: &mut Block,
-        item: ContentId,
+        item: ItemRef,
         localized_name: &str,
         color: Color,
         wall_ore_suffix: &str,

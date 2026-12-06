@@ -139,16 +139,16 @@ impl LaserState {
         };
         if *reload_counter > 0.0 {
             if let Some(coolant) = &config.coolant {
-                let liquid = building.liquids.as_ref().unwrap().current();
+                let liquid = building.liquids.as_ref().unwrap().current().clone();
                 let max_used = coolant.amount();
                 let used = if cheating {
                     max_used
                 } else {
-                    building.liquids.as_ref().unwrap().get(liquid).min(max_used)
+                    building.liquids.as_ref().unwrap().get(&liquid).min(max_used)
                 } * building.delta(delta);
                 *reload_counter -=
-                    used * world.liquids[liquid as usize].heat_capacity * config.coolant_multiplier;
-                building.liquids.as_mut().unwrap().remove(liquid, used);
+                    used * world.liquids.resolve(&liquid).heat_capacity * config.coolant_multiplier;
+                building.liquids.as_mut().unwrap().remove(&liquid, used);
                 if Mathf::chance(&mut world.rng, 0.06 * used as f64) {
                     let size = world.resolve_block(&building.block).size;
                     let name = config.cool_effect.clone();

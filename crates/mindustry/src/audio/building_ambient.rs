@@ -9,7 +9,7 @@ use crate::{
     world::{Building, BuildingRef, blocks::{
         defense::runtime::{DefenseBlock, DefenseState},
         distribution::runtime::{LogisticsBlock, LogisticsState},
-        payloads::BuildPayload,
+        payloads::BuildingOwnedState,
         production::runtime::{ProductionBlock, ProductionState},
     }},
 };
@@ -51,28 +51,28 @@ pub fn read_source(
     }
 }
 
-fn production_state<'a>(world: &'a World, building: &Building, payload: Option<&'a BuildPayload>) -> &'a ProductionState {
+fn production_state<'a>(world: &'a World, building: &Building, payload: Option<&'a BuildingOwnedState>) -> &'a ProductionState {
     match payload {
         Some(payload) => &payload.production.as_ref().unwrap().state,
         None => &world.production.states[&building.id],
     }
 }
 
-fn defense_state<'a>(world: &'a World, building: &Building, payload: Option<&'a BuildPayload>) -> &'a DefenseState {
+fn defense_state<'a>(world: &'a World, building: &Building, payload: Option<&'a BuildingOwnedState>) -> &'a DefenseState {
     match payload {
         Some(payload) => payload.defense.as_ref().unwrap().defense.as_ref().unwrap(),
         None => &world.defense.states[&building.id],
     }
 }
 
-fn logistics_state<'a>(world: &'a World, building: &Building, payload: Option<&'a BuildPayload>) -> &'a LogisticsState {
+fn logistics_state<'a>(world: &'a World, building: &Building, payload: Option<&'a BuildingOwnedState>) -> &'a LogisticsState {
     match payload {
         Some(payload) => payload.logistics.as_deref().unwrap(),
         None => world.logistics.states.get_ref(&building.reference).unwrap(),
     }
 }
 
-fn should_ambient_sound(world: &World, units: &UnitWorld, game: &GameState, building: &Building, payload: Option<&BuildPayload>) -> bool {
+fn should_ambient_sound(world: &World, units: &UnitWorld, game: &GameState, building: &Building, payload: Option<&BuildingOwnedState>) -> bool {
     if let Some(definition) = world.production.blocks.get(&building.block.object_id()) {
         match &*definition.borrow() {
             ProductionBlock::Crafter(_) | ProductionBlock::AttributeCrafter(_)
@@ -114,7 +114,7 @@ fn should_ambient_sound(world: &World, units: &UnitWorld, game: &GameState, buil
     should_consume(world, units, game, building, payload)
 }
 
-fn ambient_volume(world: &World, building: &Building, payload: Option<&BuildPayload>) -> f32 {
+fn ambient_volume(world: &World, building: &Building, payload: Option<&BuildingOwnedState>) -> f32 {
     if let Some(definition) = world.production.blocks.get(&building.block.object_id()) {
         match &*definition.borrow() {
             ProductionBlock::Drill(_) => {
@@ -124,7 +124,7 @@ fn ambient_volume(world: &World, building: &Building, payload: Option<&BuildPayl
             ProductionBlock::BurstDrill(config) => {
                 let ProductionState::BurstDrill { progress, dominant_item, .. } = production_state(world, building, payload) else { unreachable!() };
                 let fraction = match dominant_item {
-                    Some(item) => (*progress / config.drill.get_drill_time(*item, world.items[*item as usize].hardness)).clamp(0.0, 1.0),
+                    Some(item) => (*progress / config.drill.get_drill_time(item, world.items.resolve(item).hardness)).clamp(0.0, 1.0),
                     None => 0.0,
                 };
                 let size = world.resolve_block(&building.block).size;
@@ -156,23 +156,23 @@ fn ambient_volume(world: &World, building: &Building, payload: Option<&BuildPayl
     building.efficiency
 }
 
-fn should_consume(world: &World, units: &UnitWorld, game: &GameState, building: &Building, payload: Option<&BuildPayload>) -> bool {
+fn should_consume(world: &World, units: &UnitWorld, game: &GameState, building: &Building, payload: Option<&BuildingOwnedState>) -> bool {
     if let Some(definition) = world.production.blocks.get(&building.block.object_id()) {
         let definition = definition.borrow();
         let block = world.resolve_block(&building.block);
         return match &*definition {
             ProductionBlock::Pump(_) => {
                 let ProductionState::Pump { liquid_drop, .. } = production_state(world, building, payload) else { unreachable!() };
-                liquid_drop.is_some_and(|liquid| building.enabled
+                liquid_drop.as_ref().is_some_and(|liquid| building.enabled
                     && building.liquids.as_ref().unwrap().get(liquid) < block.liquid_capacity - 0.01)
             }
-            ProductionBlock::SolidPump(config) => building.liquids.as_ref().unwrap().get(config.result) < block.liquid_capacity - 0.01,
-            ProductionBlock::Fracker(config) => building.liquids.as_ref().unwrap().get(config.pump.result) < block.liquid_capacity - 0.01,
+            ProductionBlock::SolidPump(config) => building.liquids.as_ref().unwrap().get(&config.result) < block.liquid_capacity - 0.01,
+            ProductionBlock::Fracker(config) => building.liquids.as_ref().unwrap().get(&config.pump.result) < block.liquid_capacity - 0.01,
             ProductionBlock::BeamDrill(_) => {
                 let ProductionState::BeamDrill(state) = production_state(world, building, payload) else { unreachable!() };
                 building.enabled && state.facing.facing_amount > 0 && building.items.as_ref().unwrap().total() < block.item_capacity
             }
-            ProductionBlock::WallCrafter(config) => building.items.as_ref().unwrap().get(config.output) < block.item_capacity,
+            ProductionBlock::WallCrafter(config) => building.items.as_ref().unwrap().get(&config.output) < block.item_capacity,
             ProductionBlock::Incinerator(_) | ProductionBlock::ItemIncinerator(_) | ProductionBlock::HeatConductor(_) => building.should_consume(),
             _ => unreachable!("these production classes override shouldAmbientSound"),
         };

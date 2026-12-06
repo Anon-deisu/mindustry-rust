@@ -130,7 +130,7 @@ impl ConstructState {
             block
                 .requirements
                 .iter()
-                .map(|stack| round(stack.amount as f32 * rules.build_cost_multiplier))
+                .map(|stack| round(stack.amount() as f32 * rules.build_cost_multiplier))
                 .collect(),
         );
         self.accumulator = Some(vec![0.0; block.requirements.len()]);
@@ -177,20 +177,21 @@ impl ConstructState {
         let accumulator = self.accumulator.as_mut().unwrap();
         let items_left = self.items_left.as_mut().unwrap();
         for (i, stack) in block.requirements.iter().enumerate() {
+            let stack = stack.borrow();
             if items_left[i] == 0 {
                 continue;
             }
             let scaled = round(rules.build_cost_multiplier * stack.amount as f32);
             let required = accumulator[i] as i32;
-            if inventory.get(stack.item) == 0 && scaled != 0 {
+            if inventory.get(stack.item.as_ref().unwrap()) == 0 && scaled != 0 {
                 max_progress = 0.0;
             } else if required > 0 {
-                let max_use = required.min(inventory.get(stack.item));
+                let max_use = required.min(inventory.get(stack.item.as_ref().unwrap()));
                 let fraction = max_use as f32 / required as f32;
                 max_progress = max_progress.min(max_progress * fraction);
                 accumulator[i] -= max_use as f32;
                 if remove && !infinite {
-                    inventory.remove(stack.item, max_use);
+                    inventory.remove(stack.item.as_ref().unwrap(), max_use);
                     items_left[i] -= max_use;
                 }
             }
@@ -239,6 +240,7 @@ impl ConstructState {
         let accumulator = self.accumulator.as_mut().unwrap();
         let total = self.total_accumulator.as_mut().unwrap();
         for (i, stack) in block.requirements.iter().enumerate() {
+            let stack = stack.borrow();
             let required = round(rules.build_cost_multiplier * stack.amount as f32) as f32;
             accumulator[i] += (required * max_progress).min(required - total[i]);
             total[i] = (total[i] + required * max_progress).min(required);
@@ -259,11 +261,14 @@ impl ConstructState {
             if !infinite {
                 for (i, left) in self.items_left.as_mut().unwrap().iter_mut().enumerate() {
                     if *left > 0 {
+                        let requirement = block.requirements.get(i).unwrap();
+                        let requirement = requirement.borrow();
+                        let item = requirement.item.as_ref().unwrap();
                         match inventory.as_deref_mut() {
                             Some(inventory)
-                                if inventory.get(block.requirements[i].item) >= *left =>
+                                if inventory.get(item) >= *left =>
                             {
-                                inventory.remove(block.requirements[i].item, *left);
+                                inventory.remove(item, *left);
                                 *left = 0;
                             }
                             _ => {
@@ -291,6 +296,7 @@ impl ConstructState {
         storage_capacity: i32,
         amount: f32,
         rules: &Rules,
+        items: &crate::type_::ItemStore,
         unlocked_items: &[bool],
     ) -> bool {
         if self.accumulator.is_none() || self.total_accumulator.is_none() {
@@ -316,6 +322,7 @@ impl ConstructState {
         let total = self.total_accumulator.as_mut().unwrap();
         let items_left = self.items_left.as_mut().unwrap();
         for (i, stack) in block.requirements.iter().enumerate() {
+            let stack = stack.borrow();
             let required = round(rules.build_cost_multiplier * stack.amount as f32) as f32;
             accumulator[i] += (clamped * refund * required).min(refund * required - total[i]);
             total[i] = (total[i] + required * clamped * refund).min(required);
@@ -323,11 +330,11 @@ impl ConstructState {
             if clamped > 0.0 && accumulated > 0 {
                 if let Some(inventory) = inventory
                     .as_deref_mut()
-                    .filter(|_| unlocked_items[stack.item as usize])
+                    .filter(|_| unlocked_items[items.resolve(stack.item.as_ref().unwrap()).id as usize])
                 {
-                    let accepting = accumulated.min(storage_capacity - inventory.get(stack.item));
+                    let accepting = accumulated.min(storage_capacity - inventory.get(stack.item.as_ref().unwrap()));
                     if !rules.infinite_resources {
-                        inventory.add(stack.item, accepting);
+                        inventory.add(stack.item.as_ref().unwrap(), accepting);
                     }
                     items_left[i] += accepting;
                     accumulator[i] -= accepting as f32;
@@ -340,19 +347,20 @@ impl ConstructState {
         if self.progress <= block.deconstruct_threshold || rules.infinite_resources {
             if let Some(inventory) = inventory.filter(|_| !rules.infinite_resources) {
                 for (i, stack) in block.requirements.iter().enumerate() {
+                    let stack = stack.borrow();
                     let target = round(
                         stack.amount as f32
                             * rules.build_cost_multiplier
                             * rules.deconstruct_refund_multiplier,
                     );
                     let remaining = target - items_left[i];
-                    if unlocked_items[stack.item as usize] {
+                    if unlocked_items[items.resolve(stack.item.as_ref().unwrap()).id as usize] {
                         inventory.add(
-                            stack.item,
+                            stack.item.as_ref().unwrap(),
                             java_clamp_int(
                                 remaining,
                                 0,
-                                storage_capacity - inventory.get(stack.item),
+                                storage_capacity - inventory.get(stack.item.as_ref().unwrap()),
                             ),
                         );
                     }
@@ -577,13 +585,7 @@ impl ConstructRuntime {
             world,
             access,
             combat,
-            &mut crate::game::event_type::BlockBuildEndEvent {
-                tile: tile.clone(),
-                team,
-                unit: builder,
-                breaking: true,
-                config: Object::Null,
-            },
+            &mut crate::game::event_type::BlockBuildEndEvent::new(tile.clone(), team, builder, true, Object::Null),
             detached.as_deref_mut(),
             None,
             None,
@@ -636,7 +638,7 @@ impl ConstructRuntime {
         } else {
             world.block_ref(crate::content::Blocks::AIR)
         };
-        state.set_construct(previous, world.resolve_block(&target), &frame.state.rules);
+        state.set_construct(previous, world.resolve_block(&target), &frame.state.rules.borrow());
         state.prev_build = prev_build;
         world.construction.states.insert(id, state);
         let tile = world.buildings[&id].tile_ref().clone();
@@ -672,7 +674,7 @@ impl ConstructRuntime {
             )?
             .unwrap();
         let mut state = ConstructState::new(world.block_ref(crate::content::Blocks::AIR));
-        state.set_deconstruct(world.resolve_block(&previous), &frame.state.rules);
+        state.set_deconstruct(world.resolve_block(&previous), &frame.state.rules.borrow());
         state.prev_build = prev_build;
         world.construction.states.insert(id, state);
         let build = world.buildings.get_mut(&id).unwrap();
@@ -687,7 +689,7 @@ impl ConstructRuntime {
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) {
-        let status_damage = |id: ContentId| access.world.status_effects[id as usize].damage;
+        let status_damage = |reference: &crate::type_::StatusEffectRef| access.world.status_effects.resolve(reference).damage;
         let building_solid = |building: &Building| {
             world
                 .defense
@@ -760,7 +762,7 @@ impl ConstructRuntime {
             inventory,
             amount,
             config.clone(),
-            &frame.state.rules,
+            &frame.state.rules.borrow(),
             over_placement_limit,
         );
         world.construction.states.insert(id, state);
@@ -810,7 +812,8 @@ impl ConstructRuntime {
             inventory,
             core_capacity,
             amount,
-            &frame.state.rules,
+            &frame.state.rules.borrow(),
+            &world.items,
             unlocked_items,
         );
         world.construction.states.insert(id, state);
@@ -1046,17 +1049,17 @@ impl ConstructRuntime {
         let kind = world.resolve_block(&block).kind;
         match kind {
             crate::world::BlockKind::OverlayFloor | crate::world::BlockKind::OreBlock => {
-                world.set_overlay_on_tile(tile, block.clone(), access, frame, detached.as_deref_mut())?;
+                world.set_overlay_on_tile(tile, block.clone(), access, combat, frame, detached.as_deref_mut())?;
             }
             crate::world::BlockKind::Floor => {
-                world.set_floor_on_tile(tile, block.clone(), access, frame, detached.as_deref_mut())?;
+                world.set_floor_on_tile(tile, block.clone(), access, combat, frame, detached.as_deref_mut())?;
                 let overlay = &world.resolve_tile(tile).overlay;
                 if !world.resolve_block(overlay).is_overlay()
                     && !world.floor(&block).unwrap().supports_overlay
                 {
                     world.set_overlay_on_tile(
                         tile, world.block_ref(crate::content::Blocks::AIR),
-                        access, frame, detached.as_deref_mut(),
+                        access, combat, frame, detached.as_deref_mut(),
                     )?;
                 }
             }
@@ -1201,13 +1204,7 @@ impl ConstructRuntime {
             world,
             access,
             combat,
-            &mut crate::game::event_type::BlockBuildEndEvent {
-                tile: tile.clone(),
-                team,
-                unit: builder,
-                breaking: false,
-                config: config.as_deref().cloned().unwrap_or(Object::Null),
-            },
+            &mut crate::game::event_type::BlockBuildEndEvent::new(tile.clone(), team, builder, false, config.as_deref().cloned().unwrap_or(Object::Null)),
             detached,
             None,
             None,

@@ -2,7 +2,7 @@
 use super::{Gamemode, MapObjectives, SpawnGroups};
 use crate::arc::graphics::Color;
 use crate::graphics::g3d::PlanetParams;
-use crate::type_::{ItemStack, SectorId, WeatherEntry};
+use crate::type_::{ItemStackRef, ItemStackSeqRef, SectorId, WeatherEntry};
 use crate::world::blocks::Attributes;
 use crate::{ContentId, TeamId};
 use crate::{audio::MusicContainer, ctype::{ContentKey, ContentRef, ContentValue}};
@@ -100,7 +100,7 @@ rules! {
     disable_music: bool = false,
     music_volume: f32 = 1.0,
     spawns: SpawnGroups = SpawnGroups::new(),
-    loadout: Vec<ItemStack> = vec![ItemStack::new(0, 100)],
+    loadout: ItemStackSeqRef = ItemStackSeqRef::from_stacks(vec![ItemStackRef::from_item(crate::content::Items::copper_reference(), 100)]),
     weather: Vec<WeatherEntry> = Vec::new(),
     block_limits: HashMap<ContentRef, i32> = HashMap::new(),
     banned_blocks: HashSet<ContentRef> = HashSet::new(),
@@ -150,33 +150,30 @@ impl Rules {
     ) -> Result<Self, String> {
         Self::from_json(&self.to_json(registry, blocks, position)?, registry, read)
     }
-    /// Transfers map-only content fields after patched content is loaded.
+    /// Retains map-only content fields after patched content is loaded.
     pub fn retain_content_fields(
         &mut self,
-        source: Self,
+        source: &Self,
         mut is_patch: impl FnMut(&ContentValue) -> bool,
     ) {
         use crate::ctype::ContentType;
-        self.spawns = source.spawns;
-        self.objectives = source.objectives;
-        self.weather = source.weather;
+        self.spawns = source.spawns.clone();
+        self.objectives = source.objectives.clone();
+        self.weather = source.weather.clone();
         if source.banned_blocks.iter().any(|reference| {
             is_patch(&ContentValue::Block(reference.clone()))
         }) {
-            self.banned_blocks = source.banned_blocks;
+            self.banned_blocks = source.banned_blocks.clone();
         }
         if source.banned_units.iter().any(|reference| {
             is_patch(&ContentValue::Unit(reference.clone()))
         }) {
-            self.banned_units = source.banned_units;
+            self.banned_units = source.banned_units.clone();
         }
         if source.loadout.iter().any(|stack| {
-            is_patch(&ContentValue::Other(ContentKey {
-                content_type: ContentType::Item,
-                id: stack.item,
-            }))
+            is_patch(&ContentValue::Item(stack.borrow().item.as_ref().unwrap().clone()))
         }) {
-            self.loadout = source.loadout;
+            self.loadout = source.loadout.clone();
         }
     }
     pub fn mode(&self) -> Gamemode {

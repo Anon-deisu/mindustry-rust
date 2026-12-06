@@ -106,7 +106,7 @@ impl RtsAI {
 
     /// Call from the source BuildDamageEvent listener for the building's team AI.
     pub fn build_damaged(&mut self, handle: BuildingRef, state: &GameState) {
-        if state.rules.teams.get(self.team).rts_ai {
+        if state.rules.borrow().teams.get(self.team).rts_ai {
             self.damaged_set.add(handle);
         }
     }
@@ -136,7 +136,7 @@ impl RtsAI {
                 .map_err(std::io::Error::other)?;
             let state = &*frame.state;
             let data = state.teams.get(self.team).unwrap();
-            if state.rules.teams.get(self.team).ai_core_spawn
+            if state.rules.borrow().teams.get(self.team).ai_core_spawn
                 && self.timer.get(1, 420.0, world.time)
                 && data.has_core()
             {
@@ -267,7 +267,7 @@ impl RtsAI {
             let building = resolve_building(world, units, best);
             let core = world.resolve_block(&building.block).flags.contains(&BlockFlag::Core);
             if core
-                || squad.len() as i32 >= state.rules.teams.get(self.team).rts_min_squad
+                || squad.len() as i32 >= state.rules.borrow().teams.get(self.team).rts_min_squad
                 || !unflagged
                 || Mathf::dst2(building.x, building.y, x, y) < 1000.0 * 1000.0
             {
@@ -360,7 +360,7 @@ impl RtsAI {
                         || world.tile(tx, ty).is_none()
                         || ControlPathGrid::for_unit(
                             world,
-                            &state.rules,
+                            &state.rules.borrow(),
                             &paths.pathfinder.tiles,
                             unit,
                             definition,
@@ -409,8 +409,7 @@ impl RtsAI {
         state: &GameState,
         combat: &CombatWorld,
     ) -> Result<Option<EntityId>, RtsError> {
-        let rules = state.rules.teams.get(self.team);
-        if total < rules.rts_min_squad {
+        if total < state.rules.borrow().teams.get(self.team).rts_min_squad {
             return Ok(None);
         }
         let mut targets = Vec::new();
@@ -474,8 +473,8 @@ impl RtsAI {
             })
             .unwrap();
         if check_weight
-            && self.weights[&result] < rules.rts_min_weight
-            && total < rules.rts_max_squad
+            && self.weights[&result] < state.rules.borrow().teams.get(self.team).rts_min_weight
+            && total < state.rules.borrow().teams.get(self.team).rts_max_squad
             && total < units.unit_payload_cap(state, self.team)
         {
             return Ok(None);
@@ -531,7 +530,7 @@ impl RtsAI {
                     .estimate_dps(
                         building,
                         combat,
-                        state.rules.teams.get(building.team).cheat,
+                        state.rules.borrow().teams.get(building.team).cheat,
                         &|unit| unit_dps(units, combat, unit),
                     )
                     .unwrap();

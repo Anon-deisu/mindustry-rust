@@ -4,7 +4,7 @@
 //! never copied while calculating roots; source-visible references root the same bodies.
 use crate::world::blocks::{
     payloads::{
-        BuildPayload, Payload,
+        BuildingOwnedState, Payload, PayloadRef, PayloadSeq,
         runtime::{PayloadSlot, PayloadState},
     },
     units::{CargoState, CargoStateRef},
@@ -24,6 +24,9 @@ use std::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Node {
+    Item(u64),
+    Liquid(u64),
+    Status(u64),
     Block(u64),
     UnitType(u64),
     TeamEntry(u64),
@@ -33,6 +36,8 @@ pub(crate) enum Node {
     Player(usize),
     Tile(u64),
     PowerGraph(i32),
+    Payload(usize),
+    PayloadSeq(usize),
     Shared(u8, usize),
 }
 #[derive(Default)]
@@ -62,8 +67,8 @@ impl Graph {
         self.nodes.entry(node).or_default().rooted = true;
     }
     fn ownership(&mut self, owner: Node, child: Node) {
-        // Java owns child payloads in the forward direction only. A surviving
-        // child is moved into a canonical retired slot when its owner is swept.
+        // Semantic ownership does not add a Rust strong-reference handle.
+        // Payload wrapper fields use counted reference edges instead.
         self.nodes.entry(owner).or_default().edges.push(child);
         self.nodes.entry(child).or_default();
     }
@@ -85,6 +90,17 @@ impl Graph {
     pub(crate) fn block(&mut self, from: Node, target: &ContentRef) {
         self.edge(from, Node::Block(target.object_id()));
     }
+    pub(crate) fn resource(&mut self, from: Node, target: &ContentRef) {
+        match target.key().content_type {
+            crate::ctype::ContentType::Item => self.item(from, target),
+            crate::ctype::ContentType::Liquid => self.liquid(from, target),
+            crate::ctype::ContentType::Status => self.status(from, target),
+            _ => unreachable!(),
+        }
+    }
+    pub(crate) fn item(&mut self, from: Node, target: &ContentRef) { self.edge(from, Node::Item(target.object_id())); }
+    pub(crate) fn liquid(&mut self, from: Node, target: &ContentRef) { self.edge(from, Node::Liquid(target.object_id())); }
+    pub(crate) fn status(&mut self, from: Node, target: &ContentRef) { self.edge(from, Node::Status(target.object_id())); }
     pub(crate) fn unit_type(&mut self, from: Node, target: &ContentRef) {
         self.edge(from, Node::UnitType(target.object_id()));
     }
@@ -114,6 +130,9 @@ fn scan_content_value(g: &mut Graph, owner: Node, content: &ContentValue) {
     match content {
         ContentValue::Block(reference) => g.block(owner, reference),
         ContentValue::Unit(reference) => g.unit_type(owner, reference),
+        ContentValue::Item(reference) => g.item(owner, reference),
+        ContentValue::Liquid(reference) => g.liquid(owner, reference),
+        ContentValue::Status(reference) => g.status(owner, reference),
         ContentValue::TeamEntry(reference) => g.team_entry(owner, reference),
         ContentValue::Weather(_) | ContentValue::Other(_) => {}
     }
@@ -127,6 +146,41 @@ fn scan_unlockable_tech_nodes(g: &mut Graph, owner: Node, content: &UnlockableCo
     }
 }
 
+
+const STATUS_ENTRY: u8 = 204;
+const ITEM_MULTIPLIER_MAP: u8 = 205;
+const ITEM_STACK_ARRAY: u8 = 201;
+const ITEM_STACK: u8 = 202;
+const ITEM_RESEARCH_MULTIPLIERS: u8 = 203;
+fn scan_item_stack(g: &mut Graph, owner: Node, stack: &crate::type_::ItemStackRef) {
+    let node = Node::Shared(ITEM_STACK, stack.allocation_id());
+    if g.shared(owner, node, stack.reference_count()) {
+        for item in &stack.borrow().item { g.item(node, item); }
+    }
+}
+fn scan_item_stack_array(g: &mut Graph, owner: Node, array: &crate::type_::ItemStackArrayRef) {
+    if array.is_null() { return; }
+    let node = Node::Shared(ITEM_STACK_ARRAY, array.allocation_id());
+    if g.shared(owner, node, array.reference_count()) {
+        for stack in array.borrow().iter().flatten() {
+            scan_item_stack(g, node, stack);
+        }
+    }
+}
+fn scan_item_multiplier_map(g: &mut Graph, owner: Node, map: &crate::type_::item::ItemMultiplierMap) {
+    let node = Node::Shared(ITEM_MULTIPLIER_MAP, Rc::as_ptr(map) as usize);
+    if g.shared(owner, node, Rc::strong_count(map)) {
+        for item in map.borrow().keys() { g.item(node, item); }
+    }
+}
+fn scan_resource_content(g: &mut Graph, node: Node, content: &UnlockableContent) {
+    scan_unlockable_tech_nodes(g, node, content);
+    for values in content.stats.to_map().values().flat_map(|category| category.values()) {
+        for value in values { scan_stat_value(g, node, value); }
+    }
+    for value in &content.database_tabs { scan_content_value(g, node, value); }
+}
+
 fn scan_tech_tree(g: &mut Graph, tree: &TechTree) {
     for reference in tree.allocated() {
         let owner = Node::TechNode(reference.allocation_id());
@@ -134,6 +188,13 @@ fn scan_tech_tree(g: &mut Graph, tree: &TechTree) {
         g.object(owner, reference.reference_count());
         let node = reference.borrow();
         scan_content_value(g, owner, &node.content);
+        scan_item_stack_array(g, owner, &node.requirements);
+        scan_item_stack_array(g, owner, &node.finished_requirements);
+        let map = &node.research_cost_multipliers;
+        let shared = Node::Shared(ITEM_RESEARCH_MULTIPLIERS, Rc::as_ptr(map) as usize);
+        if g.shared(owner, shared, Rc::strong_count(map)) {
+            for item in map.borrow().keys() { g.item(shared, item); }
+        }
         for objective in &node.objectives {
             match objective {
                 crate::game::Objective::Research { content }
@@ -161,6 +222,7 @@ fn scan_tech_tree(g: &mut Graph, tree: &TechTree) {
 
 // These allocation tags share the namespace used by retained_logic and cargo.
 const CONFIGURATION: u8 = 7;
+const TYPE_IO_OBJECT_ARRAY: u8 = 145;
 const DEFINITION: u8 = 8;
 const BUILD_PLAN: u8 = 9;
 const REQUIREMENT_ARRAY: u8 = 10;
@@ -179,7 +241,9 @@ fn scan_consumer_content(g: &mut Graph, owner: Node, reference: &ContentRef) {
         crate::ctype::ContentType::Block => g.block(owner, reference),
         crate::ctype::ContentType::Unit => g.unit_type(owner, reference),
         crate::ctype::ContentType::Team => g.team_entry(owner, reference),
-        // Other content owners are outside this retained-object graph.
+        crate::ctype::ContentType::Item => g.item(owner, reference),
+        crate::ctype::ContentType::Liquid => g.liquid(owner, reference),
+        crate::ctype::ContentType::Status => g.status(owner, reference),
         _ => {},
     }
 }
@@ -194,9 +258,12 @@ fn scan_consumer(
     // Each field/array slot owns one real handle, but the consumer allocation
     // owns its requirement arrays exactly once, including when shared by UI.
     if g.shared(owner, node, consumer.reference_count()) {
-        match &*consumer.borrow() {
-            Consumer::Items(value) => scan_requirement_array(g, node, &value.items, |_, _, _| {}),
-            Consumer::Liquids(value) => scan_requirement_array(g, node, &value.liquids, |_, _, _| {}),
+        let consumer = consumer.borrow();
+        consumer.visit_resource_refs(&mut |reference| g.resource(node, reference));
+        consumer.visit_item_arrays(&mut |array| scan_item_stack_array(g, node, array));
+        consumer.visit_item_maps(&mut |map| scan_item_multiplier_map(g, node, map));
+        match &*consumer {
+            Consumer::Liquids(value) => scan_requirement_array(g, node, &value.liquids, |stack, g, node| g.liquid(node, &stack.liquid)),
             Consumer::Payloads(value) => scan_requirement_array(g, node, &value.payloads, scan_payload_requirement),
             Consumer::ItemDynamic(value) => {
                 let callback = Node::Shared(CONSUMER_CALLBACK, Rc::as_ptr(&value.items) as *const () as usize);
@@ -269,15 +336,18 @@ fn scan_payload_content(g: &mut Graph, owner: Node, content: &crate::world::bloc
         crate::world::blocks::payloads::PayloadContent::Other(_) => {},
     }
 }
-fn scan_drawer_content(g: &mut Graph, owner: Node, drawer: &crate::world::draw::Drawer) {
+fn scan_drawer_nonresource_content(g: &mut Graph, owner: Node, drawer: &crate::world::draw::Drawer) {
     match &drawer.kind {
         crate::world::draw::DrawerKind::Multi(multi) => {
-            for drawer in &multi.drawers { scan_drawer_content(g, owner, drawer); }
+            for drawer in &multi.drawers { scan_drawer_nonresource_content(g, owner, drawer); }
         }
         crate::world::draw::DrawerKind::Turret(turret) => {
             for content in turret.ammo_parts.keys() {
                 match content {
                     crate::ctype::ContentValue::Unit(unit) => g.unit_type(owner, unit),
+                    crate::ctype::ContentValue::Item(_) => {},
+                    crate::ctype::ContentValue::Liquid(_) => {},
+                    crate::ctype::ContentValue::Status(_) => {},
                     crate::ctype::ContentValue::TeamEntry(team) => g.team_entry(owner, team),
                     crate::ctype::ContentValue::Block(_) | crate::ctype::ContentValue::Weather(_) | crate::ctype::ContentValue::Other(_) => {},
                 }
@@ -289,9 +359,13 @@ fn scan_drawer_content(g: &mut Graph, owner: Node, drawer: &crate::world::draw::
 fn scan_ability(g: &mut Graph, owner: Node, ability: &crate::entities::abilities::Ability) {
     use crate::entities::abilities::Ability;
     match ability {
-        Ability::SpawnDeath(ability) => { for unit in &ability.unit { g.unit_type(owner, unit); } },
-        Ability::UnitSpawn(ability) => { for unit in &ability.unit { g.unit_type(owner, unit); } },
-        _ => {},
+            Ability::SpawnDeath(ability) => { for unit in &ability.unit { g.unit_type(owner, unit); } },
+            Ability::UnitSpawn(ability) => { for unit in &ability.unit { g.unit_type(owner, unit); } },
+            Ability::LiquidExplode(ability) => { for liquid in &ability.liquid { g.liquid(owner, liquid); } },
+            Ability::LiquidRegen(ability) => { for liquid in &ability.liquid { g.liquid(owner, liquid); } },
+            Ability::StatusField(ability) => { for effect in &ability.effect { g.status(owner, effect); } },
+            Ability::EnergyField(ability) => { for status in &ability.status { g.status(owner, status); } },
+            _ => {},
     }
 }
 fn scan_abilities(g: &mut Graph, owner: Node, abilities: &[crate::entities::abilities::Ability]) {
@@ -302,8 +376,6 @@ fn scan_abilities(g: &mut Graph, owner: Node, abilities: &[crate::entities::abil
 fn scan_ability_refs(g: &mut Graph, owner: Node, abilities: &[crate::entities::abilities::AbilityRef]) {
     for ability in abilities {
         let node = Node::Shared(ABILITY, ability.allocation_id());
-        // Array slots and retained UI closures own handles to one allocation.
-        // Its content references must be scanned once, not once per handle.
         if g.shared(owner, node, ability.reference_count()) {
             scan_ability(g, node, ability);
         }
@@ -333,17 +405,27 @@ fn scan_stat_value(g: &mut Graph, owner: Node, value: &crate::world::meta::StatV
                 }
             }
         }
-        StatValue::RequiredItems { stacks, .. } | StatValue::ItemBoosters { stacks, .. } => {
-            scan_requirement_array(g, owner, stacks, |_, _, _| {});
+        StatValue::Items { stacks, .. } | StatValue::RequiredItems { stacks, .. } | StatValue::ItemBoosters { stacks, .. } => {
+            scan_item_stack_array(g, owner, stacks);
         }
         StatValue::RequiredLiquids { stacks, .. } => {
-            scan_requirement_array(g, owner, stacks, |_, _, _| {});
+            scan_requirement_array(g, owner, stacks, |stack, g, node| g.liquid(node, &stack.liquid));
         }
+        StatValue::Liquid { liquid, .. } => g.liquid(owner, liquid),
+        StatValue::ItemFilter { items, .. } => { for item in items { g.item(owner, item); } },
+        StatValue::ItemEfficiency { entries, .. } => { for (item, _, _) in entries { g.item(owner, item); } },
+        StatValue::ItemPercent { item, .. } => g.item(owner, item),
+        StatValue::Drillables { multipliers, blocks, .. } => {
+            for entries in multipliers { for (item, _) in entries { g.item(owner, item); } }
+            for block in blocks { g.block(owner, block); }
+        },
+        StatValue::StatusEffect { status, .. } => g.status(owner, status),
+        StatValue::StatusEffects { effects } => { for status in effects { g.status(owner, status); } },
         StatValue::Boosters { liquids, .. } | StatValue::SpeedBoosters { liquids, .. } => {
             match liquids {
                 SpeedBoosterLiquids::Consumer(consumer) => scan_consumer(g, owner, consumer),
                 SpeedBoosterLiquids::Block(block) => g.block(owner, block),
-                SpeedBoosterLiquids::Static(_) => {}
+                SpeedBoosterLiquids::Static(liquids) => { for liquid in liquids { g.liquid(owner, liquid); } }
             }
         }
         StatValue::UnitAbilities { unit } | StatValue::UnitWeapons { unit } => g.unit_type(owner, unit),
@@ -353,20 +435,20 @@ fn scan_stat_value(g: &mut Graph, owner: Node, value: &crate::world::meta::StatV
             }
         }
         StatValue::Ammo { entries, .. } => {
-            for (content, _) in entries { scan_payload_content(g, owner, content); }
+            for (content, _) in entries { scan_content_value(g, owner, content); }
         }
         StatValue::UnitPlans { plans } => {
             for (unit, _, items) in plans {
                 g.unit_type(owner, unit);
-                scan_requirement_array(g, owner, items, |_, _, _| {});
+                scan_item_stack_array(g, owner, items);
             }
         }
         StatValue::AssemblerPlans { plans } => {
             for (unit, _, payloads, items, liquids) in plans {
                 g.unit_type(owner, unit);
                 scan_requirement_array(g, owner, payloads, scan_payload_requirement);
-                scan_requirement_array(g, owner, items, |_, _, _| {});
-                scan_requirement_array(g, owner, liquids, |_, _, _| {});
+                scan_item_stack_array(g, owner, items);
+                scan_requirement_array(g, owner, liquids, |stack, g, node| g.liquid(node, &stack.liquid));
             }
         }
         StatValue::Sequence(values) => {
@@ -386,7 +468,7 @@ fn scan_unit_definition(
         UnitDefinition::Factory(factory) => {
             for plan in &factory.plans {
                 g.unit_type(owner, &plan.unit);
-                scan_requirement_array(g, owner, &plan.requirements, |_, _, _| {});
+                scan_item_stack_array(g, owner, &plan.requirements);
             }
         }
         UnitDefinition::Assembler(assembler) => {
@@ -395,8 +477,8 @@ fn scan_unit_definition(
             for plan in &assembler.plans {
                 g.unit_type(owner, &plan.unit);
                 scan_requirement_array(g, owner, &plan.requirements, scan_payload_requirement);
-                scan_requirement_array(g, owner, &plan.item_req, |_, _, _| {});
-                scan_requirement_array(g, owner, &plan.liquid_req, |_, _, _| {});
+                scan_item_stack_array(g, owner, &plan.item_req);
+                scan_requirement_array(g, owner, &plan.liquid_req, |stack, g, node| g.liquid(node, &stack.liquid));
             }
         }
         UnitDefinition::Reconstructor(reconstructor) => {
@@ -420,7 +502,7 @@ fn scan_producer_requirement_cache(
     if g.shared(owner, node, producer.requirements_cache_reference_count()) {
         for (block, items) in producer.requirements_cache().iter() {
             g.block(node, block);
-            scan_requirement_array(g, node, items, |_, _, _| {});
+            scan_item_stack_array(g, node, items);
         }
     }
 }
@@ -469,8 +551,11 @@ pub(crate) fn scan_saved_type_io_object(
     match object {
         Object::TechNode(reference) => g.tech_node(owner, reference),
         Object::Objects(objects) => {
-            for object in objects {
-                scan_saved_type_io_object(g, owner, object);
+            let array = Node::Shared(TYPE_IO_OBJECT_ARRAY, objects.allocation_id());
+            if g.shared(owner, array, objects.reference_count()) {
+                for object in objects.borrow().iter() {
+                    scan_saved_type_io_object(g, array, object);
+                }
             }
         }
         _ => {}
@@ -495,12 +580,18 @@ fn scan_type_io_object_with<E>(
     match object {
         Object::Block(reference) => g.block(owner, reference),
         Object::UnitType(reference) => g.unit_type(owner, reference),
+        Object::Item(reference) => g.item(owner, reference),
+        Object::Liquid(reference) => g.liquid(owner, reference),
+        Object::Status(reference) => g.status(owner, reference),
         Object::TeamEntry(reference) => g.team_entry(owner, reference),
         Object::TechNode(reference) => g.tech_node(owner, reference),
         Object::Building(reference) => building(g, owner, reference),
         Object::Objects(objects) => {
-            for object in objects {
-                scan_type_io_object_with(g, owner, object, building);
+            let array = Node::Shared(TYPE_IO_OBJECT_ARRAY, objects.allocation_id());
+            if g.shared(owner, array, objects.reference_count()) {
+                for object in objects.borrow().iter() {
+                    scan_type_io_object_with(g, array, object, building);
+                }
             }
         }
         Object::Null
@@ -539,6 +630,11 @@ fn scan_block(g: &mut Graph, block: &Block) {
     let node = Node::Block(block.object_id());
     g.object(node, block.reference_count());
     scan_unlockable_tech_nodes(g, node, &block.content);
+    scan_item_stack_array(g, node, &block.research_cost);
+    scan_item_stack_array(g, node, &block.requirements);
+    for item in block.research_cost_multipliers.keys() { g.item(node, item); }
+    for item in &block.item_drop { g.item(node, item); }
+    for liquid in &block.light_liquid { g.liquid(node, liquid); }
     for consumers in [
         &block.consume_builder,
         &block.consumers,
@@ -562,6 +658,9 @@ fn scan_block(g: &mut Graph, block: &Block) {
         match content {
             crate::ctype::ContentValue::Block(reference) => g.block(node, reference),
             crate::ctype::ContentValue::Unit(reference) => g.unit_type(node, reference),
+            crate::ctype::ContentValue::Item(reference) => g.item(node, reference),
+            crate::ctype::ContentValue::Liquid(reference) => g.liquid(node, reference),
+            crate::ctype::ContentValue::Status(reference) => g.status(node, reference),
             crate::ctype::ContentValue::TeamEntry(reference) => g.team_entry(node, reference),
             crate::ctype::ContentValue::Weather(_) | crate::ctype::ContentValue::Other(_) => {},
         }
@@ -606,6 +705,7 @@ fn scan_building(g: &mut Graph, build: &Building) {
     let node = Node::Building(build.object_id);
     g.object(node, build.reference.reference_count());
     g.block(node, &build.block);
+    if let Some(liquids) = &build.liquids { g.liquid(node, liquids.current()); }
     if let Some(tile) = build.tile_ref_opt() {
         g.edge(node, Node::Tile(tile.object_id()));
     }
@@ -629,6 +729,13 @@ fn scan_player(g: &mut Graph, player: &crate::entities::comp::Player) {
 fn scan_unit(g: &mut Graph, unit: &Unit) {
     let node = Node::Unit(unit.object_id);
     g.object(node, unit.reference.reference_count());
+    scan_item_stack(g, node, &unit.stack);
+    for entry in &unit.statuses {
+        let shared = Node::Shared(STATUS_ENTRY, entry.allocation_id());
+        if g.shared(node, shared, entry.reference_count()) {
+            if let Some(effect) = &entry.borrow().effect { g.status(shared, effect); }
+        }
+    }
     if let Some(head) = &unit.head_segment {
         g.unit(node, head);
     }
@@ -666,9 +773,7 @@ fn scan_unit(g: &mut Graph, unit: &Unit) {
     }
     scan_weapon_mounts(g, node, &unit.mounts);
     scan_ability_refs(g, node, &unit.abilities);
-    for payload in &unit.payloads {
-        scan_payload(g, node, payload);
-    }
+    scan_unit_payload_sequence(g, node, &unit.payloads);
     for plan in &unit.plans {
         scan_build_plan(g, node, plan);
     }
@@ -692,19 +797,21 @@ fn scan_weapon_mounts(
         }
     }
 }
-fn scan_payload(g: &mut Graph, owner: Node, payload: &Payload) {
-    match payload {
-        Payload::Build(payload) => {
-            g.ownership(owner, Node::Building(payload.build.object_id));
-            scan_build_payload(g, payload);
+fn scan_unit_payload_sequence(g: &mut Graph, owner: Node, sequence: &PayloadSeq) {
+    let node = Node::PayloadSeq(sequence.allocation_id());
+    if g.shared(owner, node, sequence.reference_count()) {
+        // Borrowing the original slots avoids temporary clones changing root counts.
+        for payload in sequence.borrow().iter() {
+            scan_payload(g, node, payload);
         }
-        Payload::Unit(payload) => {
-            let node = Node::Unit(payload.unit.object_id);
-            g.ownership(owner, node);
-            scan_unit(g, &payload.unit);
-            if let Some(controller) = &payload.controller_state {
-                scan_controller(g, node, controller);
-            }
+    }
+}
+fn scan_payload(g: &mut Graph, owner: Node, reference: &PayloadRef) {
+    let node = Node::Payload(reference.allocation_id());
+    if g.shared(owner, node, reference.reference_count()) {
+        match &*reference.borrow() {
+            Payload::Build(payload) => g.building(node, &payload.build),
+            Payload::Unit(payload) => g.unit(node, &payload.unit),
         }
     }
 }
@@ -717,11 +824,11 @@ fn scan_cargo(g: &mut Graph, owner: Node, cargo: &CargoStateRef) {
                     g.unit(key, unit);
                 }
             }
-            CargoState::UnloadPoint(_) => {}
+            CargoState::UnloadPoint(state) => { for item in &state.item { g.item(key, item); } }
         }
     }
 }
-fn scan_build_payload(g: &mut Graph, payload: &BuildPayload) {
+fn scan_building_owned_state(g: &mut Graph, payload: &BuildingOwnedState) {
     let node = Node::Building(payload.build.object_id);
     scan_building(g, &payload.build);
     if let Some(state) = &payload.cargo {
@@ -742,6 +849,7 @@ fn scan_build_payload(g: &mut Graph, payload: &BuildPayload) {
         }
     }
     if let Some(state) = &payload.production {
+        state.state.visit_resource_refs(&mut |reference| g.resource(node, reference));
         if let crate::world::blocks::production::runtime::ProductionState::BeamDrill(state) =
             &state.state
         {
@@ -765,7 +873,7 @@ fn scan_build_payload(g: &mut Graph, payload: &BuildPayload) {
 }
 fn scan_payload_state(g: &mut Graph, node: Node, state: &PayloadState) {
     use crate::world::blocks::{
-        payloads::{extra_runtime::PayloadExtraState, payload_mass_driver::PayloadDriverReference},
+        payloads::extra_runtime::PayloadExtraState,
         units::runtime::UnitState,
     };
     for slot in PayloadSlot::ALL {
@@ -821,11 +929,7 @@ fn scan_payload_state(g: &mut Graph, node: Node, state: &PayloadState) {
             for build in &s.waiting_shooters {
                 g.building(node, build);
             }
-            match &s.rec_payload {
-                Some(PayloadDriverReference::Build(build)) => g.building(node, build),
-                Some(PayloadDriverReference::Unit(unit)) => g.unit(node, unit),
-                None => {}
-            }
+            if let Some(payload) = &s.rec_payload { scan_payload(g, node, payload); }
         }
         PayloadState::Block(_)
         | PayloadState::Void(_)
@@ -903,6 +1007,7 @@ fn scan_defense(
         }
     }
     if let Some(turret) = &state.turret {
+        for entry in &turret.ammo { g.item(node, &entry.item); }
         if let Some(crate::world::blocks::defense::turrets::turret::TurretTargetId::Entity(target)) =
             &turret.target
         {
@@ -921,6 +1026,7 @@ fn scan_logistics(
     state: &crate::world::blocks::distribution::runtime::LogisticsState,
 ) {
     use crate::world::blocks::distribution::runtime::LogisticsState;
+    state.visit_resource_refs(&mut |reference| g.resource(node, reference));
     match state {
         LogisticsState::Storage {
             linked_core: Some(build),
@@ -949,13 +1055,15 @@ fn scan_logistics(
                 g.edge(node, Node::Tile(reference.object_id()));
             }
         }
+        LogisticsState::LandingPad(state) => {
+            for item in state.config.iter().chain(&state.arriving) { g.item(node, item); }
+        }
         LogisticsState::ItemSource(_)
-        | LogisticsState::ItemVoid(_)
         | LogisticsState::LiquidSource(_)
+        | LogisticsState::ItemVoid(_)
         | LogisticsState::LiquidVoid
         | LogisticsState::StackConveyor(_)
         | LogisticsState::LaunchPad(_)
-        | LogisticsState::LandingPad(_)
         | LogisticsState::Accelerator(_)
         | LogisticsState::DuctBridge(_)
         | LogisticsState::DirectionLiquidBridge(_)
@@ -1192,27 +1300,9 @@ fn root_active_unit_power(g: &mut Graph, unit: &Unit) {
         scan_power_graph(g, power);
         g.root(Node::PowerGraph(power.id()));
     }
-    for payload in &unit.payloads {
-        root_active_payload_power(g, payload);
-    }
-}
-fn root_active_payload_power(g: &mut Graph, payload: &Payload) {
-    match payload {
-        Payload::Build(payload) => {
-            root_active_building_power(g, &payload.build);
-            if let Some(state) = &payload.payloads {
-                root_active_payload_state_power(g, state);
-            }
-        }
-        Payload::Unit(payload) => root_active_unit_power(g, &payload.unit),
-    }
-}
-fn root_active_payload_state_power(g: &mut Graph, state: &PayloadState) {
-    for slot in PayloadSlot::ALL {
-        if let Some(payload) = state.payload_in_slot(slot) {
-            root_active_payload_power(g, payload);
-        }
-    }
+    // Payloads no longer contain entity bodies. Their UnitRef/BuildingRef fields
+    // reach canonical owners. Handles in unscanned live slots are external roots;
+    // handles in retired slots are counted once by the wrapper/Seq graph above.
 }
 fn preserve_unit_power(world: &mut World, live: &BTreeSet<Node>, unit: &mut Unit) {
     if let Some(power) = unit.payload_power.take() {
@@ -1242,6 +1332,28 @@ pub(crate) fn collect(
         scan_player(&mut graph, player);
         if active_owner { graph.root(Node::Player(player.reference.allocation_id())); }
     });
+    for item in world.items.objects() {
+        let node = Node::Item(item.object_id());
+        graph.object(node, item.reference_count());
+        scan_resource_content(&mut graph, node, &item.unlockable);
+    }
+    for liquid in world.liquids.objects() {
+        let node = Node::Liquid(liquid.object_id());
+        graph.object(node, liquid.reference_count());
+        scan_resource_content(&mut graph, node, &liquid.unlockable);
+        graph.status(node, &liquid.effect);
+        for other in &liquid.can_stay_on { graph.liquid(node, other); }
+        if let Some(cell) = &liquid.cell { for other in &cell.spread_target { graph.liquid(node, other); } }
+    }
+    for effect in units.status_effects.objects() {
+        let node = Node::Status(effect.object_id());
+        graph.object(node, effect.reference_count());
+        scan_resource_content(&mut graph, node, &effect.unlockable);
+        for other in effect.affinities.iter().chain(&effect.opposites).chain(effect.transitions.keys()) { graph.status(node, other); }
+    }
+    for reference in world.items.active_refs() { graph.root(Node::Item(reference.object_id())); }
+    for reference in world.liquids.active_refs() { graph.root(Node::Liquid(reference.object_id())); }
+    for reference in units.status_effects.active_refs() { graph.root(Node::Status(reference.object_id())); }
     for entry in world.team_entries.objects() {
         let node = Node::TeamEntry(entry.object_id());
         graph.object(node, entry.reference_count());
@@ -1255,6 +1367,9 @@ pub(crate) fn collect(
             match content {
                 crate::ctype::ContentValue::Block(reference) => graph.block(node, reference),
                 crate::ctype::ContentValue::Unit(reference) => graph.unit_type(node, reference),
+                crate::ctype::ContentValue::Item(reference) => graph.item(node, reference),
+                crate::ctype::ContentValue::Liquid(reference) => graph.liquid(node, reference),
+                crate::ctype::ContentValue::Status(reference) => graph.status(node, reference),
                 crate::ctype::ContentValue::TeamEntry(reference) => graph.team_entry(node, reference),
                 crate::ctype::ContentValue::Weather(_) | crate::ctype::ContentValue::Other(_) => {},
             }
@@ -1267,6 +1382,11 @@ pub(crate) fn collect(
         let node = Node::UnitType(definition.unlockable.content.object_id());
         graph.object(node, definition.unlockable.content.reference_count());
         scan_unlockable_tech_nodes(&mut graph, node, &definition.unlockable);
+        scan_item_stack_array(&mut graph, node, &definition.total_requirements.borrow());
+        scan_item_stack_array(&mut graph, node, &definition.cached_requirements.borrow());
+        scan_item_stack_array(&mut graph, node, &definition.first_requirements.borrow());
+        for item in &definition.mine_items { graph.item(node, item); }
+        for effect in &definition.immunities { graph.status(node, effect); }
         for reference in definition.segment_unit.iter().chain(definition.segment_end_unit.iter()) {
             graph.unit_type(node, reference);
         }
@@ -1281,6 +1401,9 @@ pub(crate) fn collect(
             match content {
                 crate::ctype::ContentValue::Block(reference) => graph.block(node, reference),
                 crate::ctype::ContentValue::Unit(reference) => graph.unit_type(node, reference),
+                crate::ctype::ContentValue::Item(reference) => graph.item(node, reference),
+                crate::ctype::ContentValue::Liquid(reference) => graph.liquid(node, reference),
+                crate::ctype::ContentValue::Status(reference) => graph.status(node, reference),
                 crate::ctype::ContentValue::TeamEntry(reference) => graph.team_entry(node, reference),
                 crate::ctype::ContentValue::Weather(_) | crate::ctype::ContentValue::Other(_) => {},
             }
@@ -1300,6 +1423,7 @@ pub(crate) fn collect(
     }
     for definition in world.logistics.definitions.values() {
         scan_definition(&mut graph, definition, |definition, graph, owner| {
+            definition.visit_resource_refs(&mut |reference| graph.resource(owner, reference));
             definition.visit_block_refs(&mut |reference| graph.block(owner, reference));
             use crate::world::blocks::distribution::runtime::LogisticsBlock;
             if let LogisticsBlock::Core(core) = definition { graph.unit_type(owner, &core.unit_type); }
@@ -1309,6 +1433,7 @@ pub(crate) fn collect(
                 _ => None,
             };
             if let Some(generator) = generator {
+                scan_item_multiplier_map(graph, owner, &generator.item_duration_multipliers);
                 for consumer in [&generator.filter_item, &generator.filter_liquid].into_iter().flatten() {
                     scan_consumer(graph, owner, consumer);
                 }
@@ -1326,13 +1451,28 @@ pub(crate) fn collect(
     }
     for definition in world.production.blocks.values() {
         scan_definition(&mut graph, definition, |definition, graph, owner| {
+            definition.visit_resource_refs(&mut |reference| graph.resource(owner, reference));
             definition.visit_block_refs(&mut |reference| graph.block(owner, reference));
             use crate::world::blocks::production::ProductionBlock;
+            if let Some(crafter) = definition.crafter() {
+                for stack in &crafter.output_item { scan_item_stack(graph, owner, stack); }
+                scan_item_stack_array(graph, owner, &crafter.output_items);
+            }
             match definition {
                 ProductionBlock::Separator(separator) => {
-                    if let Some(items) = &separator.consumed_items {
-                        scan_requirement_array(graph, owner, items, |_, _, _| {});
+                    scan_item_stack_array(graph, owner, &separator.results);
+                    if let Some(consumer) = &separator.consumed_items {
+                        scan_consumer(graph, owner, consumer);
                     }
+                }
+                ProductionBlock::Drill(drill) => {
+                    scan_item_multiplier_map(graph, owner, &drill.drill_multipliers);
+                }
+                ProductionBlock::BurstDrill(drill) => {
+                    scan_item_multiplier_map(graph, owner, &drill.drill.drill_multipliers);
+                }
+                ProductionBlock::BeamDrill(drill) => {
+                    scan_item_multiplier_map(graph, owner, &drill.drill_multipliers);
                 }
                 ProductionBlock::WallCrafter(crafter) => {
                     if let Some(consumer) = &crafter.item_consumer {
@@ -1345,6 +1485,7 @@ pub(crate) fn collect(
     }
     for definition in world.defense.blocks.values() {
         scan_definition(&mut graph, definition, |definition, graph, owner| {
+            definition.visit_resource_refs(&mut |reference: &ContentRef| graph.resource(owner, reference));
             definition.visit_block_refs(&mut |reference| graph.block(owner, reference));
             if let crate::world::blocks::defense::runtime::DefenseBlock::Force(projector) = definition {
                 for consumer in [&projector.item_consumer, &projector.coolant_consumer].into_iter().flatten() {
@@ -1364,8 +1505,9 @@ pub(crate) fn collect(
     }
     for definition in world.defense.turrets.blocks.values() {
         scan_definition(&mut graph, definition, |definition, graph, owner| {
+            definition.visit_resource_refs(|reference| graph.resource(owner, reference));
             definition.visit_block_refs(&mut |reference| graph.block(owner, reference));
-            scan_drawer_content(graph, owner, &definition.drawer);
+            scan_drawer_nonresource_content(graph, owner, &definition.drawer);
             if let crate::world::blocks::defense::turrets::TurretDefinition::PayloadAmmo(config) = definition {
                 for content in config.ammo_types.iter().map(|entry| &entry.0).chain(config.ammo_keys.iter()) {
                     if let crate::world::blocks::payloads::PayloadContent::Unit(unit) = content {
@@ -1389,6 +1531,7 @@ pub(crate) fn collect(
     for definition in world.defense.turrets.tractor_blocks.values() {
         scan_definition(&mut graph, definition, |definition, graph, owner| {
             definition.visit_block_refs(&mut |reference| graph.block(owner, reference));
+            for effect in &definition.status { graph.status(owner, effect); }
             if let Some(coolant) = &definition.coolant {
                 scan_consumer(graph, owner, coolant.consumer());
             }
@@ -1414,6 +1557,7 @@ pub(crate) fn collect(
     }
     for definition in world.environment.definitions.values() {
         scan_definition(&mut graph, definition, |definition, graph, owner| {
+            definition.visit_resource_refs(&mut |reference| graph.resource(owner, reference));
             definition.visit_block_refs(&mut |reference| graph.block(owner, reference));
         });
     }
@@ -1422,9 +1566,6 @@ pub(crate) fn collect(
     }
     for building in world.buildings.values() {
         root_active_building_power(&mut graph, building);
-    }
-    for state in world.payloads.states.values() {
-        root_active_payload_state_power(&mut graph, state);
     }
     for unit in units.units.values() {
         root_active_unit_power(&mut graph, unit);
@@ -1446,8 +1587,8 @@ pub(crate) fn collect(
     for tile in world.tiles.retired.values() {
         scan_tile(&mut graph, tile);
     }
-    for payload in world.retired_buildings.values() {
-        scan_build_payload(&mut graph, payload);
+    for state in world.retired_buildings.values() {
+        scan_building_owned_state(&mut graph, state);
     }
     for unit in units.retired_units.values() {
         scan_unit(&mut graph, unit);
@@ -1492,15 +1633,13 @@ pub(crate) fn collect(
         .filter_map(|(&id, proxy)| (!live.contains(&Node::Unit(proxy.unit.object_id))).then_some(id))
         .collect();
     for object in dead_buildings {
-        let payload = world.retired_buildings.remove(&object).unwrap();
-        preserve_children(world, units, &live, Payload::Build(payload));
+        // Wrapped children already occupy their own canonical owners. Dropping
+        // this holder releases one reference; it never mutates a retained Seq.
+        world.retired_buildings.remove(&object).unwrap();
     }
     for object in dead_units {
         let mut unit = units.retired_units.remove(&object).unwrap();
         preserve_unit_power(world, &live, &mut unit);
-        for payload in unit.payloads.drain(..) {
-            preserve_children(world, units, &live, payload);
-        }
     }
     for id in dead_block_units {
         let mut proxy = units.block_units.remove(&id).unwrap();
@@ -1510,9 +1649,6 @@ pub(crate) fn collect(
             units.ai.controllers.remove(&proxy.unit.id);
         }
         preserve_unit_power(world, &live, &mut proxy.unit);
-        for payload in proxy.unit.payloads.drain(..) {
-            preserve_children(world, units, &live, payload);
-        }
     }
     units
         .retired_controllers
@@ -1537,6 +1673,13 @@ pub(crate) fn collect(
         _ => None,
     }).collect();
     world.team_entries.sweep_retired(&live_team_entries);
+    let live_items = live.iter().filter_map(|node| if let Node::Item(id) = node { Some(*id) } else { None }).collect();
+    world.items.sweep_retired(&live_items);
+    let live_liquids = live.iter().filter_map(|node| if let Node::Liquid(id) = node { Some(*id) } else { None }).collect();
+    world.liquids.sweep_retired(&live_liquids);
+    let live_statuss = live.iter().filter_map(|node| if let Node::Status(id) = node { Some(*id) } else { None }).collect();
+    units.status_effects.sweep_retired(&live_statuss);
+
     let live_blocks = live
         .iter()
         .filter_map(|node| match node {
@@ -1560,35 +1703,3 @@ pub(crate) fn collect(
     }
 }
 
-fn preserve_children(
-    world: &mut World,
-    units: &mut UnitWorld,
-    live: &BTreeSet<Node>,
-    payload: Payload,
-) {
-    match payload {
-        Payload::Build(mut payload) => {
-            if live.contains(&Node::Building(payload.build.object_id)) {
-                world
-                    .retired_buildings
-                    .insert(payload.build.object_id, payload);
-            } else if let Some(state) = payload.payloads.as_mut() {
-                for slot in PayloadSlot::ALL {
-                    if let Some(child) = state.take_slot(slot) {
-                        preserve_children(world, units, live, child);
-                    }
-                }
-            }
-        }
-        Payload::Unit(mut payload) => {
-            if live.contains(&Node::Unit(payload.unit.object_id)) {
-                units.retain_removed_with_controller(*payload.unit, payload.controller_state);
-            } else {
-                preserve_unit_power(world, live, &mut payload.unit);
-                for child in payload.unit.payloads.drain(..) {
-                    preserve_children(world, units, live, child);
-                }
-            }
-        }
-    }
-}

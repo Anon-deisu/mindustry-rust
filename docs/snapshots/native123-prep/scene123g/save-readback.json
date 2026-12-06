@@ -1,0 +1,458 @@
+[
+  {
+    "grid": {
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native123-prep\\scene123g\\profile\\saves\\0.msav",
+      "sha256": "04804de93b5026aa238afa5fa2bf790597c368131d5279fb0baf21a9a7c8c355",
+      "compressed_bytes": 15557,
+      "decompressed_bytes": 47488,
+      "decompressed_consumed_bytes": 47488,
+      "version": 13,
+      "width": 256,
+      "height": 256,
+      "tile_count": 65536,
+      "regions": {
+        "meta": {
+          "offset": 12,
+          "bytes": 7970,
+          "consumed_bytes": 7970,
+          "sha256": "4af2460a737d2de51a51c9cd8d253cbfdb6829f2f47c1dd80bdc2124a95f3f33"
+        },
+        "patches": {
+          "offset": 7986,
+          "bytes": 8,
+          "consumed_bytes": 8,
+          "sha256": "9ee50aea7e52f17dc807488bbd631e368da3a3ad3d5a31ad4b0f049581366c4d"
+        },
+        "content": {
+          "offset": 7998,
+          "bytes": 9888,
+          "consumed_bytes": 9888,
+          "sha256": "d7e4243a3e10256666e61bd9ce128f8a2a20bf556004bb4040b9cb36ad204fd9",
+          "parsed_bytes": 9888
+        },
+        "map": {
+          "offset": 17890,
+          "bytes": 28909,
+          "consumed_bytes": 28909,
+          "sha256": "10e86cc78260fe7b6f23d19e589f7013a9e21ed94a6160bee520f46bcfe6318f",
+          "parsed_bytes": 28909
+        },
+        "entities": {
+          "offset": 46803,
+          "bytes": 671,
+          "consumed_bytes": 671,
+          "sha256": "49143830c268349549e71e5640a4ea8b893747f8d41b16f83f13e503bf794523"
+        },
+        "markers": {
+          "offset": 47478,
+          "bytes": 2,
+          "consumed_bytes": 2,
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        },
+        "custom": {
+          "offset": 47484,
+          "bytes": 4,
+          "consumed_bytes": 4,
+          "sha256": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119"
+        }
+      },
+      "content_kind_counts": {
+        "0": 22,
+        "1": 447,
+        "4": 11,
+        "5": 23,
+        "6": 70,
+        "7": 6,
+        "9": 95,
+        "13": 7,
+        "16": 10,
+        "17": 30
+      },
+      "block_content_ordinal": 1,
+      "floor_overlay_sha256": "84ce6657f79b54b7ccca62de7e5994d47265807b1b407f60dff73a269ae1f9c8",
+      "floor_overlay_block_sha256": "c695ea79701f04c3817102a15a938d6f3854265c5414e4ce2bdfdc5bf5293747",
+      "main_buildings": 4,
+      "linked_building_tiles": 32,
+      "tiles": [
+        {
+          "x": 111,
+          "y": 84,
+          "index": 21615,
+          "floor": "stone",
+          "overlay": "air",
+          "block": "core-shard",
+          "saved_block_id": 339,
+          "flags": 1,
+          "building_status": "main",
+          "has_building": true,
+          "has_main_building_chunk": true,
+          "building_revision": 1,
+          "building_chunk_offset": 40048,
+          "building_chunk_bytes": 28,
+          "building_chunk_sha256": "46e718441b530e8107ae06db44c7c57ced9edee739858c89daf47a6b91d40fc2",
+          "building_body_sha256": "eb7ff5efb30ba66298e0b6719434ed001a31c7e37c139f23d5128944dc084407"
+        },
+        {
+          "x": 114,
+          "y": 84,
+          "index": 21618,
+          "floor": "stone",
+          "overlay": "air",
+          "block": "item-source",
+          "saved_block_id": 412,
+          "flags": 1,
+          "building_status": "main",
+          "has_building": true,
+          "has_main_building_chunk": true,
+          "building_revision": 0,
+          "building_chunk_offset": 40092,
+          "building_chunk_bytes": 16,
+          "building_chunk_sha256": "e15760a190a75087036e063426fc53865735d2ccef35956ccbcc79852fb48f9e",
+          "building_body_sha256": "cbf4f2c9337d04d7d120d873eb6faeac935972eff7c37ef33512b1da8dbe6c02"
+        },
+        {
+          "x": 115,
+          "y": 84,
+          "index": 21619,
+          "floor": "stone",
+          "overlay": "air",
+          "block": "conveyor",
+          "saved_block_id": 257,
+          "flags": 1,
+          "building_status": "main",
+          "has_building": true,
+          "has_main_building_chunk": true,
+          "building_revision": 1,
+          "building_chunk_offset": 40116,
+          "building_chunk_bytes": 36,
+          "building_chunk_sha256": "10602020ac61cdbd6941afd4aa9eea1b310b12cce9b29037e8395aaa60cd7e43",
+          "building_body_sha256": "2ee050cee1a280e3d43b905ef27782f473a3df77e8124fefe7c94ef7037db98d"
+        },
+        {
+          "x": 111,
+          "y": 89,
+          "index": 22895,
+          "floor": "stone",
+          "overlay": "air",
+          "block": "payload-source",
+          "saved_block_id": 416,
+          "flags": 1,
+          "building_status": "main",
+          "has_building": true,
+          "has_main_building_chunk": true,
+          "building_revision": 1,
+          "building_chunk_offset": 40388,
+          "building_chunk_bytes": 139,
+          "building_chunk_sha256": "9ec68db88a014fda7dcd536b669f425981e76ed7cc816f0359e373cecbf75bf2",
+          "building_body_sha256": "b168ae1a219a01f5a900e1bd6db1e8054a1940b919038f3c9439ec42ef6b732a"
+        }
+      ]
+    },
+    "payload_sources": [
+      {
+        "x": 111,
+        "y": 89,
+        "index": 22895,
+        "floor": "stone",
+        "overlay": "air",
+        "block": "payload-source",
+        "saved_block_id": 416,
+        "flags": 1,
+        "building_status": "main",
+        "has_building": true,
+        "has_main_building_chunk": true,
+        "building_revision": 1,
+        "building_chunk_offset": 40388,
+        "building_chunk_bytes": 139,
+        "building_chunk_sha256": "9ec68db88a014fda7dcd536b669f425981e76ed7cc816f0359e373cecbf75bf2",
+        "building_body_sha256": "b168ae1a219a01f5a900e1bd6db1e8054a1940b919038f3c9439ec42ef6b732a",
+        "health": 1000.0,
+        "rotation": 0,
+        "team": 1,
+        "base_revision": 3,
+        "enabled": true,
+        "module_bits": 8,
+        "configured_saved_unit_id": 7,
+        "configured_unit": "quasar",
+        "configured_saved_block_id": -1,
+        "configured_block": null,
+        "configuration_cleared": false,
+        "command_position": null,
+        "configuration_offset_in_decompressed_file": 40515,
+        "configuration_bytes": 12,
+        "decode_scope": "Building base prefix and exact revision 1 trailing configuration; held payload body not decoded."
+      }
+    ],
+    "entities": {
+      "mapping": {},
+      "team_reconstruction_plans": [
+        {
+          "team": 2,
+          "reconstruction_plans": []
+        },
+        {
+          "team": 1,
+          "reconstruction_plans": []
+        }
+      ],
+      "framed_entity_count": 6,
+      "framed_entities": [
+        {
+          "class": 0,
+          "entity_id": 296,
+          "offset": 30,
+          "bytes": 96
+        },
+        {
+          "class": 32,
+          "entity_id": 297,
+          "offset": 130,
+          "bytes": 105
+        },
+        {
+          "class": 32,
+          "entity_id": 298,
+          "offset": 239,
+          "bytes": 105
+        },
+        {
+          "class": 32,
+          "entity_id": 299,
+          "offset": 348,
+          "bytes": 105
+        },
+        {
+          "class": 32,
+          "entity_id": 300,
+          "offset": 457,
+          "bytes": 105
+        },
+        {
+          "class": 32,
+          "entity_id": 301,
+          "offset": 566,
+          "bytes": 105
+        }
+      ],
+      "region_bytes": 671,
+      "framing_consumed_bytes": 671,
+      "payload_class_units": [],
+      "released_evoke_units": [],
+      "field_decode_scope": "Class 5/rev 7 prefix through payload count and fixed 20-byte suffix only; other classes framed, not field-decoded."
+    },
+    "scope": "Actual saved building names/bodies,PayloadSource configured content and entity IDs/class framing; not a full Quasar field or conveyor-item body decoder."
+  },
+  {
+    "grid": {
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\native123-prep\\scene123g\\profile\\saves\\0.msav-backup.msav",
+      "sha256": "e3d3e61efa3a1c024530c4d9fa84ece76ae7a018d529d8bd6b4d79379d05a9e9",
+      "compressed_bytes": 15409,
+      "decompressed_bytes": 46842,
+      "decompressed_consumed_bytes": 46842,
+      "version": 13,
+      "width": 256,
+      "height": 256,
+      "tile_count": 65536,
+      "regions": {
+        "meta": {
+          "offset": 12,
+          "bytes": 7971,
+          "consumed_bytes": 7971,
+          "sha256": "ee1af269779eb3bd9825f86a621d544f32a4328a594b0e81930fce4edf6baf80"
+        },
+        "patches": {
+          "offset": 7987,
+          "bytes": 8,
+          "consumed_bytes": 8,
+          "sha256": "9ee50aea7e52f17dc807488bbd631e368da3a3ad3d5a31ad4b0f049581366c4d"
+        },
+        "content": {
+          "offset": 7999,
+          "bytes": 9888,
+          "consumed_bytes": 9888,
+          "sha256": "d7e4243a3e10256666e61bd9ce128f8a2a20bf556004bb4040b9cb36ad204fd9",
+          "parsed_bytes": 9888
+        },
+        "map": {
+          "offset": 17891,
+          "bytes": 28807,
+          "consumed_bytes": 28807,
+          "sha256": "221b6a5df81ab11c81aa2d888c757e712d5546100f816ec9e55ebd463c21a4cf",
+          "parsed_bytes": 28807
+        },
+        "entities": {
+          "offset": 46702,
+          "bytes": 126,
+          "consumed_bytes": 126,
+          "sha256": "1c4599910fae0109815eade43fb3d5f058931b98e6c1d9edec07b6f26dfafce9"
+        },
+        "markers": {
+          "offset": 46832,
+          "bytes": 2,
+          "consumed_bytes": 2,
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        },
+        "custom": {
+          "offset": 46838,
+          "bytes": 4,
+          "consumed_bytes": 4,
+          "sha256": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119"
+        }
+      },
+      "content_kind_counts": {
+        "0": 22,
+        "1": 447,
+        "4": 11,
+        "5": 23,
+        "6": 70,
+        "7": 6,
+        "9": 95,
+        "13": 7,
+        "16": 10,
+        "17": 30
+      },
+      "block_content_ordinal": 1,
+      "floor_overlay_sha256": "84ce6657f79b54b7ccca62de7e5994d47265807b1b407f60dff73a269ae1f9c8",
+      "floor_overlay_block_sha256": "c695ea79701f04c3817102a15a938d6f3854265c5414e4ce2bdfdc5bf5293747",
+      "main_buildings": 4,
+      "linked_building_tiles": 32,
+      "tiles": [
+        {
+          "x": 111,
+          "y": 84,
+          "index": 21615,
+          "floor": "stone",
+          "overlay": "air",
+          "block": "core-shard",
+          "saved_block_id": 339,
+          "flags": 1,
+          "building_status": "main",
+          "has_building": true,
+          "has_main_building_chunk": true,
+          "building_revision": 1,
+          "building_chunk_offset": 40049,
+          "building_chunk_bytes": 28,
+          "building_chunk_sha256": "46e718441b530e8107ae06db44c7c57ced9edee739858c89daf47a6b91d40fc2",
+          "building_body_sha256": "eb7ff5efb30ba66298e0b6719434ed001a31c7e37c139f23d5128944dc084407"
+        },
+        {
+          "x": 114,
+          "y": 84,
+          "index": 21618,
+          "floor": "stone",
+          "overlay": "air",
+          "block": "item-source",
+          "saved_block_id": 412,
+          "flags": 1,
+          "building_status": "main",
+          "has_building": true,
+          "has_main_building_chunk": true,
+          "building_revision": 0,
+          "building_chunk_offset": 40093,
+          "building_chunk_bytes": 16,
+          "building_chunk_sha256": "e15760a190a75087036e063426fc53865735d2ccef35956ccbcc79852fb48f9e",
+          "building_body_sha256": "cbf4f2c9337d04d7d120d873eb6faeac935972eff7c37ef33512b1da8dbe6c02"
+        },
+        {
+          "x": 115,
+          "y": 84,
+          "index": 21619,
+          "floor": "stone",
+          "overlay": "air",
+          "block": "conveyor",
+          "saved_block_id": 257,
+          "flags": 1,
+          "building_status": "main",
+          "has_building": true,
+          "has_main_building_chunk": true,
+          "building_revision": 1,
+          "building_chunk_offset": 40117,
+          "building_chunk_bytes": 36,
+          "building_chunk_sha256": "10602020ac61cdbd6941afd4aa9eea1b310b12cce9b29037e8395aaa60cd7e43",
+          "building_body_sha256": "2ee050cee1a280e3d43b905ef27782f473a3df77e8124fefe7c94ef7037db98d"
+        },
+        {
+          "x": 111,
+          "y": 89,
+          "index": 22895,
+          "floor": "stone",
+          "overlay": "air",
+          "block": "payload-source",
+          "saved_block_id": 416,
+          "flags": 1,
+          "building_status": "main",
+          "has_building": true,
+          "has_main_building_chunk": true,
+          "building_revision": 1,
+          "building_chunk_offset": 40389,
+          "building_chunk_bytes": 37,
+          "building_chunk_sha256": "5e55079629dc1e87f1453b54d42ae427c225a63b1f556c55eaaf94a1f0b660ee",
+          "building_body_sha256": "029e5708d8a20621796854b8f4de28c1cc4b73691bf638604aa8df50e1971b11"
+        }
+      ]
+    },
+    "payload_sources": [
+      {
+        "x": 111,
+        "y": 89,
+        "index": 22895,
+        "floor": "stone",
+        "overlay": "air",
+        "block": "payload-source",
+        "saved_block_id": 416,
+        "flags": 1,
+        "building_status": "main",
+        "has_building": true,
+        "has_main_building_chunk": true,
+        "building_revision": 1,
+        "building_chunk_offset": 40389,
+        "building_chunk_bytes": 37,
+        "building_chunk_sha256": "5e55079629dc1e87f1453b54d42ae427c225a63b1f556c55eaaf94a1f0b660ee",
+        "building_body_sha256": "029e5708d8a20621796854b8f4de28c1cc4b73691bf638604aa8df50e1971b11",
+        "health": 1000.0,
+        "rotation": 0,
+        "team": 1,
+        "base_revision": 3,
+        "enabled": true,
+        "module_bits": 8,
+        "configured_saved_unit_id": -1,
+        "configured_unit": null,
+        "configured_saved_block_id": -1,
+        "configured_block": null,
+        "configuration_cleared": true,
+        "command_position": null,
+        "configuration_offset_in_decompressed_file": 40414,
+        "configuration_bytes": 12,
+        "decode_scope": "Building base prefix and exact revision 1 trailing configuration; held payload body not decoded."
+      }
+    ],
+    "entities": {
+      "mapping": {},
+      "team_reconstruction_plans": [
+        {
+          "team": 2,
+          "reconstruction_plans": []
+        },
+        {
+          "team": 1,
+          "reconstruction_plans": []
+        }
+      ],
+      "framed_entity_count": 1,
+      "framed_entities": [
+        {
+          "class": 0,
+          "entity_id": 296,
+          "offset": 30,
+          "bytes": 96
+        }
+      ],
+      "region_bytes": 126,
+      "framing_consumed_bytes": 126,
+      "payload_class_units": [],
+      "released_evoke_units": [],
+      "field_decode_scope": "Class 5/rev 7 prefix through payload count and fixed 20-byte suffix only; other classes framed, not field-decoded."
+    },
+    "scope": "Actual saved building names/bodies,PayloadSource configured content and entity IDs/class framing; not a full Quasar field or conveyor-item body decoder."
+  }
+]

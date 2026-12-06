@@ -6,15 +6,15 @@ pub struct EmptyBulletType {
     pub base: BulletType,
 }
 
-impl Default for EmptyBulletType {
-    fn default() -> Self {
-        Self::new()
+impl EmptyBulletType {
+    pub fn with_defaults(registry: &crate::content::ContentRegistry) -> Self {
+        Self::new(registry)
     }
 }
 
 impl EmptyBulletType {
-    pub fn new() -> Self {
-        let mut base = BulletType::default();
+    pub fn new(registry: &crate::content::ContentRegistry) -> Self {
+        let mut base = BulletType::with_defaults(registry);
         base.hittable = false;
         base.collides_ground = false;
         base.collides_air = false;

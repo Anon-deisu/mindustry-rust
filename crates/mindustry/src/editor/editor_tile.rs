@@ -22,10 +22,11 @@ impl EditorTile {
         floor: ContentRef,
         in_game: bool,
         access: &mut UnitCombatAccess<'_>,
+        combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
         let tile = world.tiles.getn(x, y).object_ref();
-        Self::set_floor_ref(editor, world, &tile, floor, in_game, access, frame)
+        Self::set_floor_ref(editor, world, &tile, floor, in_game, access, combat, frame)
     }
 
     pub fn set_floor_ref(
@@ -35,10 +36,11 @@ impl EditorTile {
         floor: ContentRef,
         in_game: bool,
         access: &mut UnitCombatAccess<'_>,
+        combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
         if in_game || editor.is_loading() || world.is_generating() {
-            return world.set_floor_on_tile(tile, floor, access, frame, None);
+            return world.set_floor_on_tile(tile, floor, access, combat, frame, None);
         }
         let previous = world.resolve_tile(tile).floor.clone();
         if world.resolve_block(&floor).is_overlay() {
@@ -48,7 +50,7 @@ impl EditorTile {
                 .has_surface(world.resolve_block(&previous))
                 || !world.floor(&floor).unwrap().needs_surface;
             if allowed {
-                Self::set_overlay_ref(editor, world, tile, floor, in_game, access, frame)?;
+                Self::set_overlay_ref(editor, world, tile, floor, in_game, access, combat, frame)?;
             }
             return Ok(());
         }
@@ -77,10 +79,11 @@ impl EditorTile {
         overlay: ContentRef,
         in_game: bool,
         access: &mut UnitCombatAccess<'_>,
+        combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
         let tile = world.tiles.getn(x, y).object_ref();
-        Self::set_overlay_ref(editor, world, &tile, overlay, in_game, access, frame)
+        Self::set_overlay_ref(editor, world, &tile, overlay, in_game, access, combat, frame)
     }
 
     pub fn set_overlay_ref(
@@ -90,10 +93,11 @@ impl EditorTile {
         overlay: ContentRef,
         in_game: bool,
         access: &mut UnitCombatAccess<'_>,
+        combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
         if in_game || editor.is_loading() || world.is_generating() {
-            return world.set_overlay_on_tile(tile_ref, overlay, access, frame, None);
+            return world.set_overlay_on_tile(tile_ref, overlay, access, combat, frame, None);
         }
         let tile = world.resolve_tile(tile_ref);
         let disallowed = {
@@ -120,7 +124,7 @@ impl EditorTile {
         // EditorTile.recache is suppressed in this normal-edit branch, while
         // Tile.setOverlay's synchronous event and proximity call still run.
         world.set_overlay_on_tile_with_recache(
-            tile_ref, overlay.clone(), access, frame, None, false,
+            tile_ref, overlay.clone(), access, combat, frame, None, false,
         )?;
         world.floor_changes = world.floor_changes.wrapping_add(1);
         crate::world::blocks::environment::EnvironmentRuntime::floor_changed_content_on_tile(

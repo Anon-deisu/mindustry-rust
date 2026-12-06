@@ -87,7 +87,7 @@ impl MassDriverContext for CombatContext<'_, '_, '_, '_> {
     }
 
     fn mass_driver_damage_explosions(&self) -> bool {
-        self.frame.state.rules.damage_explosions
+        self.frame.state.rules.borrow().damage_explosions
     }
 }
 

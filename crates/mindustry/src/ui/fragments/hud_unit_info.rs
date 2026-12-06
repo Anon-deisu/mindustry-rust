@@ -46,7 +46,7 @@ impl Default for PayloadContentInfo {
 
 impl PayloadContentInfo {
     pub fn update(&mut self, logic: &Logic, unit: &Unit) {
-        let used = unit.payload_used(&logic.world.blocks);
+        let used = unit.payload_used(&logic.world, &logic.units);
         if self.used == used {
             return;
         }
@@ -54,22 +54,22 @@ impl PayloadContentInfo {
             .payloads
             .iter()
             .map(|payload| {
-                let region = match payload {
-                    Payload::Build(payload) => logic
-                        .world
-                        .resolve_block(&payload.build.block)
-                        .full_icon
-                        .as_ref()
-                        .unwrap(),
-                    Payload::Unit(payload) => logic
-                        .units
-                        .resolve_unit_type(payload.unit.type_ref())
-                        .full_icon
-                        .as_ref()
-                        .unwrap(),
+                let region = match &*payload.borrow() {
+                    Payload::Build(payload) => {
+                        let building = logic.world.resolve_building_ref_with_detached(
+                            &logic.units, &payload.build, &[], &[unit], &[],
+                        );
+                        logic.world.resolve_block(&building.block)
+                            .full_icon.as_ref().unwrap().clone()
+                    }
+                    Payload::Unit(payload) => {
+                        let carried = logic.units.resolve_ref(&logic.world, &payload.unit, Some(unit));
+                        logic.units.resolve_unit_type(carried.type_ref())
+                            .full_icon.as_ref().unwrap().clone()
+                    }
                 };
                 InfoIcon {
-                    region: region.clone(),
+                    region,
                     bounds: Bounds::default(),
                 }
             })
@@ -128,7 +128,7 @@ impl PayloadContentInfo {
 }
 
 struct StatusIcon {
-    effect: ContentId,
+    effect: crate::type_::StatusEffectRef,
     image: InfoIcon,
     tooltip: Tooltip,
 }
@@ -173,7 +173,7 @@ impl HudUnitInfo {
 
         let player = logic.players.player(player_id);
         let unit = player.unit(&logic.world, &logic.units);
-        let used = unit.map_or(0.0, |unit| unit.payload_used(&logic.world.blocks));
+        let used = unit.map_or(0.0, |unit| unit.payload_used(&logic.world, &logic.units));
         self.payload_visible = used > 0.0;
         if !self.payload_visible {
             // Group.act evaluates visibility before acting children. An empty
@@ -195,8 +195,8 @@ impl HudUnitInfo {
             if let Some(unit) = live_unit {
                 self.applied.extend(unit.applied.iter().copied());
                 // Content order, not the iteration order of the applied bits.
-                for effect in &logic.units.status_effects {
-                    if !unit.has_effect(effect.id) {
+                for effect in logic.units.status_effects.active() {
+                    if !unit.has_effect(&effect.reference()) {
                         continue;
                     }
                     let region = effect.ui_icon.as_ref().unwrap();
@@ -204,7 +204,7 @@ impl HudUnitInfo {
                         continue;
                     }
                     self.statuses.push(StatusIcon {
-                        effect: effect.id,
+                        effect: effect.reference(),
                         image: InfoIcon {
                             region: region.clone(),
                             bounds: Bounds::default(),
@@ -223,10 +223,10 @@ impl HudUnitInfo {
         }
         for status in &self.statuses {
             let unit = live_unit.unwrap();
-            let duration = unit.get_duration(status.effect);
+            let duration = unit.get_duration(&status.effect);
             status.tooltip.set_text(format!(
                 "{} [lightgray]{}",
-                logic.units.status_effects[status.effect as usize].localized_name,
+                logic.units.status_effects.resolve(&status.effect).localized_name,
                 if duration >= f32::MAX {
                     "∞".to_owned()
                 } else {

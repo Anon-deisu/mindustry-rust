@@ -15,7 +15,7 @@ use crate::{
 #[derive(Clone, Debug)]
 pub struct MinerTransfer {
     pub building: BuildingRef,
-    pub item: ContentId,
+    pub item: crate::ctype::ContentRef,
     pub amount: i32,
     pub x: f32,
     pub y: f32,
@@ -25,7 +25,7 @@ pub struct MinerTransfer {
 pub struct MinerAI {
     pub base: AIController,
     pub mining: bool,
-    pub target_item: Option<ContentId>,
+    pub target_item: Option<crate::ctype::ContentRef>,
     target_item_stance: Option<ContentId>,
     pub ore: Option<TilePosition>,
 }
@@ -63,7 +63,7 @@ impl MinerAI {
                 .state
                 .teams
                 .closest_core(unit.x, unit.y, unit.team, world, context.units);
-        if !unit.can_mine_any(definition, &context.state.rules) || core.is_none() {
+        if !unit.can_mine_any(definition, &context.state.rules.borrow()) || core.is_none() {
             return None;
         }
         let core = core.unwrap();
@@ -77,17 +77,17 @@ impl MinerAI {
         }
         if self.mining {
             if self.base.timer_get(1, context.time, 240.0) || self.target_item.is_none() {
-                let available = |item: ContentId| {
+                let available = |item: &crate::ctype::ContentRef| {
                     ((definition.mine_floor && world.block_indexer.has_ore(item))
                         || (definition.mine_walls && world.block_indexer.has_wall_ore(item)))
-                        && unit.can_mine(Some(&world.items[item as usize]), definition)
+                        && unit.can_mine(Some(world.items.resolve(item)), definition)
                 };
                 let inventory = core.items.as_ref().unwrap();
                 self.target_item = if let Some((bits, stances)) =
                     command_stances.filter(|(bits, _)| !bits.get(UnitStance::MINE_AUTO))
                 {
                     least_item(
-                        world.items.iter().map(|item| item.id).filter(|&item| {
+                        world.items.iter().map(|item| item.reference()).filter(|item| {
                             available(item)
                                 && stances
                                     .get_by_item(Some(item))
@@ -100,24 +100,24 @@ impl MinerAI {
                         definition
                             .mine_items
                             .iter()
-                            .copied()
-                            .filter(|&item| available(item)),
+                            .cloned()
+                            .filter(|item| available(item)),
                         inventory,
                     )
                 };
                 self.target_item_stance = command_stances.and_then(|(_, stances)| {
                     stances
-                        .get_by_item(self.target_item)
+                        .get_by_item(self.target_item.as_ref())
                         .map(|stance| stance.stance.id)
                 });
             }
-            if self.target_item.is_some_and(|item| {
+            if self.target_item.as_ref().is_some_and(|item| {
                 core_accept_stack(
                     world,
                     context.units,
-                    &context.state.rules,
+                    &context.state.rules.borrow(),
                     core,
-                    item,
+                    item.clone(),
                     1,
                     unit.team,
                     Some(unit),
@@ -127,15 +127,15 @@ impl MinerAI {
                 unit.mine_tile = None;
                 return None;
             }
-            if unit.stack.amount >= definition.item_capacity
+            if unit.stack.borrow().amount >= definition.item_capacity
                 || self
-                    .target_item
+                    .target_item.as_ref()
                     .is_some_and(|item| !unit.accepts_item(item, definition))
             {
                 self.mining = false;
             } else {
                 if self.base.timer_get(2, context.time, 60.0) && self.target_item.is_some() {
-                    let item = self.target_item.unwrap();
+                    let item = self.target_item.as_ref().unwrap();
                     self.ore = None;
                     if definition.mine_floor {
                         self.ore = world
@@ -170,7 +170,7 @@ impl MinerAI {
             }
         } else {
             unit.mine_tile = None;
-            if unit.stack.amount == 0 {
+            if unit.stack.borrow().amount == 0 {
                 self.mining = true;
                 return None;
             }
@@ -178,18 +178,18 @@ impl MinerAI {
                 if core_accept_stack(
                     world,
                     context.units,
-                    &context.state.rules,
+                    &context.state.rules.borrow(),
                     core,
-                    unit.stack.item,
-                    unit.stack.amount,
+                    unit.stack.borrow().item.as_ref().unwrap().clone(),
+                    unit.stack.borrow().amount,
                     unit.team,
                     Some(unit),
                 ) > 0
                 {
                     return Some(MinerTransfer {
                         building: core.object_ref(),
-                        item: unit.stack.item,
-                        amount: unit.stack.amount,
+                        item: unit.stack.borrow().item.as_ref().unwrap().clone(),
+                        amount: unit.stack.borrow().amount,
                         x: unit.x,
                         y: unit.y,
                     });
@@ -263,14 +263,14 @@ impl MinerAI {
     }
 }
 fn least_item(
-    items: impl Iterator<Item = ContentId>,
+    items: impl Iterator<Item = crate::ctype::ContentRef>,
     inventory: &crate::world::modules::ItemModule,
-) -> Option<ContentId> {
+) -> Option<crate::ctype::ContentRef> {
     let mut result = None;
     let mut minimum = f32::MAX;
     // Arc Seq.min(Floatf) chooses the last item with an equal score.
     for item in items {
-        let count = inventory.get(item) as f32;
+        let count = inventory.get(&item) as f32;
         if count <= minimum {
             minimum = count;
             result = Some(item);

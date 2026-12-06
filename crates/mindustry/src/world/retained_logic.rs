@@ -109,6 +109,9 @@ pub(crate) fn scan_object(graph: &mut Graph, owner: Node, object: &LogicObject) 
     match object {
         LogicObject::Block(reference) => graph.block(owner, reference),
         LogicObject::UnitType(reference) => graph.unit_type(owner, reference),
+        LogicObject::Item(reference) => graph.item(owner, reference),
+        LogicObject::Liquid(reference) => graph.liquid(owner, reference),
+        LogicObject::Status(reference) => graph.status(owner, reference),
         LogicObject::TeamEntry(reference) => graph.team_entry(owner, reference),
         LogicObject::Building(reference) => graph.building(owner, reference),
         LogicObject::Unit(reference) => graph.unit(owner, reference),
