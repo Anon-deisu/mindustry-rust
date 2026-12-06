@@ -25,7 +25,7 @@ impl SharedItemSeq {
     pub(super) fn methods(&self) -> &'static [&'static str] {
         &[
             "checkNegative", "copy", "clear", "toSeq", "toArray", "min", "has", "get",
-            "set", "add", "remove", "equals", "hashCode", "toString",
+            "set", "add", "remove", "iterator", "write", "read", "equals", "hashCode", "toString",
             "__slotCount", "__slotItem", "__slotAmount",
         ]
     }
@@ -50,6 +50,14 @@ impl SharedItemSeq {
         crate::io::json_io::print(&json.to_string()).map_err(error)
     }
 
+    pub(super) fn read_json_value(
+        &self,
+        runtime: &CanonicalRuntime<'_>,
+        data: &super::console_json_value::SharedJsonValue,
+    ) -> Result<(), HostError> {
+        self.borrow_mut().read_values(&runtime.logic.world.items, |name| data.get_int(name, 0))
+    }
+
     pub(super) fn call(
         &self,
         runtime: &mut CanonicalRuntime<'_>,
@@ -72,6 +80,21 @@ impl SharedItemSeq {
             ("copy", []) => object(HostObject::ItemSeq(Self::new(self.borrow().copy()))),
             ("clear", []) => {
                 self.borrow_mut().clear();
+                HostValue::Undefined
+            }
+            ("iterator", []) => {
+                let sequence = self.borrow().to_seq(|id| items.current_ref(id));
+                object(HostObject::ItemSeqIterator(
+                    super::console_item_seq_iterator::ItemSeqIterator::new(sequence),
+                ))
+            }
+            ("write", [HostValue::Object(HostObject::Json(json))]) => {
+                json.write_item_seq(runtime, self)?;
+                HostValue::Undefined
+            }
+            ("read", [HostValue::Object(HostObject::Json(_)) | HostValue::Null,
+                HostValue::Object(HostObject::JsonValue(data))]) => {
+                self.read_json_value(runtime, data)?;
                 HostValue::Undefined
             }
             ("toSeq", []) => {

@@ -45,6 +45,9 @@ pub struct RuntimeServices<'a> {
     pub planets: &'a mut [Planet],
     pub presets: &'a [SectorPreset],
     pub universe: &'a mut Universe,
+    /// ClientLauncher owns the one schematic library; Vars.schematics is null headless.
+    pub schematics: Option<&'a mut crate::game::SchematicsLibrary>,
+    pub schematic_errors: Option<&'a mut crate::ui::notifications::ErrorMessage>,
     pub registry: &'a ContentRegistry,
     pub settings: &'a mut Settings,
     pub service: Option<&'a mut ActiveGameService>,

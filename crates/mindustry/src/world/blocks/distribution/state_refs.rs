@@ -130,8 +130,8 @@ pub fn handle_core_item(
     if frame.services.net.server() || !frame.services.net.active() {
         if team == frame.state.rules.borrow().default_team && frame.state.is_campaign() && !incinerate {
             let sector = frame.state.rules.borrow().sector.unwrap();
-            frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut()
-                .info
+            frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow()
+                .info.borrow_mut()
                 .handle_core_item(item.id(), 1, world.item_count);
         }
         if full || incinerate {
@@ -212,8 +212,8 @@ fn core_account(
 ) {
     if team == frame.state.rules.borrow().default_team && frame.state.is_campaign() {
         let sector = frame.state.rules.borrow().sector.unwrap();
-        frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut()
-            .info
+        frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow()
+            .info.borrow_mut()
             .handle_core_item(item.id(), amount, world.item_count);
     }
 }

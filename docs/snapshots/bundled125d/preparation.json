@@ -1,0 +1,36 @@
+{
+  "status": "CANDIDATE_EXE_READY_AWAITING_ROOT_ACCEPTANCE",
+  "prepared_utc": "2026-12-06T10:29:19.066688+00:00",
+  "snapshot": "diagnostic125d",
+  "source_manifest_sha256": "944205a453ccb421f2d1b5bf4d94df40c20b9ca5950a2144210fab17762aff7b",
+  "game_sha256": "eeb3fbd0a74eb61c980d18e4b605ef8a7224b5147afd5a437849bc3353fa4d63",
+  "source_files": 1902,
+  "executable_sha256": "891cea07ee6775542bc89d5bf97c028f9bef75f285b304a04ee16966025cc76b",
+  "executable_bytes": 75234304,
+  "embedded_archive_sha256_matches": true,
+  "unchanged_bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "assets_same_paths_lengths_and_hashes": true,
+  "asset_files_compared": 2881,
+  "wrapper_builds": 1,
+  "wrapper_build_seconds": 2.562000000005355,
+  "game_builds": 0,
+  "game_runs": 0,
+  "source_zip_created": false,
+  "root_dist_or_user_data_written": false,
+  "finalizer_requires": [
+    "explicit root acceptance record and SHA256",
+    "matching prepared artifact record",
+    "explicit native evidence paths preserving original versions"
+  ],
+  "protected_delivery_sha256": {
+    "Mindustry.exe": "b8aa0bc80a366821f7d3cc25900d6de714f43ed4786003ee804fe39c2e510475",
+    "current-build.json": "ecc994bb375e8b331c1dda141d80c74ae64adf790e5ede7a817c8dfd9c9afb2c",
+    "dist/Mindustry-Bundled.exe": "e635445315b02b32180071cb96acd7b2d3ac76d74612272e6711bc2d72ad7309",
+    "dist/Mindustry-Bundled-Source.zip": "19597b08f2b4915f2fc477c7480af6e7c104e235ad742d04c8c72f45714b6e23"
+  }
+}

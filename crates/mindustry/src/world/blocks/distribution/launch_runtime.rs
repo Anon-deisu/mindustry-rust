@@ -198,7 +198,7 @@ impl World {
         let source = frame.state.rules.borrow().sector.unwrap();
         let destination = frame.services.planets[source.planet as usize].sectors
             [source.id as usize].borrow()
-            .info
+            .info.borrow()
             .destination;
         if self.launch_payload_ref(reference).team != frame.state.rules.borrow().default_team
             || destination.is_none()
@@ -216,8 +216,8 @@ impl World {
             index += 1;
             cargo.add_stack(&stack, |item| self.items.resolve(item).id());
             let source = frame.state.rules.borrow().sector.unwrap();
-            frame.services.planets[source.planet as usize].sectors[source.id as usize].borrow_mut()
-                .info
+            frame.services.planets[source.planet as usize].sectors[source.id as usize].borrow()
+                .info.borrow_mut()
                 .handle_stack_export(&stack, &self.items);
             frame.fire_combat_event(
                 self,

@@ -178,9 +178,10 @@ impl LandingPadQueue {
         self.last_update_id = state.update_id;
         let sector = state.rules.borrow().sector.unwrap();
         let imports =
-            SectorInfo::get_sector_import_rates(sector, planets, state, world.item_count).to_vec();
+            SectorInfo::with_sector_import_rates(sector, planets, state, world.item_count, <[f32]>::to_vec);
         {
-            let info = &mut planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut().info;
+            let info = planets[sector.planet as usize].sectors[sector.id as usize].borrow().info.clone();
+            let mut info = info.borrow_mut();
             for item in &world.items {
                 let imported_per_frame = imports[item.id() as usize] / 60.0;
                 if imported_per_frame > 0.0 {
@@ -312,8 +313,8 @@ impl LandingPadBuild {
         self.config.as_ref().is_some_and(|item| {
             sector.has_base(state)
                 && Some(sector.key) != state.rules.borrow().sector
-                && sector.info.has_export(item.id())
-                && sector.info.destination != state.rules.borrow().sector
+                && sector.info.borrow().has_export(item.id())
+                && sector.info.borrow().destination != state.rules.borrow().sector
         })
     }
     pub fn accept_item(&self) -> bool {
@@ -357,8 +358,8 @@ impl LandingPadBuild {
         );
         if state.is_campaign() && !Self::is_fake(building, state) {
             let sector = state.rules.borrow().sector.unwrap();
-            planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut()
-                .info
+            planets[sector.planet as usize].sectors[sector.id as usize].borrow()
+                .info.borrow_mut()
                 .import_cooldown_timers
                 .insert(item, 0.0);
         }

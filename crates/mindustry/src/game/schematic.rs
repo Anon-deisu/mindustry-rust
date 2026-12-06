@@ -1,10 +1,15 @@
 // Source: core/src/mindustry/game/Schematic.java
+use super::{SchematicMap, SchematicSeq};
 use crate::{ctype::ContentRef, io::type_io::Object, type_::{ItemSeq, ItemStore}, world::BlockStore};
 use std::{
     collections::HashMap,
+    cell::RefCell,
+    rc::Rc,
     io,
     path::{Path, PathBuf},
 };
+
+pub type StileRef = Rc<RefCell<Stile>>;
 
 #[derive(Clone, Debug)]
 pub struct Stile {
@@ -35,9 +40,9 @@ impl Stile {
 
 #[derive(Clone, Debug)]
 pub struct Schematic {
-    pub tiles: Vec<Stile>,
-    pub labels: Vec<String>,
-    pub tags: HashMap<String, String>,
+    pub tiles: SchematicSeq<StileRef>,
+    pub labels: SchematicSeq<String>,
+    pub tags: SchematicMap,
     pub width: i32,
     pub height: i32,
     pub file: Option<PathBuf>,
@@ -45,9 +50,20 @@ pub struct Schematic {
 }
 impl Schematic {
     pub fn new(tiles: Vec<Stile>, tags: HashMap<String, String>, width: i32, height: i32) -> Self {
+        Self::from_shared(
+            tiles.into_iter().map(|tile| Rc::new(RefCell::new(tile))).collect(),
+            tags.into(),
+            width,
+            height,
+        )
+    }
+    /// The Java constructor retains the supplied Seq and StringMap objects.
+    pub fn from_shared(
+        tiles: SchematicSeq<StileRef>, tags: SchematicMap, width: i32, height: i32,
+    ) -> Self {
         Self {
             tiles,
-            labels: Vec::new(),
+            labels: SchematicSeq::new(),
             tags,
             width,
             height,
@@ -58,11 +74,13 @@ impl Schematic {
     /// `production` returns PowerGenerator.getDisplayedPowerProduction, or 0 for other blocks.
     pub fn power_production(&self, mut production: impl FnMut(&ContentRef) -> f32) -> f32 {
         self.tiles
+            .borrow()
             .iter()
-            .fold(0.0, |sum, tile| sum + production(&tile.block))
+            .fold(0.0, |sum, tile| sum + production(&tile.borrow().block))
     }
     pub fn power_consumption(&self, blocks: &BlockStore) -> f32 {
-        self.tiles.iter().fold(0.0, |sum, tile| {
+        self.tiles.borrow().iter().fold(0.0, |sum, tile| {
+            let tile = tile.borrow();
             sum + blocks
                 .resolve(&tile.block)
                 .cons_power
@@ -72,38 +90,34 @@ impl Schematic {
     }
     pub fn requirements(&self, blocks: &BlockStore, items: &ItemStore) -> ItemSeq {
         let mut requirements = ItemSeq::new(items.len());
-        for tile in &self.tiles {
+        for tile in self.tiles.borrow().iter() {
+            let tile = tile.borrow();
             requirements.add_stacks(&blocks.resolve(&tile.block).requirements, |item| items.resolve(item).id());
         }
         requirements
     }
     pub fn has_core(&self, is_core: impl Fn(&ContentRef) -> bool) -> bool {
-        self.tiles.iter().any(|tile| is_core(&tile.block))
+        self.tiles.borrow().iter().any(|tile| is_core(&tile.borrow().block))
     }
     pub fn find_core(
         &self,
         is_core: impl Fn(&ContentRef) -> bool,
     ) -> Result<ContentRef, &'static str> {
         self.tiles
+            .borrow()
             .iter()
-            .find(|tile| is_core(&tile.block))
-            .map(|tile| tile.block.clone())
+            .find(|tile| is_core(&tile.borrow().block))
+            .map(|tile| tile.borrow().block.clone())
             .ok_or("Schematic is missing a core!")
     }
-    pub fn name(&self) -> &str {
-        self.tags
-            .get("name")
-            .map(String::as_str)
-            .unwrap_or("unknown")
+    pub fn name(&self) -> String {
+        self.tags.borrow().get("name").cloned().unwrap_or_else(|| "unknown".into())
     }
-    pub fn description(&self) -> &str {
-        self.tags
-            .get("description")
-            .map(String::as_str)
-            .unwrap_or("")
+    pub fn description(&self) -> String {
+        self.tags.borrow().get("description").cloned().unwrap_or_default()
     }
-    pub fn steam_id(&self) -> Option<&str> {
-        self.tags.get("steamid").map(String::as_str)
+    pub fn steam_id(&self) -> Option<String> {
+        self.tags.borrow().get("steamid").cloned()
     }
     pub fn add_steam_id(
         &mut self,
@@ -120,10 +134,10 @@ impl Schematic {
         self.tags.remove("steamid");
         save(self)
     }
-    pub fn steam_title(&self) -> &str {
+    pub fn steam_title(&self) -> String {
         self.name()
     }
-    pub fn steam_description(&self) -> &str {
+    pub fn steam_description(&self) -> String {
         self.description()
     }
     pub fn steam_tag(&self) -> &'static str {

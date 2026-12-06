@@ -1,83 +1,90 @@
 {
-  "snapshot": "diagnostic124b",
+  "snapshot": "diagnostic125d",
   "executable": "Mindustry.exe",
-  "sha256": "b8aa0bc80a366821f7d3cc25900d6de714f43ed4786003ee804fe39c2e510475",
-  "source_snapshot": "diagnostic124b-src",
-  "source_manifest": "target/verification/diagnostic124b-src.json",
-  "source_manifest_sha256": "98ffb2adc1ce4f35cd31d63df60287f3339daec72ed442e56e280abcf829efd7",
-  "source_files": 1890,
-  "previous_snapshot": "diagnostic123g",
-  "previous_sha256": "ac99ee0ce445f3d6facc41e856bc065fb128b44535d2d003254dff91745a4da4",
-  "previous_artifact_record": "target/verification/root-artifact-123g.json",
+  "sha256": "eeb3fbd0a74eb61c980d18e4b605ef8a7224b5147afd5a437849bc3353fa4d63",
+  "source_snapshot": "diagnostic125d-src",
+  "source_manifest": "target/verification/diagnostic125d-src.json",
+  "source_manifest_sha256": "944205a453ccb421f2d1b5bf4d94df40c20b9ca5950a2144210fab17762aff7b",
+  "source_files": 1902,
+  "previous_snapshot": "diagnostic124b",
+  "previous_sha256": "b8aa0bc80a366821f7d3cc25900d6de714f43ed4786003ee804fe39c2e510475",
+  "previous_artifact_record": "target/verification/root-artifact-124b.json",
   "launcher": "Play-Mindustry.cmd",
   "assets": "target/assets",
-  "updated_utc": "2026-12-06T08:44:56.038772+00:00",
+  "updated_utc": "2026-12-06T10:41:56.226489+00:00",
   "verification": [
-    "target/verification/build124b-evidence.json",
-    "target/verification/build124b-reuse-proof.json",
-    "target/verification/root-native124b-acceptance.json",
-    "target/verification/native124b-console/acceptance.json",
-    "target/verification/native124b-console/read/run.json",
-    "target/verification/native124b-console/mutations/run.json"
+    "target/verification/check125d-evidence.json",
+    "target/verification/build125d-evidence.json",
+    "target/verification/build125d-server-evidence.json",
+    "target/verification/root-native125d-acceptance.json"
   ],
-  "build_scope": "124a workspace/desktop/server builds passed.124b rebuilt desktop for its ordinary F8 parser entry; identical core/server source reuses124a checks and server binary, as recorded in build124b-reuse-proof.json.",
-  "verified_scope": "Live state/rules/player/unit/ItemStack read returned actual values. Rules buildSpeedMultiplier changed to1.25,read via newly fetched Rules,and restored to1. Mutating retained bannedBlocks set is visible via a newly fetched Rules.bannedBlocks handle; prior membership restored synchronously. Items.copper publicid changed0->1000,read through fresh builtin receiver,and restored0 before simulation continued. Constructed native ConfigEvent Object::Unit payload retains real playerUnit; modifying its flag is visible through Vars.player.unit and restores synchronously. The event was not fired. Core item-module read,Unit.type andItemStack.item child paths returned copper200,alpha,copper.",
+  "build_scope": "Fixed125d workspace check, desktop and server builds all completed with zero errors.",
+  "verified_scope": "FreshGroundZero real mining, Research dialog navigation, Pause Abandon confirmation, canonical core loss, save before lossUI, delayed loss dialog and Continue to actualPlanetDialog passed. Same actualsector save changes nocoresfalse/core-shard/sectorsLost0 to nocorestrue/air/sectorsLost1. Separate actual research purchase spends10copper(29to19), unlocks MechanicalDrill, displays original icon notification and persists unlock/requirements afterSaveAndQuit. 125a historical native Rules iterators/callbacks,ItemSeq Json roundtrip and realUI-created Schematic shared metadata/file-save passed. 125c historical native Sector public accessors, actualUniverse light,near/Info shared references and iterator passed. 125dworkspace/desktop/server build completed0errors.",
   "verified": [
-    "Live state/rules/player/unit/ItemStack read returned actual values.",
-    "Rules buildSpeedMultiplier changed to1.25,read via newly fetched Rules,and restored to1.",
-    "Mutating retained bannedBlocks set is visible via a newly fetched Rules.bannedBlocks handle; prior membership restored synchronously.",
-    "Items.copper publicid changed0->1000,read through fresh builtin receiver,and restored0 before simulation continued.",
-    "Constructed native ConfigEvent Object::Unit payload retains real playerUnit; modifying its flag is visible through Vars.player.unit and restores synchronously. The event was not fired.",
-    "Core item-module read,Unit.type andItemStack.item child paths returned copper200,alpha,copper."
+    "FreshGroundZero real mining, Research dialog navigation, Pause Abandon confirmation, canonical core loss, save before lossUI, delayed loss dialog and Continue to actualPlanetDialog passed.",
+    "Same actualsector save changes nocoresfalse/core-shard/sectorsLost0 to nocorestrue/air/sectorsLost1.",
+    "Separate actual research purchase spends10copper(29to19), unlocks MechanicalDrill, displays original icon notification and persists unlock/requirements afterSaveAndQuit.",
+    "125a historical native Rules iterators/callbacks,ItemSeq Json roundtrip and realUI-created Schematic shared metadata/file-save passed.",
+    "125c historical native Sector public accessors, actualUniverse light,near/Info shared references and iterator passed.",
+    "125dworkspace/desktop/server build completed0errors."
   ],
   "scope_limits": [
-    "Only named methods/fields were exercised; full Java child API,all Rules collections,all public Content categories andevent listeners are not accepted by this run.",
-    "Set.copy semantics were source-read only,not included in the executed set expression.",
-    "Publicid mutation used only getters while temporarily changed; transport/storage APIs were not called with temporaryid.",
-    "123f Console remains NOT_SENT historical evidence;124b actual successes do not rewrite that history.",
-    "123g save-reset-load and Join regression remain historical evidence;124b loaded that real saved game for Console checks.",
-    "Whole-game fidelity and all mod APIs remain incomplete."
+    "No zero-cost successor automatic unlock runtime pass.",
+    "No exact synchronous observer ordering or timer numerical measurement.",
+    "SavePlanetStats pending action remains in stderr;GameOver SaveWrite actually persisted sectorsLost1.",
+    "Historical Console scopes retain their actual125a/125c versions; no fullAPI or whole-game completion claim.",
+    "Multiple-unlock aggregation,available-sector toast,and fullcampaign progression remain unverified."
   ],
-  "actual_console_outputs": [
-    "READ wave=1 speed=1 player=0 unit=296 stack=0",
-    "SCALAR seen=1.25 restored=1",
-    "SET seen=true restored=true",
-    "CONTENT seen=1000 restored=0 name=copper",
-    "UNIT id=296 seen=1234 restored=true",
-    "CHILD copper=200 type=alpha stackItem=copper"
-  ],
-  "root_acceptance_record": "target/verification/root-native124b-acceptance.json",
-  "root_acceptance_record_sha256": "3ff3a01c6e7892bc36b053d9a3e007cf7267ea6dc6f103e5c2eee32283621495",
-  "root_visual_approval": true,
-  "root_visual_approval_scope": "Six actual124b Console result captures and the exact named-field scope in the acceptance record.",
-  "native_runs": {
-    "read": {
-      "pid": 39604,
-      "frames": 345,
-      "exit_code": 0,
-      "record": "target/verification/native124b-console/read/run.json",
-      "record_sha256": "dfa0da83009f55a39b75083d15914132da36f4da625e174de873ef7aaa1bc999"
+  "root_acceptance_record": "target/verification/root-native125d-acceptance.json",
+  "root_acceptance_record_sha256": "b83c111b71a127608659bd2b6f6e77f07427149f71acb3c064c6816a6fbbfb5e",
+  "versioned_native_acceptance": {
+    "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+    "accepted_utc": "2026-12-06T10:40:31.272561+00:00",
+    "snapshot": "diagnostic125d",
+    "source_snapshot": "target\\verification\\diagnostic125d-src",
+    "source_manifest_sha256": "944205a453ccb421f2d1b5bf4d94df40c20b9ca5950a2144210fab17762aff7b",
+    "source_files_verified": 1902,
+    "desktop_sha256": "eeb3fbd0a74eb61c980d18e4b605ef8a7224b5147afd5a437849bc3353fa4d63",
+    "native_campaign_record": "target\\verification\\native125-campaign\\acceptance125d.json",
+    "native_campaign_sha256": "4edc9396f0b27e6ca31f94da2912acf24ba25ee08907daab39011abf029cab97",
+    "native_records": {
+      "target\\verification\\native125-campaign\\campaign125d\\acceptance.json": "b7694af6314d44f84aa5a6b655fe2bdaa10a60f7964644528d269ab051949dc7",
+      "target\\verification\\native125-campaign\\research125d-selected\\acceptance.json": "7feeda3d73db475069af9e00894658e747a26d13a749472ce141954a422819e3"
     },
-    "mutations": {
-      "pid": 50164,
-      "frames": 720,
-      "exit_code": 0,
-      "record": "target/verification/native124b-console/mutations/run.json",
-      "record_sha256": "ee5dc3a2d61341fd8bd35c80c99d0332e0de79541c679541432df30dd34eeaea"
-    }
+    "historical_native_records": {
+      "target\\verification\\native125-prep\\acceptance125a.json": "9a607f0e73eb525df1138a00d6e004e799d5d07cadf6740fb6cefa05fd64dc0b",
+      "target\\verification\\native125-prep\\acceptance125c-sector.json": "dc359fde2e1f3bd04b9e6a92a68608a58d1ad31b26539b569a2522a95e22a8ab"
+    },
+    "verified": [
+      "FreshGroundZero real mining, Research dialog navigation, Pause Abandon confirmation, canonical core loss, save before lossUI, delayed loss dialog and Continue to actualPlanetDialog passed.",
+      "Same actualsector save changes nocoresfalse/core-shard/sectorsLost0 to nocorestrue/air/sectorsLost1.",
+      "Separate actual research purchase spends10copper(29to19), unlocks MechanicalDrill, displays original icon notification and persists unlock/requirements afterSaveAndQuit.",
+      "125a historical native Rules iterators/callbacks,ItemSeq Json roundtrip and realUI-created Schematic shared metadata/file-save passed.",
+      "125c historical native Sector public accessors, actualUniverse light,near/Info shared references and iterator passed.",
+      "125dworkspace/desktop/server build completed0errors."
+    ],
+    "scope_limits": [
+      "No zero-cost successor automatic unlock runtime pass.",
+      "No exact synchronous observer ordering or timer numerical measurement.",
+      "SavePlanetStats pending action remains in stderr;GameOver SaveWrite actually persisted sectorsLost1.",
+      "Historical Console scopes retain their actual125a/125c versions; no fullAPI or whole-game completion claim.",
+      "Multiple-unlock aggregation,available-sector toast,and fullcampaign progression remain unverified."
+    ],
+    "root_review": "Root directly viewed actual lossUI,PlanetDialog return,Research,MechanicalDrill unlock notification,125aConsole results and125cSector results; independently verified1902sources and actualcampaign/run/save/readback/capture evidence hashes.",
+    "current_root_not_yet_replaced": true,
+    "user_settings_unchanged": true
   },
-  "user_settings_unchanged": true,
-  "console_native_acceptance": "ACTUAL_124B_SIX_COMMAND_READ_AND_REVERSIBLE_MUTATIONS_ACCEPTED",
-  "historical_console_scope": "123f/123g Console NOT_SENT records remain unchanged;124b is the first recorded native success for these six commands.",
-  "historical_save_load_and_join": "123g save-reset-load restored Quasar IDs297..301 and opened the Join page.124b loaded that real saved scene for Console checks; no new124b Join/save claim.",
+  "root_visual_approval": true,
+  "root_visual_approval_scope": "Only the observations and original runtime versions named in the linked root acceptance record.",
   "historical_records": {
+    "root-native124b-acceptance.json": "3ff3a01c6e7892bc36b053d9a3e007cf7267ea6dc6f103e5c2eee32283621495",
     "root-native123g-acceptance.json": "0a45336baafd2b3cc3565d57049a148cd2df2dff8ea9dc6578fb4d9b917a866b",
-    "root-visual-supplement122.json": "7c9cf681f5ffc9f04aeebb8f1a6143c4c525145b23187ef0caefd0111480ec6b",
     "root-visual-supplement123.json": "a4599dc7c30205056e608a35272d34bc51faec43eed18fed436e069fe43833e4"
   },
+  "historical_scope": "Prior124b Console expressions,123g Quasar save/load and Join, and older visual records keep their original versions. Current campaign observations do not establish complete campaign parity.",
   "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
-  "installed_root_sha256": "b8aa0bc80a366821f7d3cc25900d6de714f43ed4786003ee804fe39c2e510475",
-  "installed_utc": "2026-12-06T08:46:55.534785+00:00",
-  "prepared_record": "target/verification/delivery124b/root-artifact-124b.prepared.json",
-  "prepared_record_sha256": "bbae808dae45670f2288508290050b01bb9d01283f2903cb565044f7e931499a"
+  "installed_root_sha256": "eeb3fbd0a74eb61c980d18e4b605ef8a7224b5147afd5a437849bc3353fa4d63",
+  "installed_utc": "2026-12-06T10:43:21.335859+00:00",
+  "prepared_record": "target/verification/delivery125d/root-artifact-125d.prepared.json",
+  "prepared_record_sha256": "1745cd0b46bea69dd7b154e6bbc5ace8097c9c4e0c35acda7ae853b9c73368aa"
 }

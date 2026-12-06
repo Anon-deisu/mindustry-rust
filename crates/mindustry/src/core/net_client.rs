@@ -409,8 +409,17 @@ impl NetClient {
         winner: crate::TeamId,
         schedule_restart: impl FnOnce(f32, crate::TeamId),
     ) {
-        logic.state.stats.waves_lasted = logic.state.wave;
-        logic.state.won = logic.players.player(local_player).team == winner;
+        self.game_over_state(&mut logic.state, logic.players.player(local_player).team, winner, schedule_restart);
+    }
+    pub fn game_over_state(
+        &mut self,
+        state: &mut crate::game::GameState,
+        player_team: crate::TeamId,
+        winner: crate::TeamId,
+        schedule_restart: impl FnOnce(f32, crate::TeamId),
+    ) {
+        state.stats.waves_lasted = state.wave;
+        state.won = player_team == winner;
         schedule_restart(60.0 * 3.0, winner);
         self.set_quiet();
     }

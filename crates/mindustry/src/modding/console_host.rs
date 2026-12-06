@@ -36,9 +36,33 @@ pub enum HostObject {
     EventClass(&'static str),
     FloorChange(crate::game::event_type::TileFloorChangeEvent),
     OverlayChange(crate::game::event_type::TileOverlayChangeEvent),
+    SchematicClass,
+    SchematicTileClass,
+    SchematicCollection(super::console_schematic_collections::SchematicCollectionObject),
+    SchematicTile(crate::game::schematic::StileRef),
+    ItemSeqIterator(super::console_item_seq_iterator::ItemSeqIterator),
+    JsonClass,
+    Json(super::console_json_host::SharedJson),
+    JsonWriterClass,
+    JsonWriter(super::console_json_host::SharedJsonWriter),
+    StringWriterClass,
+    StringWriter(super::console_json_host::SharedStringWriter),
+    JsonOutputTypeClass,
+    JsonOutputType(super::console_json_host::JsonOutputType),
+    JsonValueClass,
+    JsonValue(super::console_json_value::SharedJsonValue),
+    JsonValueTypeClass,
+    JsonValueType(super::console_json_value::JsonValueType),
+    JsonReaderClass,
+    JsonReader(super::console_json_value::SharedJsonReader),
+    JsonValueIterator(super::console_json_value::SharedJsonIterator),
     ItemSeqClass,
     ItemSeq(super::console_item_seq_host::SharedItemSeq),
     RuleCollection(super::console_rule_children::RuleCollectionObject),
+    SectorChild(super::console_sector_children::SectorChildObject),
+    RuleIterator(super::console_rule_iterators::RuleIteratorObject),
+    RuleEntry(super::console_rule_iterators::RuleEntryObject),
+    RuleSequence(super::console_rule_iterators::RuleSequenceObject),
     ItemStackClass,
     ItemStack(crate::type_::ItemStackRef),
     ItemStackArray(crate::type_::ItemStackArrayRef),
@@ -73,8 +97,23 @@ impl HostObject {
             Self::EventField(v) => v.identity_key(),
             Self::Bullet(v) => format!("bullet:{}", v.allocation_id()),
             Self::CommandPosition(v) => format!("vec2:{}", std::rc::Rc::as_ptr(v) as usize),
+            Self::ItemSeqIterator(v) => v.identity_key(),
+            Self::Json(v) => v.identity_key(),
+            Self::JsonWriter(v) => v.identity_key(),
+            Self::StringWriter(v) => v.identity_key(),
+            Self::JsonOutputType(v) => format!("jsonoutputtype:{}", v.name()),
+            Self::JsonValue(v) => v.identity_key(),
+            Self::JsonValueType(v) => v.identity_key(),
+            Self::JsonReader(v) => v.identity_key(),
+            Self::JsonValueIterator(v) => v.identity_key(),
             Self::ItemSeq(v) => format!("itemseq:{}", v.allocation_id()),
             Self::RuleCollection(v) => v.identity_key(),
+            Self::SchematicCollection(v) => v.identity_key(),
+            Self::SchematicTile(v) => format!("stile:{}", std::rc::Rc::as_ptr(v) as usize),
+            Self::SectorChild(v) => v.identity_key(),
+            Self::RuleIterator(v) => v.identity_key(),
+            Self::RuleEntry(v) => v.identity_key(),
+            Self::RuleSequence(v) => v.identity_key(),
             Self::ItemStack(v) => format!("itemstack:{}", v.allocation_id()),
             Self::ItemStackArray(v) => format!("itemstackarray:{}", v.allocation_id()),
             Self::ItemStackList(v) => format!("itemstacklist:{}", std::rc::Rc::as_ptr(v) as usize),
@@ -122,8 +161,24 @@ impl HostObject {
             Self::EventClass(name) => super::console_event_objects::class_full_name(name).unwrap(),
             Self::FloorChange(_) => "mindustry.game.EventType.TileFloorChangeEvent",
             Self::OverlayChange(_) => "mindustry.game.EventType.TileOverlayChangeEvent",
+            Self::ItemSeqIterator(v) => v.class_name(),
+            Self::JsonClass | Self::Json(_) => "arc.util.serialization.Json",
+            Self::JsonWriterClass | Self::JsonWriter(_) => "arc.util.serialization.JsonWriter",
+            Self::StringWriterClass | Self::StringWriter(_) => "java.io.StringWriter",
+            Self::JsonOutputTypeClass | Self::JsonOutputType(_) => "arc.util.serialization.JsonWriter.OutputType",
+            Self::JsonValueClass | Self::JsonValue(_) => "arc.util.serialization.JsonValue",
+            Self::JsonValueTypeClass | Self::JsonValueType(_) => "arc.util.serialization.JsonValue.ValueType",
+            Self::JsonReaderClass | Self::JsonReader(_) => "arc.util.serialization.JsonReader",
+            Self::JsonValueIterator(v) => v.class_name(),
             Self::ItemSeqClass | Self::ItemSeq(_) => "mindustry.type.ItemSeq",
             Self::RuleCollection(v) => v.class_name(),
+            Self::SchematicClass => "mindustry.game.Schematic",
+            Self::SchematicTileClass | Self::SchematicTile(_) => "mindustry.game.Schematic.Stile",
+            Self::SchematicCollection(v) => v.class_name(),
+            Self::SectorChild(v) => v.class_name(),
+            Self::RuleIterator(v) => v.class_name(),
+            Self::RuleEntry(v) => v.class_name(),
+            Self::RuleSequence(_) => "arc.struct.Seq",
             Self::ItemStackClass | Self::ItemStack(_) => "mindustry.type.ItemStack",
             Self::ItemStackArray(_) => "mindustry.type.ItemStack[]",
             Self::ItemStackList(_) => "arc.struct.Seq",
@@ -156,6 +211,7 @@ impl HostObject {
             Self::Items(_) => "mindustry.world.modules.ItemModule",
             Self::Content(ContentValue::Block(_)) => "mindustry.world.Block",
             Self::Content(ContentValue::Unit(_)) => "mindustry.type.UnitType",
+            Self::Content(ContentValue::Other(key)) if key.content_type == ContentType::Planet => "mindustry.type.Planet",
             Self::Content(_) => "mindustry.ctype.UnlockableContent",
             Self::TechNode(_) => "mindustry.content.TechTree.TechNode",
         }
@@ -171,8 +227,20 @@ impl HostObject {
             Self::EventTypeClass => &["Trigger", "TileFloorChangeEvent", "TileOverlayChangeEvent"],
             Self::FloorChange(_) => &["tile", "previous", "floor"],
             Self::OverlayChange(_) => &["tile", "previous", "overlay"],
+            Self::JsonWriterClass => &["OutputType"],
+            Self::JsonOutputTypeClass => &["json", "javascript", "minimal"],
+            Self::JsonValueClass => super::console_json_value::class_fields(),
+            Self::JsonValue(v) => v.fields(),
+            Self::JsonValueTypeClass => super::console_json_value::type_class_fields(),
             Self::ItemSeq(_) => &["total"],
             Self::RuleCollection(v) => v.fields(),
+            Self::SchematicClass => &["Stile"],
+            Self::SchematicTile(_) => super::console_schematic_collections::tile_fields(),
+            Self::SchematicCollection(v) => v.fields(),
+            Self::SectorChild(v) => v.fields(),
+            Self::RuleIterator(_) => &[],
+            Self::RuleEntry(_) => &["key", "value"],
+            Self::RuleSequence(_) => &["size"],
             Self::ItemStackClass => &["empty"],
             Self::ItemStack(_) => &["item", "amount"],
             Self::ItemStackArray(_) => &["length"],
@@ -232,6 +300,10 @@ impl HostObject {
                 "rotation",
             ],
             Self::Tile(_) => &["x", "y", "build", "data"],
+            Self::Content(ContentValue::Other(key)) if key.content_type == ContentType::Planet => &[
+                "id", "name", "localizedName", "description", "details", "alwaysUnlocked",
+                "techNode", "hidden", "sectors",
+            ],
             Self::Content(_) => &[
                 "id",
                 "name",
@@ -294,9 +366,27 @@ impl HostObject {
             Self::Bullet(_) => &["rotation", "isAdded"],
             Self::Events => &["__run", "__on", "__remove", "__clear", "__fire"],
             Self::Trigger(_) => &["name", "ordinal"],
+            Self::ItemSeqIterator(v) => v.methods(),
+            Self::JsonClass | Self::JsonWriterClass | Self::StringWriterClass | Self::JsonReaderClass => &["<init>"],
+            Self::Json(v) => v.methods(),
+            Self::JsonWriter(v) => v.methods(),
+            Self::StringWriter(v) => v.methods(),
+            Self::JsonOutputType(_) => &["name", "ordinal", "toString", "quoteName", "quoteValue"],
+            Self::JsonValueClass => super::console_json_value::class_methods(),
+            Self::JsonValue(v) => v.methods(),
+            Self::JsonValueType(v) => v.methods(),
+            Self::JsonReader(v) => v.methods(),
+            Self::JsonValueIterator(v) => v.methods(),
             Self::ItemSeqClass => &["<init>"],
             Self::ItemSeq(value) => value.methods(),
             Self::RuleCollection(v) => v.methods(),
+            Self::SchematicClass | Self::SchematicTileClass => &["<init>"],
+            Self::SchematicTile(_) => super::console_schematic_collections::tile_methods(),
+            Self::SchematicCollection(v) => v.methods(),
+            Self::SectorChild(v) => v.methods(),
+            Self::RuleIterator(v) => v.methods(),
+            Self::RuleEntry(_) => &["toString"],
+            Self::RuleSequence(v) => v.methods(),
             Self::ItemStackClass => &["<init>", "with", "list", "mult", "copy"],
             Self::ItemStack(_) => &["set", "copy", "equals", "compareTo", "toString"],
             Self::ItemStackArray(_) => &["get", "set", "__references"],
@@ -320,7 +410,7 @@ impl HostObject {
                 "toTile",
             ],
             Self::Units => &["__closestCandidates", "__targetable", "__inFogTo"],
-            Self::State => &["isMenu", "isPlaying", "isPaused", "isCampaign"],
+            Self::State => &["isMenu", "isPlaying", "isPaused", "isCampaign", "getSector"],
             Self::Settings => &[
                 "getBool",
                 "getInt",
@@ -399,6 +489,9 @@ impl HostObject {
                 "unitStances",
                 "unitStance",
             ],
+            Self::Content(ContentValue::Other(key)) if key.content_type == ContentType::Planet => &[
+                "getContentType", "unlocked", "unlockedNow", "locked", "isHidden", "getSector",
+            ],
             Self::Content(_) => &[
                 "getContentType",
                 "unlocked",
@@ -438,8 +531,11 @@ pub(super) struct RuntimeParts<'a> {
 }
 pub(super) struct ScriptRuntimeServices<'a> {
     pub registry: &'a crate::content::ContentRegistry,
+    pub schematics: Option<&'a mut crate::game::SchematicsLibrary>,
+    pub schematic_errors: Option<&'a mut crate::ui::notifications::ErrorMessage>,
     pub planets: &'a mut [crate::type_::Planet],
     pub presets: &'a [crate::type_::SectorPreset],
+    pub universe: &'a crate::game::Universe,
     pub settings: &'a mut crate::arc::settings::Settings,
     pub net: &'a mut crate::net::Net,
     pub bundle: &'a crate::ui::bundle::Bundle,
@@ -525,8 +621,11 @@ impl ConsoleRuntime<'_, '_> {
             },
             services: ScriptRuntimeServices {
                 registry: self.services.registry,
+                schematics: self.services.schematics.as_deref_mut(),
+                schematic_errors: self.services.schematic_errors.as_deref_mut(),
                 planets: self.services.planets,
                 presets: self.services.presets,
+                universe: &*self.services.universe,
                 settings: self.services.settings,
                 net: self.services.net,
                 bundle: self.services.logic_text.bundle,
@@ -730,7 +829,13 @@ impl HostRuntime for CanonicalRuntime<'_> {
             "MenuResult" => HostObject::EventField(
                 super::console_event_objects::EventFieldObject::MenuResultClass,
             ),
+            "Json" => HostObject::JsonClass,
+            "JsonWriter" => HostObject::JsonWriterClass,
+            "StringWriter" => HostObject::StringWriterClass,
+            "JsonValue" => HostObject::JsonValueClass,
+            "JsonReader" => HostObject::JsonReaderClass,
             "ItemSeq" => HostObject::ItemSeqClass,
+            "Schematic" => HostObject::SchematicClass,
             "ItemStack" => HostObject::ItemStackClass,
             "Vars" => HostObject::Vars,
             "Core" => HostObject::Core,
@@ -751,7 +856,24 @@ impl HostRuntime for CanonicalRuntime<'_> {
         use HostObject::*;
         Ok(match receiver {
             RuleCollection(value) => value.get(name)?,
+            SchematicClass if name == "Stile" => object(SchematicTileClass),
+            SchematicCollection(value) => value.get(name)?,
+            SchematicTile(value) => super::console_schematic_collections::tile_get(value, name)?,
+            SectorChild(value) => value.get(self, name)?,
+            RuleIterator(value) => value.get(name)?,
+            RuleEntry(value) => value.get(name)?,
+            RuleSequence(value) => value.get(name)?,
+            Json(value) => value.get(name)?,
+            JsonWriter(value) => value.get(name)?,
+            StringWriter(value) => value.get(name)?,
+            JsonWriterClass if name == "OutputType" => object(JsonOutputTypeClass),
+            JsonOutputTypeClass => super::console_json_host::output_class_get(name)?,
+            JsonValueClass => super::console_json_value::class_get(name)?,
+            JsonValue(value) => value.get(name)?,
+            JsonValueTypeClass => super::console_json_value::type_class_get(name)?,
             ItemSeq(value) => value.get(name)?,
+            EventField(super::console_event_objects::EventFieldObject::Rules(rules))
+                if name == "sector" => self.sector_key_value(rules.borrow().sector),
             EventField(value) => value.get(name)?,
             CommandPosition(reference) => {
                 let value = reference.borrow();
@@ -931,7 +1053,28 @@ impl HostRuntime for CanonicalRuntime<'_> {
         use HostObject::*;
         match receiver {
             RuleCollection(field) => return field.set(name, value),
+            SchematicCollection(field) => return field.set(name, value),
+            SchematicTile(tile) => return super::console_schematic_collections::tile_set(tile, name, value),
+            SectorChild(field) => return field.set(name, value),
+            RuleIterator(field) => return field.set(name, value),
+            RuleEntry(field) => return field.set(name, value),
+            RuleSequence(field) => return field.set(name, value),
+            Json(receiver) => return receiver.set(name, value),
+            JsonWriter(receiver) => return receiver.set(name, value),
+            StringWriter(receiver) => return receiver.set(name, value),
+            JsonValue(receiver) => return receiver.set(name, value),
             ItemSeq(sequence) => return sequence.set(name, value),
+            EventField(super::console_event_objects::EventFieldObject::Rules(rules))
+                if name == "sector" => {
+                rules.borrow_mut().sector = match value {
+                    HostValue::Null => None,
+                    HostValue::Object(EventField(
+                        super::console_event_objects::EventFieldObject::Sector(sector),
+                    )) => Some(sector.key()),
+                    _ => return Err(error("Rules.sector expects Sector or null")),
+                };
+                return Ok(());
+            }
             EventField(field) => return field.set(name, value),
             CommandPosition(reference) => {
                 let mut target = reference.borrow_mut();
@@ -1050,6 +1193,10 @@ impl HostRuntime for CanonicalRuntime<'_> {
         if let RuleCollection(value) = receiver {
             return value.call(self, name, args);
         }
+        if let RuleIterator(value) = receiver {
+            if name != "toString" { return value.call(self, name, args); }
+        }
+        if let RuleSequence(value) = receiver { return value.call(self, name, args); }
         if name == "toString" {
             return self.to_string(receiver).map(s);
         }
@@ -1062,11 +1209,32 @@ impl HostRuntime for CanonicalRuntime<'_> {
                 }
                 Ok(nullable(self.logic.units.unit_ref(*value.borrow()), Unit))
             }
+            SchematicClass | SchematicTileClass => self.schematic_class_call(receiver, name, args),
+            SchematicCollection(value) => value.call(name, args),
+            SchematicTile(value) => super::console_schematic_collections::tile_call(value, name, args),
+            SectorChild(value) => value.call(self, name, args),
+            ItemSeqIterator(value) => value.call(name, args),
+            JsonClass => super::console_json_host::json_class_call(self, name, args),
+            Json(value) => value.call(self, name, args),
+            JsonWriterClass => super::console_json_host::writer_class_call(self, name, args),
+            JsonWriter(value) => value.call(self, name, args),
+            StringWriterClass => super::console_json_host::string_writer_class_call(self, name, args),
+            StringWriter(value) => value.call(self, name, args),
+            JsonOutputType(value) => super::console_json_host::output_call(*value, name, args),
+            JsonValueClass => super::console_json_value::class_call(name, args),
+            JsonValue(value) => value.call(name, args),
+            JsonValueType(value) => value.call(name, args),
+            JsonReaderClass => super::console_json_value::reader_class_call(name, args),
+            JsonReader(value) => value.call(name, args),
+            JsonValueIterator(value) => value.call(name, args),
             ItemSeqClass => super::console_item_seq_host::class_call(self, name, args),
             ItemSeq(value) => value.call(self, name, args),
             EventField(super::console_event_objects::EventFieldObject::Schematic(value))
                 if super::console_schematic_host::SCHEMATIC_RUNTIME_METHODS.contains(&name) =>
                 self.schematic_call(value, name, args),
+            EventField(super::console_event_objects::EventFieldObject::Sector(value))
+                if super::console_sector_children::SECTOR_NEAR_METHODS.contains(&name) =>
+                self.sector_near_call(value, name, args),
             EventField(super::console_event_objects::EventFieldObject::Sector(value))
                 if super::console_sector_host::SECTOR_RUNTIME_METHODS.contains(&name) =>
                 self.sector_call(value, name, args),
@@ -1176,6 +1344,12 @@ impl HostRuntime for CanonicalRuntime<'_> {
                 "isPlaying" => b(self.logic.state.is_playing()),
                 "isPaused" => b(self.logic.state.is_paused()),
                 "isCampaign" => b(self.logic.state.is_campaign()),
+                "getSector" => {
+                    if !args.is_empty() {
+                        return Err(error("GameState.getSector expects no arguments"));
+                    }
+                    self.sector_key_value(self.logic.state.get_sector())
+                }
                 _ => return Err(missing(receiver, name)),
             }),
             Net => Ok(match name {
@@ -1214,13 +1388,44 @@ impl HostRuntime for CanonicalRuntime<'_> {
 }
 
 impl CanonicalRuntime<'_> {
+    /// Rules stores the original sector locator; Java sees the existing Sector
+    /// allocation held by its owning Planet, including in saved/campaign state.
+    pub(super) fn sector_key_value(&self, key: Option<crate::type_::SectorId>) -> HostValue {
+        nullable(key, |key| {
+            let planet = self.services.planets.iter()
+                .find(|planet| planet.declaration_key().id == key.planet).unwrap();
+            HostObject::EventField(super::console_event_objects::EventFieldObject::Sector(
+                planet.sector_ref(key.id),
+            ))
+        })
+    }
+
     fn to_string(&mut self, receiver: &HostObject) -> Result<String, HostError> {
         use crate::arc::util::floating_decimal::float_to_java_string;
         use HostObject::*;
         Ok(match receiver {
+            ItemSeqIterator(value) => value.display_string(),
+            Json(value) => value.display_string(),
+            JsonWriter(value) => value.display_string(),
+            StringWriter(value) => value.text(),
+            JsonOutputType(value) => value.name().to_owned(),
+            JsonValue(value) => string(&value.call("toString", &[])?)?.to_owned(),
+            JsonValueType(value) => value.name().to_owned(),
+            JsonReader(value) => value.display_string(),
+            JsonValueIterator(value) => value.display_string(),
+            JsonClass | JsonWriterClass | StringWriterClass | JsonOutputTypeClass
+            | JsonValueClass | JsonValueTypeClass | JsonReaderClass => receiver.class_name().to_owned(),
             ItemSeq(value) => value.to_java_string(self)?,
             ItemSeqClass => "mindustry.type.ItemSeq".to_owned(),
+            SchematicClass => "mindustry.game.Schematic".to_owned(),
+            SchematicTileClass => "mindustry.game.Schematic$Stile".to_owned(),
+            SchematicTile(value) => super::console_schematic_collections::tile_to_string(value),
+            SchematicCollection(value) => value.to_string(", ", true),
             RuleCollection(value) => value.display_string(self, ", ", true)?,
+            SectorChild(value) => value.display_string(self),
+            RuleIterator(value) => value.identity_key(),
+            RuleEntry(value) => value.text(self)?,
+            RuleSequence(value) => value.text(self)?,
             Content(_)
             | ItemStack(_)
             | ItemStackArray(_)

@@ -44,12 +44,14 @@ impl Schematics {
             let source = input.borrow();
             let (ox, oy) = (source.width / 2, source.height / 2);
             let mut output = Schematic::new(
-                source.tiles.clone(),
+                source.tiles.borrow().iter().map(|tile| tile.borrow().copy()).collect(),
                 HashMap::new(),
                 source.height,
                 source.width,
             );
-            for tile in &mut output.tiles {
+            drop(source);
+            for tile in output.tiles.borrow().iter() {
+                let mut tile = tile.borrow_mut();
                 let mut plan = BuildPlan {
                     block: Some(tile.block.clone()),
                     config: Some(Rc::new(tile.config.clone())),
@@ -77,14 +79,13 @@ impl Schematics {
                 tile.y = (World::to_tile(wy - block.offset) + oy) as i16;
                 tile.rotation = (tile.rotation as i32 + direction).rem_euclid(4) as i8;
             }
-            drop(source);
             input = Rc::new(RefCell::new(output));
         }
         Ok(input)
     }
 
     pub fn place<E: From<std::io::Error>>(
-        schematic: &Schematic,
+        schematic: &SchematicHandle,
         world: &mut World,
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
@@ -101,8 +102,15 @@ impl Schematics {
             &UnitFrameContext<'_, '_>,
         ) -> Result<(), E>,
     ) -> Result<(), E> {
-        let (ox, oy) = (x - schematic.width / 2, y - schematic.height / 2);
-        for tile in &schematic.tiles {
+        let (ox, oy, tiles) = {
+            let schematic = schematic.borrow();
+            (x - schematic.width / 2, y - schematic.height / 2, schematic.tiles.clone())
+        };
+        let mut tile_index = 0;
+        while tile_index < tiles.len() {
+            let reference = tiles.get(tile_index);
+            tile_index += 1;
+            let tile = reference.borrow();
             let (x, y) = (tile.x as i32 + ox, tile.y as i32 + oy);
             let visibility = crate::core::logic::frame_build_visibility(world, frame);
             let environment =
@@ -122,25 +130,29 @@ impl Schematics {
             {
                 continue;
             }
+            let block = tile.block.clone();
+            let rotation = tile.rotation;
+            drop(tile);
             let building = world.set_block_ref(
                 x,
                 y,
-                tile.block.clone(),
+                block,
                 team,
-                tile.rotation as i32,
+                rotation as i32,
                 combat,
                 access,
                 frame,
             )?;
             if let Some(building) = building {
-                configure(world, building, &tile.config, access, frame)?;
+                let config = reference.borrow().config.clone();
+                configure(world, building, &config, access, frame)?;
             }
         }
         Ok(())
     }
 
     pub fn place_loadout<E: From<std::io::Error>>(
-        schematic: &Schematic,
+        schematic: &SchematicHandle,
         world: &mut World,
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
@@ -157,30 +169,40 @@ impl Schematics {
             &UnitFrameContext<'_, '_>,
         ) -> Result<(), E>,
     ) -> Result<(), E> {
-        let core = schematic
-            .tiles
+        let source_tiles = schematic.borrow().tiles.clone();
+        let core = source_tiles
+            .borrow()
             .iter()
             .find(|tile| {
-                world.resolve_block(&tile.block)
+                world.resolve_block(&tile.borrow().block)
                     .flags
                     .contains(&BlockFlag::Core)
             })
+            .cloned()
             .expect("Loadout schematic has no core tile!");
-        let (ox, oy) = (x - core.x as i32, y - core.y as i32);
-        let mut tiles: Vec<_> = schematic.tiles.iter().collect();
+        let (ox, oy) = {
+            let core = core.borrow();
+            (x - core.x as i32, y - core.y as i32)
+        };
+        // Java explicitly copies this Seq before sorting; its Stiles stay shared.
+        let mut tiles = source_tiles.borrow().clone();
         tiles.sort_by_key(|tile| {
-            world.resolve_block(&tile.block)
+            world.resolve_block(&tile.borrow().block)
                 .schematic_priority
                 .wrapping_neg()
         });
-        for tile in tiles {
+        for reference in tiles {
+            let tile = reference.borrow();
             let (x, y) = (tile.x as i32 + ox, tile.y as i32 + oy);
             if world.tile(x, y).is_none() {
                 continue;
             }
             let block = world.resolve_block(&tile.block);
-            if check && !block.flags.contains(&BlockFlag::Core) {
-                let (size, offset) = (block.size, block.size_offset);
+            let (is_core, size, offset) = (
+                block.flags.contains(&BlockFlag::Core), block.size, block.size_offset,
+            );
+            drop(tile);
+            if check && !is_core {
                 for dx in 0..size {
                     for dy in 0..size {
                         let (wx, wy) = (x + dx + offset, y + dy + offset);
@@ -193,17 +215,22 @@ impl Schematics {
                     }
                 }
             }
+            let (block, rotation) = {
+                let tile = reference.borrow();
+                (tile.block.clone(), tile.rotation)
+            };
             if let Some(building) = world.set_block_ref(
                 x,
                 y,
-                tile.block.clone(),
+                block,
                 team,
-                tile.rotation as i32,
+                rotation as i32,
                 combat,
                 access,
                 frame,
             )? {
-                configure(world, building, &tile.config, access, frame)?;
+                let config = reference.borrow().config.clone();
+                configure(world, building, &config, access, frame)?;
             }
         }
         Ok(())
@@ -228,7 +255,7 @@ impl Schematics {
     ) -> Result<(), E> {
         let team = frame.state.rules.borrow().default_team;
         Self::place_loadout(
-            &loadout.borrow(),
+            loadout,
             world,
             combat,
             access,

@@ -138,6 +138,8 @@ impl super::Application {
         let planets = std::cell::RefCell::new(&mut self.planets.all);
         let presets = &self.sector_presets.all;
         let universe = &mut self.universe;
+        let schematics = &mut self.schematics;
+        let schematic_errors = &mut self.ui.error_message;
         let settings = &mut self.ui.settings.settings;
         let service = &mut self.service;
         let username = &self.os_username;
@@ -185,6 +187,8 @@ impl super::Application {
                     planets: &mut **planets,
                     presets,
                     universe: &mut *universe,
+                    schematics: Some(&mut *schematics),
+                    schematic_errors: Some(&mut *schematic_errors),
                     registry,
                     settings: &mut *settings,
                     service: service.as_mut(),

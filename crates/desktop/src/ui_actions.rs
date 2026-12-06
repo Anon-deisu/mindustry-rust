@@ -162,7 +162,7 @@ impl super::Application {
             eprintln!("[Schematics] {}: {error}", path.display());
         }
         for schematic in self.schematics.all() {
-            for tag in &schematic.borrow().labels {
+            for tag in schematic.borrow().labels.borrow().iter() {
                 if !self.schematic_tags.contains(tag) {
                     self.schematic_tags.push(tag.clone());
                 }
@@ -831,7 +831,7 @@ impl super::Application {
             SchematicCommand::ExportFile(index) => {
                 let schematic = Rc::clone(&self.schematics.all()[*index]);
                 let request = FileChooser::export_request(
-                    schematic.borrow().name(),
+                    &schematic.borrow().name(),
                     "msch",
                     &self.ui.bundle,
                 )?;
@@ -875,11 +875,12 @@ impl super::Application {
             } => {
                 let schematic = Rc::clone(&self.schematics.all()[*index]);
                 {
-                    let mut value = schematic.borrow_mut();
+                    let value = schematic.borrow();
+                    let mut labels = value.labels.borrow_mut();
                     if *present {
-                        value.labels.push(tag.clone());
-                    } else if let Some(index) = value.labels.iter().position(|label| label == tag) {
-                        value.labels.remove(index);
+                        labels.push(tag.clone());
+                    } else if let Some(index) = labels.iter().position(|label| label == tag) {
+                        labels.remove(index);
                     }
                 }
                 self.save_schematic_changes(&schematic);
@@ -890,7 +891,8 @@ impl super::Application {
             SchematicCommand::Hidden => return Ok(()),
             SchematicCommand::ViewListing(index) => {
                 let schematic = self.schematics.all()[*index].borrow();
-                let id = &schematic.tags["steamid"];
+                let tags = schematic.tags.borrow();
+                let id = &tags["steamid"];
                 super::open_url(&format!(
                     "https://steamcommunity.com/sharedfiles/filedetails/?id={id}"
                 ))?;
@@ -951,7 +953,7 @@ impl super::Application {
     }
 
     fn schematic_imported(&mut self, schematic: &SchematicHandle) {
-        for tag in &schematic.borrow().labels {
+        for tag in schematic.borrow().labels.borrow().iter() {
             if !self.schematic_tags.contains(tag) {
                 self.schematic_tags.push(tag.clone());
             }
@@ -983,10 +985,11 @@ impl super::Application {
                 for value in values {
                     if !value.borrow().labels.is_empty() {
                         {
-                            let mut value = value.borrow_mut();
-                            if let Some(index) = value.labels.iter().position(|label| label == from)
+                            let value = value.borrow();
+                            let mut labels = value.labels.borrow_mut();
+                            if let Some(index) = labels.iter().position(|label| label == from)
                             {
-                                value.labels[index] = to.clone();
+                                labels[index] = to.clone();
                             }
                         }
                         self.save_schematic_changes(&value);
@@ -1003,10 +1006,11 @@ impl super::Application {
                 for value in values {
                     if !value.borrow().labels.is_empty() {
                         {
-                            let mut value = value.borrow_mut();
-                            if let Some(index) = value.labels.iter().position(|label| label == tag)
+                            let value = value.borrow();
+                            let mut labels = value.labels.borrow_mut();
+                            if let Some(index) = labels.iter().position(|label| label == tag)
                             {
-                                value.labels.remove(index);
+                                labels.remove(index);
                             }
                         }
                         self.save_schematic_changes(&value);
@@ -1710,7 +1714,7 @@ impl super::Application {
                 let sector_borrow = planet.sectors[previous.id as usize].borrow();
                 let sector = &*sector_borrow;
                 if planet.allow_campaign_rules
-                    && sector.info.attempts >= 2
+                    && sector.info.borrow().attempts >= 2
                     && planet.campaign_rules.difficulty == mindustry::game::Difficulty::Normal
                     && self.ui.settings.settings.get_bool_once("difficultyguide")
                 {

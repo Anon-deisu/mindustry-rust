@@ -57,7 +57,7 @@ pub fn update(
     let Logic { state, world, units, combat, pathfinder, fog, players, spawner, weather,
         effects, physics, .. } = logic;
     let RuntimeServices {
-        universe, planets, presets, settings, registry, net, events,
+        universe, schematics, schematic_errors, planets, presets, settings, registry, net, events,
         script_events, script_tech_tree, script_mouse_world, logic_text,
         local_player_id, service, achievement, headless, blocks, minimap, regions, effect_viewport, sound,
         net_server, net_client, marker_textures, marker_graphics, announcements, placement,
@@ -71,6 +71,7 @@ pub fn update(
         |event, scope| {
             let UniverseEventScope { universe, state, world, units, planets, settings } = scope;
             let mut context = SimulationEventContext {
+            game_over_save: None,
                 detached_bullets: Vec::new(),
                 actions: ScriptEventActions {
                     effects,
@@ -78,6 +79,8 @@ pub fn update(
                     net_server,
                     net_client: net_client.as_deref_mut(),
                     universe,
+                    schematics: schematics.as_deref_mut(),
+                    schematic_errors: schematic_errors.as_deref_mut(),
                     logic_text: *logic_text,
                     marker_textures: *marker_textures,
                     marker_graphics: marker_graphics.as_mut().map(|graphics| &mut **graphics as &mut dyn crate::graphics::objective_marker_renderer::MarkerGraphics),

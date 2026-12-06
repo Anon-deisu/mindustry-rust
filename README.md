@@ -1,3 +1,7 @@
+# Latest checkpoint: 125d
+
+The fixed1902-file desktop/server source integrates campaign lifecycle UI and shared Console APIs. [Actual versioned acceptance and delivery](docs/SNAPSHOT125D.md) distinguishes125d campaign observations from125a API/schematic and125c Sector runs. Root and embedded-assets builds are125d; this checkpoint does not claim full campaign or API parity.
+
 # Latest checkpoint: 124b
 
 Six actual native Console expressions read live objects and confirmed reversible Rules, Content id and retained Unit mutations. The fixed1890-file source includes shared objects, child paths and ordinary F8 dispatch. [Exact acceptance and delivery](docs/SNAPSHOT124B.md). Prior123g Console NOT_SENT and save/load/Join records retain their original scopes. Root and embedded-assets builds are124b.

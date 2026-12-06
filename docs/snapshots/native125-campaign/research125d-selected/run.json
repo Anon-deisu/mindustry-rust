@@ -1,0 +1,57 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic125d-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native125-campaign\\research125d-selected\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "800",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native125-campaign\\research125d-selected\\input.events"
+  ],
+  "exe_sha256": "eeb3fbd0a74eb61c980d18e4b605ef8a7224b5147afd5a437849bc3353fa4d63",
+  "source_manifest_sha256": "944205a453ccb421f2d1b5bf4d94df40c20b9ca5950a2144210fab17762aff7b",
+  "user_settings_before": "148894dac9c3f02c9b985c80edf47dd4508f3b4d6e5ceaa26650841af9b97083",
+  "root_exe_sha256_before": "b8aa0bc80a366821f7d3cc25900d6de714f43ed4786003ee804fe39c2e510475",
+  "started_utc": "2026-12-06T10:33:02.248721+00:00",
+  "purpose": "Restore actual pre-loss verification snapshot through real campaign menu, mine copper again, inspect and purchase MechanicalDrill through ResearchDialog, capture actual Unlock HUD, save and return to menu.",
+  "profile_initially_empty": false,
+  "profile_initial_files": {
+    "saves\\sector-serpulo-170.msav": "1092924b89c2534837f8607b53cbac77d38d8c0f1da79042fd5b3c5111322158",
+    "settings.bin": "cb52d26bf059997ad6d194b11570cbad7bf52e7a81e74228748685853e2d9d19"
+  },
+  "window_owner": "/root/campaign_native125",
+  "pid": 41568,
+  "exit_code": 0,
+  "ended_utc": "2026-12-06T10:33:33.119875+00:00",
+  "user_settings_after": "148894dac9c3f02c9b985c80edf47dd4508f3b4d6e5ceaa26650841af9b97083",
+  "root_exe_sha256_after": "b8aa0bc80a366821f7d3cc25900d6de714f43ed4786003ee804fe39c2e510475",
+  "captures": {
+    "after-save-quit.png": "e20a5dd33b137de71b80ad05450d803b2a268d71573a5412dd520002be895ed6",
+    "existing-sector.png": "680d913b5f1a8ed494be4ad633355f3d7b3d38819ab7dd7fe0d65b19ce788929",
+    "loaded-before-loss.png": "7ecc66697e7ea2bbe9796f87ea89d4c5a980a6971f65991a432e4c9f5003e634",
+    "mechanical-drill-details.png": "99526e381558f58547f089a58b17406f5bdf6c2467fae5ecdad4f3dcb6125783",
+    "purchase-result.png": "b3233ee9eb45353c5b5457bd959d27dc8c0c57cb5b91a6706a47b2ba736d60cd",
+    "real-copper-stock.png": "7089ed0b247789045ec8af65b6dc90e79e3bd38e36f69a8df12701f2b8a7c229",
+    "research-tree.png": "45bb82e33cefc26e1b266cd585606d4c63b6d377c62a9c352f138005cacccfb3",
+    "sector-selected.png": "eea2af1f0da6ae1298911bb8ada1360c0ab91c939bc5ca3ae05a868303dba7d8",
+    "unlock-toast-560.png": "6e150acf3aee8db447157deee30810cdba614e796dffabb95d78695052043646",
+    "unlock-toast-590.png": "addee12ff83ead3a2e2402921ac5179829966a29f1258a5b717d3ad0a946baae",
+    "unlock-toast-630.png": "02cd44408af8c69f495b6da1296f41a061f041be7d186e82edd01a113c076474",
+    "unlock-toast-680.png": "f09731048673b815f0271740a60455ae2802a115c6c7403a05b20a8f33ee26c0"
+  },
+  "save_snapshots_copied": [],
+  "saves": {
+    "saves\\sector-serpulo-170.msav": "1092924b89c2534837f8607b53cbac77d38d8c0f1da79042fd5b3c5111322158"
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic125d-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native125-campaign\\campaign125d\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "1800",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native125-campaign\\campaign125d\\input.events"
+  ],
+  "exe_sha256": "eeb3fbd0a74eb61c980d18e4b605ef8a7224b5147afd5a437849bc3353fa4d63",
+  "source_manifest_sha256": "944205a453ccb421f2d1b5bf4d94df40c20b9ca5950a2144210fab17762aff7b",
+  "user_settings_before": "148894dac9c3f02c9b985c80edf47dd4508f3b4d6e5ceaa26650841af9b97083",
+  "root_exe_sha256_before": "b8aa0bc80a366821f7d3cc25900d6de714f43ed4786003ee804fe39c2e510475",
+  "started_utc": "2026-12-06T10:21:12.710622+00:00",
+  "purpose": "Real fresh campaign entry, copper mining, research-dialog opening, abandon confirmation, canonical core destruction, synchronous loss save, delayed restart dialog, Continue.",
+  "profile_initially_empty": true,
+  "window_owner": "/root/campaign_native125",
+  "pid": 8500,
+  "exit_code": 0,
+  "ended_utc": "2026-12-06T10:22:17.664567+00:00",
+  "user_settings_after": "148894dac9c3f02c9b985c80edf47dd4508f3b4d6e5ceaa26650841af9b97083",
+  "root_exe_sha256_after": "b8aa0bc80a366821f7d3cc25900d6de714f43ed4786003ee804fe39c2e510475",
+  "captures": {
+    "abandon-confirm.png": "041173909c649331e9297bc9682fb3b3b316e14c43f3538eb2d459bb063d80d4",
+    "after-continue.png": "0619e6e644f6700a29bc53e34f36530362aaf36a9d3328fcef52b60c98a56155",
+    "after-core-loss.png": "b904e7f854ebbfb7f5b1e97528006b837b2c25be785e9b1929034ed3cc2e40a6",
+    "before-continue.png": "38873693574d14cfdf4a25e9701833b85c049116579b945ae16f23f9502f6baa",
+    "campaign-choice.png": "d75d395cf8fcf1ce27b2a067bbff52330900c850535c1f72ffd1a017b4b11444",
+    "landed.png": "b4b067e0eb6462c2f381fc42ec51ef0d93b5274c41cc3c376379d7527ff7231e",
+    "loss-delay.png": "30de3a0b6792b6cf524d9140a32ff8f37e127e1d9e34da7fd03a925fb6415cc1",
+    "loss-dialog.png": "0e1e923352e484647df3a1b48233e7ead330cf5eb5fa354a21fbbeda8fb185b7",
+    "mining-progress.png": "07f7f4b413ac0aefbb5dd44c16428ece14488b0ce120d7a26c4069c2d052fabb",
+    "mining-started.png": "0e3b88e55ab3edf56e170d8cf8d0bea719bd010b45e9b804e9466642b99cd351",
+    "pause-before-abandon.png": "104625fc19159b78511a3198e1548b0288de77fb63bf584fb54550807643148a",
+    "research.png": "66ecac1d8b34ac14e040ad9b74aaff0d8f3226fd160d4f8b9d3af67d4446d693",
+    "sector-selected.png": "a213a442b865688fbc7a6dbb391a43100e5f781f5c629a4d3d093c264b1881b2"
+  },
+  "save_snapshots_copied": [
+    "before-loss",
+    "after-loss-before-dialog"
+  ],
+  "saves": {
+    "saves\\sector-serpulo-170.msav": "7ad8b75c413490b6043b92a6ea3987178e11655c4461a16d8c79b5a9c724d40c",
+    "saves\\sector-serpulo-170.msav-backup.msav": "1092924b89c2534837f8607b53cbac77d38d8c0f1da79042fd5b3c5111322158"
+  }
+}

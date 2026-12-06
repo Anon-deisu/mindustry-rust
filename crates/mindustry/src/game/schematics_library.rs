@@ -142,7 +142,7 @@ impl SchematicsLibrary {
         context: &SchematicLibraryContext<'_>,
     ) -> io::Result<()> {
         self.all.push(Rc::clone(&schematic));
-        let name = crate::arc::util::strings::sanitize_filename(schematic.borrow().name());
+        let name = crate::arc::util::strings::sanitize_filename(&schematic.borrow().name());
         let path = self.find_file(&name);
         let result = self.write_file(
             &schematic, &path, context.registry, context.blocks,
@@ -163,13 +163,37 @@ impl SchematicsLibrary {
         blocks: &BlockStore,
         position: &impl Fn(&BuildingRef) -> TilePosition,
     ) -> io::Result<()> {
-        let file = schematic.borrow().file.clone();
-        let result = match file {
-            Some(file) => self.write_file(schematic, &file, registry, blocks, position),
-            None => Ok(()),
-        };
+        let result = self.write_changes(schematic, registry, blocks, position);
         self.sort();
         result
+    }
+    /// Original saveChanges reports a write exception before sorting the library.
+    /// The script service supplies the application's actual UI error state.
+    pub fn save_changes_with_feedback(
+        &mut self,
+        schematic: &SchematicHandle,
+        registry: &ContentRegistry,
+        blocks: &BlockStore,
+        position: &impl Fn(&BuildingRef) -> TilePosition,
+        report: impl FnOnce(io::Error),
+    ) {
+        if let Err(cause) = self.write_changes(schematic, registry, blocks, position) {
+            report(cause);
+        }
+        self.sort();
+    }
+    fn write_changes(
+        &self,
+        schematic: &SchematicHandle,
+        registry: &ContentRegistry,
+        blocks: &BlockStore,
+        position: &impl Fn(&BuildingRef) -> TilePosition,
+    ) -> io::Result<()> {
+        let file = schematic.borrow().file.clone();
+        match file {
+            Some(file) => self.write_file(schematic, &file, registry, blocks, position),
+            None => Ok(()),
+        }
     }
     pub fn remove(
         &mut self,
@@ -199,16 +223,13 @@ impl SchematicsLibrary {
             let mut target = target.borrow_mut();
             let mut replacement = replacement.borrow_mut();
             target.tiles.clear();
-            target.tiles.extend(replacement.tiles.iter().cloned());
+            let copied_tiles = replacement.tiles.borrow().clone();
+            target.tiles.extend(copied_tiles);
             target.width = replacement.width;
             target.height = replacement.height;
             replacement.labels = target.labels.clone();
-            replacement.tags.extend(
-                target
-                    .tags
-                    .iter()
-                    .map(|(key, value)| (key.clone(), value.clone())),
-            );
+            let copied_tags = target.tags.borrow().clone();
+            replacement.tags.extend(copied_tags);
             replacement.file = target.file.clone();
         }
         for list in self.loadouts.values_mut() {
@@ -318,34 +339,36 @@ impl SchematicsLibrary {
                 .flags
                 .contains(&BlockFlag::Core)
         };
-        let Some(core) = value.tiles.iter().find(|tile| is_core(&tile.block)) else {
+        let tiles = value.tiles.borrow();
+        let Some(core) = tiles.iter().find(|tile| is_core(&tile.borrow().block)) else {
             return;
         };
-        let max_size = Self::get_max_launch_size(context.blocks.resolve(&core.block));
+        let core_block = core.borrow().block.clone();
+        let max_size = Self::get_max_launch_size(context.blocks.resolve(&core_block));
         if custom
             && (value.width > max_size
                 || value.height > max_size
-                || value.tiles.iter().any(|tile| {
+                || tiles.iter().any(|tile| {
+                    let tile = tile.borrow();
                     let block = context.blocks.resolve(&tile.block);
                     matches!(block.build_visibility, BuildVisibility::SandboxOnly)
                         || !block.unlocked_rules(context.network_client, context.researched)
                 })
-                || value
-                    .tiles
+                || tiles
                     .iter()
-                    .filter(|tile| is_core(&tile.block))
+                    .filter(|tile| is_core(&tile.borrow().block))
                     .count()
                     > 1)
         {
             return;
         }
         self.loadouts
-            .entry(core.block.clone())
+            .entry(core_block.clone())
             .or_default()
             .push(Rc::clone(schematic));
         if !custom {
             self.default_loadouts
-                .insert(core.block.clone(), Rc::clone(schematic));
+                .insert(core_block, Rc::clone(schematic));
         }
     }
     fn sort(&mut self) {

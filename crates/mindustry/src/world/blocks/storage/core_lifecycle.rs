@@ -41,7 +41,7 @@ pub fn run_core_landing(
             let sector = &*sector_borrow;
             let preset = sector.preset.map(|id| &frame.services.presets[id as usize]);
             if preset.is_none_or(|preset| preset.show_sector_land_info) {
-                let names = sector.info.resources.iter().map(|value| match value {
+                let names = sector.info.borrow().resources.iter().map(|value| match value {
                     crate::ctype::ContentValue::Block(reference) => {
                         world.resolve_block(reference).name.clone()
                     }

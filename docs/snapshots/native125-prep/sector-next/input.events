@@ -1,0 +1,22 @@
+5 move 100 650
+6 left down
+7 move 900 85
+8 left up
+20 move 307.5 262.5
+21 left down
+22 left up
+40 move 652.5 577.5
+41 left down
+42 left up
+65 move 675 350
+66 left down
+67 left up
+210 trace loaded
+215 move 100 500
+250 key f8 down
+251 key f8 up
+270 text (()=>{const p=Vars.content.planet('serpulo'),s=p.sectors.get(0),l=s.getLight(),n=s.near(),i=s.info,it=n.iterator();let c=0,a=true;while(it.hasNext()){a=a&&it.next()===n.get(c);c++;}return JSON.stringify({sectorRoundtrip:p.getSector(s.tile)===s,listSame:p.sectors===p.sectors,lightFinite:Number.isFinite(l),lightRange:l>=0&&l<=1,nearSame:n===s.near(),infoSame:i===s.info,iteratorSame:a,iteratorCount:c,size:n.size,sandboxSectorNull:Vars.state.getSector()===null&&Vars.state.rules.sector===null});})()
+280 key enter down
+281 key enter up
+315 capture D:/MDT/mindustryrust/target/verification/native125-prep/sector-next/sector-result.png
+330 trace final

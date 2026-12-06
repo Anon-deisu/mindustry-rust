@@ -1,0 +1,41 @@
+{
+  "status": "CAMPAIGN_LOSS_SAVE_RESTART_CONTINUE_AND_RESEARCH_UNLOCK_NATIVE_ACCEPTED",
+  "created_utc": "2026-12-06T10:37:14.549656+00:00",
+  "candidate": "diagnostic125d",
+  "source_manifest_sha256": "944205a453ccb421f2d1b5bf4d94df40c20b9ca5950a2144210fab17762aff7b",
+  "desktop_sha256": "eeb3fbd0a74eb61c980d18e4b605ef8a7224b5147afd5a437849bc3353fa4d63",
+  "accepted_records": {
+    "target\\verification\\native125-campaign\\campaign125d\\acceptance.json": "b7694af6314d44f84aa5a6b655fe2bdaa10a60f7964644528d269ab051949dc7",
+    "target\\verification\\native125-campaign\\research125d-selected\\acceptance.json": "7feeda3d73db475069af9e00894658e747a26d13a749472ce141954a422819e3"
+  },
+  "partial_records": [
+    "target\\verification\\native125-campaign\\research125d\\partial.json"
+  ],
+  "runs": [
+    {
+      "pid": 8500,
+      "frames": 1800,
+      "exit_code": 0,
+      "scope": "True campaign abandon/coredeath/save/lossUI/Continue"
+    },
+    {
+      "pid": 6152,
+      "frames": 800,
+      "exit_code": 0,
+      "scope": "Partial did not load sector,no purchase"
+    },
+    {
+      "pid": 41568,
+      "frames": 800,
+      "exit_code": 0,
+      "scope": "Real research spend/unlockHUD/saveQuit"
+    }
+  ],
+  "limits": [
+    "No zero-cost successor automatic unlock runtime pass.",
+    "No exact synchronous observer ordering or timer numerical measurement.",
+    "SavePlanetStats pending action remains in stderr;GameOver SaveWrite actually persisted sectorsLost1."
+  ],
+  "all_processes_exited": true,
+  "production_source_changes": []
+}

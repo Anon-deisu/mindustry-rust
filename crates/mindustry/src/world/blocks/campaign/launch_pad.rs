@@ -272,7 +272,7 @@ impl LaunchPadBuild {
             return;
         }
         let previous = planets[source.planet as usize].sectors[source.id as usize]
-            .borrow_mut().info.destination.replace(destination);
+            .borrow().info.borrow_mut().destination.replace(destination);
         if let Some(previous) = previous {
             SectorInfo::refresh_sector_import_rates(previous, planets, state, item_count);
         }
@@ -367,7 +367,7 @@ impl LaunchPayload {
         }
         let source = state.rules.borrow().sector.unwrap();
         let destination = planets[source.planet as usize].sectors[source.id as usize].borrow()
-            .info
+            .info.borrow()
             .destination;
         if self.team != state.rules.borrow().default_team
             || destination.is_none()
@@ -379,8 +379,8 @@ impl LaunchPayload {
         let mut cargo = ItemSeq::new(registry.names(crate::ctype::ContentType::Item).len());
         for stack in &self.stacks {
             cargo.add_stack(&stack, |item| items.resolve(item).id());
-            planets[source.planet as usize].sectors[source.id as usize].borrow_mut()
-                .info
+            planets[source.planet as usize].sectors[source.id as usize].borrow()
+                .info.borrow_mut()
                 .handle_stack_export(&stack, items);
             fire(LaunchItemEvent::new(stack));
         }

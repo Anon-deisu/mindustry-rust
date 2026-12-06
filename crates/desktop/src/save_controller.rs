@@ -144,6 +144,8 @@ impl super::Application {
                 script_mouse_world,
                 settings: &mut self.ui.settings.settings,
                 universe: &mut self.universe,
+                schematics: &mut self.schematics,
+                schematic_errors: &mut self.ui.error_message,
                 planet_renderer: &mut self.planet_renderer,
                 landing_buildings: &mut self.landing_buildings,
                 events: &mut self.campaign_events,

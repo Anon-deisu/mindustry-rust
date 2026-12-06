@@ -1,5 +1,7 @@
 //! Native UI components translated from `mindustry.ui`; game actions are dispatched by core/desktop.
 pub mod announcements;
+pub mod unlock_notification;
+pub mod unlock_runtime;
 pub mod bar;
 pub mod bundle;
 pub mod core_items_display;

@@ -70,7 +70,7 @@ impl LandingBuildings {
             return Ok(());
         };
         if frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow()
-            .info
+            .info.borrow()
             .import_rate_cache
             .is_some()
         {

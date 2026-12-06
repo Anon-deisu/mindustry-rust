@@ -122,8 +122,10 @@ impl Schematics {
     ) -> Vec<BuildPlanRef> {
         let mut plans: Vec<BuildPlan> = schematic
             .tiles
+            .borrow()
             .iter()
             .filter(|tile| {
+                let tile = tile.borrow();
                 let block = blocks.resolve(&tile.block);
                 (!check_hidden || visible(block, environment))
                     && block.unlocked_now_rules(
@@ -133,6 +135,7 @@ impl Schematics {
                     )
             })
             .map(|tile| {
+                let tile = tile.borrow();
                 BuildPlan::configured(
                     tile.x as i32 + x - schematic.width / 2,
                     tile.y as i32 + y - schematic.height / 2,

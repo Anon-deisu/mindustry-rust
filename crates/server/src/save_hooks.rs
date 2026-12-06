@@ -176,6 +176,8 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
             planets: &mut self.planets.all,
             presets: &self.presets.all,
             universe: self.universe,
+            schematics: None,
+            schematic_errors: None,
             registry,
             settings: self.settings,
             service: None,

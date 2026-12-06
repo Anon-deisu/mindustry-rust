@@ -302,7 +302,7 @@ impl Universe {
                 for sector in &mut planets[planet_id].sectors {
                 let sector = &mut *sector.borrow_mut();
                     if sector.has_base(state) && !sector.is_being_played(state, network_client) {
-                        sector.info.last_imported.clear();
+                        sector.info.borrow_mut().last_imported.clear();
                     }
                 }
                 for source_id in 0..planets[planet_id].sectors.len() {
@@ -314,7 +314,7 @@ impl Universe {
                     {
                         continue;
                     }
-                    let Some(destination) = source.info.destination else {
+                    let Some(destination) = source.info.borrow().destination else {
                         continue;
                     };
                     if destination.planet != id
@@ -323,7 +323,7 @@ impl Universe {
                         continue;
                     }
                     let mut items = ItemSeq::new(registry.count(ContentType::Item));
-                    for (&item, stat) in &source.info.export {
+                    for (&item, stat) in &source.info.borrow().export {
                         items.add(item, (stat.mean * new_seconds_passed as f32) as i32);
                     }
                     drop(source_borrow);
@@ -339,7 +339,7 @@ impl Universe {
                         settings,
                         registry,
                     )?;
-                    destination.info.last_imported.add_seq(&items, &world.items);
+                    destination.info.borrow_mut().last_imported.add_seq(&items, &world.items);
                 }
             }
             for index in 0..planets[planet_id].sectors.len() {
@@ -347,7 +347,7 @@ impl Universe {
                     continue;
                 }
                 if planets[planet_id].sectors[index].borrow()
-                    .info
+                    .info.borrow()
                     .import_rate_cache
                     .is_some()
                 {
@@ -362,43 +362,44 @@ impl Universe {
                 let mut sector_borrow = planets[planet_id].sectors[index].borrow_mut();
                 let sector = &mut *sector_borrow;
                 if sector.is_attacked(state, network_client) {
-                    sector.info.minutes_captured = 0.0;
+                    sector.info.borrow_mut().minutes_captured = 0.0;
                     continue;
                 }
-                sector.info.minutes_captured += Self::TURN_DURATION / 60.0 / 60.0;
+                sector.info.borrow_mut().minutes_captured += Self::TURN_DURATION / 60.0 / 60.0;
                 if !sector.is_being_played(state, network_client) {
-                    for (&item, stat) in &sector.info.production {
+                    let mut info_borrow = sector.info.borrow_mut();
+                    let info = &mut *info_borrow;
+                    for (&item, stat) in &info.production {
                         let amount = (stat.mean * new_seconds_passed as f32) as i32;
-                        sector.info.items.add(
+                        info.items.add(
                             item,
                             amount.min(
-                                sector
-                                    .info
-                                    .storage_capacity
-                                    .wrapping_sub(sector.info.items.get(item)),
+                                info.storage_capacity
+                                    .wrapping_sub(info.items.get(item)),
                             ),
                         );
                     }
                     if legacy {
-                        for (&item, stat) in &mut sector.info.export {
-                            if sector.info.items.get(item) <= 0
-                                && sector.info.production.entry(item).or_default().mean < 0.0
+                        for (&item, stat) in &mut info.export {
+                            if info.items.get(item) <= 0
+                                && info.production.entry(item).or_default().mean < 0.0
                                 && stat.mean > 0.0
                             {
-                                stat.mean = (sector.info.last_imported.get(item) as f32
+                                stat.mean = (info.last_imported.get(item) as f32
                                     / new_seconds_passed as f32)
                                     .min(stat.mean);
                             }
                         }
                     }
-                    sector.info.items.check_negative();
+                    info.items.check_negative();
+                    drop(info_borrow);
                     save_info(sector, registry, settings, &world.blocks, &world.items)?;
                 }
                 drop(sector_borrow);
                 if planets[planet_id].campaign_rules.sector_invasion
-                    && planets[planet_id].sectors[index].borrow().info.minutes_captured
+                    && planets[planet_id].sectors[index].borrow().info.borrow().minutes_captured
                         > Self::INVASION_GRACE_PERIOD
-                    && planets[planet_id].sectors[index].borrow().info.has_spawns
+                    && planets[planet_id].sectors[index].borrow().info.borrow().has_spawns
                 {
                     let sector_reference = planets[planet_id].sectors[index].clone();
                     let sector_borrow = sector_reference.borrow();
@@ -422,12 +423,12 @@ impl Universe {
                     {
                         let playing = sector.is_being_played(state, network_client);
                         let wave_max = sector
-                            .info
+                            .info.borrow()
                             .win_wave
                             .max(if playing {
                                 state.wave
                             } else {
-                                sector.info.wave
+                                sector.info.borrow().wave
                             })
                             .wrapping_add(world.rng.random_int(2, 4) * 5);
                         drop(sector_borrow);
@@ -475,9 +476,12 @@ impl Universe {
                         } else {
                             let mut sector_borrow = planets[planet_id].sectors[index].borrow_mut();
                             let sector = &mut *sector_borrow;
-                            sector.info.win_wave = wave_max;
-                            sector.info.waves = true;
-                            sector.info.attack = false;
+                            {
+                                let mut info = sector.info.borrow_mut();
+                                info.win_wave = wave_max;
+                                info.waves = true;
+                                info.attack = false;
+                            }
                             save_info(sector, registry, settings, &world.blocks, &world.items)?;
                         }
                         event(

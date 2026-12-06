@@ -94,6 +94,10 @@ impl<T> ObjectSet<T> {
             .find_map(|(index, key)| key.is_some().then_some(index))
     }
 
+    pub(crate) fn into_keys(self) -> impl Iterator<Item = T> {
+        self.key_table.into_iter().flatten()
+    }
+
     pub fn clear(&mut self) {
         if self.size == 0 {
             return;
@@ -137,14 +141,54 @@ impl<T: JavaHash + PartialEq> ObjectSet<T> {
     }
 
     fn locate_key(&self, key: &T) -> Result<usize, usize> {
-        let mut index = self.place(key);
+        self.locate_borrowed(key)
+    }
+
+    /// The same source lookup with a borrowed String key, without allocating
+    /// a replacement key or changing the source table's placement.
+    fn locate_borrowed<Q: ?Sized + JavaHash + PartialEq>(&self, key: &Q) -> Result<usize, usize>
+    where
+        T: std::borrow::Borrow<Q>,
+    {
+        let mut index = ((key.java_hash_code() as i64 as u64)
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15) >> self.shift) as usize;
         loop {
             match &self.key_table[index] {
                 None => return Err(index),
-                Some(other) if other == key => return Ok(index),
+                Some(other) if other.borrow() == key => return Ok(index),
                 Some(_) => index = (index + 1) & self.mask,
             }
         }
+    }
+
+    pub(crate) fn contains_borrowed<Q: ?Sized + JavaHash + PartialEq>(&self, key: &Q) -> bool
+    where
+        T: std::borrow::Borrow<Q>,
+    {
+        self.locate_borrowed(key).is_ok()
+    }
+
+    pub(crate) fn get_borrowed<Q: ?Sized + JavaHash + PartialEq>(&self, key: &Q) -> Option<&T>
+    where
+        T: std::borrow::Borrow<Q>,
+    {
+        match self.locate_borrowed(key) {
+            Ok(index) => self.key_table[index].as_ref(),
+            Err(_) => None,
+        }
+    }
+
+    pub(crate) fn remove_borrowed<Q: ?Sized + JavaHash + PartialEq>(&mut self, key: &Q) -> bool
+    where
+        T: std::borrow::Borrow<Q>,
+    {
+        let index = match self.locate_borrowed(key) {
+            Ok(index) => index,
+            Err(_) => return false,
+        };
+        self.remove_index(index);
+        self.size -= 1;
+        true
     }
 
     pub fn add(&mut self, key: T) -> bool {
@@ -202,7 +246,7 @@ impl<T: JavaHash + PartialEq> ObjectSet<T> {
     }
 
     /// Returns the final hole, used by ObjectSetIterator.remove's cursor fixup.
-    fn remove_index(&mut self, mut index: usize) -> usize {
+    pub(crate) fn remove_index(&mut self, mut index: usize) -> usize {
         let mut next = (index + 1) & self.mask;
         while let Some(key) = &self.key_table[next] {
             let placement = self.place(key);

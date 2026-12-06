@@ -15,6 +15,20 @@ pub enum ContentValue {
     Other(ContentKey),
 }
 
+impl crate::arc::structs::object_set::JavaHash for ContentValue {
+    fn java_hash_code(&self) -> i32 {
+        use crate::arc::structs::object_set::JavaHash;
+        match self {
+            Self::Item(value) | Self::Liquid(value) | Self::Status(value)
+            | Self::Block(value) | Self::Unit(value) | Self::Weather(value)
+            | Self::TeamEntry(value) => value.java_hash_code(),
+            // Legacy families already use declaration keys as their native
+            // equality identity. Canonical families above use identity hashes.
+            Self::Other(key) => ((key.content_type as i32) << 16) | i32::from(key.id as u16),
+        }
+    }
+}
+
 impl ContentValue {
     /// Stable declaration metadata for existing ordinal-based resolver boundaries.
     pub fn key(&self) -> ContentKey {

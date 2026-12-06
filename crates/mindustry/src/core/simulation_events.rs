@@ -73,13 +73,13 @@ impl EventOwners<'_> {
 
     fn with_unit_target<R>(
         mut self,
-        reference: &UnitRef,
+        reference: Option<&UnitRef>,
         run: impl FnOnce(Option<&mut Unit>, EventOwners<'_>) -> R,
     ) -> R {
         if let Some(index) = self
             .units
             .iter()
-            .position(|body| body.reference == *reference)
+            .position(|body| reference.is_some_and(|reference| body.reference == *reference))
         {
             let target = self.units.remove(index);
             return run(Some(target), self);
@@ -99,6 +99,8 @@ pub struct ScriptEventActions<'a> {
     pub net_server: &'a mut crate::core::net_server::NetServer,
     pub net_client: Option<&'a mut crate::core::net_client::NetClient>,
     pub universe: &'a mut crate::game::Universe,
+    pub schematics: Option<&'a mut crate::game::SchematicsLibrary>,
+    pub schematic_errors: Option<&'a mut crate::ui::notifications::ErrorMessage>,
     pub logic_text: crate::logic::message_runtime::LogicText<'a>,
     pub marker_textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'a>,
     pub marker_graphics:
@@ -122,6 +124,8 @@ impl ScriptEventActions<'_> {
             net_server: &mut *self.net_server,
             net_client: self.net_client.as_deref_mut(),
             universe: &mut *self.universe,
+            schematics: self.schematics.as_deref_mut(),
+            schematic_errors: self.schematic_errors.as_deref_mut(),
             logic_text: self.logic_text,
             marker_textures: self.marker_textures,
             marker_graphics: self.marker_graphics.as_mut().map(|host| {
@@ -260,7 +264,12 @@ fn dispatch_control(
 
 /// All objects here remain in their canonical owning slots or are the actual
 /// detached objects being updated/created. The vectors contain only borrowed owners.
+pub trait GameOverSaveHandler {
+    fn save(&mut self, context: &mut SimulationEventContext<'_>) -> io::Result<()>;
+}
+
 pub struct SimulationEventContext<'a> {
+    pub game_over_save: Option<&'a mut dyn GameOverSaveHandler>,
     pub actions: ScriptEventActions<'a>,
     pub weather: &'a mut crate::entities::WeatherWorld,
     pub scripts: crate::modding::console_event_host::ScriptEventScope<'a>,
@@ -295,6 +304,36 @@ impl SimulationEventContext<'_> {
         &mut self,
         events: &SimulationEventBus,
         reference: &UnitRef,
+        run: impl FnOnce(
+            &mut World,
+            &mut UnitCombatAccess<'_>,
+            &mut CombatWorld,
+            &mut UnitFrameContext<'_, '_>,
+            Option<&mut Unit>,
+        ) -> R,
+    ) -> R {
+        self.with_action_frame(events, Some(reference), run)
+    }
+
+    pub fn with_world_action_frame<R>(
+        &mut self,
+        events: &SimulationEventBus,
+        run: impl FnOnce(
+            &mut World,
+            &mut UnitCombatAccess<'_>,
+            &mut CombatWorld,
+            &mut UnitFrameContext<'_, '_>,
+        ) -> R,
+    ) -> R {
+        self.with_action_frame(events, None, |world, units, combat, frame, _| {
+            run(world, units, combat, frame)
+        })
+    }
+
+    fn with_action_frame<R>(
+        &mut self,
+        events: &SimulationEventBus,
+        reference: Option<&UnitRef>,
         run: impl FnOnce(
             &mut World,
             &mut UnitCombatAccess<'_>,
@@ -358,6 +397,8 @@ impl SimulationEventContext<'_> {
                 planets: &mut *self.planets,
                 presets: self.presets,
                 universe: &mut *actions.universe,
+                schematics: actions.schematics.as_deref_mut(),
+                schematic_errors: actions.schematic_errors.as_deref_mut(),
                 registry: self.scripts.registry,
                 settings: &mut *self.settings,
                 service: self.service.as_deref_mut(),
@@ -685,6 +726,23 @@ impl UnitFrameContext<'_, '_> {
         )
     }
 
+    pub fn fire_game_over<'a>(
+        &'a mut self,
+        world: &'a mut World,
+        units: &'a mut UnitWorld,
+        combat: &'a mut CombatWorld,
+        event: &mut crate::game::event_type::GameOverEvent,
+        save: Option<&'a mut dyn GameOverSaveHandler>,
+    ) -> io::Result<()> {
+        self.with_event_context(
+            world, units, Some(CombatEventScope { combat, detached_bullet: None }),
+            Vec::new(), Vec::new(), |events, context| {
+                context.game_over_save = save;
+                events.fire(context, event)
+            },
+        )
+    }
+
     fn with_event_context<'a, U: SimulationUnitStore + ?Sized, R>(
         &'a mut self,
         world: &'a mut World,
@@ -701,6 +759,7 @@ impl UnitFrameContext<'_, '_> {
         let mut detached_buildings = detached_buildings;
         detached_buildings.extend(ancestors.buildings);
         let mut context = SimulationEventContext {
+            game_over_save: None,
             detached_bullets: ancestors.bullets,
             actions: ScriptEventActions {
                 effects: &mut *self.effects,
@@ -708,6 +767,8 @@ impl UnitFrameContext<'_, '_> {
                 net_server: &mut *self.services.net_server,
                 net_client: self.services.net_client.as_deref_mut(),
                 universe: &mut *self.services.universe,
+                schematics: self.services.schematics.as_deref_mut(),
+                schematic_errors: self.services.schematic_errors.as_deref_mut(),
                 logic_text: self.services.logic_text,
                 marker_textures: self.services.marker_textures,
                 marker_graphics: self.services.marker_graphics.as_mut().map(|host| {
@@ -1396,6 +1457,37 @@ pub fn register_block_renderer(events: &SimulationEventBus) {
                 visible,
                 center,
             );
+            Ok(())
+        },
+    ));
+}
+
+// Source: Logic.java GameOverEvent campaign-stat listener.
+pub fn register_logic_game_over(events: &SimulationEventBus) {
+    events.on(&EventListener::<SimulationEvents, crate::game::event_type::GameOverEvent>::new(
+        |_, context, _| {
+            if context.state.is_campaign() && !context.net.client() {
+                let planet = context.state.get_planet() as usize;
+                let stats = context.planets[planet].stat_parent.map_or(planet, |id| id as usize);
+                let stats = &mut context.planets[stats].campaign_stats;
+                stats.sectors_lost = stats.sectors_lost.wrapping_add(1);
+            }
+            Ok(())
+        },
+    ));
+}
+
+// Source: Control.java's second GameOverEvent listener; the save completes
+// before the following listener receives this same mutable game state.
+pub fn register_game_over_save(events: &SimulationEventBus) {
+    events.on(&EventListener::<SimulationEvents, crate::game::event_type::GameOverEvent>::new(
+        |_, context, _| {
+            if context.state.is_campaign() && !context.net.client() {
+                let save = context.game_over_save.take().unwrap();
+                let result = save.save(context);
+                context.game_over_save = Some(save);
+                result?;
+            }
             Ok(())
         },
     ));

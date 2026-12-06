@@ -38,6 +38,8 @@ impl ControlEventHandler for NativeControlHost<'_> {
             planets: scope.planets,
             presets: scope.presets,
             universe: scope.actions.universe,
+            schematics: scope.actions.schematics,
+            schematic_errors: scope.actions.schematic_errors,
             registry: scope.scripts.registry,
             settings: scope.settings,
             service: scope.service,
@@ -155,6 +157,7 @@ impl crate::Application {
         };
         let events = self.simulation_events.clone();
         let mut context = SimulationEventContext {
+            game_over_save: None,
             detached_bullets: Vec::new(),
             actions: mindustry::core::simulation_events::ScriptEventActions {
                 effects: &mut self.logic.effects,
@@ -162,6 +165,8 @@ impl crate::Application {
                 net_server: &mut self.net_server,
                 net_client: Some(&mut self.net_client),
                 universe: &mut self.universe,
+                schematics: Some(&mut self.schematics),
+                schematic_errors: Some(&mut self.ui.error_message),
                 logic_text: mindustry::logic::message_runtime::LogicText {
                     bundle: &self.ui.bundle, icons: resources.icons,
                     system_language: self.ui.system_locale.split('_').next().unwrap(),

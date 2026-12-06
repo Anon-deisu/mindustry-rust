@@ -506,8 +506,8 @@ impl SchematicsDialog {
                 (self
                     .selected_tags
                     .iter()
-                    .all(|tag| schematic.labels.contains(tag))
-                    && (self.search.is_empty() || normalize(schematic.name()).contains(&search)))
+                    .all(|tag| schematic.labels.borrow().contains(tag))
+                    && (self.search.is_empty() || normalize(&schematic.name()).contains(&search)))
                 .then_some(index)
             })
             .collect()
@@ -935,7 +935,8 @@ impl SchematicsDialog {
         if let Screen::Info(index) | Screen::Edit { index, .. } = &self.screen {
             let pane = self.label_bounds();
             let schematic = catalog.schematics[*index].borrow();
-            let mut labels = schematic.labels.iter().collect::<Vec<_>>();
+            let schematic_labels = schematic.labels.borrow();
+            let mut labels = schematic_labels.iter().collect::<Vec<_>>();
             labels.sort_by_key(|tag| catalog.tags.iter().position(|candidate| candidate == *tag));
             let mut x = pane.x - self.label_scroll;
             for tag in labels {
@@ -1152,6 +1153,7 @@ impl SchematicsDialog {
                     let width = catalog.schematics[index]
                         .borrow()
                         .labels
+                        .borrow()
                         .iter()
                         .map(|tag| metrics.width(tag, FontKind::Default, s) + 58.0 * s)
                         .sum::<f32>();
@@ -1354,7 +1356,7 @@ impl SchematicsDialog {
                     list.rect(title.x, title.y, title.width, title.height);
                     list.color = WHITE;
                     list.text(
-                        ellipsis(schematic.name(), title.width - 8.0 * s, metrics, s),
+                        ellipsis(&schematic.name(), title.width - 8.0 * s, metrics, s),
                         [title.x + title.width / 2.0, title.y + title.height / 2.0],
                         s,
                         0.0,
@@ -1693,7 +1695,7 @@ impl SchematicsDialog {
                 align::LEFT | align::TOP,
                 FontKind::Default,
             );
-            y -= metrics.wrapped_height(schematic.description(), FontKind::Default, s, width);
+            y -= metrics.wrapped_height(&schematic.description(), FontKind::Default, s, width);
         }
         self.content_height = top - y + 12.0 * s;
         list.pop_clip();

@@ -57,7 +57,7 @@ fn optional_arg<T>(
         convert(value).map(Some)
     }
 }
-fn config_value(value: &crate::io::type_io::Object) -> Result<HostValue, HostError> {
+pub(super) fn config_value(value: &crate::io::type_io::Object) -> Result<HostValue, HostError> {
     use crate::{ctype::ContentValue, io::type_io::Object};
     Ok(match value {
         Object::Null => HostValue::Null,
@@ -120,7 +120,7 @@ fn config_value(value: &crate::io::type_io::Object) -> Result<HostValue, HostErr
         )),
     })
 }
-fn config_arg(value: &HostValue) -> Result<crate::io::type_io::Object, HostError> {
+pub(super) fn config_arg(value: &HostValue) -> Result<crate::io::type_io::Object, HostError> {
     use crate::{ctype::ContentValue, io::type_io::Object};
     Ok(match value {
         HostValue::Object(HostObject::EventField(EventFieldObject::Configuration(value))) => {
@@ -426,7 +426,7 @@ impl EventFieldObject {
             Self::ConnectPacket(_) => CONNECT_PACKET_FIELDS,
             Self::GamemodeClass => &["survival", "sandbox", "attack", "pvp", "editor"],
             Self::Gamemode(_) => &["hidden"],
-            Self::Sector(_) => &["id", "threat", "generateEnemyBase"],
+            Self::Sector(_) => &["id", "threat", "generateEnemyBase", "info", "tile"],
             Self::AssetSeq(_) => &["size"],
             Self::Asset(value) => {
                 use crate::modding::data::Asset;
@@ -454,7 +454,7 @@ impl EventFieldObject {
                 "ping",
                 "port",
             ],
-            Self::Schematic(_) => &["width", "height"],
+            Self::Schematic(_) => &["width", "height", "tiles", "labels", "tags"],
             Self::AdminActionClass => &["kick", "ban", "trace", "wave", "switchTeam"],
             Self::AdminAction(_) => &[],
             Self::MenuResultClass => &[
@@ -475,7 +475,7 @@ impl EventFieldObject {
             Self::GamemodeClass => &["values", "valueOf"],
             Self::Gamemode(_) => &["name", "ordinal", "apply"],
             Self::Sector(_) => &[
-                "hasSave", "isNear", "equals", "displayThreat", "unlocked",
+                "hasSave", "isNear", "near", "__nearSize", "__nearGet", "getLight", "equals", "displayThreat", "unlocked",
                 "allowLaunchSchematics", "allowLaunchLoadout", "isShielded", "isAttacked",
                 "hasBase", "isFrozen", "hasEnemyBase", "isBeingPlayed", "name", "setName",
                 "isCaptured", "locked", "getSize", "saveInfo", "loadInfo", "clearInfo",
@@ -516,6 +516,7 @@ impl EventFieldObject {
             Self::Host(_) => &["equals"],
             Self::Schematic(_) => &[
                 "powerProduction", "powerConsumption", "requirements", "hasCore", "findCore",
+                "save", "addSteamID", "removeSteamID",
                 "name",
                 "description",
                 "getSteamID",
@@ -565,11 +566,17 @@ impl EventFieldObject {
                 _ => Err(error(format!("Gamemode has no field '{name}'"))),
             },
             Self::Sector(value) => {
+                if name == "tile" {
+                    return Ok(object(HostObject::SectorChild(super::console_sector_children::SectorChildObject::Tile(value.clone()))));
+                }
                 let value = value.borrow();
                 Ok(match name {
                     "id" => number_value(value.key.id),
                     "threat" => HostValue::Number(value.threat as f64),
                     "generateEnemyBase" => HostValue::Bool(value.generate_enemy_base),
+                    "info" => object(HostObject::SectorChild(
+                        super::console_sector_children::SectorChildObject::Info(value.info.clone()),
+                    )),
                     _ => return Err(error(format!("Sector has no field '{name}'"))),
                 })
             }
@@ -648,6 +655,9 @@ impl EventFieldObject {
                 match name {
                     "width" => Ok(number_value(value.width)),
                     "height" => Ok(number_value(value.height)),
+                    "tiles" => Ok(object(HostObject::SchematicCollection(super::console_schematic_collections::SchematicCollectionObject::Tiles(value.tiles.clone())))),
+                    "labels" => Ok(object(HostObject::SchematicCollection(super::console_schematic_collections::SchematicCollectionObject::Labels(value.labels.clone())))),
+                    "tags" => Ok(object(HostObject::RuleCollection(super::console_rule_children::RuleCollectionObject::Tags(value.tags.clone())))),
                     _ => Err(error(format!(
                         "{} has no field '{name}'",
                         self.class_name()
@@ -699,6 +709,12 @@ impl EventFieldObject {
             (Self::ConnectPacket(packet), name) => {
                 connect_packet_set(&mut packet.borrow_mut(), name, &value)?
             }
+            (Self::Sector(sector), "info") => {
+                let HostValue::Object(HostObject::SectorChild(
+                    super::console_sector_children::SectorChildObject::Info(info),
+                )) = value else { return Err(error("Expected SectorInfo")); };
+                sector.borrow_mut().info = info;
+            }
             (Self::Sector(sector), "threat") => sector.borrow_mut().threat = float_arg(&value)?,
             (Self::Sector(sector), "generateEnemyBase") => {
                 sector.borrow_mut().generate_enemy_base = bool_value(&value)?
@@ -748,6 +764,18 @@ impl EventFieldObject {
             }
             (Self::Schematic(schematic), "height") => {
                 schematic.borrow_mut().height = int_value(&value)?
+            }
+            (Self::Schematic(schematic), "labels") => {
+                let HostValue::Object(HostObject::SchematicCollection(
+                    super::console_schematic_collections::SchematicCollectionObject::Labels(labels)
+                )) = value else { return Err(error("Expected Seq<String>")); };
+                schematic.borrow_mut().labels = labels;
+            }
+            (Self::Schematic(schematic), "tags") => {
+                let HostValue::Object(HostObject::RuleCollection(
+                    super::console_rule_children::RuleCollectionObject::Tags(tags)
+                )) = value else { return Err(error("Expected StringMap")); };
+                schematic.borrow_mut().tags = tags;
             }
             (Self::MenuResult(result), "token") => result.borrow_mut().token = long_arg(&value)?,
             (Self::MenuResult(result), "result") => {
@@ -1127,7 +1155,7 @@ impl EventFieldObject {
                     "name" => HostValue::String(value.name().to_owned()),
                     "description" => HostValue::String(value.description().to_owned()),
                     "getSteamID" => {
-                        optional_value(value.steam_id().map(str::to_owned), HostValue::String)
+                        optional_value(value.steam_id(), HostValue::String)
                     }
                     "steamTitle" => HostValue::String(value.steam_title().to_owned()),
                     "steamDescription" => HostValue::String(value.steam_description().to_owned()),
@@ -1318,7 +1346,7 @@ impl EventFieldObject {
                 let value = value.borrow();
                 let planet = planets
                     .iter()
-                    .find(|planet| planet.id() == value.key.planet)
+                    .find(|planet| planet.declaration_key().id == value.key.planet)
                     .unwrap();
                 let preset = value
                     .preset
@@ -3030,6 +3058,7 @@ pub fn construct(class: &str, args: &[HostValue]) -> Result<ScriptEventObject, H
 }
 
 const RULES_FIELDS: &[&str] = &[
+    "sector",
     "bannedBlocks", "bannedUnits", "revealedBlocks", "researched",
     "objectiveFlags", "blockLimits", "tags",
     "allowEditRules",

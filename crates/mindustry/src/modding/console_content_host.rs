@@ -181,6 +181,9 @@ impl CanonicalRuntime<'_> {
                     return Ok(text(name));
                 }
                 match (value, name) {
+                    (ContentValue::Other(key), "sectors") if key.content_type == crate::ctype::ContentType::Planet => {
+                        return Ok(object(HostObject::SectorChild(super::console_sector_children::SectorChildObject::PlanetSectors(*key))));
+                    }
                     (ContentValue::Block(r), "health") => return Ok(HostValue::Number(self.logic.world.resolve_block(r).health as f64)),
                     (ContentValue::Block(r), "itemCapacity") => return Ok(HostValue::Number(self.logic.world.resolve_block(r).item_capacity as f64)),
                     (ContentValue::Block(r), "size") => return Ok(HostValue::Number(self.logic.world.resolve_block(r).size as f64)),
@@ -372,6 +375,17 @@ impl CanonicalRuntime<'_> {
                     return Ok(nullable(value, Content));
                 }
                 object(ContentSequence(kind))
+            }
+            Content(value @ ContentValue::Other(key))
+                if key.content_type == crate::ctype::ContentType::Planet && name == "getSector" => {
+                let [HostValue::Object(HostObject::SectorChild(super::console_sector_children::SectorChildObject::Tile(tile)))] = args else {
+                    return Err(error("Planet.getSector expects Ptile; Ray overload is not bound"));
+                };
+                let tile_id = tile.borrow().tile.id;
+                let planet = &self.services.planets[value.key().id as usize];
+                let sector = planet.sectors.get(tile_id)
+                    .ok_or_else(|| error(format!("IndexOutOfBoundsException: {tile_id}")))?;
+                object(HostObject::EventField(super::console_event_objects::EventFieldObject::Sector(sector.clone())))
             }
             Content(value) => match name {
                 "toString" => HostValue::String(self.content_string(value)?),

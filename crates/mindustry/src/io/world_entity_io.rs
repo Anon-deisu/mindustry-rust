@@ -39,7 +39,38 @@ pub fn write_entities(
 ) -> io::Result<()> {
     let mut out = Writes::new(output);
     save_version::write_entity_mapping(&mut out, mapping)?;
-    let state = &mut logic.state;
+    write_entity_teams(&mut out, &mut logic.state, &logic.world, &logic.units)?;
+    let logic: &Logic = logic;
+    let filter = unit_filter.map(|filter| move |unit: &Unit| filter(logic, unit));
+    write_entity_groups(
+        &mut out, &logic.world, &logic.units, &logic.weather,
+        logic.state.rules.borrow().fog, registry,
+        filter.as_ref().map(|filter| filter as &dyn Fn(&Unit) -> bool),
+    )
+}
+
+/// SaveVersion's entity region over the same owners borrowed by synchronous events.
+pub fn write_entities_parts(
+    output: &mut dyn Write,
+    world: &crate::core::World,
+    units: &crate::entities::UnitWorld,
+    weather: &crate::entities::WeatherWorld,
+    state: &mut crate::game::GameState,
+    registry: &ContentRegistry,
+    mapping: &BTreeMap<i16, String>,
+) -> io::Result<()> {
+    let mut out = Writes::new(output);
+    save_version::write_entity_mapping(&mut out, mapping)?;
+    write_entity_teams(&mut out, state, world, units)?;
+    write_entity_groups(&mut out, world, units, weather, state.rules.borrow().fog, registry, None)
+}
+
+fn write_entity_teams<W: Write>(
+    out: &mut Writes<W>,
+    state: &mut crate::game::GameState,
+    world: &crate::core::World,
+    units: &crate::entities::UnitWorld,
+) -> io::Result<()> {
     let mut teams = state.teams.get_active(&state.rules.borrow()).to_vec();
     if !teams.contains(&SHARDED) {
         teams.push(SHARDED);
@@ -57,16 +88,28 @@ pub fn write_entities(
             out.write_i16(plan.rotation)?;
             out.write_i16(plan.block.id())?;
             super::type_io::write_object(
-                &mut out,
+                out,
                 plan.config
                     .as_deref()
                     .unwrap_or(&super::type_io::Object::Null),
-                &|reference| logic.world.resolve_building_ref(&logic.units, reference, None).pos(),
+                &|reference| world.resolve_building_ref(units, reference, None).pos(),
             )?;
         }
     }
-    let world_entities = world_entity_save::world_entities(&logic.world);
-    let group = logic.units.unit_group.clone();
+    Ok(())
+}
+
+fn write_entity_groups<W: Write>(
+    out: &mut Writes<W>,
+    world: &crate::core::World,
+    units: &crate::entities::UnitWorld,
+    weather: &crate::entities::WeatherWorld,
+    fog: bool,
+    registry: &ContentRegistry,
+    unit_filter: Option<&dyn Fn(&Unit) -> bool>,
+) -> io::Result<()> {
+    let world_entities = world_entity_save::world_entities(world);
+    let group = units.unit_group.clone();
     let unit_count = match unit_filter {
         None => group.size(),
         Some(filter) => {
@@ -75,8 +118,8 @@ pub fn write_entities(
             while index < group.size() {
                 let reference = group.index(index);
                 index += 1;
-                let unit = logic.units.resolve_ref(&logic.world, &reference, None);
-                if filter(logic, unit) {
+                let unit = units.resolve_ref(world, &reference, None);
+                if filter(unit) {
                     count += 1;
                 }
             }
@@ -85,18 +128,18 @@ pub fn write_entities(
     };
     out.write_i32((world_entities.len() + unit_count) as i32)?;
     for (class, reference) in world_entities {
-        super::save_file_reader::write_chunk(&mut out, |out| {
+        super::save_file_reader::write_chunk(out, |out| {
             out.write_u8(class)?;
             out.write_i32(reference.id())?;
-            world_entity_save::write_entity(out, class, &reference, &logic.world, &logic.weather)
+            world_entity_save::write_entity(out, class, &reference, world, weather)
         })?;
     }
     let writer = EntityWriter {
-        world: &logic.world,
-        units: &logic.units,
-        registry: registry,
+        world,
+        units,
+        registry,
 
-        fog: logic.state.rules.borrow().fog,
+        fog,
     };
     // SaveVersion traverses the original Seq a second time after counting;
     // retained references do not become a lookup of a later same-ID unit.
@@ -104,12 +147,12 @@ pub fn write_entities(
     while index < group.size() {
         let reference = group.index(index);
         index += 1;
-        let unit = logic.units.resolve_ref(&logic.world, &reference, None);
-        if unit_filter.is_some_and(|filter| !filter(logic, unit)) {
+        let unit = units.resolve_ref(world, &reference, None);
+        if unit_filter.is_some_and(|filter| !filter(unit)) {
             continue;
         }
-        let controller = logic.units.controller_ref(&logic.world, &reference);
-        super::save_file_reader::write_chunk(&mut out, |out| {
+        let controller = units.controller_ref(world, &reference);
+        super::save_file_reader::write_chunk(out, |out| {
             out.write_u8(writer.class_id(unit)?)?;
             out.write_i32(unit.id)?;
             writer.write_unit(out, unit, controller)

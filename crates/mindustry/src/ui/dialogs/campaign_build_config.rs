@@ -98,8 +98,8 @@ pub fn landing_pad_actions(
                 .any(|sector| {
                     sector.key != destination
                         && sector.has_base(&view.logic.state)
-                        && sector.info.has_export(view.logic.world.items.resolve(item).id())
-                        && sector.info.destination != Some(destination)
+                        && sector.info.borrow().has_export(view.logic.world.items.resolve(item).id())
+                        && sector.info.borrow().destination != Some(destination)
                 })
         });
     vec![CampaignBuildAction {
@@ -146,8 +146,9 @@ pub fn set_launch_destination(other: SectorId, logic: &Logic, planets: &mut Plan
     }
     let previous = {
         let mut sector = planets.all[current.planet as usize].sectors[current.id as usize].borrow_mut();
-        let previous = sector.info.destination;
-        sector.info.destination = Some(other);
+        let mut info = sector.info.borrow_mut();
+        let previous = info.destination;
+        info.destination = Some(other);
         previous
     };
     if let Some(previous) = previous {
@@ -170,12 +171,15 @@ pub fn redirect_exports(
     let planet = &mut planets.all[destination.planet as usize];
     for sector in &mut planet.sectors {
                 let sector = &mut *sector.borrow_mut();
-        if sector.has_base(&logic.state)
-            && sector.key != destination
-            && sector.info.has_export(item)
-            && sector.info.destination != Some(destination)
-        {
-            sector.info.destination = Some(destination);
+        let redirect = {
+            let info = sector.info.borrow();
+            sector.has_base(&logic.state)
+                && sector.key != destination
+                && info.has_export(item)
+                && info.destination != Some(destination)
+        };
+        if redirect {
+            sector.info.borrow_mut().destination = Some(destination);
             sector.save_info(&planet.unlockable.mappable.name, settings, registry, &logic.world.blocks, &logic.world.items)?;
         }
     }
@@ -207,14 +211,14 @@ pub fn landing_pad_display(
     let mut per_second = 0.0;
     for sector in &planet.sectors {
                 let sector = &*sector.borrow();
+        let info = sector.info.borrow();
         if sector.key == current
             || !sector.has_base(&view.logic.state)
-            || sector.info.destination != Some(current)
+            || info.destination != Some(current)
         {
             continue;
         }
-        let Some(export) = sector
-            .info
+        let Some(export) = info
             .export
             .get(&item)
             .filter(|export| export.mean > 0.0)

@@ -1,0 +1,49 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+35 move 652.5 262.5
+36 left down
+37 left up
+55 capture D:/MDT/mindustryrust/target/verification/native125-campaign/research125d-selected/existing-sector.png
+65 move 675 525
+66 left down
+67 left up
+80 capture D:/MDT/mindustryrust/target/verification/native125-campaign/research125d-selected/sector-selected.png
+95 move 675 1006.5
+96 left down
+97 left up
+230 trace loaded-before-loss
+280 capture D:/MDT/mindustryrust/target/verification/native125-campaign/research125d-selected/loaded-before-loss.png
+310 move 643 717
+311 left down
+312 left up
+450 trace real-copper-stock
+450 capture D:/MDT/mindustryrust/target/verification/native125-campaign/research125d-selected/real-copper-stock.png
+470 right down
+471 right up
+480 move 1078 1014
+481 left down
+482 left up
+500 capture D:/MDT/mindustryrust/target/verification/native125-campaign/research125d-selected/research-tree.png
+505 move 476 570
+515 capture D:/MDT/mindustryrust/target/verification/native125-campaign/research125d-selected/mechanical-drill-details.png
+525 left down
+526 left up
+535 capture D:/MDT/mindustryrust/target/verification/native125-campaign/research125d-selected/purchase-result.png
+537 trace after-purchase
+540 key escape down
+541 key escape up
+560 capture D:/MDT/mindustryrust/target/verification/native125-campaign/research125d-selected/unlock-toast-560.png
+590 capture D:/MDT/mindustryrust/target/verification/native125-campaign/research125d-selected/unlock-toast-590.png
+630 capture D:/MDT/mindustryrust/target/verification/native125-campaign/research125d-selected/unlock-toast-630.png
+680 capture D:/MDT/mindustryrust/target/verification/native125-campaign/research125d-selected/unlock-toast-680.png
+690 trace after-unlock
+700 key escape down
+701 key escape up
+710 move 675 596.25
+711 left down
+712 left up
+740 key enter down
+741 key enter up
+780 capture D:/MDT/mindustryrust/target/verification/native125-campaign/research125d-selected/after-save-quit.png
+780 trace after-save-quit

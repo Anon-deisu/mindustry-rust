@@ -1,0 +1,47 @@
+{
+  "status": "SECTOR_PUBLIC_ACCESSOR_REAL_UNIVERSE_NEAR_INFO_NATIVE_ACCEPTED",
+  "created_utc": "2026-12-06T10:02:52.443943+00:00",
+  "candidate": "diagnostic125c",
+  "source_manifest_sha256": "504839e3109d479ab323485524daeef108e16878779a5f1715df2110b67577fe",
+  "desktop_sha256": "98bb2ebf674a752ae5fa43556812ee91f215dfaab6fe59f7f818ac468dfcea5c",
+  "run": {
+    "path": "target\\verification\\native125-prep\\sector-next\\run.json",
+    "sha256": "8a98e5653cb09d68eac7be15aa42edb7049f940c89d7f27dfb5e3a1b9bcd5015",
+    "pid": 35604,
+    "frames": 350,
+    "exit_code": 0
+  },
+  "source_expression": {
+    "path": "target\\verification\\native125-prep\\sector.js",
+    "sha256": "faf87a63ec64e2e729a24a6fa292179f106e8b9b9344f3bbf0d667ed6b8afb0e"
+  },
+  "actual_console_output": {
+    "sectorRoundtrip": true,
+    "listSame": true,
+    "lightFinite": true,
+    "lightRange": true,
+    "nearSame": true,
+    "infoSame": true,
+    "iteratorSame": true,
+    "iteratorCount": 5,
+    "size": 5,
+    "sandboxSectorNull": true
+  },
+  "framebuffer": {
+    "path": "target\\verification\\native125-prep\\sector-next\\sector-result.png",
+    "sha256": "5f9ff269df2c41d846394d525ed1d4ebd05c9b8bde9a2452f8a005ce17759051"
+  },
+  "accepted": [
+    "RealConsole retrieves Serpulo Planet and Sector0 through publicnative fields.",
+    "Planet.getSector(actualPtile) returns sameSectorRef;Planet.sectors handle stable.",
+    "Sector.getLight uses actualapplicationUniverse and returns finite[0,1]value.",
+    "Sector.near returns same sharedSeq,5canonicalneighbors match actualiteratororder;SectorInfo handle is shared.",
+    "SandboxactualState.getSector andRules.sector returnnull."
+  ],
+  "limits": [
+    "This does not execute campaigncapture/loss,eventnotifications,saveInfo/clearInfo ornestedSectorInfo maps.",
+    "125aSector NOT_EXERCISED remains historical;this125c record is independentactualacceptance."
+  ],
+  "user_settings_and_current_delivery_unchanged": true,
+  "native_window_released_to": "/root/campaign_native125"
+}

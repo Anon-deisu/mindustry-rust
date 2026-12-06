@@ -62,6 +62,8 @@ macro_rules! borrow_services {
             planets: &mut $hooks.planets.all,
             presets: &$hooks.presets.all,
             universe: &mut *$hooks.universe,
+            schematics: Some(&mut *$hooks.schematics),
+            schematic_errors: Some(&mut *$hooks.schematic_errors),
             registry: $registry,
             settings: &mut *$hooks.settings,
             service: $hooks.service.as_deref_mut(),
@@ -92,31 +94,51 @@ pub struct CampaignEvents {
     pub reset: Vec<Box<dyn FnMut(&mut Logic) -> io::Result<()>>>,
     pub state_changed: Vec<Box<dyn FnMut(&mut Logic, StateChangeEvent) -> io::Result<()>>>,
     pub world_load: Vec<Box<dyn FnMut(&mut Logic) -> io::Result<()>>>,
-    pub save_write: Vec<Box<dyn FnMut(&mut Logic) -> io::Result<()>>>,
     pub save_load: Vec<Box<dyn FnMut(&mut Logic, bool) -> io::Result<()>>>,
 }
 
-/// The same synchronous SaveWriteEvent handlers used by full saves and capture saves.
+/// Control.java installs this listener before loaded mod listeners. Every save
+/// dispatches the same original SaveWriteEvent through the application bus.
+pub(super) fn register_save_write(events: &SimulationEventBus, landing: LandingBuildings) {
+    events.on(&mindustry::arc::events::EventListener::<
+        mindustry::core::simulation_events::SimulationEvents,
+        mindustry::game::event_type::SaveWriteEvent,
+    >::new(move |events, context, _| {
+        if !context.net.client() && context.state.is_campaign() {
+            let planet = &context.planets[context.state.rules.borrow().sector.unwrap().planet as usize];
+            planet.save_stats(
+                context.planets, context.settings, context.scripts.registry, &context.world.blocks,
+            )?;
+        }
+        context.with_world_action_frame(events, |world, units, combat, frame| {
+            landing.force_place_all_parts(world, units.world, combat, frame)
+        })
+    }));
+}
+
+/// Full saves, sector captures and the game-over listener use the same bus.
 pub(super) fn save_write_in_frame(
     logic: &mut Logic,
     services: &mut RuntimeServices<'_>,
-    landing_buildings: &mut LandingBuildings,
-    events: &mut CampaignEvents,
 ) -> io::Result<()> {
-    if !logic.network_client && logic.state.is_campaign() {
-        let planet = &services.planets[logic.state.rules.borrow().sector.unwrap().planet as usize];
-        planet.save_stats(
-            services.planets,
-            services.settings,
-            services.registry,
-            &logic.world.blocks,
-        )?;
-    }
-    landing_buildings.force_place_all(logic, services)?;
-    for listener in &mut events.save_write {
-        listener(logic)?;
-    }
-    Ok(())
+    let mut frame = UnitFrameContext {
+        event_owners: mindustry::core::simulation_events::EventOwners::default(),
+        weather: &mut logic.weather,
+        detached_turrets: Vec::new(),
+        state: &mut logic.state,
+        paths: &mut logic.pathfinder,
+        fog: &mut logic.fog,
+        players: &mut logic.players,
+        effects: &mut logic.effects,
+        spawner: &mut logic.spawner,
+        unit_physics: &mut logic.physics,
+        services,
+    };
+    frame.fire_combat_event(
+        &mut logic.world, &mut logic.units, &mut logic.combat,
+        &mut mindustry::game::event_type::SaveWriteEvent::new(),
+        None, None, None,
+    )
 }
 
 /// SectorInfo preparation and the generator callback stay before metadata serialization.
@@ -194,6 +216,8 @@ pub struct DesktopCampaignHooks<'audio, 'a> {
     pub script_mouse_world: (f32, f32),
     pub settings: &'a mut Settings,
     pub universe: &'a mut Universe,
+    pub schematics: &'a mut mindustry::game::SchematicsLibrary,
+    pub schematic_errors: &'a mut mindustry::ui::notifications::ErrorMessage,
     pub saves: &'a mut Saves,
     pub planet_renderer: &'a mut PlanetRenderer,
     pub landing_buildings: &'a mut LandingBuildings,
@@ -339,7 +363,7 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_, '_> {
             self.audio.clone(), &mut *self.sound, &self.declared_sounds,
         );
         let mut services = borrow_services!(self, registry, resources, &mut sound);
-        save_write_in_frame(logic, &mut services, self.landing_buildings, self.events)
+        save_write_in_frame(logic, &mut services)
     }
     fn save_load_event(
         &mut self,

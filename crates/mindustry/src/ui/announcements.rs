@@ -4,8 +4,9 @@
 use super::{Bundle, element::TextMetrics, fonts::{ContentIconSource, icon_code}};
 use crate::{
     arc::{graphics::Color, util::time::Time},
-    graphics::{Layer, draw::{DrawList, FontKind, align}},
+    graphics::{Layer, draw::{DrawList, FontKind, TextureRegion, align}},
 };
+use super::unlock_notification::UnlockNotification;
 use std::{cell::{Cell, RefCell}, rc::Rc};
 
 /// Layout is measured by the same live font objects used by the native batch.
@@ -27,6 +28,7 @@ struct AnnouncementState {
     entries: Vec<Announcement>,
     last_announcement: Option<Rc<Cell<bool>>>,
     last_toast: i64,
+    last_unlock: Option<Rc<RefCell<UnlockNotification>>>,
     scale: f32,
     core_info: Option<Rc<dyn CoreInfoView>>,
 }
@@ -41,7 +43,20 @@ struct Announcement {
 enum AnnouncementKind {
     Center { fade: Fade, remove: bool },
     InfoToast { phase: InfoToastPhase, duration: f32, margin_top: f32 },
-    Notification { phase: NotificationPhase, icon: char, icon_size: f32, table_attached: bool },
+    Notification { phase: NotificationPhase, icon: ToastIcon, icon_size: f32, table_attached: bool },
+    Unlock {
+        phase: UnlockPhase, layout: Rc<RefCell<UnlockNotification>>, label_size: [f32; 2],
+        enter_height: f32, exit_distance: f32, table_attached: bool,
+    },
+}
+#[derive(Clone)]
+pub enum ToastIcon {
+    Glyph(char),
+    Content { region: TextureRegion, size: f32 },
+}
+
+enum UnlockPhase {
+    In(Fade), Hold(f32), InstallOut, Out(Fade), Clear, Remove,
 }
 enum InfoToastPhase {
     Delay(f32),
@@ -87,19 +102,29 @@ pub struct AnnouncementText<'a> {
 pub struct HudToastTask {
     pub owner: Announcements,
     pub text: String,
-    pub icon: char,
+    pub icon: ToastIcon,
 }
 impl HudToastTask {
     pub fn new(owner: Announcements, text: String) -> Self {
         Self::with_icon(owner, icon_code("info").unwrap(), text)
     }
     pub fn with_icon(owner: Announcements, icon: char, text: String) -> Self {
-        Self { owner, text, icon }
+        Self { owner, text, icon: ToastIcon::Glyph(icon) }
+    }
+    pub fn with_content_icon(owner: Announcements, region: TextureRegion, size: f32, text: String) -> Self {
+        Self { owner, text, icon: ToastIcon::Content { region, size } }
     }
     /// Invoke after Sounds.uiNotify.play at the original callback's execution point.
     pub fn show(&self, source: AnnouncementText<'_>) {
-        self.owner.show_notification_with_icon_now(self.icon, self.text.clone(), source);
+        self.owner.show_notification_icon_now(self.icon.clone(), self.text.clone(), source);
     }
+}
+
+/// The scheduled showUnlock callback retains its content until the actor is built.
+#[derive(Clone)]
+pub struct HudUnlockTask {
+    pub owner: Announcements,
+    pub content: crate::ctype::ContentValue,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ToastSchedule {
@@ -114,6 +139,7 @@ impl Default for Announcements {
             entries: Vec::new(),
             last_announcement: None,
             last_toast: 0,
+            last_unlock: None,
             scale: 1.0,
             core_info: None,
         })))
@@ -191,13 +217,46 @@ impl Announcements {
         self.show_notification_with_icon_now(icon_code("info").unwrap(), text, source);
     }
     pub fn show_notification_with_icon_now(&self, icon: char, text: String, source: AnnouncementText<'_>) {
+        self.show_notification_icon_now(ToastIcon::Glyph(icon), text, source);
+    }
+    fn show_notification_icon_now(&self, icon: ToastIcon, text: String, source: AnnouncementText<'_>) {
         let scale = self.0.borrow().scale;
-        let icon_size = source.layout.glyph_min_size(icon, FontKind::Icon);
+        let icon_size = match &icon {
+            ToastIcon::Glyph(character) => source.layout.glyph_min_size(*character, FontKind::Icon),
+            ToastIcon::Content { size, .. } => *size * scale,
+        };
         let height = source.layout.wrapped_height(&text, FontKind::Default, scale, 280.0 * scale);
         self.0.borrow_mut().entries.push(Announcement {
             parent: Rc::new(Cell::new(true)), visible: true, text, scale,
             size: [310.0 * scale + icon_size, 24.0 * scale + height.max(icon_size + 6.0 * scale)],
             kind: AnnouncementKind::Notification { phase: NotificationPhase::In(Fade::new(1.0)), icon, icon_size, table_attached: true },
+        });
+    }
+    /// Returns true whenever the original lastUnlockLayout exists, including
+    /// after its ninth overflow cell: a full actor does not schedule a new one.
+    pub fn append_unlock(&self, region: TextureRegion) -> bool {
+        let layout = self.0.borrow().last_unlock.clone();
+        if let Some(layout) = layout {
+            layout.borrow_mut().append(region);
+            true
+        } else {
+            false
+        }
+    }
+    pub fn show_unlock_now(&self, region: TextureRegion, source: AnnouncementText<'_>) {
+        let scale = self.0.borrow().scale;
+        let text = source.bundle.resolve("@unlocked").to_owned();
+        let label_size = label_size(&text, FontKind::Default, scale, source.layout);
+        let layout = Rc::new(RefCell::new(UnlockNotification::new(region)));
+        let size = unlock_panel_size(&layout.borrow(), label_size, scale);
+        let mut state = self.0.borrow_mut();
+        state.last_unlock = Some(layout.clone());
+        state.entries.push(Announcement {
+            parent: Rc::new(Cell::new(true)), visible: true, text, scale, size,
+            kind: AnnouncementKind::Unlock {
+                phase: UnlockPhase::In(Fade::new(1.0)), layout, label_size,
+                enter_height: size[1], exit_distance: 0.0, table_attached: true,
+            },
         });
     }
     pub fn sector_landed(&self, sector_name: String, resource_names: Vec<String>, source: AnnouncementText<'_>) {
@@ -209,6 +268,7 @@ impl Announcements {
     }
     pub fn update(&self, delta_seconds: f32, in_menu: bool, hud_shown: bool, hud_effective: bool) {
         let mut state = self.0.borrow_mut();
+        let mut clear_last_unlock = false;
         for entry in &mut state.entries {
             match &mut entry.kind {
                 AnnouncementKind::Center { fade, remove } => {
@@ -248,8 +308,32 @@ impl Announcements {
                     }
                     if in_menu || !hud_effective { *table_attached = false; }
                 }
+                AnnouncementKind::Unlock { phase, layout, label_size, exit_distance, table_attached, .. } => {
+                    // Child table invalidation changes its live preferred size;
+                    // the entering relative action retains its initial distance.
+                    entry.size = unlock_panel_size(&layout.borrow(), *label_size, entry.scale);
+                    match phase {
+                        UnlockPhase::In(fade) => { if fade.act(delta_seconds) { *phase = UnlockPhase::Hold(0.0); } }
+                        UnlockPhase::Hold(time) => {
+                            if *time < 2.5 { *time += delta_seconds; }
+                            if !(*time < 2.5) { *phase = UnlockPhase::InstallOut; }
+                        }
+                        UnlockPhase::InstallOut => {
+                            *exit_distance = entry.size[1];
+                            let mut fade = Fade::new(1.0);
+                            *phase = if fade.act(delta_seconds) { UnlockPhase::Clear } else { UnlockPhase::Out(fade) };
+                        }
+                        UnlockPhase::Out(fade) => { if fade.act(delta_seconds) { *phase = UnlockPhase::Clear; } }
+                        UnlockPhase::Clear => { clear_last_unlock = true; *phase = UnlockPhase::Remove; }
+                        UnlockPhase::Remove => entry.parent.set(false),
+                    }
+                    // Original unlock notifications ignore HUD visibility. Each
+                    // queued actor clears the shared pointer without identity tests.
+                    if in_menu && *table_attached { *table_attached = false; clear_last_unlock = true; }
+                }
             }
         }
+        if clear_last_unlock { state.last_unlock = None; }
         state.entries.retain(|entry| entry.parent.get());
         // Each center announcement calls toFront from its original update.
         state.entries.sort_by_key(|entry| matches!(entry.kind, AnnouncementKind::Center { .. }));
@@ -282,16 +366,43 @@ impl Announcements {
                     let bottom = viewport[1] - height + translation;
                     overlay.color = Color::WHITE;
                     overlay.nine_patch("button", [left, bottom, width, height], entry.scale);
-                    overlay.glyph_drawable(*icon, FontKind::Icon,
-                        [left + 15.0 * entry.scale, bottom + (height - icon_size) / 2.0, *icon_size, *icon_size]);
+                    let bounds = [left + 15.0 * entry.scale, bottom + (height - icon_size) / 2.0, *icon_size, *icon_size];
+                    match icon {
+                        ToastIcon::Glyph(character) => overlay.glyph_drawable(*character, FontKind::Icon, bounds),
+                        ToastIcon::Content { region, .. } => super::unlock_notification::draw_content_icon(&mut overlay, region, bounds),
+                    }
                     overlay.text_wrapped(entry.text.clone(),
                         [left + 18.0 * entry.scale + icon_size + 140.0 * entry.scale, bottom + height / 2.0],
                         280.0 * entry.scale, entry.scale, align::CENTER, FontKind::Default);
+                }
+                AnnouncementKind::Unlock { phase, layout, label_size, enter_height, exit_distance, table_attached } => {
+                    if !table_attached { continue; }
+                    let layout = layout.borrow();
+                    let [width, height] = unlock_panel_size(&layout, *label_size, entry.scale);
+                    let translation = match phase {
+                        UnlockPhase::In(progress) => *enter_height * (1.0 - fade(progress.progress)),
+                        UnlockPhase::Hold(_) | UnlockPhase::InstallOut => 0.0,
+                        UnlockPhase::Out(progress) => *exit_distance * fade(progress.progress),
+                        UnlockPhase::Clear | UnlockPhase::Remove => *exit_distance,
+                    };
+                    let left = (viewport[0] - width) / 2.0;
+                    let bottom = viewport[1] - height + translation;
+                    let grid = layout.preferred_size(entry.scale);
+                    overlay.color = Color::WHITE;
+                    overlay.nine_patch("button", [left, bottom, width, height], entry.scale);
+                    layout.draw(&mut overlay, [left + 12.0 * entry.scale, bottom + (height - grid[1]) / 2.0], entry.scale);
+                    overlay.text(entry.text.clone(),
+                        [left + 20.0 * entry.scale + grid[0] + label_size[0] / 2.0, bottom + height / 2.0],
+                        entry.scale, 0.0, align::CENTER, FontKind::Default);
                 }
             }
         }
         list.commands.append(&mut overlay.commands);
     }
+}
+fn unlock_panel_size(layout: &UnlockNotification, label: [f32; 2], scale: f32) -> [f32; 2] {
+    let grid = layout.preferred_size(scale);
+    [24.0 * scale + grid[0] + 8.0 * scale + label[0], 24.0 * scale + grid[1].max(label[1])]
 }
 fn label_size(text: &str, font: FontKind, scale: f32, metrics: &dyn AnnouncementLayout) -> [f32; 2] {
     [text.split('\n').map(|line| metrics.width(line, font, scale)).fold(0.0, f32::max),

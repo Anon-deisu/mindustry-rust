@@ -203,7 +203,7 @@ impl SchematicTags {
             let count = catalog
                 .schematics
                 .iter()
-                .filter(|schematic| schematic.borrow().labels.contains(tag))
+                .filter(|schematic| schematic.borrow().labels.borrow().contains(tag))
                 .count();
             let count = bundle.format("schematic.tagged", &[&count.to_string()]);
             let width = (metrics
@@ -275,7 +275,7 @@ impl SchematicTags {
                     let count = catalog
                         .schematics
                         .iter()
-                        .filter(|schematic| schematic.borrow().labels.contains(tag))
+                        .filter(|schematic| schematic.borrow().labels.borrow().contains(tag))
                         .count();
                     for (row, offset, icon, enabled) in [
                         (1, -1, "upOpen", index > 0),
@@ -341,7 +341,7 @@ impl SchematicTags {
                 for tag in catalog
                     .tags
                     .iter()
-                    .filter(|tag| !schematic.labels.contains(tag))
+                    .filter(|tag| !schematic.labels.borrow().contains(tag))
                 {
                     let width =
                         (metrics.width(tag, FontKind::Default, s) + 32.0 * s).min(pane.width);

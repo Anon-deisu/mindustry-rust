@@ -9,7 +9,7 @@ use crate::{
     },
     content::{Blocks, ContentRegistry, Liquids},
     ctype::{ContentKey, ContentRef, ContentType, ContentValue},
-    game::{GameState, SectorInfo},
+    game::{GameState, SectorInfo, SectorInfoRef},
     graphics::g3d::planet_grid::{PlanetGrid, Ptile},
     world::{BlockStore, modules::ItemModule},
 };
@@ -53,7 +53,7 @@ pub struct Sector {
     pub save: Option<i32>,
     pub preset: Option<ContentId>,
     pub shield_target: Option<SectorId>,
-    pub info: SectorInfo,
+    pub info: SectorInfoRef,
     pub threat: f32,
     pub generate_enemy_base: bool,
     near: Vec<SectorId>,
@@ -93,7 +93,7 @@ impl Sector {
             save: None,
             preset: None,
             shield_target: None,
-            info: SectorInfo::new(item_count, core_shard),
+            info: SectorInfoRef::new(SectorInfo::new(item_count, core_shard)),
             threat: 0.0,
             generate_enemy_base: false,
             near,
@@ -110,7 +110,7 @@ impl Sector {
     }
     pub fn has_base(&self, state: &GameState) -> bool {
         self.save.is_some()
-            && self.info.has_core
+            && self.info.borrow().has_core
             && !(state.is_game() && state.rules.borrow().sector == Some(self.key) && state.game_over)
     }
     pub fn is_being_played(&self, state: &GameState, network_client: bool) -> bool {
@@ -123,7 +123,7 @@ impl Sector {
         if self.is_being_played(state, network_client) {
             state.rules.borrow().waves || state.rules.borrow().attack_mode
         } else {
-            self.save.is_some() && (self.info.waves || self.info.attack) && self.info.has_core
+            self.save.is_some() && (self.info.borrow().waves || self.info.borrow().attack) && self.info.borrow().has_core
         }
     }
     pub fn is_frozen(&self, state: &GameState, network_client: bool) -> bool {
@@ -132,13 +132,13 @@ impl Sector {
     pub fn has_enemy_base(&self, state: &GameState, preset: Option<&SectorPreset>) -> bool {
         ((self.generate_enemy_base && preset.is_none())
             || preset.is_some_and(|preset| preset.capture_wave == 0))
-            && (self.save.is_none() || self.info.attack || !self.has_base(state))
+            && (self.save.is_none() || self.info.borrow().attack || !self.has_base(state))
     }
     pub fn is_captured(&self, state: &GameState, network_client: bool) -> bool {
         if self.is_being_played(state, network_client) {
             !state.rules.borrow().waves && !state.rules.borrow().attack_mode
         } else {
-            self.save.is_some() && !self.info.waves && !self.info.attack
+            self.save.is_some() && !self.info.borrow().waves && !self.info.borrow().attack
         }
     }
     pub fn unlocked(&self, state: &GameState, preset: Option<&SectorPreset>) -> bool {
@@ -176,7 +176,8 @@ impl Sector {
         }
     }
     pub fn name(&self, planet: &Planet, preset: Option<&SectorPreset>) -> String {
-        if self.info.name.is_none() {
+        let info = self.info.borrow();
+        if info.name.is_none() {
             if let Some(preset) = preset {
                 if preset.require_unlock || preset.show_hidden {
                     return preset.localized_name.clone();
@@ -186,7 +187,7 @@ impl Sector {
                 return planet.localized_name.clone();
             }
         }
-        self.info
+        info
             .name
             .clone()
             .unwrap_or_else(|| self.id.to_string())
@@ -229,11 +230,11 @@ impl Sector {
         blocks: &BlockStore,
         item_defs: &super::ItemStore,
     ) -> io::Result<()> {
-        let value = self.info.to_json(registry, blocks, item_defs).map_err(io::Error::other)?;
+        let value = self.info.borrow().to_json(registry, blocks, item_defs).map_err(io::Error::other)?;
         settings.put_json(&format!("{planet_name}-s-{}-info", self.id), &value)
     }
     pub fn set_name(&mut self, name: String, planet_name: &str, settings: &mut Settings, registry: &ContentRegistry, blocks: &BlockStore, item_defs: &super::ItemStore) -> io::Result<()> {
-        self.info.name = Some(name);
+        self.info.borrow_mut().name = Some(name);
         self.save_info(planet_name, settings, registry, blocks, item_defs)
     }
     pub fn load_info(
@@ -243,27 +244,27 @@ impl Sector {
         registry: &ContentRegistry,
         item_defs: &super::ItemStore,
     ) -> io::Result<()> {
-        self.info = settings.get_json_with(
+        self.info = SectorInfoRef::new(settings.get_json_with(
             &format!("{planet_name}-s-{}-info", self.id),
             |value| SectorInfo::from_json(&value, registry, item_defs),
             || SectorInfo::new(registry.count(ContentType::Item), registry.block_reference(Blocks::CORE_SHARD)),
-        );
+        ));
         let block_water = ContentValue::Block(registry.block_reference(Blocks::WATER));
-        if let Some(index) = self
-            .info
+        let mut info = self.info.borrow_mut();
+        if let Some(index) = info
             .resources
             .iter()
             .position(|content| content == &block_water)
         {
-            self.info.resources.remove(index);
-            self.info.resources.push(ContentValue::Liquid(
+            info.resources.remove(index);
+            info.resources.push(ContentValue::Liquid(
                 registry.liquid_builtin_reference(Liquids::WATER),
             ));
         }
         Ok(())
     }
     pub fn clear_info(&mut self, planet_name: &str, item_count: usize, settings: &mut Settings, core_shard: ContentRef) {
-        self.info = SectorInfo::new(item_count, core_shard);
+        self.info = SectorInfoRef::new(SectorInfo::new(item_count, core_shard));
         settings.remove(&format!("{planet_name}-s-{}-info", self.id));
     }
     pub fn add_items(
@@ -285,14 +286,15 @@ impl Sector {
                 });
             }
         } else if self.has_base(state) {
-            items.each(item_defs, |item, amount| {
-                let item = item_defs.resolve(&item).id();
-                self.info.items.add(
-                    item,
-                    (self.info.storage_capacity - self.info.items.get(item)).min(amount),
-                )
-            });
-            self.info.items.check_negative();
+            {
+                let mut info = self.info.borrow_mut();
+                items.each(item_defs, |item, amount| {
+                    let item = item_defs.resolve(&item).id();
+                    let amount = (info.storage_capacity - info.items.get(item)).min(amount);
+                    info.items.add(item, amount);
+                });
+                info.items.check_negative();
+            }
             self.save_info(planet_name, settings, registry, blocks, item_defs)?;
         }
         Ok(())
@@ -310,7 +312,7 @@ impl Sector {
                 result.add_module(storage, item_defs);
             }
         } else {
-            result.add_seq(&self.info.items, item_defs);
+            result.add_seq(&self.info.borrow().items, item_defs);
         }
         result
     }

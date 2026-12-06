@@ -161,7 +161,7 @@ impl BaseGenerator {
             let fraction = (difficulty + world.rng.range(0.4)) / 1.4;
             let part = get_frac(&bases.cores, fraction).unwrap();
             Schematics::place_loadout(
-                &part.schematic.borrow(),
+                &part.schematic,
                 world,
                 combat,
                 access,
@@ -490,40 +490,53 @@ impl BaseGenerator {
         let mut rotator = Vec2::new(part.center_x as f32, part.center_y as f32);
         rotator.rotate_around(axis, rotation as f32 * 90.0);
         let (cx, cy) = (x - rotator.x as i32, y - rotator.y as i32);
-        let result = result.borrow();
-        for tile in &result.tiles {
-            let (x, y) = (tile.x as i32 + cx, tile.y as i32 + cy);
+        let result_tiles = result.borrow().tiles.clone();
+        let mut tile_index = 0;
+        while tile_index < result_tiles.len() {
+            let tile = result_tiles.get(tile_index);
+            tile_index += 1;
+            let (x, y) = (tile.borrow().x as i32 + cx, tile.borrow().y as i32 + cy);
             if Self::is_taken(
                 world,
                 frame.state,
                 access.world,
-                &tile.block,
+                &tile.borrow().block,
                 x,
                 y,
                 darkness,
-            ) || (tile.block == world.block_ref(Blocks::OIL_EXTRACTOR)
-                && sum_oil(world, world.resolve_block(&tile.block), x, y) <= 0.001)
+            ) || (tile.borrow().block == world.block_ref(Blocks::OIL_EXTRACTOR)
+                && sum_oil(world, world.resolve_block(&tile.borrow().block), x, y) <= 0.001)
             {
                 return Ok(false);
             }
         }
         if let Some(callback) = position_callback.as_mut() {
-            for tile in &result.tiles {
-                callback(world, random, tile.x as i32 + cx, tile.y as i32 + cy, access, combat, frame)?;
+            let mut tile_index = 0;
+        while tile_index < result_tiles.len() {
+            let tile = result_tiles.get(tile_index);
+            tile_index += 1;
+                let (x, y) = {
+                    let tile = tile.borrow();
+                    (tile.x as i32 + cx, tile.y as i32 + cy)
+                };
+                callback(world, random, x, y, access, combat, frame)?;
             }
         }
         if let Some(ContentValue::Item(item)) = &part.required
         {
-            for tile in &result.tiles {
-                let block = world.resolve_block(&tile.block);
+            let mut tile_index = 0;
+        while tile_index < result_tiles.len() {
+            let tile = result_tiles.get(tile_index);
+            tile_index += 1;
+                let block = world.resolve_block(&tile.borrow().block);
                 if is_drill(block) {
                     let size = block.size;
                     let offset = -(size - 1) / 2;
                     for dx in 0..size {
                         for dy in 0..size {
                             let (ex, ey) = (
-                                tile.x as i32 + cx + offset + dx,
-                                tile.y as i32 + cy + offset + dy,
+                                tile.borrow().x as i32 + cx + offset + dx,
+                                tile.borrow().y as i32 + cy + offset + dy,
                             );
                             let Some(placed) = world.tile(ex, ey) else {
                                 continue;
@@ -552,14 +565,18 @@ impl BaseGenerator {
                 }
             }
         }
+        let (place_x, place_y) = {
+            let schematic = result.borrow();
+            (cx + schematic.width / 2, cy + schematic.height / 2)
+        };
         Schematics::place(
             &result,
             world,
             combat,
             access,
             frame,
-            cx + result.width / 2,
-            cy + result.height / 2,
+            place_x,
+            place_y,
             team,
             false,
             |world, building, config, access, frame| {
@@ -568,12 +585,15 @@ impl BaseGenerator {
         )?;
         if let Some(ContentValue::Item(item)) = &part.required
         {
-            for tile in &result.tiles {
-                if is_drill(world.resolve_block(&tile.block)) {
-                    let capacity = world.resolve_block(&tile.block).item_capacity;
-                    if let Some(building) = world.build_mut(tile.x as i32 + cx, tile.y as i32 + cy)
+            let mut tile_index = 0;
+        while tile_index < result_tiles.len() {
+            let tile = result_tiles.get(tile_index);
+            tile_index += 1;
+                if is_drill(world.resolve_block(&tile.borrow().block)) {
+                    let capacity = world.resolve_block(&tile.borrow().block).item_capacity;
+                    if let Some(building) = world.build_mut(tile.borrow().x as i32 + cx, tile.borrow().y as i32 + cy)
                     {
-                        if building.block == tile.block {
+                        if building.block == tile.borrow().block {
                             building.items.as_mut().unwrap().add(item, capacity);
                         }
                     }

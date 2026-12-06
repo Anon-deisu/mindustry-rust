@@ -358,7 +358,7 @@ impl PlanetDialog {
                 let key = preset.sector?;
                 let sector = &*view.sector(key);
                 (sector.preset == Some(preset.id())
-                    && !sector.info.shown
+                    && !sector.info.borrow().shown
                     && !sector.has_base(&view.logic.state))
                 .then_some(key)
             })
@@ -894,7 +894,10 @@ impl PlanetDialog {
                 .filter(|key| *key != sector.key && view.sector(*key).has_base(&view.logic.state))
             {
                 let selected = &*view.sector(selected);
-                if sector.info.destination == Some(selected.key) && sector.info.any_exports() {
+                if {
+                    let info = sector.info.borrow();
+                    info.destination == Some(selected.key) && info.any_exports()
+                } {
                     scene.add_over_projection(
                         planet,
                         PlanetRenderer::draw_arc(
@@ -918,7 +921,10 @@ impl PlanetDialog {
                         false,
                     );
                 }
-                if selected.info.destination == Some(sector.key) && selected.info.any_exports() {
+                if {
+                    let info = selected.info.borrow();
+                    info.destination == Some(sector.key) && info.any_exports()
+                } {
                     scene.add_over_projection(
                         planet,
                         PlanetRenderer::draw_arc(
@@ -958,12 +964,13 @@ impl PlanetDialog {
         for sector in &planet.sectors {
                 let sector = &*sector.borrow();
             let preset = sector.preset.map(|id| &view.presets.all[id as usize]);
-            let preferred = sector
-                .info
-                .content_icon
-                .as_ref()
-                .and_then(|key| view.content(key).ui_icon.clone())
-                .or_else(|| sector.info.icon.as_deref().map(&large_icon));
+            let preferred = {
+                let info = sector.info.borrow();
+                info.content_icon
+                    .as_ref()
+                    .and_then(|key| view.content(key).ui_icon.clone())
+                    .or_else(|| info.icon.as_deref().map(&large_icon))
+            };
             let attacked = sector.is_attacked(&view.logic.state, view.logic.network_client);
             let icon = if self.hovered == Some(sector.key) {
                 if sector.locked(&view.logic.state, preset)
@@ -1160,7 +1167,7 @@ impl PlanetDialog {
             } else {
                 0.0
             }
-            + if sector.has_save() && !sector.info.resources.is_empty() {
+            + if sector.has_save() && !sector.info.borrow().resources.is_empty() {
                 32.0
             } else {
                 0.0
@@ -1454,7 +1461,7 @@ impl PlanetDialog {
                     &view.planets.all[key.planet as usize],
                     sector.preset.map(|id| &view.presets.all[id as usize]),
                 ) {
-                    source.info.best_core_type.clone()
+                    source.info.borrow().best_core_type.clone()
                 } else {
                     planet.default_core.clone()
                 };
@@ -1871,9 +1878,8 @@ impl PlanetDialog {
                     ],
                 );
             }
-            if let Some(icon) = sector
-                .info
-                .content_icon
+            let info = sector.info.borrow();
+            if let Some(icon) = info.content_icon
                 .as_ref()
                 .and_then(|key| view.content(key).ui_icon.as_ref())
             {
@@ -1888,13 +1894,14 @@ impl PlanetDialog {
             } else {
                 crate::ui::icon_draw::centered(
                     list,
-                    icon_code(sector.info.icon.as_deref().unwrap_or("none")).unwrap(),
+                    icon_code(info.icon.as_deref().unwrap_or("none")).unwrap(),
                     [
                         p.x + p.width - 20.0 * self.scale,
                         p.y + p.height - 20.0 * self.scale,
                     ],
                 );
             }
+            drop(info);
             let lines = self.selection_lines(sector, view);
             for (index, label) in lines.iter().enumerate() {
                 list.color = WHITE;
@@ -1910,7 +1917,7 @@ impl PlanetDialog {
                     FontKind::Default,
                 );
             }
-            if sector.has_save() && !sector.info.resources.is_empty() {
+            if sector.has_save() && !sector.info.borrow().resources.is_empty() {
                 let y = p.y + p.height - (68.0 + lines.len() as f32 * 28.0) * self.scale;
                 list.color = WHITE;
                 list.text(
@@ -1921,7 +1928,8 @@ impl PlanetDialog {
                     align::LEFT,
                     FontKind::Default,
                 );
-                for (index, key) in sector.info.resources.iter().enumerate() {
+                let info = sector.info.borrow();
+                for (index, key) in info.resources.iter().enumerate() {
                     if let Some(icon) = &view.content(key).ui_icon {
                         list.sprite(
                             &icon.name,
@@ -2157,27 +2165,28 @@ impl PlanetDialog {
         {
             lines.insert(0, description.into());
         }
-        if sector.info.attempts > 0 {
+        let info = sector.info.borrow();
+        if info.attempts > 0 {
             lines.push(format!(
                 "{} [accent]{}",
                 view.bundle.resolve("@sectors.attempts"),
-                sector.info.attempts
+                info.attempts
             ));
         }
-        if sector.info.waves {
+        if info.waves {
             lines.push(format!(
                 "{} [accent]{}",
                 view.bundle.resolve("@sectors.wave"),
-                sector.info.wave
+                info.wave
             ));
         }
         if sector.is_frozen(&view.logic.state, view.logic.network_client) {
             lines.push(view.bundle.resolve("@sector.lockdown").into());
         }
         for (title, stats) in [
-            ("@sectors.production", &sector.info.production),
-            ("@sectors.export", &sector.info.export),
-            ("@sectors.import", &sector.info.imports),
+            ("@sectors.production", &info.production),
+            ("@sectors.export", &info.export),
+            ("@sectors.import", &info.imports),
         ] {
             if stats.values().any(|stat| (stat.mean * 60.0) as i32 > 1) {
                 lines.push(view.bundle.resolve(title).into());
@@ -2196,6 +2205,7 @@ impl PlanetDialog {
                 }
             }
         }
+        drop(info);
         let items = view.sector_items(sector);
         if items.total > 0 {
             lines.push(view.bundle.resolve("@sectors.stored").into());

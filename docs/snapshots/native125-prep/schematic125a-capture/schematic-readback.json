@@ -1,0 +1,25 @@
+{
+  "file": "target\\verification\\native125-prep\\schematic125a-capture\\profile\\schematics\\native125-schematic.msch",
+  "sha256": "7fb2a05ab33000e89fe6f31671d16fdb8bbeca17820755de3f638de1ccaee598",
+  "version": 1,
+  "width": 2,
+  "height": 1,
+  "tags": {
+    "contentMap": "{\"0\":{\"copper\":0}}",
+    "labels": "[\"native125\"]",
+    "name": "native125-schematic",
+    "description": "",
+    "native125": "shared"
+  },
+  "labels": [
+    "native125"
+  ],
+  "block_dictionary": [
+    "item-source",
+    "conveyor"
+  ],
+  "tile_count": 2,
+  "header_bytes_consumed": 149,
+  "decompressed_bytes": 166,
+  "scope": "Read actualMSCH header/tags/blockdictionary/tilecount written by realUI add and nativeSchematic.save. Tile body configs not decoded."
+}

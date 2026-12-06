@@ -36,6 +36,42 @@ var scriptName = "base.js";
         if (value !== null && typeof value[method] === "function") return value[method](...args);
         throw new TypeError("Expected callback or " + method + " interface");
     }
+    function nativeClassName(value) {
+        const descriptor = objectClasses.get(value);
+        return descriptor === undefined ? undefined : descriptor.name;
+    }
+    // Adapts one retained Java cursor to ECMAScript's iterator result protocol.
+    // Each next() reads its original live backing table through the native cursor.
+    function nativeIteration(iterator) {
+        return {
+            next() {
+                return iterator.hasNext() ? {value: iterator.next(), done: false} : {value: undefined, done: true};
+            },
+            [Symbol.iterator]() { return this; }
+        };
+    }
+    function collectionArray(value) {
+        if (Array.isArray(value)) return {
+            length: value.length,
+            sequence: false,
+            at(index) {
+                if (index < 0 || index >= value.length) throw new RangeError("Array index: " + index);
+                return value[index];
+            }
+        };
+        const name = nativeClassName(value);
+        if (name === "arc.struct.Seq") return {
+            length: value.size,
+            sequence: true,
+            at: index => value.get(index)
+        };
+        if (name !== undefined && name.endsWith("[]")) return {
+            length: value.length,
+            sequence: false,
+            at: index => value.get(index)
+        };
+        return null;
+    }
     function closestEnemy(receiver, team, x, y, range, predicate) {
         x = Math.fround(x); y = Math.fround(y); range = Math.fround(range);
         if (team === global.Team.derelict) return null;
@@ -108,13 +144,115 @@ var scriptName = "base.js";
                     return null;
                 }},
                 contains: {value: (value, ...args) => {
-                    if (className === "arc.struct.Seq" && (value === null || nativeObjects.has(value))) {
+                    if (className === "arc.struct.Seq" && (value === null || nativeObjects.has(value) || typeof value !== "object" && typeof value !== "function")) {
                         return global.__hostCall(native, "contains", value, ...args);
                     }
                     return proxy.find(value) !== null;
                 }},
                 [Symbol.iterator]: {value: function* () { for (let index = 0; index < size(); index++) yield at(index); }}
             });
+        }
+        if (key.startsWith("rulescollection:") && className === "arc.struct.ObjectSet" && !constructible) {
+            Object.defineProperties(target, {
+                each: {value: consumer => {
+                    const iterator = proxy.iterator();
+                    while (iterator.hasNext()) callback(consumer, "get", iterator.next());
+                }},
+                find: {value: predicate => {
+                    const iterator = proxy.iterator();
+                    while (iterator.hasNext()) {
+                        const value = iterator.next();
+                        if (callback(predicate, "get", value)) return value;
+                    }
+                    return null;
+                }},
+                select: {value: predicate => {
+                    const result = global.__hostCall(native, "__emptyCopy");
+                    const iterator = proxy.iterator();
+                    while (iterator.hasNext()) {
+                        const value = iterator.next();
+                        if (callback(predicate, "get", value)) result.add(value);
+                    }
+                    return result;
+                }},
+                addAll: {value: (...args) => {
+                    if (args.length === 1 && nativeClassName(args[0]) === "arc.struct.ObjectSet") {
+                        return global.__hostCall(native, "addAll", args[0]);
+                    }
+                    let source = args.length === 1 || args.length === 3 ? collectionArray(args[0]) : null;
+                    const range = source !== null && args.length === 3;
+                    if (source === null) source = collectionArray(args);
+                    const offset = range ? Math.trunc(Number(args[1])) : 0;
+                    const length = range ? Math.trunc(Number(args[2])) : source.length;
+                    if (source.sequence && offset + length > source.length) {
+                        throw new RangeError("offset + length must be <= size: " + offset + " + " + length + " <= " + source.length);
+                    }
+                    proxy.ensureCapacity(length);
+                    const oldSize = proxy.size;
+                    for (let index = offset, end = offset + length; index < end; index++) {
+                        const value = source.at(index);
+                        if (value !== null) proxy.add(value);
+                    }
+                    return source.sequence ? undefined : oldSize !== proxy.size;
+                }},
+                removeAll: {value: (...args) => {
+                    const source = collectionArray(args[0]);
+                    if (source === null || (args.length !== 1 && (args.length !== 3 || source.sequence))) {
+                        throw new TypeError("Expected ObjectSet.removeAll(array[, offset, length]) or removeAll(Seq)");
+                    }
+                    const offset = args.length === 3 ? Math.trunc(Number(args[1])) : 0;
+                    const length = args.length === 3 ? Math.trunc(Number(args[2])) : source.length;
+                    for (let index = offset, end = offset + length; index < end; index++) proxy.remove(source.at(index));
+                }},
+                [Symbol.iterator]: {value: () => nativeIteration(proxy.iterator())}
+            });
+        }
+        if (key.startsWith("rulescollection:") && (className === "arc.struct.ObjectMap" || className === "arc.struct.StringMap") && !constructible) {
+            Object.defineProperties(target, {
+                each: {value: consumer => {
+                    const iterator = proxy.entries();
+                    while (iterator.hasNext()) {
+                        const entry = iterator.next();
+                        callback(consumer, "get", entry.key, entry.value);
+                    }
+                }},
+                get: {value: (key, ...args) => {
+                    if (args.length !== 1 || (typeof args[0] !== "function" &&
+                        (args[0] === null || typeof args[0] !== "object" || typeof args[0].get !== "function"))) {
+                        return global.__hostCall(native, "get", key, ...args);
+                    }
+                    let value = global.__hostCall(native, "get", key);
+                    if (value === null) {
+                        value = callback(args[0], "get");
+                        global.__hostCall(native, "put", key, value);
+                    }
+                    return value;
+                }},
+                getThrow: {value: (key, provider) => {
+                    if (!global.__hostCall(native, "containsKey", key)) throw callback(provider, "get");
+                    return global.__hostCall(native, "get", key);
+                }},
+                putAll: {value: (...args) => {
+                    const sourceClass = args.length === 1 ? nativeClassName(args[0]) : undefined;
+                    if (sourceClass === "arc.struct.ObjectMap" || sourceClass === "arc.struct.StringMap") {
+                        return global.__hostCall(native, "putAll", args[0]);
+                    }
+                    const values = args.length === 1 ? collectionArray(args[0]) : null;
+                    const source = values === null || values.sequence ? collectionArray(args) : values;
+                    // ObjectMap.putAll(Object...) deliberately ignores an unmatched final value.
+                    for (let index = 0, pairs = Math.floor(source.length / 2); index < pairs; index++) {
+                        global.__hostCall(native, "put", source.at(index * 2), source.at(index * 2 + 1));
+                    }
+                }},
+                [Symbol.iterator]: {value: () => nativeIteration(proxy.entries())}
+            });
+        }
+        if (key.startsWith("rulescollection:") && className === "arc.struct.ObjectIntMap" && !constructible) {
+            Object.defineProperty(target, Symbol.iterator, {value: () => nativeIteration(proxy.entries())});
+        }
+        if (className === "arc.struct.ObjectSet$ObjectSetIterator" ||
+            /^arc\.struct\.Object(?:Int)?Map\$(?:Entries|Keys|Values)$/.test(className)) {
+            Object.defineProperty(target, Symbol.iterator, {value: () => nativeIteration(proxy.iterator())});
         }
         if (className === "mindustry.type.ItemSeq" && !constructible) {
             Object.defineProperties(target, {
@@ -126,8 +264,46 @@ var scriptName = "base.js";
                     }
                 }},
                 // ItemSeq.iterator() first creates a new sequence of new stacks.
-                [Symbol.iterator]: {value: function* () { yield* proxy.toSeq(); }}
+                [Symbol.iterator]: {value: function* () {
+                    const iterator = proxy.iterator();
+                    while (iterator.hasNext()) yield iterator.next();
+                }}
             });
+        }
+        if (className === "arc.struct.Seq$SeqIterable$SeqIterator" ||
+            className === "arc.util.serialization.JsonValue.JsonIterator") {
+            Object.defineProperties(target, {
+                forEachRemaining: {value: consumer => {
+                    if (typeof consumer !== "function" &&
+                        (consumer == null || typeof consumer.accept !== "function")) {
+                        throw new TypeError("Expected callback or accept interface");
+                    }
+                    // Java Iterator's default method releases the native call before
+                    // invoking the callback, which may advance/remove on this iterator.
+                    while (proxy.hasNext()) callback(consumer, "accept", proxy.next());
+                }},
+                [Symbol.iterator]: {value: function* () {
+                    while (proxy.hasNext()) yield proxy.next();
+                }}
+            });
+        }
+        if (className === "arc.util.serialization.JsonValue" && !constructible) {
+            Object.defineProperty(target, Symbol.iterator, {value: function* () {
+                const iterator = proxy.iterator();
+                while (iterator.hasNext()) yield iterator.next();
+            }});
+        }
+        if (className === "mindustry.type.Sector") {
+            Object.defineProperty(target, "near", {value: (...args) => {
+                if (args.length === 0) return global.__hostCall(native, "near");
+                if (args.length !== 1) throw new TypeError("No Sector.near overload for " + args.length + " arguments");
+                const consumer = args[0];
+                // The callback overload walks tile neighbours directly; nested
+                // calls to near() must not replace this traversal with tmpSeq1.
+                for (let index = 0, length = proxy.__nearSize(); index < length; index++) {
+                    callback(consumer, "get", proxy.__nearGet(index));
+                }
+            }});
         }
         const nativeArray = className.endsWith("[]");
         if (nativeArray) Object.defineProperty(target, Symbol.iterator, {value: function* () {
@@ -297,7 +473,13 @@ var scriptName = "base.js";
         ["UnitTypes", "mindustry.content.UnitTypes"], ["Liquids", "mindustry.content.Liquids"],
         ["StatusEffects", "mindustry.content.StatusEffects"], ["Events", "arc.Events"],
         ["Trigger", "mindustry.game.EventType.Trigger"], ["EventType", "mindustry.game.EventType"],
+        ["Json", "arc.util.serialization.Json"],
+        ["JsonWriter", "arc.util.serialization.JsonWriter"],
+        ["StringWriter", "java.io.StringWriter"],
+        ["JsonValue", "arc.util.serialization.JsonValue"],
+        ["JsonReader", "arc.util.serialization.JsonReader"],
         ["ItemSeq", "mindustry.type.ItemSeq"],
+        ["Schematic", "mindustry.game.Schematic"],
         ["ItemStack", "mindustry.type.ItemStack"],
         ["AdminAction", "mindustry.net.Packets.AdminAction"],
         ["MenuResult", "mindustry.ui.builder.MenuResult"],

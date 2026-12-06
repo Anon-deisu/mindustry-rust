@@ -97,6 +97,7 @@ impl Schematics {
         let mut schematic = Self::read(std::fs::File::open(path)?, registry, block_store, kind, building, unit, team_entries, tech_node)?;
         schematic
             .tags
+            .borrow_mut()
             .entry("name".into())
             .or_insert_with(|| path.file_stem().unwrap().to_string_lossy().into_owned());
         schematic.file = Some(path.to_owned());
@@ -206,7 +207,7 @@ impl Schematics {
             }
         }
         let mut schematic = Schematic::new(tiles, tags, width, height);
-        schematic.labels = labels;
+        schematic.labels = labels.into();
         Ok(schematic)
     }
     pub fn write_file(
@@ -241,7 +242,8 @@ impl Schematics {
             serde_json::to_string(&schematic.labels).map_err(invalid)?,
         );
         let mut content_map: HashMap<String, HashMap<String, ContentId>> = HashMap::new();
-        for tile in &schematic.tiles {
+        for tile in schematic.tiles.borrow().iter() {
+            let tile = tile.borrow();
             let content = match &tile.config {
                 Object::Content(kind, id) => Some((
                     *kind,
@@ -280,12 +282,13 @@ impl Schematics {
             serde_json::to_string(&content_map).map_err(invalid)?,
         );
         output.write_u8(schematic.tags.len() as u8)?;
-        for (key, value) in &schematic.tags {
+        for (key, value) in schematic.tags.borrow().iter() {
             output.write_utf(key)?;
             output.write_utf(value)?;
         }
         let mut blocks = Vec::new();
-        for tile in &schematic.tiles {
+        for tile in schematic.tiles.borrow().iter() {
+            let tile = tile.borrow();
             if !blocks.contains(&tile.block) {
                 blocks.push(tile.block.clone());
             }
@@ -295,7 +298,8 @@ impl Schematics {
             output.write_utf(&block_store.resolve(block).name)?;
         }
         output.write_i32(schematic.tiles.len() as i32)?;
-        for tile in &schematic.tiles {
+        for tile in schematic.tiles.borrow().iter() {
+            let tile = tile.borrow();
             output.write_u8(
                 blocks
                     .iter()

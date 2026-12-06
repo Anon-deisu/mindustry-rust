@@ -10,7 +10,7 @@
 //! that existing trait. The map does not manufacture identity hashes.
 
 use super::object_set::{table_size, JavaHash};
-use std::fmt;
+use std::{borrow::Borrow, fmt};
 
 #[derive(Debug)]
 pub struct ObjectMap<K, V> {
@@ -69,6 +69,20 @@ impl<K, V> ObjectMap<K, V> {
 
     pub fn table_capacity(&self) -> usize {
         self.key_table.len()
+    }
+
+    /// Short-lived access for retained script iterators over this actual table.
+    pub(crate) fn entry_at(&self, index: usize) -> Option<(&K, Option<&V>)> {
+        self.key_table[index].as_ref().map(|key| (key, self.value_table[index].as_ref()))
+    }
+
+    pub(crate) fn entry_at_mut(&mut self, index: usize) -> Option<(&K, Option<&mut V>)> {
+        self.key_table[index].as_ref().map(|key| (key, self.value_table[index].as_mut()))
+    }
+
+    pub(crate) fn next_occupied_index(&self, from: usize) -> Option<usize> {
+        self.key_table.iter().enumerate().skip(from)
+            .find_map(|(index, key)| key.is_some().then_some(index))
     }
 
     pub fn clear(&mut self) {
@@ -163,6 +177,50 @@ impl<K: JavaHash + PartialEq, V> ObjectMap<K, V> {
                 Some(_) => index = (index + 1) & self.mask,
             }
         }
+    }
+
+    fn locate_key_borrowed<Q: ?Sized + JavaHash + PartialEq>(&self, key: &Q) -> Result<usize, usize>
+    where K: Borrow<Q> {
+        let mut index = ((key.java_hash_code() as i64 as u64)
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15) >> self.shift) as usize;
+        loop {
+            match &self.key_table[index] {
+                None => return Err(index),
+                Some(other) if other.borrow() == key => return Ok(index),
+                Some(_) => index = (index + 1) & self.mask,
+            }
+        }
+    }
+
+    pub(crate) fn get_borrowed<Q: ?Sized + JavaHash + PartialEq>(&self, key: &Q) -> Option<&V>
+    where K: Borrow<Q> {
+        self.locate_key_borrowed(key).ok().and_then(|index| self.value_table[index].as_ref())
+    }
+
+    pub(crate) fn get_mut_borrowed<Q: ?Sized + JavaHash + PartialEq>(&mut self, key: &Q) -> Option<&mut V>
+    where K: Borrow<Q> {
+        let index = self.locate_key_borrowed(key).ok()?;
+        self.value_table[index].as_mut()
+    }
+
+    pub(crate) fn contains_key_borrowed<Q: ?Sized + JavaHash + PartialEq>(&self, key: &Q) -> bool
+    where K: Borrow<Q> {
+        self.locate_key_borrowed(key).is_ok()
+    }
+
+    pub(crate) fn remove_borrowed<Q: ?Sized + JavaHash + PartialEq>(&mut self, key: &Q) -> Option<V>
+    where K: Borrow<Q> {
+        let index = self.locate_key_borrowed(key).ok()?;
+        let value = self.value_table[index].take();
+        self.remove_cursor_slot(index);
+        value
+    }
+
+    /// The same slot deletion and size update used by MapIterator.remove.
+    pub(crate) fn remove_cursor_slot(&mut self, index: usize) -> usize {
+        let final_index = self.remove_index(index);
+        self.size -= 1;
+        final_index
     }
 
     /// Java `put`, for a non-null value. An existing key object is retained.
@@ -591,6 +649,31 @@ impl<'a, K, V> IntoIterator for &'a ObjectMap<K, V> {
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
+    }
+}
+
+/// Owning Rust traversal consumes the table; script iterators retain their
+/// original map and use its slot cursor instead.
+pub struct IntoIter<K, V> {
+    keys: std::vec::IntoIter<Option<K>>,
+    values: std::vec::IntoIter<Option<V>>,
+}
+
+impl<K, V> Iterator for IntoIter<K, V> {
+    type Item = (K, Option<V>);
+    fn next(&mut self) -> Option<Self::Item> {
+        for (key, value) in self.keys.by_ref().zip(self.values.by_ref()) {
+            if let Some(key) = key { return Some((key, value)); }
+        }
+        None
+    }
+}
+
+impl<K, V> IntoIterator for ObjectMap<K, V> {
+    type Item = (K, Option<V>);
+    type IntoIter = IntoIter<K, V>;
+    fn into_iter(self) -> Self::IntoIter {
+        IntoIter { keys: self.key_table.into_iter(), values: self.value_table.into_iter() }
     }
 }
 

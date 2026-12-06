@@ -23,6 +23,7 @@ pub(super) const SECTOR_RUNTIME_METHODS: &[&str] = &[
     "isCaptured",
     "locked",
     "getSize",
+    "getLight",
     "saveInfo",
     "loadInfo",
     "clearInfo",
@@ -63,7 +64,7 @@ impl CanonicalRuntime<'_> {
             .services
             .planets
             .iter()
-            .find(|planet| planet.id() == key.planet)
+            .find(|planet| planet.declaration_key().id == key.planet)
             .unwrap();
         let network_client = self.services.net.client();
 
@@ -107,7 +108,7 @@ impl CanonicalRuntime<'_> {
             "setName" => {
                 if matches!(&args[0], HostValue::Null) {
                     let mut sector = reference.borrow_mut();
-                    sector.info.name = None;
+                    sector.info.borrow_mut().name = None;
                     sector
                         .save_info(
                             &planet.name,
@@ -248,7 +249,7 @@ impl CanonicalRuntime<'_> {
                     self.services
                         .planets
                         .iter()
-                        .find(|planet| planet.id() == key.planet)
+                        .find(|planet| planet.declaration_key().id == key.planet)
                         .unwrap()
                         .get_sector(key.id)
                         .is_captured(self.logic.state, network_client)
@@ -265,6 +266,11 @@ impl CanonicalRuntime<'_> {
             "isCaptured" => HostValue::Bool(sector.is_captured(self.logic.state, network_client)),
             "locked" => HostValue::Bool(sector.locked(self.logic.state, preset)),
             "getSize" => HostValue::Number(sector.get_size(planet) as f64),
+            "getLight" => HostValue::Number(sector.get_light(
+                planet,
+                self.services.planets[planet.solar_system as usize].position,
+                self.services.universe.secondsf(network_client),
+            ) as f64),
             _ => return Err(error(format!("Sector has no runtime method '{name}'"))),
         })
     }

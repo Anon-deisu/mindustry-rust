@@ -1167,6 +1167,9 @@ impl Logic {
                 crate::entities::application_tasks::ApplicationTask::HudToast(task) => {
                     crate::logic::message_runtime::run_hud_toast(task, &mut self.world.rng, services);
                 }
+                crate::entities::application_tasks::ApplicationTask::HudUnlock(task) => {
+                    crate::ui::unlock_runtime::run_unlock(task, self, services);
+                }
                 crate::entities::application_tasks::ApplicationTask::Runnable(runnable) => runnable(),
                 crate::entities::application_tasks::ApplicationTask::PlanetMeshReady(ready) => ready.install(),
                 crate::entities::application_tasks::ApplicationTask::FinishLaunch { remaining_posts, path, version } => {
@@ -1891,15 +1894,37 @@ impl Logic {
         }
     }
 
-    fn announce_game_over(&mut self, winner: TeamId) {
+    fn announce_game_over(
+        &mut self,
+        winner: TeamId,
+        services: &mut RuntimeServices<'_>,
+        control: Option<&mut SectorCaptureSave<'_>>,
+    ) -> io::Result<()> {
         self.state.game_over = true;
-        self.events.push(LogicEvent::GameOver { winner });
+        let save = control.map(|host| host.game_over_save());
+        UnitFrameContext {
+            event_owners: super::simulation_events::EventOwners::default(),
+            weather: &mut self.weather,
+            detached_turrets: Vec::new(),
+            state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
+            players: &mut self.players, effects: &mut self.effects,
+            spawner: &mut self.spawner, unit_physics: &mut self.physics, services,
+        }.fire_game_over(
+            &mut self.world, &mut self.units, &mut self.combat,
+            &mut crate::game::event_type::GameOverEvent::new(winner), save,
+        )?;
+        // Dedicated ServerControl retains its existing next-map lifecycle.
+        // Graphical Control is a synchronous event listener, not a queue consumer.
+        if services.headless {
+            self.events.push(LogicEvent::GameOver { winner });
+        }
+        Ok(())
     }
 
     fn check_game_state(
         &mut self,
         services: &mut RuntimeServices<'_>,
-        capture_save: Option<&mut SectorCaptureSave<'_>>,
+        mut capture_save: Option<&mut SectorCaptureSave<'_>>,
     ) -> io::Result<()> {
         let no_player_core = self.state.teams.player_cores(&self.state.rules.borrow()).is_empty();
         let wave_complete = self.state.enemies == 0
@@ -1909,7 +1934,7 @@ impl Logic {
         if self.state.is_campaign() {
             if no_player_core && !self.state.game_over {
                 let winner = self.state.rules.borrow().wave_team;
-                self.announce_game_over(winner);
+                self.announce_game_over(winner, services, capture_save.as_mut().map(|host| &mut **host as &mut SectorCaptureSave<'_>))?;
             }
             if self.state.rules.borrow().waves
                 && self.spawner.count_spawns()
@@ -1950,7 +1975,7 @@ impl Logic {
             }
         } else if !self.state.rules.borrow().attack_mode && no_player_core && !self.state.game_over {
             let winner = self.state.rules.borrow().wave_team;
-                self.announce_game_over(winner);
+                self.announce_game_over(winner, services, capture_save.as_mut().map(|host| &mut **host as &mut SectorCaptureSave<'_>))?;
         } else if self.state.rules.borrow().attack_mode {
             let alive: Vec<_> = self
                 .state
@@ -1968,11 +1993,11 @@ impl Logic {
                 })
                 .collect();
             if (alive.len() <= 1 || (!self.state.rules.borrow().pvp && no_player_core)) && !self.state.game_over {
-                self.announce_game_over(alive.first().copied().unwrap_or(0));
+                self.announce_game_over(alive.first().copied().unwrap_or(0), services, capture_save.as_mut().map(|host| &mut **host as &mut SectorCaptureSave<'_>))?;
             }
         } else if !self.state.game_over && self.state.rules.borrow().waves && wave_complete {
             let winner = self.state.rules.borrow().default_team;
-            self.announce_game_over(winner);
+            self.announce_game_over(winner, services, capture_save.as_mut().map(|host| &mut **host as &mut SectorCaptureSave<'_>))?;
         }
         Ok(())
     }
@@ -1989,9 +2014,10 @@ impl Logic {
         };
         let sector = services.planets[sector.planet as usize].sector_ref(sector.id);
         let initial_capture = {
-            let mut sector = sector.borrow_mut();
-            let initial_capture = !sector.info.was_captured;
-            sector.info.was_captured = true;
+            let sector = sector.borrow();
+            let mut info = sector.info.borrow_mut();
+            let initial_capture = !info.was_captured;
+            info.was_captured = true;
             initial_capture
         };
         super::campaign_capture::fire(

@@ -46,6 +46,13 @@ mod console_event_objects;
 
 mod console_item_seq_host;
 mod console_rule_children;
+mod console_rule_iterators;
 mod console_schematic_host;
 mod console_sector_host;
+mod console_sector_children;
 mod console_unit_items;
+
+mod console_schematic_collections;
+mod console_item_seq_iterator;
+mod console_json_value;
+mod console_json_host;

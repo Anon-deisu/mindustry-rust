@@ -220,7 +220,7 @@ impl SectorLoader {
         runtime.finish_world_load()?;
         if params.save_info && runtime.logic.state.rules.borrow().waves {
             runtime.hooks.campaign_resources().planets[planet_index].sectors[sector_index].borrow_mut()
-                .info
+                .info.borrow_mut()
                 .waves = true;
         }
         if preset_id.is_none() {
@@ -268,7 +268,7 @@ impl SectorLoader {
                 .resolve_building_ref(&runtime.logic.units, core, None)
                 .tile;
             resources.planets[planet_index].sectors[sector_index].borrow_mut()
-                .info
+                .info.borrow_mut()
                 .spawn_position = position;
         }
         Ok(())
@@ -435,11 +435,11 @@ impl SectorLoader {
         let planet_name = planet.name.clone();
         let mut sector_borrow = planets[key.planet as usize].sectors[key.id as usize].borrow_mut();
         let sector = &mut *sector_borrow;
-        sector.info.resources = resources.into_iter().collect();
-        sector
-            .info
-            .resources
-            .sort_by_key(|content| (content.key().content_type as u8, content.public_key().id));
+        {
+            let mut info = sector.info.borrow_mut();
+            info.resources = resources.into_iter().collect();
+            info.resources.sort_by_key(|content| (content.key().content_type as u8, content.public_key().id));
+        }
         if save_info {
             sector.save_info(&planet_name, settings, registry, &world.blocks, &world.items)?;
         }

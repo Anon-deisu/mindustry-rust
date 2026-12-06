@@ -78,8 +78,8 @@ pub fn landed(
     frame.services.sound_at(&mut world.rng, &land_sound, x, y, 1.0, land_sound_volume);
     if frame.state.is_campaign() && team == frame.state.rules.borrow().default_team {
         let sector = frame.state.rules.borrow().sector.unwrap();
-        frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut()
-            .info
+        frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow()
+            .info.borrow_mut()
             .import_cooldown_timers
             .insert(item, 0.0);
     }
@@ -119,14 +119,16 @@ pub fn update_timers(
     }
     world.logistics.landing_queue.last_update_id = frame.state.update_id;
     let sector = frame.state.rules.borrow().sector.unwrap();
-    SectorInfo::get_sector_import_rates(
+    SectorInfo::with_sector_import_rates(
         sector,
         frame.services.planets,
         frame.state,
         world.item_count,
+        |_| (),
     );
     {
-        let info = &mut frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut().info;
+        let info = frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow().info.clone();
+        let mut info = info.borrow_mut();
         for item in &world.items {
             let imported_per_frame = info.import_rate_cache.as_ref().unwrap()[item.id() as usize] / 60.0;
             if imported_per_frame > 0.0 {
@@ -322,8 +324,8 @@ pub fn update(
             });
             if !fake {
                 let sector = frame.state.rules.borrow().sector.unwrap();
-                frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut()
-                    .info
+                frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow()
+                    .info.borrow_mut()
                     .handle_production(arriving.id(), capacity, world.item_count);
                 if !frame.services.net.client() {
                     unlock_item(world, combat, access, frame, &arriving)?;
@@ -336,8 +338,8 @@ pub fn update(
                 let building = world.resolve_building_ref(access.world, &source, None);
                 let capacity = world.resolve_block(&building.block).item_capacity;
                 let sector = frame.state.rules.borrow().sector.unwrap();
-                frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut()
-                    .info
+                frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow()
+                    .info.borrow_mut()
                     .handle_item_import(arriving.id(), capacity);
             }
             with_pad_state(world, access.world, &source, |pad| {
@@ -387,7 +389,7 @@ pub fn update(
                     item.id(),
                 ) > 0.0
                     && frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow()
-                        .info
+                        .info.borrow()
                         .import_cooldown_timers
                         .get(item)
                         .copied()

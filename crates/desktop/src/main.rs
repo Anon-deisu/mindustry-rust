@@ -369,6 +369,7 @@ impl Application {
         )?;
         let visual_effects = effects::VisualEffects::new(&mut logic);
         let mut universe = mindustry::game::Universe::new(&ui.settings.settings, logic.world.items.len());
+        let mut schematics = mindustry::game::SchematicsLibrary::new(data_directory.join("schematics"));
         let mut tech_tree = mindustry::content::runtime_context::load_tech_tree(
             &mut logic, &mut planets, &mut sector_presets, &mut ui.settings.settings,
             Some(&ui.bundle), &serpulo_items,
@@ -412,6 +413,7 @@ impl Application {
         mindustry::core::simulation_events::register_logic_block_built(&simulation_events);
         mindustry::core::simulation_events::register_logic_play(&simulation_events);
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
+        mindustry::core::simulation_events::register_logic_game_over(&simulation_events);
         mindustry::core::campaign_capture::register(&simulation_events);
         mindustry::game::team_cleanup_events::register(&simulation_events);
         mindustry::core::simulation_events::register_logic_block_destroyed_stats(&simulation_events);
@@ -420,6 +422,7 @@ impl Application {
         mindustry::audio::event_runtime::register(&simulation_events);
         native_minimap::register_control_indicators(&simulation_events, &native_minimap);
         mindustry::core::simulation_events::register_native_control(&simulation_events);
+        native_campaign_capture::register_control_unlock_listeners(&simulation_events);
         mindustry::core::simulation_events::register_block_renderer(&simulation_events);
         simulation_events.on(&ui.menus.texture_listener());
         simulation_events.on(&ui.research_dialog.unlock_listener());
@@ -478,6 +481,8 @@ impl Application {
                     planets: &mut planets.all,
                     presets: &sector_presets.all,
                     universe: &mut universe,
+                    schematics: Some(&mut schematics),
+                    schematic_errors: Some(&mut ui.error_message),
                     registry: &loader.registry,
                     settings: &mut ui.settings.settings,
                     service: None,
@@ -559,6 +564,8 @@ impl Application {
         };
         let mut campaign_events = campaign_context::CampaignEvents::default();
         let network_state = native_network::NativeNetworkState::new(&mut campaign_events);
+        network_state.register_game_over(&simulation_events);
+        mindustry::core::simulation_events::register_game_over_save(&simulation_events);
         let mut application = Box::new(Self {
             config,
             ui,
@@ -606,7 +613,7 @@ impl Application {
             script_events,
             mod_messages,
             launch_id_file,
-            schematics: mindustry::game::SchematicsLibrary::new(data_directory.join("schematics")),
+            schematics,
             schematic_tags,
             player_units,
             simulation_events,
@@ -643,6 +650,9 @@ impl Application {
             native_hud_status: native_hud_status::NativeHudStatus::default(),
         });
         application.initialize_native_hud_status();
+        crate::campaign_context::register_save_write(
+            &application.simulation_events, application.landing_buildings.clone(),
+        );
         application.initialize_native_campaign()?;
 
         Ok(application)
@@ -700,6 +710,8 @@ impl Application {
                     planets: &mut self.planets.all,
                     presets: &self.sector_presets.all,
                     universe: &mut self.universe,
+                    schematics: Some(&mut self.schematics),
+                    schematic_errors: Some(&mut self.ui.error_message),
                     registry: &self.content,
                     settings: &mut self.ui.settings.settings,
                     service: self.service.as_mut(),
@@ -1305,6 +1317,7 @@ impl Application {
         }
         self.input_native_tooltips(&event);
         self.ui_input_inner(event, event_loop);
+        if let Err(error) = self.flush_native_unlock_events() { self.fail(event_loop, error); }
         self.sync_native_tooltips();
         self.sync_native_text_focus();
     }
@@ -1517,6 +1530,7 @@ impl Application {
     }
     fn dispatch_ui_actions(&mut self, actions: Vec<UiAction>, event_loop: &ActiveEventLoop) {
         for action in actions {
+            if let Err(error) = self.flush_native_unlock_events() { self.fail(event_loop, error); return; }
             if let UiAction::TextFieldCommand(command) = action {
                 match self.handle_native_text_command(command) {
                     Ok(native_text::NativeTextDispatch::Input(event)) => self.ui_input(event, event_loop),
@@ -1668,6 +1682,7 @@ impl Application {
                 }
             }
         }
+        if let Err(error) = self.flush_native_unlock_events() { self.fail(event_loop, error); }
     }
     fn copy_text(&mut self, text: &str) -> Result<(), Box<dyn Error>> {
         if self.clipboard.is_none() {
@@ -1836,6 +1851,8 @@ impl Application {
             planets: &mut self.planets.all,
             presets: &self.sector_presets.all,
             universe: &mut self.universe,
+            schematics: Some(&mut self.schematics),
+            schematic_errors: Some(&mut self.ui.error_message),
             registry: &self.content,
             settings: &mut self.ui.settings.settings,
             service: self.service.as_mut(),
@@ -1902,6 +1919,8 @@ impl Application {
             planets: &mut self.planets.all,
             presets: &self.sector_presets.all,
             universe: &mut self.universe,
+            schematics: Some(&mut self.schematics),
+            schematic_errors: Some(&mut self.ui.error_message),
             registry: &self.content,
             settings: &mut self.ui.settings.settings,
             service: self.service.as_mut(),
@@ -2189,6 +2208,10 @@ impl Application {
             && matches!(self.logic.state.get_state(), State::Playing | State::Paused)
         {
             self.toggle_control_pause()?;
+        }
+        // Control.update keeps a lost campaign paused until a new sector is entered.
+        if self.logic.state.is_campaign() && self.logic.state.after_game_over {
+            self.with_simulation(|logic, services| logic.set_state(State::Paused, services))?;
         }
         let mut position = mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y);
         let locked = self.desktop_input.update_camera(
@@ -2532,6 +2555,7 @@ impl Application {
             return Ok(());
         }
         self.update_input(delta, event_loop)?;
+        self.flush_native_unlock_events()?;
         self.sync_native_modal_pause()?;
         self.update_native_campaign(delta)?;
         self.update_simulation_with_capture_save(delta)?;

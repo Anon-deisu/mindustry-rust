@@ -28,6 +28,7 @@ use mindustry::{
         dialogs::{
             campaign_build_config::{self, CampaignBuildConfigCommand},
             launch_loadout_dialog::LaunchLoadoutCommand,
+            paused_dialog::PauseCommand,
             planet_dialog::{PlanetCommand, PlanetMode},
             research_dialog::{self, CampaignView, ResearchCommand},
         },
@@ -186,7 +187,15 @@ impl super::Application {
         action: UiAction,
     ) -> io::Result<Option<UiAction>> {
         match action {
+            UiAction::PauseCommand(
+                mindustry::ui::dialogs::paused_dialog::PauseCommand::AbandonSector,
+            ) => {
+                let sector = self.logic.state.rules.borrow().sector.unwrap();
+                self.handle_planet_command(PlanetCommand::AbandonSector(sector))?;
+            }
             UiAction::Campaign => self.show_campaign()?,
+            UiAction::PauseCommand(PauseCommand::Research) => self.show_campaign_research(),
+            UiAction::PauseCommand(PauseCommand::PlanetMap) => self.show_campaign()?,
             UiAction::PlanetCommand(command) => self.handle_planet_command(command)?,
             UiAction::ResearchCommand(command) => match command {
                 ResearchCommand::Database => {
@@ -280,7 +289,7 @@ impl super::Application {
             let planet = &mut self.planets.all[key.planet as usize];
             let mut sector_borrow = planet.sectors[key.id as usize].borrow_mut();
             let sector = &mut *sector_borrow;
-            sector.info.shown = true;
+            sector.info.borrow_mut().shown = true;
             sector.save_info(
                 &planet.unlockable.mappable.name,
                 &mut self.ui.settings.settings,
@@ -289,6 +298,22 @@ impl super::Application {
             )?;
         }
         Ok(())
+    }
+
+    fn show_campaign_research(&mut self) {
+        // ResearchDialog.shown prefers an open planet map, then the active sector.
+        let preferred_planet = self.ui.planet_dialog.shown
+            .then_some(self.ui.planet_dialog.state.planet);
+        self.ui.research_dialog.show(
+            &CampaignView {
+                logic: &self.logic,
+                planets: &self.planets,
+                presets: &self.sector_presets,
+                tree: &self.tech_tree,
+                bundle: &self.ui.bundle,
+            },
+            preferred_planet,
+        );
     }
 
     fn save_before_campaign_selection(&mut self) {
@@ -308,18 +333,7 @@ impl super::Application {
             PlanetCommand::Closed => {
                 self.native_campaign.listener = None;
             }
-            PlanetCommand::Research => {
-                self.ui.research_dialog.show(
-                    &CampaignView {
-                        logic: &self.logic,
-                        planets: &self.planets,
-                        presets: &self.sector_presets,
-                        tree: &self.tech_tree,
-                        bundle: &self.ui.bundle,
-                    },
-                    Some(self.ui.planet_dialog.state.planet),
-                );
-            }
+            PlanetCommand::Research => self.show_campaign_research(),
             PlanetCommand::CampaignRules(planet) => {
                 self.ui.planet_dialog.campaign_rules.show(planet)
             }
@@ -428,8 +442,11 @@ impl super::Application {
                 let planet = &mut self.planets.all[sector.planet as usize];
                 let mut sector_borrow = planet.sectors[sector.id as usize].borrow_mut();
                 let sector = &mut *sector_borrow;
-                sector.info.icon = icon;
-                sector.info.content_icon = content;
+                {
+                    let mut info = sector.info.borrow_mut();
+                    info.icon = icon;
+                    info.content_icon = content;
+                }
                 sector.save_info(
                     &planet.unlockable.mappable.name,
                     &mut self.ui.settings.settings,
@@ -446,9 +463,12 @@ impl super::Application {
                     self.ui.planet_dialog.play_completed();
                     self.schedule_campaign(7.0, CampaignTask::Abandon);
                 } else {
-                    sector.info.items.clear();
-                    sector.info.has_core = false;
-                    sector.info.production.clear();
+                    {
+                        let mut info = sector.info.borrow_mut();
+                        info.items.clear();
+                        info.has_core = false;
+                        info.production.clear();
+                    }
                     sector.save_info(
                         &planet.unlockable.mappable.name,
                         &mut self.ui.settings.settings,
@@ -539,7 +559,7 @@ impl super::Application {
         Ok(())
     }
 
-    fn fire_campaign_event<E: 'static>(&mut self, event: &mut E) -> io::Result<()> {
+    pub(super) fn fire_campaign_event<E: 'static>(&mut self, event: &mut E) -> io::Result<()> {
         self.with_simulation(|logic, services| {
             let mut frame = UnitFrameContext {
                 event_owners: mindustry::core::simulation_events::EventOwners::default(),
@@ -876,8 +896,8 @@ impl super::Application {
         self.ui.planet_dialog.play_completed();
         planet.set_last_sector(key, &mut self.ui.settings.settings);
         let clear_save = planet.clear_sector_on_lose || planet.campaign_rules.clear_sector_on_lose;
-        let slot = sector.save.filter(|_| !clear_save || sector.info.has_core);
-        let had_no_core = !sector.info.has_core;
+        let slot = sector.save.filter(|_| !clear_save || sector.info.borrow().has_core);
+        let had_no_core = !sector.info.borrow().has_core;
         drop(sector_borrow);
         let mut reloader = WorldReloader::new();
         if let Some(slot) = slot {
@@ -920,10 +940,10 @@ impl super::Application {
                     let map = preset.generator.as_ref().unwrap().map.as_ref().unwrap();
                     (preset.name.as_str(), map.width, map.height)
                 });
-                let position = sector.info.spawn_position;
+                let position = sector.info.borrow().spawn_position;
                 let regenerate = clear_save
                     || position == 0
-                    || !sector.info.sector_data_matches(preset)
+                    || !sector.info.borrow().sector_data_matches(preset)
                     || self.logic.world.tile_at(position).is_none();
                 drop(sector_borrow);
                 if regenerate {
@@ -1025,9 +1045,12 @@ impl super::Application {
         self.logic.state.rules.borrow_mut().sector = Some(key);
         let mut sector_borrow = self.planets.all[key.planet as usize].sectors[key.id as usize].borrow_mut();
         let sector = &mut *sector_borrow;
-        sector.info.origin = origin;
-        sector.info.destination = origin;
-        sector.info.attempts = sector.info.attempts.wrapping_add(1);
+        {
+            let mut info = sector.info.borrow_mut();
+            info.origin = origin;
+            info.destination = origin;
+            info.attempts = info.attempts.wrapping_add(1);
+        }
         drop(sector_borrow);
         if let Some(retained) = retained {
             self.restore_lost_campaign_sector(retained)?;

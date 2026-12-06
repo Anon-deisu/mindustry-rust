@@ -572,34 +572,51 @@ pub fn prepare_campaign_slices(
     presets: &[SectorPreset],
     settings: &mut Settings,
 ) -> io::Result<()> {
-    let key = logic.state.rules.borrow().sector.unwrap();
+    prepare_campaign_parts(
+        &logic.state, &logic.world, &logic.units, &logic.spawner,
+        registry, planets, presets, settings,
+    )
+}
+
+/// The same pre-write metadata pass over the live frame owners, including
+/// synchronous saves fired while GameOverEvent holds the event context.
+pub fn prepare_campaign_parts(
+    state: &crate::game::GameState,
+    world: &World,
+    units: &UnitWorld,
+    spawner: &crate::ai::WaveSpawner,
+    registry: &ContentRegistry,
+    planets: &mut [Planet],
+    presets: &[SectorPreset],
+    settings: &mut Settings,
+) -> io::Result<()> {
+    let key = state.rules.borrow().sector.unwrap();
     let planet = &mut planets[key.planet as usize];
     let mut sector_borrow = planet.sectors[key.id as usize].borrow_mut();
     let sector = &mut *sector_borrow;
     let preset_name = sector
         .preset
         .map(|id| presets[id as usize].name.as_str());
-    let team_buildings = logic
-        .state
+    let team_buildings = state
         .teams
-        .get(logic.state.rules.borrow().default_team)
+        .get(state.rules.borrow().default_team)
         .unwrap()
         .buildings();
     let launch_pad_efficiencies = team_buildings.iter().filter_map(|id| {
-        let building = &logic.world.buildings[id];
-        logic.world.logistics.definitions.get(&building.block.object_id())
+        let building = &world.buildings[id];
+        world.logistics.definitions.get(&building.block.object_id())
             .is_some_and(|definition| matches!(&*definition.borrow(), LogisticsBlock::LaunchPad(_)))
             .then_some(building.efficiency)
     });
-    sector.info.prepare(
-        &logic.state,
-        &logic.world,
-        &logic.units,
+    sector.info.borrow_mut().prepare(
+        state,
+        world,
+        units,
         preset_name,
-        logic.spawner.count_spawns(),
+        spawner.count_spawns(),
         launch_pad_efficiencies,
     );
-    sector.save_info(&planet.unlockable.mappable.name, settings, registry, &logic.world.blocks, &logic.world.items)
+    sector.save_info(&planet.unlockable.mappable.name, settings, registry, &world.blocks, &world.items)
 }
 
 /// Source: Logic's SaveLoadEvent listener and the campaign values read by Logic.update/play.
@@ -631,7 +648,7 @@ pub fn restore_campaign(
         legacy_launch_pads: planet.campaign_rules.legacy_launch_pads,
     });
     if !is_map {
-        planet.sectors[key.id as usize].borrow_mut().info.write_to_state(
+        planet.sectors[key.id as usize].borrow().info.borrow_mut().write_to_state(
             &mut logic.state,
             &mut logic.world,
             &mut logic.units,
@@ -658,7 +675,7 @@ pub fn restore_campaign(
         }
         let mut sector_borrow = planet.sectors[key.id as usize].borrow_mut();
         let sector = &mut *sector_borrow;
-        sector.info.has_core = true;
+        sector.info.borrow_mut().has_core = true;
         sector.save_info(&planet.unlockable.mappable.name, settings, registry, &logic.world.blocks, &logic.world.items)?;
     }
     Ok(())

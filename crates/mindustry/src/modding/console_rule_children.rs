@@ -11,6 +11,8 @@ use crate::{
     game::{Rules, rules_collections::{RuleMap, RuleSet}},
 };
 use std::{collections::HashSet, hash::Hash};
+use crate::arc::structs::object_set::JavaHash;
+use super::console_rule_iterators::{IteratorKind, RuleIteratorObject};
 
 #[derive(Clone, Debug)]
 pub enum RuleCollectionObject {
@@ -115,16 +117,16 @@ impl RuleCollectionObject {
     pub fn methods(&self) -> &'static [&'static str] {
         match self {
             Self::Blocks(_) | Self::Units(_) | Self::Content(_) | Self::Flags(_) => &[
-                "add", "remove", "contains", "get", "first", "clear", "isEmpty", "notEmpty", "any", "copy", "equals", "toString",
+                "add", "addAll", "remove", "removeAll", "contains", "get", "first", "clear", "isEmpty", "notEmpty", "any", "copy", "equals", "toString", "iterator", "toSeq", "__emptyCopy", "ensureCapacity", "shrink", "hashCode",
             ],
             Self::BlockLimits(_) => &[
-                "put", "putMissing", "putAll", "get", "increment", "remove", "containsKey", "containsValue", "findKey", "clear", "isEmpty", "notEmpty", "copy", "set", "equals", "toString",
+                "put", "putMissing", "putAll", "get", "increment", "remove", "containsKey", "containsValue", "findKey", "clear", "isEmpty", "notEmpty", "copy", "set", "equals", "toString", "iterator", "entries", "keys", "values", "ensureCapacity", "shrink", "hashCode",
             ],
             Self::Tags(_) => &[
-                "put", "putMissing", "putAll", "get", "remove", "containsKey", "clear", "isEmpty", "notEmpty", "copy", "set", "merge", "equals", "toString", "getBool", "getInt", "getFloat", "getLong",
+                "put", "putMissing", "putAll", "get", "remove", "containsKey", "clear", "isEmpty", "notEmpty", "copy", "set", "merge", "equals", "toString", "getBool", "getInt", "getFloat", "getLong", "iterator", "entries", "keys", "values", "ensureCapacity", "shrink", "hashCode",
             ],
             Self::Strings(_) => &[
-                "put", "putMissing", "putAll", "get", "remove", "containsKey", "clear", "isEmpty", "notEmpty", "copy", "set", "merge", "equals", "toString",
+                "put", "putMissing", "putAll", "get", "remove", "containsKey", "clear", "isEmpty", "notEmpty", "copy", "set", "merge", "equals", "toString", "iterator", "entries", "keys", "values", "ensureCapacity", "shrink", "hashCode",
             ],
         }
     }
@@ -165,6 +167,42 @@ impl RuleCollectionObject {
         }
     }
     pub(super) fn call(&self, runtime: &mut CanonicalRuntime<'_>, name: &str, args: &[HostValue]) -> Result<HostValue, HostError> {
+        if matches!(name, "iterator" | "entries" | "keys" | "values") {
+            arity(args, &[0])?;
+            let is_set = matches!(self, Self::Blocks(_) | Self::Units(_) | Self::Content(_) | Self::Flags(_));
+            let kind = match name { "iterator" if is_set => IteratorKind::Set, "iterator" | "entries" if !is_set => IteratorKind::Entries, "keys" if !is_set => IteratorKind::Keys, "values" if !is_set => IteratorKind::Values, _ => return Err(error("ObjectSet has no map view")) };
+            return Ok(object(HostObject::RuleIterator(RuleIteratorObject::new(self.clone(), kind))));
+        }
+        if name == "toSeq" && matches!(self, Self::Blocks(_) | Self::Units(_) | Self::Content(_) | Self::Flags(_)) {
+            arity(args, &[0])?;
+            return RuleIteratorObject::new(self.clone(), IteratorKind::Set).call(runtime, "toSeq", &[]);
+        }
+        if name == "__emptyCopy" {
+            arity(args, &[0])?;
+            return Ok(wrap(match self { Self::Blocks(_) => Self::Blocks(RuleSet::new()), Self::Units(_) => Self::Units(RuleSet::new()), Self::Content(_) => Self::Content(RuleSet::new()), Self::Flags(_) => Self::Flags(RuleSet::new()), _ => return Err(error("Expected ObjectSet")) }));
+        }
+        if matches!(name, "ensureCapacity" | "shrink") {
+            arity(args, &[1])?; let size = int(&args[0])?;
+            macro_rules! resize { ($body:expr) => {{ let mut v = $body.borrow_mut(); if name == "ensureCapacity" { v.ensure_capacity(size); } else { v.shrink(size); } }}; }
+            match self { Self::Blocks(v) | Self::Units(v) => resize!(v), Self::Content(v) => resize!(v), Self::Flags(v) => resize!(v), Self::BlockLimits(v) => resize!(v), Self::Tags(v) | Self::Strings(v) => resize!(v) }
+            return Ok(HostValue::Undefined);
+        }
+        if name == "clear" && args.len() == 1 {
+            let size=int(&args[0])?;
+            match self { Self::Blocks(v) | Self::Units(v) => v.borrow_mut().clear_with_capacity(size), Self::Content(v) => v.borrow_mut().clear_with_capacity(size), Self::Flags(v) => v.borrow_mut().clear_with_capacity(size), Self::BlockLimits(v) => v.borrow_mut().clear_with_capacity(size), Self::Tags(v) | Self::Strings(v) => v.borrow_mut().clear_with_capacity(size) }
+            return Ok(HostValue::Undefined);
+        }
+        if name == "hashCode" {
+            arity(args, &[0])?;
+            let hash=match self { Self::Blocks(v) | Self::Units(v) => v.borrow().hash_code(), Self::Content(v) => v.borrow().hash_code(), Self::Flags(v) => v.borrow().hash_code(), Self::BlockLimits(v) => v.borrow().iter().fold(v.len() as i32, |h,(k,v)| h.wrapping_add(k.java_hash_code()).wrapping_add(*v)), Self::Tags(v) | Self::Strings(v) => v.borrow().iter().fold(v.len() as i32, |h,(k,v)| h.wrapping_add(k.java_hash_code()).wrapping_add(v.java_hash_code())) };
+            return Ok(HostValue::Number(hash as f64));
+        }
+        if name == "addAll" {
+            arity(args, &[1])?;
+            let HostValue::Object(HostObject::RuleCollection(source))=&args[0] else { return Err(error("Expected ObjectSet")); };
+            match (self,source) { (Self::Blocks(a),Self::Blocks(b)) | (Self::Units(a),Self::Units(b)) => add_set(a,b), (Self::Content(a),Self::Content(b)) => add_set(a,b), (Self::Flags(a),Self::Flags(b)) => add_set(a,b), _ => return Err(error("ObjectSet element type differs")) }
+            return Ok(HostValue::Undefined);
+        }
         if name == "toString" {
             arity(args, &[0, 1, 2])?;
             let separator = if args.is_empty() { ", " } else { string(&args[0])? };
@@ -297,14 +335,14 @@ impl RuleCollectionObject {
     }
 }
 
-fn set_call<T: Clone + Eq + Hash>(
+fn set_call<T: Clone + Eq + Hash + JavaHash>(
     values: &RuleSet<T>, name: &str, args: &[HostValue],
     convert: impl Fn(&HostValue) -> Result<T, HostError>,
     result: impl Fn(T) -> HostValue,
     copy: impl Fn(RuleSet<T>) -> RuleCollectionObject,
 ) -> Result<HostValue, HostError> {
     Ok(match name {
-        "add" => { arity(args, &[1])?; HostValue::Bool(values.borrow_mut().insert(convert(&args[0])?)) }
+        "add" => { arity(args, &[1])?; HostValue::Bool(if matches!(args[0], HostValue::Null) { false } else { values.borrow_mut().insert(convert(&args[0])?) }) }
         "remove" => { arity(args, &[1])?; HostValue::Bool(values.borrow_mut().remove(&convert(&args[0])?)) }
         "contains" => { arity(args, &[1])?; HostValue::Bool(values.borrow().contains(&convert(&args[0])?)) }
         "get" => { arity(args, &[1])?; values.borrow().get(&convert(&args[0])?).cloned().map_or(HostValue::Null, result) }
@@ -313,7 +351,16 @@ fn set_call<T: Clone + Eq + Hash>(
             result(values.borrow().iter().next().cloned().ok_or_else(|| error("ObjectSet is empty."))?)
         }
         "clear" => { arity(args, &[0])?; values.borrow_mut().clear(); HostValue::Undefined }
-        "copy" => { arity(args, &[0])?; wrap(copy(RuleSet::from(values.borrow().clone()))) }
+        "copy" => { arity(args, &[0])?; wrap(copy(values.copy())) }
         _ => return Err(error(format!("ObjectSet has no method '{name}'"))),
     })
+}
+
+fn add_set<T: Clone + Eq + JavaHash>(target: &RuleSet<T>, source: &RuleSet<T>) {
+    target.ensure_capacity(source.len() as i32);
+    let length=source.borrow().table_capacity();
+    for index in 0..length {
+        let key=source.borrow().key_at(index).cloned();
+        if let Some(key)=key { target.insert(key); }
+    }
 }

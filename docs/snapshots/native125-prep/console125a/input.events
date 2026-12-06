@@ -1,0 +1,28 @@
+5 move 100 650
+6 left down
+7 move 900 85
+8 left up
+20 move 307.5 262.5
+21 left down
+22 left up
+40 move 652.5 577.5
+41 left down
+42 left up
+65 move 675 350
+66 left down
+67 left up
+210 trace loaded
+215 move 100 500
+250 key f8 down
+251 key f8 up
+270 text (()=>{let r=Vars.state.rules,o=r.objectiveFlags,s=o.copy(),m=r.tags.copy();try{r.objectiveFlags=s;s.clear();s.addAll("iter-a","iter-b");let i=s.iterator(),k=i.next();i.remove();let removed=!s.contains(k)&&s.size===1,live=r.objectiveFlags===s;m.clear();m.put("entry-a","A");m.put("entry-b","B");let e=m.entries(),a=e.next(),first=a.key,b=e.next(),same=a===b&&a.key!==first,key=b.key,old=m.get(key);b.value="entry-only";let detached=m.get(key)===old,n=0;m.each((k,v)=>{m.put(k,v+"!");n++});return "RULES "+[removed,live,same,detached,n,m.get(key)===old+"!"].join(" ")}finally{r.objectiveFlags=o}})()
+280 key enter down
+281 key enter up
+310 capture D:/MDT/mindustryrust/target/verification/native125-prep/console125a/rules-result.png
+330 key enter down
+331 key enter up
+345 text (() => { const a = new ItemSeq(); a.add(Items.copper, 7); a.add(Items.lead, 2); const sw = new StringWriter(); const w = new JsonWriter(sw); const j = new Json(JsonWriter.OutputType.json); j.setWriter(w); j.writeObjectStart(); a.write(j); j.writeObjectEnd(); w.close(); const text = sw.toString(); const tree = new JsonReader().parse(text); const b = new ItemSeq(); b.read(j, tree); const same = tree.child === tree.get("copper"); tree.get("copper").set(11, null); const c = new ItemSeq(); c.read(j, tree); const it = b.iterator(); const first = it.next(); it.remove(); const second = it.next(); return "json=" + text + "|round=" + b.get(Items.copper) + "," + b.get(Items.lead) + "," + b.total + "|same=" + same + "|mut=" + c.get(Items.copper) + "," + c.total + "|iter=" + first.item.name + "," + first.amount + "," + second.item.name + "," + it.hasNext() + "|seq=" + b.total; })()
+355 key enter down
+356 key enter up
+390 capture D:/MDT/mindustryrust/target/verification/native125-prep/console125a/itemseq-result.png
+410 trace final

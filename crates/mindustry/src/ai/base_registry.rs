@@ -125,7 +125,8 @@ impl BaseRegistry {
             let mut drills = 0;
             {
                 let mut schematic = schematic.borrow_mut();
-                for tile in &schematic.tiles {
+                for tile in schematic.tiles.borrow().iter() {
+                    let tile = tile.borrow();
                     let block = world.resolve_block(&tile.block);
                     match block.subclass.as_deref() {
                         Some("CoreBlock") => part.core = Some(tile.block.clone()),
@@ -153,12 +154,14 @@ impl BaseRegistry {
                     }
                 }
                 schematic.tiles.retain(|tile| {
+                    let tile = tile.borrow();
                     !matches!(
                         world.resolve_block(&tile.block).build_visibility,
                         BuildVisibility::SandboxOnly
                     )
                 });
-                part.tier = schematic.tiles.iter().fold(0.0, |total, tile| {
+                part.tier = schematic.tiles.borrow().iter().fold(0.0, |total, tile| {
+                    let tile = tile.borrow();
                     let block = world.resolve_block(&tile.block);
                     total + Mathf::pow(block.build_time / block.build_cost_multiplier, 1.4)
                 });

@@ -55,7 +55,7 @@ pub fn produced_ref(
     let current_sector = frame.state.rules.borrow().sector;
     if let Some(sector) = current_sector {
         if crate::world::blocks::defense::block_unit_world::resolve_building(world, access, receiver, detached_unit.as_deref(), detached_building.as_deref()).team == frame.state.rules.borrow().default_team {
-            frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut().info.handle_production(world.items.resolve(item).id(), amount, world.item_count);
+            frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow().info.borrow_mut().handle_production(world.items.resolve(item).id(), amount, world.item_count);
             if !frame.services.net.client() {
                 let mut event = None;
                 world.items.resolve_mut(item).unlock(&mut crate::ctype::RuntimeUnlockContext {

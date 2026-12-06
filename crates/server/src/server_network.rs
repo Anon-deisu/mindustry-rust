@@ -54,6 +54,7 @@ impl ChatContext<'_> {
         let mut sound = mindustry::audio::playback::SilentSoundPlayback::new(&declared_sounds, true);
         self.events.fire(
             &mut SimulationEventContext {
+            game_over_save: None,
                 detached_bullets: Vec::new(),
                 actions: mindustry::core::simulation_events::ScriptEventActions {
                     effects: &mut logic.effects,
@@ -61,6 +62,8 @@ impl ChatContext<'_> {
                     net_server: server,
                     net_client: None,
                     universe: &mut *self.universe,
+                    schematics: None,
+                    schematic_errors: None,
                     logic_text: mindustry::logic::message_runtime::LogicText {
                         bundle: self.bundle, icons: self.icons,
                         system_language: self.system_locale.split('_').next().unwrap(), mobile: false,

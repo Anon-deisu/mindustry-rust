@@ -16,6 +16,7 @@ use crate::{
 /// The original desktop Control owns these services together. Headless Logic
 /// does not create Control and therefore never calls its UI/save operations.
 pub trait CampaignControlHost {
+    fn game_over_save(&mut self) -> &mut dyn super::simulation_events::GameOverSaveHandler;
     fn save(&mut self, logic: &mut Logic, services: &mut RuntimeServices<'_>) -> io::Result<()>;
     fn reload_mesh(
         &mut self,
@@ -126,7 +127,7 @@ pub fn fire(
     let RuntimeServices {
         logic_text, marker_textures, marker_graphics,
         announcements, placement, announcement_text, events, net, net_server, net_client,
-        planets, presets, universe, registry, settings, service, achievement,
+        planets, presets, universe, schematics, schematic_errors, registry, settings, service, achievement,
         regions, blocks, fog_renderer, minimap, player_units, local_player_id,
         command_selection, cutscene, headless, effect_viewport, sound,
         script_events, script_tech_tree, script_mouse_world,
@@ -157,6 +158,8 @@ pub fn fire(
             planets: scope.planets,
             presets: scope.presets,
             universe: &mut *scope.actions.universe,
+            schematics: scope.actions.schematics.as_deref_mut(),
+            schematic_errors: scope.actions.schematic_errors.as_deref_mut(),
             registry: scope.scripts.registry,
             settings: scope.settings,
             service: scope.service,
@@ -193,6 +196,7 @@ pub fn fire(
         }
     };
     let mut context = SimulationEventContext {
+            game_over_save: None,
         detached_bullets: Vec::new(),
         actions: ScriptEventActions {
             effects,
@@ -200,6 +204,8 @@ pub fn fire(
             net_server,
             net_client: net_client.as_deref_mut(),
             universe,
+            schematics: schematics.as_deref_mut(),
+            schematic_errors: schematic_errors.as_deref_mut(),
             logic_text: *logic_text,
             marker_textures: *marker_textures,
             marker_graphics: marker_graphics.as_mut().map(|graphics| &mut **graphics as &mut dyn crate::graphics::objective_marker_renderer::MarkerGraphics),

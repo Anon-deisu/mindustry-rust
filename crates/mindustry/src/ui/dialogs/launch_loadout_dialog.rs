@@ -189,7 +189,8 @@ impl LaunchLoadoutDialog {
                     continue;
                 }
                 for schematic in &services.schematics.loadouts()[&candidate] {
-                    if schematic.borrow().tiles.iter().all(|tile| {
+                    if schematic.borrow().tiles.borrow().iter().all(|tile| {
+                        let tile = tile.borrow();
                         let block = view.logic.world.resolve_block(&tile.block);
                         block.supports_env(planet.default_env)
                             && block.is_on_planet(Some(planet.id()), crate::content::Planets::SUN)

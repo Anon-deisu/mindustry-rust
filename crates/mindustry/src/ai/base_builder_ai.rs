@@ -305,7 +305,8 @@ impl BaseBuilderAI {
         let (cx, cy) = (x - center.x as i32, y - center.y as i32);
         let result = result.borrow();
         let context = environment.context(world, units);
-        for tile in &result.tiles {
+        for tile in result.tiles.borrow().iter() {
+            let tile = tile.borrow();
             let (rx, ry) = (tile.x as i32 + cx, tile.y as i32 + cy);
             if !Build::valid_place(
                 &context,
@@ -347,7 +348,8 @@ impl BaseBuilderAI {
         let (mut correct, mut incorrect, mut any_drills) = (0, 0, false);
         if let Some(ContentValue::Item(required)) = &part.required
         {
-            for tile in &result.tiles {
+            for tile in result.tiles.borrow().iter() {
+            let tile = tile.borrow();
                 let block = world.resolve_block(&tile.block);
                 if matches!(block.subclass.as_deref(), Some("Drill" | "BurstDrill")) {
                     any_drills = true;
@@ -371,7 +373,8 @@ impl BaseBuilderAI {
             return Ok(false);
         }
         let data = environment.state.teams.get(self.team).unwrap();
-        for tile in &result.tiles {
+        for tile in result.tiles.borrow().iter() {
+            let tile = tile.borrow();
             data.plans
                 .borrow_mut()
                 .push_back(BlockPlanRef::new(BlockPlan::new(

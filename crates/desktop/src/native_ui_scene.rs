@@ -1029,6 +1029,8 @@ impl Application {
             let local_player_id = self.local_player_id;
             let pointer = self.input.pointer;
             let universe = &mut self.universe;
+            let schematics = &mut self.schematics;
+            let schematic_errors = &mut self.ui.error_message;
             let net_server = &mut self.net_server;
             let net_client = &mut self.net_client;
             let fog_renderer = &mut self.fog_renderer;
@@ -1056,6 +1058,7 @@ impl Application {
                     };
                     let script_tree = std::cell::RefCell::new(&mut *tree);
                     let mut context = SimulationEventContext {
+            game_over_save: None,
                         detached_bullets: Vec::new(),
                         actions: mindustry::core::simulation_events::ScriptEventActions {
                             effects: &mut logic.effects,
@@ -1063,6 +1066,8 @@ impl Application {
                             net_server: &mut *net_server,
                             net_client: Some(&mut *net_client),
                             universe: &mut *universe,
+                            schematics: Some(&mut *schematics),
+                            schematic_errors: Some(&mut *schematic_errors),
                             logic_text: mindustry::logic::message_runtime::LogicText {
                                 bundle, icons: &regions, system_language, mobile,
                             },

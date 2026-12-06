@@ -74,7 +74,8 @@ impl SchematicRenderer {
     ) -> SchematicFrame {
         let size = Self::size(schematic);
         let mut shadow = DrawList::new();
-        for tile in &schematic.tiles {
+        for tile in schematic.tiles.borrow().iter() {
+            let tile = tile.borrow();
             let block = world.resolve_block(&tile.block);
             // Java's integer division truncates toward zero, including even sizes.
             let offset = -(block.size - 1) / 2;
@@ -91,8 +92,10 @@ impl SchematicRenderer {
         }
         let plans: Vec<_> = schematic
             .tiles
+            .borrow()
             .iter()
             .map(|tile| {
+                let tile = tile.borrow();
                 let mut plan = BuildPlan::configured(
                     tile.x as i32,
                     tile.y as i32,

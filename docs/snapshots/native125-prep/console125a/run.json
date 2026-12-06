@@ -1,0 +1,39 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic125a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native125-prep\\console125a\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "430",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native125-prep\\console125a\\input.events"
+  ],
+  "exe_sha256": "87d0c002793b586940fead8cb471cea657faaa6559f35e32f3b6b78fa03c9f30",
+  "source_manifest_sha256": "dbd5c86b4b288c6811cadac89110b683a3e3bf7c871a7e90ef2bf2615af705a9",
+  "user_settings_before": "148894dac9c3f02c9b985c80edf47dd4508f3b4d6e5ceaa26650841af9b97083",
+  "profile_settings_at_launch": "ee1a2cd51eb3115dee03b00b8ce2cf5498fdd368fa6a81ecf79a4bcf377ba43a",
+  "started_utc": "2026-12-06T09:36:54.013500+00:00",
+  "purpose": "Load prior genuine saved scenario, open actual Console by F8 and enter real Rules iterator/remove/sharedEntry/reentrant callback and nativeItemSeq JsonWriter/JsonValue roundtrip expressions",
+  "root_exe_sha256_before": "b8aa0bc80a366821f7d3cc25900d6de714f43ed4786003ee804fe39c2e510475",
+  "window_owner": "root/native123_prepare, authorized by root after123d workspace build",
+  "pid": 53764,
+  "exit_code": 0,
+  "user_settings_after": "148894dac9c3f02c9b985c80edf47dd4508f3b4d6e5ceaa26650841af9b97083",
+  "root_exe_sha256_after": "b8aa0bc80a366821f7d3cc25900d6de714f43ed4786003ee804fe39c2e510475",
+  "captures": {
+    "itemseq-result.png": "f90d5ea37f2277abcd782ae00706d6a89f176155b3c410c61f8a284eb4634c4a",
+    "rules-result.png": "3567bd49ccdbeacfdf9cb5f155c9c70a5b22fc7a6ca33240d4d14531a4de739a"
+  },
+  "ended_utc": "2026-12-06T09:37:06.215552+00:00"
+}

@@ -1,0 +1,136 @@
+{
+  "scope": "Read-only actual MSAV core grid/nocores/stats and campaign sectorsLost scalar; not exact in-dispatch observer ordering.",
+  "snapshots": {
+    "before-loss": {
+      "save_sha256": "1092924b89c2534837f8607b53cbac77d38d8c0f1da79042fd5b3c5111322158",
+      "tags_without_rules": {
+        "build": "-1",
+        "controlGroups": "[null,null,null,null,null,null,null,null,null,null]",
+        "controlledType": "null",
+        "hasExternalAssets": "false",
+        "height": "256",
+        "locales": "{}",
+        "mapname": "零号地区",
+        "mods": "[]",
+        "nocores": "false",
+        "playerteam": "1",
+        "playtime": "0",
+        "saved": "1796552482938",
+        "sectorPreset": "groundZero",
+        "stats": "{\"enemyUnitsDestroyed\":0,\"wavesLasted\":0,\"buildingsBuilt\":0,\"buildingsDeconstructed\":0,\"buildingsDestroyed\":0,\"unitsCreated\":0,\"coreItemCount\":{},\"placedBlockCount\":{},\"destroyedBlockCount\":{}}",
+        "tick": "0",
+        "viewpos": "(825.8232,367.03973)",
+        "wave": "1",
+        "wavetime": "14400",
+        "width": "256"
+      },
+      "core_tile": {
+        "x": 129,
+        "y": 55,
+        "index": 14209,
+        "floor": "snow",
+        "overlay": "air",
+        "block": "core-shard",
+        "saved_block_id": 339,
+        "flags": 1,
+        "building_status": "main",
+        "has_building": true,
+        "has_main_building_chunk": true,
+        "building_revision": 1,
+        "building_chunk_offset": 49006,
+        "building_chunk_bytes": 22,
+        "building_chunk_sha256": "4dd97ac73bbe703a07259e7c521697f1c803f70d95088dc27b8969f43805d6e3",
+        "building_body_sha256": "68d047e756a37c68dbeab408dd22917304fd8216ce61301e03eaa5c9a34c0afe"
+      },
+      "all_core_main_tiles": [
+        {
+          "x": 129,
+          "y": 55,
+          "block": "core-shard"
+        }
+      ],
+      "sectors_lost": 0,
+      "settings_sha256": "cb52d26bf059997ad6d194b11570cbad7bf52e7a81e74228748685853e2d9d19"
+    },
+    "after-loss-before-dialog": {
+      "save_sha256": "7ad8b75c413490b6043b92a6ea3987178e11655c4461a16d8c79b5a9c724d40c",
+      "tags_without_rules": {
+        "build": "-1",
+        "controlGroups": "[null,null,null,null,null,null,null,null,null,null]",
+        "controlledType": "alpha",
+        "hasExternalAssets": "false",
+        "height": "256",
+        "locales": "{}",
+        "mapname": "零号地区",
+        "mods": "[]",
+        "nocores": "true",
+        "playerteam": "1",
+        "playtime": "18918",
+        "saved": "1796552502157",
+        "sectorPreset": "groundZero",
+        "stats": "{\"enemyUnitsDestroyed\":0,\"wavesLasted\":1,\"buildingsBuilt\":0,\"buildingsDeconstructed\":0,\"buildingsDestroyed\":1,\"unitsCreated\":0,\"coreItemCount\":{},\"placedBlockCount\":{},\"destroyedBlockCount\":{}}",
+        "tick": "984.7740186452866",
+        "viewpos": "(1032,440.29837)",
+        "wave": "1",
+        "wavetime": "14400",
+        "width": "256"
+      },
+      "core_tile": {
+        "x": 129,
+        "y": 55,
+        "index": 14209,
+        "floor": "snow",
+        "overlay": "air",
+        "block": "air",
+        "saved_block_id": 0,
+        "flags": 0,
+        "building_status": "none",
+        "has_building": false,
+        "has_main_building_chunk": false
+      },
+      "all_core_main_tiles": [],
+      "sectors_lost": 1,
+      "settings_sha256": "8979466624cb8d6f37b8b95fc85b9ea2f8ca85f55c5e32c890f0a4413499bd31"
+    },
+    "final": {
+      "save_sha256": "7ad8b75c413490b6043b92a6ea3987178e11655c4461a16d8c79b5a9c724d40c",
+      "tags_without_rules": {
+        "build": "-1",
+        "controlGroups": "[null,null,null,null,null,null,null,null,null,null]",
+        "controlledType": "alpha",
+        "hasExternalAssets": "false",
+        "height": "256",
+        "locales": "{}",
+        "mapname": "零号地区",
+        "mods": "[]",
+        "nocores": "true",
+        "playerteam": "1",
+        "playtime": "18918",
+        "saved": "1796552502157",
+        "sectorPreset": "groundZero",
+        "stats": "{\"enemyUnitsDestroyed\":0,\"wavesLasted\":1,\"buildingsBuilt\":0,\"buildingsDeconstructed\":0,\"buildingsDestroyed\":1,\"unitsCreated\":0,\"coreItemCount\":{},\"placedBlockCount\":{},\"destroyedBlockCount\":{}}",
+        "tick": "984.7740186452866",
+        "viewpos": "(1032,440.29837)",
+        "wave": "1",
+        "wavetime": "14400",
+        "width": "256"
+      },
+      "core_tile": {
+        "x": 129,
+        "y": 55,
+        "index": 14209,
+        "floor": "snow",
+        "overlay": "air",
+        "block": "air",
+        "saved_block_id": 0,
+        "flags": 0,
+        "building_status": "none",
+        "has_building": false,
+        "has_main_building_chunk": false
+      },
+      "all_core_main_tiles": [],
+      "sectors_lost": 1,
+      "settings_sha256": "8979466624cb8d6f37b8b95fc85b9ea2f8ca85f55c5e32c890f0a4413499bd31"
+    }
+  }
+}

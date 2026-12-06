@@ -318,8 +318,8 @@ impl MiningRuntime {
                     if let Some(sector) = frame.state.rules.borrow().sector {
                         if unit.team == frame.state.rules.borrow().default_team {
                             frame.services.planets[sector.planet as usize].sectors
-                                [sector.id as usize].borrow_mut()
-                                .info
+                                [sector.id as usize].borrow()
+                                .info.borrow_mut()
                                 .handle_production(world.items.resolve(&item).id(), 1, world.item_count);
                         }
                     }

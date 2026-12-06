@@ -90,6 +90,30 @@ impl Default for NativeNetworkState {
     }
 }
 impl NativeNetworkState {
+    pub(super) fn register_game_over(&self, events: &SimulationEventBus) {
+        let restart = self.restart_tasks.clone();
+        events.on(&mindustry::arc::events::EventListener::<
+            mindustry::core::simulation_events::SimulationEvents,
+            mindustry::game::event_type::GameOverEvent,
+        >::new(move |_, context, event| {
+            let winner = event.winner();
+            context.state.stats.waves_lasted = context.state.wave;
+            // Effect.shake at the camera position has unit attenuation.
+            context.actions.cutscene.as_ref().unwrap().shake(5.0, 6.0);
+            let team = context.players.player(context.local_player_id.unwrap()).team;
+            context.net.generated_call(
+                RpcId::GameOver,
+                || {
+                    context.actions.net_client.as_deref_mut().unwrap().game_over_state(
+                        context.state, team, winner, |delay, winner| restart.run(delay, winner),
+                    );
+                    Ok(())
+                },
+                || RpcPacket::new(RpcId::GameOver, |output| output.write_u8(winner)),
+            )
+        }));
+    }
+
     pub fn new(events: &mut CampaignEvents) -> Self {
         let state = Self::default();
         let restart = state.restart_tasks.clone();
@@ -124,6 +148,8 @@ struct DesktopReadHooks<'audio, 'a> {
     planets: &'a mut Planets,
     presets: &'a SectorPresets,
     universe: &'a mut Universe,
+    schematics: &'a mut mindustry::game::SchematicsLibrary,
+    schematic_errors: &'a mut mindustry::ui::notifications::ErrorMessage,
     settings: &'a mut mindustry::arc::settings::Settings,
     service: Option<&'a mut ActiveGameService>,
     username: &'a str,
@@ -179,6 +205,8 @@ impl NetworkReadHooks for DesktopReadHooks<'_, '_> {
             planets: &mut self.planets.all,
             presets: &self.presets.all,
             universe: self.universe,
+            schematics: Some(&mut *self.schematics),
+            schematic_errors: Some(&mut *self.schematic_errors),
             registry,
             settings: self.settings,
             service: self.service.as_deref_mut(),
@@ -244,6 +272,7 @@ struct DesktopClientContext<'a> {
     camera: &'a mut Camera,
     render_dirty: &'a mut bool,
     universe: &'a mut Universe,
+    schematics: &'a mut mindustry::game::SchematicsLibrary,
     pending_actions: &'a mut Vec<UiAction>,
     cancel_loading: Rc<Cell<bool>>,
     restart_tasks: mindustry::arc::util::time::DelayQueue<TeamId>,
@@ -287,6 +316,8 @@ struct DesktopServerChatContext<'a> {
     sound: &'a mut mindustry::audio::SoundControl,
     client: &'a mut NetClient,
     universe: &'a mut Universe,
+    schematics: &'a mut mindustry::game::SchematicsLibrary,
+    schematic_errors: &'a mut mindustry::ui::notifications::ErrorMessage,
     logic_text: mindustry::logic::message_runtime::LogicText<'a>,
     marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures<'a>,
     marker_graphics: &'a mut dyn mindustry::graphics::objective_marker_renderer::MarkerGraphics,
@@ -316,6 +347,7 @@ impl DesktopServerChatContext<'_> {
         let script_tech_tree = std::cell::RefCell::new(&mut *self.tech_tree);
         self.events.fire(
             &mut mindustry::core::simulation_events::SimulationEventContext {
+            game_over_save: None,
                 detached_bullets: Vec::new(),
                 actions: mindustry::core::simulation_events::ScriptEventActions {
                     effects: &mut logic.effects,
@@ -323,6 +355,8 @@ impl DesktopServerChatContext<'_> {
                     net_server: server,
                     net_client: Some(&mut *self.client),
                     universe: &mut *self.universe,
+                    schematics: Some(&mut *self.schematics),
+                    schematic_errors: Some(&mut *self.schematic_errors),
                     logic_text: self.logic_text,
                     marker_textures: self.marker_textures,
                     marker_graphics: Some(&mut *self.marker_graphics),
@@ -415,6 +449,8 @@ impl DesktopClientContext<'_> {
             planets: &mut self.planets.all,
             presets: &self.presets.all,
             universe: self.universe,
+            schematics: Some(&mut *self.schematics),
+            schematic_errors: Some(&mut self.ui.error_message),
             registry: self.registry,
             settings: &mut self.ui.settings.settings,
             service: self.service.as_deref_mut(),
@@ -436,8 +472,7 @@ impl DesktopClientContext<'_> {
             modal_pause: &mut self.ui.modal_pause,
             campaign_complete: &mut self.ui.campaign_complete,
             saves: self.saves,
-            landing_buildings: self.landing_buildings,
-            events: self.events,
+            save_events: self.simulation_events.clone(),
             planet_renderer: self.planet_renderer,
             tech_tree: &script_tech_tree,
             asset_cache: self.cache,
@@ -571,6 +606,8 @@ impl DesktopClientContext<'_> {
                     planets: self.planets,
                     presets: self.presets,
                     universe: self.universe,
+                    schematics: self.schematics,
+                    schematic_errors: &mut self.ui.error_message,
                     settings: &mut self.ui.settings.settings,
                     service: self.service.as_deref_mut(),
                     username: self.username,
@@ -621,6 +658,8 @@ impl DesktopClientContext<'_> {
             script_mouse_world: self.script_mouse_world,
             settings: &mut self.ui.settings.settings,
             universe: self.universe,
+            schematics: self.schematics,
+            schematic_errors: &mut self.ui.error_message,
             saves: self.saves,
             planet_renderer: self.planet_renderer,
             landing_buildings: self.landing_buildings,
@@ -831,6 +870,8 @@ impl DesktopClientContext<'_> {
             planets: &mut self.planets.all,
             presets: &self.presets.all,
             universe: self.universe,
+            schematics: Some(&mut *self.schematics),
+            schematic_errors: Some(&mut self.ui.error_message),
             registry: self.registry,
             settings: &mut self.ui.settings.settings,
             service: self.service.as_deref_mut(),
@@ -1146,6 +1187,8 @@ impl super::Application {
                                 planets: &mut self.planets.all,
                                 presets: &self.sector_presets.all,
                                 universe: &mut self.universe,
+                                schematics: Some(&mut self.schematics),
+                                schematic_errors: Some(&mut self.ui.error_message),
                                 registry: &self.content,
                                 settings,
                                 service: self.service.as_mut(),
@@ -1343,6 +1386,7 @@ impl super::Application {
                 camera: &mut self.camera,
                 render_dirty: &mut self.map_render_dirty,
                 universe: &mut self.universe,
+                schematics: &mut self.schematics,
                 pending_actions: &mut self.pending_actions,
                 cancel_loading: self.network_state.cancel_loading.clone(),
                 restart_tasks: self.network_state.restart_tasks.clone(),
@@ -1829,6 +1873,8 @@ impl super::Application {
             sound: &mut self.sound,
             client: &mut self.net_client,
             universe: &mut self.universe,
+            schematics: &mut self.schematics,
+            schematic_errors: &mut self.ui.error_message,
             logic_text: mindustry::logic::message_runtime::LogicText {
                 bundle: &self.ui.bundle, icons: resources.icons,
                 system_language: self.ui.system_locale.split('_').next().unwrap(),
@@ -2059,6 +2105,8 @@ fn admin_request(
         planets,
         presets,
         universe,
+        schematics,
+        schematic_errors,
         registry,
         settings,
         service,
@@ -2102,6 +2150,8 @@ fn admin_request(
                 planets: &mut **planets,
                 presets: *presets,
                 universe: &mut **universe,
+                schematics: schematics.as_deref_mut(),
+                schematic_errors: schematic_errors.as_deref_mut(),
                 registry: *registry,
                 settings: &mut **settings,
                 service: service.as_deref_mut(),

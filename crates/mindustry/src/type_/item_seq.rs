@@ -142,19 +142,25 @@ impl ItemSeq {
         items: &super::ItemStore,
     ) -> Result<(), String> {
         let map = value.as_object().ok_or("ItemSeq must be a JSON object")?;
+        self.read_values(items, |name| match map.get(name) {
+            Some(value) => i32::try_from(
+                value.as_i64().ok_or_else(|| format!("ItemSeq.{name} must be an integer"))?,
+            ).map_err(|_| format!("ItemSeq.{name} exceeds Java int")),
+            None => Ok(0),
+        })
+    }
+
+    /// JsonSerializable.read assigns each live Item.id slot and then accumulates
+    /// its amount. Duplicate public IDs must not go through set()/add().
+    pub(crate) fn read_values<E>(
+        &mut self,
+        items: &super::ItemStore,
+        mut value: impl FnMut(&str) -> Result<i32, E>,
+    ) -> Result<(), E> {
         self.total = 0;
         for item in items {
             let id = item.id() as usize;
-            let name = &item.name;
-            self.values[id] = match map.get(name) {
-                Some(value) => i32::try_from(
-                    value
-                        .as_i64()
-                        .ok_or_else(|| format!("ItemSeq.{name} must be an integer"))?,
-                )
-                .map_err(|_| format!("ItemSeq.{name} exceeds Java int"))?,
-                None => 0,
-            };
+            self.values[id] = value(&item.name)?;
             self.total = self.total.wrapping_add(self.values[id]);
         }
         Ok(())

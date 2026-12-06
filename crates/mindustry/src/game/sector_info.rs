@@ -200,18 +200,26 @@ impl SectorInfo {
         self.import_rate_cache.as_ref().unwrap()[item as usize]
     }
     pub fn import_sources<'a>(
-        destination: SectorId,
+        receiver: &super::SectorInfoRef,
         planet: &'a crate::type_::Planet,
+        planets: &'a [crate::type_::Planet],
         state: &super::GameState,
     ) -> Vec<std::cell::Ref<'a, crate::type_::Sector>> {
         planet
             .sectors
             .iter().map(crate::type_::SectorRef::borrow)
             .filter(|sector| {
-                sector.has_base(state)
-                    && sector.key != destination
-                    && sector.info.destination == Some(destination)
-                    && sector.info.any_exports()
+                // eachImport compares Info objects, not sector IDs. Exclude
+                // aliases before has_base reads the receiver's mutable body.
+                if sector.info == *receiver || !sector.has_base(state) {
+                    return false;
+                }
+                let destination = sector.info.borrow().destination;
+                destination.is_some_and(|destination| {
+                    let target = planets[destination.planet as usize]
+                        .sectors[destination.id as usize].borrow();
+                    target.info == *receiver
+                }) && sector.info.borrow().any_exports()
             })
             .collect()
     }
@@ -221,33 +229,31 @@ impl SectorInfo {
         state: &super::GameState,
         item_count: usize,
     ) {
+        let receiver = planets[destination.planet as usize].sectors[destination.id as usize]
+            .borrow().info.clone();
         let rates = Self::calculate_import_rates(
-            destination,
+            &receiver,
             &planets[destination.planet as usize],
+            planets,
             state,
             item_count,
         );
-        planets[destination.planet as usize].sectors[destination.id as usize].borrow_mut()
-            .info
-            .import_rate_cache = Some(rates);
+        receiver.borrow_mut().import_rate_cache = Some(rates);
     }
-    pub fn get_sector_import_rates<'a>(
+    pub fn with_sector_import_rates<R>(
         destination: SectorId,
-        planets: &'a mut [crate::type_::Planet],
+        planets: &mut [crate::type_::Planet],
         state: &super::GameState,
         item_count: usize,
-    ) -> std::cell::Ref<'a, [f32]> {
-        if planets[destination.planet as usize].sectors[destination.id as usize].borrow()
-            .info
-            .import_rate_cache
-            .is_none()
-        {
+        read: impl FnOnce(&[f32]) -> R,
+    ) -> R {
+        let info = planets[destination.planet as usize].sectors[destination.id as usize]
+            .borrow().info.clone();
+        if info.borrow().import_rate_cache.is_none() {
             Self::refresh_sector_import_rates(destination, planets, state, item_count);
         }
-        std::cell::Ref::map(
-            planets[destination.planet as usize].sectors[destination.id as usize].borrow(),
-            |sector| sector.info.import_rate_cache.as_deref().unwrap(),
-        )
+        let info = info.borrow();
+        read(info.import_rate_cache.as_deref().unwrap())
     }
     pub fn get_sector_import_rate(
         destination: SectorId,
@@ -256,7 +262,7 @@ impl SectorInfo {
         item_count: usize,
         item: ContentId,
     ) -> f32 {
-        Self::get_sector_import_rates(destination, planets, state, item_count)[item as usize]
+        Self::with_sector_import_rates(destination, planets, state, item_count, |rates| rates[item as usize])
     }
     pub fn update_sector_stats(
         destination: SectorId,
@@ -266,44 +272,30 @@ impl SectorInfo {
         network_client: bool,
         item_count: usize,
     ) {
-        let (before, current_and_after) = planets[destination.planet as usize]
-            .sectors
-            .split_at_mut(destination.id as usize);
-        let (current, after) = current_and_after.split_first_mut().unwrap();
-        let mut current = current.borrow_mut();
-        let info = &mut current.info;
-        // The original getImportRate initializes the cache only when a timed
-        // refresh actually encounters an import. Keep the same allocation;
-        // moving its owner here permits borrowing the other sectors directly.
+        let planet = &planets[destination.planet as usize];
+        let info_ref = planet.sectors[destination.id as usize].borrow().info.clone();
+        let mut info = info_ref.borrow_mut();
+        // Initialize only when the timed update requests an import rate. The
+        // traversal excludes every source aliasing this Info before borrowing
+        // source bodies, and resolves target Info identities across planets.
         let mut rates = info.import_rate_cache.take();
         info.update(time, network_client, item_count, |item| {
             rates.get_or_insert_with(|| {
-                let mut rates = vec![0.0; item_count];
-                for source in before.iter().chain(after.iter()) {
-                    let source = source.borrow();
-                    if source.has_base(state)
-                        && source.info.destination == Some(destination)
-                        && source.info.any_exports()
-                    {
-                        for (&item, stat) in &source.info.export {
-                            rates[item as usize] += stat.mean;
-                        }
-                    }
-                }
-                rates
+                Self::calculate_import_rates(&info_ref, planet, planets, state, item_count)
             })[item as usize]
         });
         info.import_rate_cache = rates;
     }
     fn calculate_import_rates(
-        destination: SectorId,
+        receiver: &super::SectorInfoRef,
         planet: &crate::type_::Planet,
+        planets: &[crate::type_::Planet],
         state: &super::GameState,
         item_count: usize,
     ) -> Vec<f32> {
         let mut rates = vec![0.0; item_count];
-        for sector in Self::import_sources(destination, planet, state) {
-            for (&item, stat) in &sector.info.export {
+        for sector in Self::import_sources(receiver, planet, planets, state) {
+            for (&item, stat) in &sector.info.borrow().export {
                 rates[item as usize] += stat.mean;
             }
         }

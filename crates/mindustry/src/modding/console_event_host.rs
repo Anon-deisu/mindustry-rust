@@ -385,8 +385,11 @@ impl EventRuntime<'_, '_> {
             },
             services: ScriptRuntimeServices {
                 registry: context.scripts.registry,
+                schematics: context.actions.schematics.as_deref_mut(),
+                schematic_errors: context.actions.schematic_errors.as_deref_mut(),
                 planets: context.planets,
                 presets: context.presets,
+                universe: &*context.actions.universe,
                 settings: context.settings,
                 net: context.net,
                 bundle: context.scripts.bundle,

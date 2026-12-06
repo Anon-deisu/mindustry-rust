@@ -157,6 +157,7 @@ impl ServerRuntime {
         mindustry::core::simulation_events::register_logic_block_destroyed_ghost(&simulation_events);
         mindustry::core::simulation_events::register_logic_block_built(&simulation_events);
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
+        mindustry::core::simulation_events::register_logic_game_over(&simulation_events);
         mindustry::core::campaign_capture::register(&simulation_events);
         mindustry::game::team_cleanup_events::register(&simulation_events);
         mindustry::core::simulation_events::register_logic_block_destroyed_stats(&simulation_events);
@@ -196,6 +197,8 @@ impl ServerRuntime {
                 planets: &mut planets.all,
                 presets: &sector_presets.all,
                 universe: &mut universe,
+                schematics: None,
+                schematic_errors: None,
                 registry: &loader.registry,
                 settings: &mut settings,
                 service: None,
@@ -637,6 +640,8 @@ impl ServerRuntime {
                             planets: &mut self.planets.all,
                             presets: &self.sector_presets.all,
                             universe: &mut self.universe,
+                            schematics: None,
+                            schematic_errors: None,
                             registry: &self.content,
                             settings: &mut self.settings,
                             service: None,
@@ -786,6 +791,8 @@ impl ServerRuntime {
             planets: &mut self.planets.all,
             presets: &self.sector_presets.all,
             universe: &mut self.universe,
+            schematics: None,
+            schematic_errors: None,
             registry: &self.content,
             settings: &mut self.settings,
             service: None,

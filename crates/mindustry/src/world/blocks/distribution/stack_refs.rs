@@ -407,8 +407,8 @@ pub fn remove_stack_ref(
     );
     if linked && team == frame.state.rules.borrow().default_team && frame.state.is_campaign() {
         let sector = frame.state.rules.borrow().sector.unwrap();
-        frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow_mut()
-            .info
+        frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow()
+            .info.borrow_mut()
             .handle_core_item(item.id(), -removed, world.item_count);
     }
     removed

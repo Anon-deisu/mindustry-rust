@@ -515,7 +515,7 @@ impl SerpuloPlanetGenerator {
     ) -> bool {
         sector.has_base(state)
             && !sector.is_attacked(state, network_client)
-            && (world.resolve_block(&sector.info.best_core_type).size >= 4
+            && (world.resolve_block(&sector.info.borrow().best_core_type).size >= 4
                 || sector.is_being_played(state, network_client)
                     && state
                         .teams
@@ -675,7 +675,7 @@ impl SerpuloPlanetGenerator {
             captured: sector.is_captured(state, network_client),
             has_base: sector.has_base(state),
             difficulty: preset.map(|preset| preset.difficulty),
-            light_coverage: sector.info.light_coverage,
+            light_coverage: sector.info.borrow().light_coverage,
         }
     }
 
@@ -1634,13 +1634,13 @@ impl SerpuloPlanetGenerator {
                 callbacks,
             )?;
             frame.state.rules.borrow_mut().attack_mode = true;
-            frame.services.planets[key.planet as usize].sectors[key.id as usize].borrow_mut()
-                .info
+            frame.services.planets[key.planet as usize].sectors[key.id as usize].borrow()
+                .info.borrow_mut()
                 .attack = true;
         } else {
             frame.state.rules.borrow_mut().win_wave = 10 + 5 * (difficulty * 10.0).max(1.0) as i32;
-            frame.services.planets[key.planet as usize].sectors[key.id as usize].borrow_mut()
-                .info
+            frame.services.planets[key.planet as usize].sectors[key.id as usize].borrow()
+                .info.borrow_mut()
                 .win_wave = frame.state.rules.borrow().win_wave;
         }
         frame.state.rules.borrow_mut().wave_spacing = Mathf::lerp(

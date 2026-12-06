@@ -196,13 +196,52 @@ pub(crate) fn fire_data_patch_load(
     )
 }
 
+/// Shared live owners visible to a save writer, including a save nested inside
+/// a synchronous event. This view never moves or clones the simulation bodies.
+#[derive(Clone, Copy)]
+pub struct SaveReadView<'a> {
+    pub world: &'a crate::core::World,
+    pub units: &'a crate::entities::UnitWorld,
+    pub players: &'a crate::entities::PlayerWorld,
+    pub weather: &'a crate::entities::WeatherWorld,
+    pub state: &'a crate::game::GameState,
+    pub fog: &'a crate::game::FogControl,
+}
+impl<'a> SaveReadView<'a> {
+    pub fn from_logic(logic: &'a Logic) -> Self {
+        Self {
+            world: &logic.world, units: &logic.units, players: &logic.players,
+            weather: &logic.weather, state: &logic.state, fog: &logic.fog,
+        }
+    }
+}
+
+/// SaveVersion metadata and team-plan writing mutate their original GameState;
+/// all other save inputs remain read-only references to the canonical owners.
+pub struct SaveDocumentView<'a> {
+    pub world: &'a crate::core::World,
+    pub units: &'a crate::entities::UnitWorld,
+    pub players: &'a crate::entities::PlayerWorld,
+    pub weather: &'a crate::entities::WeatherWorld,
+    pub state: &'a mut crate::game::GameState,
+    pub fog: &'a crate::game::FogControl,
+}
+impl SaveDocumentView<'_> {
+    pub fn read_view(&self) -> SaveReadView<'_> {
+        SaveReadView {
+            world: self.world, units: self.units, players: self.players,
+            weather: self.weather, state: &*self.state, fog: self.fog,
+        }
+    }
+}
+
 pub trait CustomChunk {
-    fn should_write(&self, logic: &Logic) -> bool;
+    fn should_write(&self, logic: &SaveReadView<'_>) -> bool;
     /// SaveFileReader.CustomChunk.writeNet defaults to true in the original API.
     fn write_net(&self) -> bool {
         true
     }
-    fn write(&mut self, output: &mut dyn Write, logic: &Logic) -> io::Result<()>;
+    fn write(&mut self, output: &mut dyn Write, logic: &SaveReadView<'_>) -> io::Result<()>;
     fn read(&mut self, input: &mut dyn Read, logic: &mut Logic) -> io::Result<()>;
 }
 pub struct CustomChunks {
@@ -220,6 +259,14 @@ impl CustomChunks {
         &mut self,
         output: &mut Writes<W>,
         logic: &Logic,
+        network: bool,
+    ) -> io::Result<()> {
+        self.write_parts(output, &SaveReadView::from_logic(logic), network)
+    }
+    pub fn write_parts<W: Write>(
+        &mut self,
+        output: &mut Writes<W>,
+        logic: &SaveReadView<'_>,
         network: bool,
     ) -> io::Result<()> {
         let mut chunks = Vec::new();
@@ -253,10 +300,10 @@ impl CustomChunks {
 }
 struct StaticFogChunk;
 impl CustomChunk for StaticFogChunk {
-    fn should_write(&self, logic: &Logic) -> bool {
+    fn should_write(&self, logic: &SaveReadView<'_>) -> bool {
         logic.fog.should_write(&logic.state.rules.borrow())
     }
-    fn write(&mut self, output: &mut dyn Write, logic: &Logic) -> io::Result<()> {
+    fn write(&mut self, output: &mut dyn Write, logic: &SaveReadView<'_>) -> io::Result<()> {
         logic.fog.write(output)
     }
     fn read(&mut self, input: &mut dyn Read, logic: &mut Logic) -> io::Result<()> {
@@ -311,39 +358,50 @@ pub fn build_save_document(
     context: &mut SaveWriteContext<'_>,
     options: &SaveOptions,
 ) -> io::Result<SaveDocument> {
+    build_save_document_parts(SaveDocumentView {
+        world: &logic.world, units: &logic.units, players: &logic.players,
+        weather: &logic.weather, state: &mut logic.state, fog: &logic.fog,
+    }, context, options)
+}
+
+pub fn build_save_document_parts(
+    view: SaveDocumentView<'_>,
+    context: &mut SaveWriteContext<'_>,
+    options: &SaveOptions,
+) -> io::Result<SaveDocument> {
     let mut metadata = Vec::new();
     let meta_context = MetaWriteContext {
         now_ms: context.now_ms,
         playtime: context.playtime,
         build: context.build,
-        width: logic.world.width(),
-        height: logic.world.height(),
+        width: view.world.width(),
+        height: view.world.height(),
         headless: context.client.is_none(),
         sector_preset_name: context.sector_preset_name,
         mods: context.mods,
         player: context
             .client
             .as_ref()
-            .map(|client| logic.players.player(client.player_id)),
+            .map(|client| view.players.player(client.player_id)),
         control: context.client.as_ref().map(|client| MetaWriteControl {
             controlled_type: client.controlled_type.clone(),
             control_groups: client.control_groups,
         }),
-        has_external_assets: logic.state.data.borrow().has_external_assets(),
+        has_external_assets: view.state.data.borrow().has_external_assets(),
         extra_tags: options.extra_tags.as_ref(),
     };
     save_runtime_meta::write_metadata(
         &mut Writes::new(&mut metadata),
-        &mut logic.state,
+        &mut *view.state,
         context.registry,
-        &logic.world.blocks,
+        &view.world.blocks,
         &meta_context,
-        &|reference| logic.world.resolve_building_ref(&logic.units, reference, None).tile,
+        &|reference| view.world.resolve_building_ref(view.units, reference, None).tile,
     )?;
     let mut patches = Vec::new();
     super::data_patches::write_data_patches(
         &mut Writes::new(&mut patches),
-        &logic.state.data.borrow().assets,
+        &view.state.data.borrow().assets,
         options.embed_assets,
         context.asset_cache,
     )?;
@@ -353,11 +411,11 @@ pub fn build_save_document(
     let mut map = Vec::new();
     {
         let writer = EntityWriter {
-            world: &logic.world,
-            units: &logic.units,
+            world: view.world,
+            units: view.units,
             registry: context.registry,
 
-            fog: logic.state.rules.borrow().fog,
+            fog: view.state.rules.borrow().fog,
         };
         save_version::write_map(
             &mut Writes::new(&mut map),
@@ -365,22 +423,21 @@ pub fn build_save_document(
         )?;
     }
     let mut entities = Vec::new();
-    super::world_entity_io::write_entities(
+    super::world_entity_io::write_entities_parts(
         &mut entities,
-        logic,
+        view.world, view.units, view.weather, &mut *view.state,
         context.registry,
         context.entity_mapping,
-        None,
     )?;
     let mut markers = Vec::new();
-    logic
+    view
         .state
         .markers
-        .write(&mut Writes::new(&mut markers), context.registry, &logic.world.blocks,
-            &|reference| logic.world.resolve_building_ref(&logic.units, reference, None).pos())?;
+        .write(&mut Writes::new(&mut markers), context.registry, &view.world.blocks,
+            &|reference| view.world.resolve_building_ref(view.units, reference, None).pos())?;
     let mut custom = Vec::new();
     context.custom_chunks
-        .write(&mut Writes::new(&mut custom), logic, false)?;
+        .write_parts(&mut Writes::new(&mut custom), &view.read_view(), false)?;
     Ok(SaveDocument {
         version: 13,
         regions: vec![
