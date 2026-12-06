@@ -21,7 +21,7 @@ pub(super) const SCHEMATIC_RUNTIME_METHODS: &[&str] = &[
     "requirements",
     "hasCore",
     "findCore",
-    "save", "addSteamID", "removeSteamID",
+    "save", "addSteamID", "removeSteamID", "createSteamFolder", "createSteamPreview",
 ];
 
 impl CanonicalRuntime<'_> {
@@ -31,6 +31,24 @@ impl CanonicalRuntime<'_> {
         name: &str,
         args: &[HostValue],
     ) -> Result<HostValue, HostError> {
+        if matches!(name, "createSteamFolder" | "createSteamPreview") {
+            if args.len() != 1 { return Err(error(format!("Schematic.{name} expects an id"))); }
+            let id = string(&args[0])?;
+            let temporary_directory = self.services.settings.get_data_directory().join("tmp");
+            let target = if name == "createSteamFolder" {
+                reference.borrow().create_steam_folder(id, &temporary_directory)
+                    .map_err(|cause| error(cause.to_string()))?
+            } else {
+                let target = temporary_directory.join(format!("schematic_preview_{id}.png"));
+                std::fs::create_dir_all(&temporary_directory).map_err(|cause| error(cause.to_string()))?;
+                self.services.schematic_preview.as_deref_mut()
+                    .ok_or_else(|| error("Schematic preview graphics are absent in the headless application"))?
+                    .save_preview(reference, self.logic.world, &target)
+                    .map_err(|cause| error(cause.to_string()))?;
+                crate::arc::files::Fi::new(target)
+            };
+            return Ok(object(HostObject::Fi(target)));
+        }
         if matches!(name, "save" | "addSteamID" | "removeSteamID") {
             let expected = usize::from(name == "addSteamID");
             if args.len() != expected {

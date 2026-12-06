@@ -1,0 +1,195 @@
+{
+  "started_utc": "2026-12-06T12:06:27.010480+00:00",
+  "candidate": "diagnostic126a",
+  "exe_sha256": "b74dd4a25721d57e77f6bb052d78fa48f07b56ca0967b37e2daa2667c26cb10f",
+  "source_manifest_sha256": "69c0cb0c1baf6b7247879da98cc8f5ffb291af0be65a6e621d346e4f2ec2920b",
+  "root_exe_sha256_before": "eeb3fbd0a74eb61c980d18e4b605ef8a7224b5147afd5a437849bc3353fa4d63",
+  "user_settings_sha256_before": "148894dac9c3f02c9b985c80edf47dd4508f3b4d6e5ceaa26650841af9b97083",
+  "private_initial_settings": {
+    "name": "Network126",
+    "ip": "127.0.0.1:16567",
+    "communityservers": false,
+    "joininfo": true,
+    "collapsed-@servers.local": true
+  },
+  "private_settings_sha256": "a7735b09dc4aeb77864967b309dfaf9869b8eceb8c7dad1b484ecb6fde19f480",
+  "scope": "Real desktop Join UI and Arc TCP/UDP transport to two localhost protocol fixtures. Source emits generated Connect RPC33 after actual client ConnectPacket; target observes automatic second handshake. Neither fixture loads a world. This is not a complete multiplayer/server compatibility pass.",
+  "network": [
+    {
+      "utc": "2026-12-06T12:06:34.058275+00:00",
+      "elapsed": 6.968,
+      "kind": "udp_received",
+      "endpoint": "source",
+      "address": [
+        "127.0.0.1",
+        56308
+      ],
+      "body_hex": "fe01"
+    },
+    {
+      "utc": "2026-12-06T12:06:35.332236+00:00",
+      "elapsed": 8.25,
+      "kind": "tcp_accept",
+      "endpoint": "source",
+      "port": 16567,
+      "address": [
+        "127.0.0.1",
+        60820
+      ]
+    },
+    {
+      "utc": "2026-12-06T12:06:35.333239+00:00",
+      "elapsed": 8.25,
+      "kind": "register_tcp_sent",
+      "endpoint": "source",
+      "body_hex": "fe0400003139"
+    },
+    {
+      "utc": "2026-12-06T12:06:35.337742+00:00",
+      "elapsed": 8.25,
+      "kind": "udp_received",
+      "endpoint": "source",
+      "address": [
+        "127.0.0.1",
+        56313
+      ],
+      "body_hex": "fe0300003139"
+    },
+    {
+      "utc": "2026-12-06T12:06:35.337742+00:00",
+      "elapsed": 8.25,
+      "kind": "register_udp_confirmed",
+      "endpoint": "source"
+    },
+    {
+      "utc": "2026-12-06T12:06:35.361338+00:00",
+      "elapsed": 8.281,
+      "kind": "tcp_frame_received",
+      "endpoint": "source",
+      "body_hex": "03004701f038ffffffff010006637573746f6d01000a4e6574776f726b3132360100057a685f434e01000c313230384d682f70626f303d3f9939eaa637a0cd000000000078936400ffffffff00",
+      "packet_id": 3
+    },
+    {
+      "utc": "2026-12-06T12:06:35.361338+00:00",
+      "elapsed": 8.281,
+      "kind": "actual_client_connect_packet",
+      "endpoint": "source",
+      "udp_registered": true
+    },
+    {
+      "utc": "2026-12-06T12:06:35.362340+00:00",
+      "elapsed": 8.281,
+      "kind": "connect_rpc_sent",
+      "endpoint": "source",
+      "target": "127.0.0.1",
+      "target_port": 16568,
+      "rpc_id": 33,
+      "frame_hex": "0014210010000100093132372e302e302e31000040b8"
+    },
+    {
+      "utc": "2026-12-06T12:06:35.429620+00:00",
+      "elapsed": 8.343,
+      "kind": "tcp_closed",
+      "endpoint": "source"
+    },
+    {
+      "utc": "2026-12-06T12:06:35.497282+00:00",
+      "elapsed": 8.406,
+      "kind": "tcp_accept",
+      "endpoint": "target",
+      "port": 16568,
+      "address": [
+        "127.0.0.1",
+        60821
+      ]
+    },
+    {
+      "utc": "2026-12-06T12:06:35.497784+00:00",
+      "elapsed": 8.406,
+      "kind": "register_tcp_sent",
+      "endpoint": "target",
+      "body_hex": "fe040000313a"
+    },
+    {
+      "utc": "2026-12-06T12:06:35.528471+00:00",
+      "elapsed": 8.437,
+      "kind": "udp_received",
+      "endpoint": "target",
+      "address": [
+        "127.0.0.1",
+        56316
+      ],
+      "body_hex": "fe030000313a"
+    },
+    {
+      "utc": "2026-12-06T12:06:35.529471+00:00",
+      "elapsed": 8.453,
+      "kind": "register_udp_confirmed",
+      "endpoint": "target"
+    },
+    {
+      "utc": "2026-12-06T12:06:35.562007+00:00",
+      "elapsed": 8.484,
+      "kind": "tcp_frame_received",
+      "endpoint": "target",
+      "body_hex": "03004701f038ffffffff010006637573746f6d01000a4e6574776f726b3132360100057a685f434e01000c566b625731704e5a4b59633d3f9939eaa637a0cd000000000078936400ffa108ff00",
+      "packet_id": 3
+    },
+    {
+      "utc": "2026-12-06T12:06:35.562536+00:00",
+      "elapsed": 8.484,
+      "kind": "actual_client_connect_packet",
+      "endpoint": "target",
+      "udp_registered": true
+    },
+    {
+      "utc": "2026-12-06T12:06:43.565382+00:00",
+      "elapsed": 16.484,
+      "kind": "tcp_frame_received",
+      "endpoint": "target",
+      "body_hex": "fe02",
+      "packet_id": 254
+    },
+    {
+      "utc": "2026-12-06T12:06:47.567371+00:00",
+      "elapsed": 20.484,
+      "kind": "tcp_closed",
+      "endpoint": "target"
+    }
+  ],
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic126a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native126-network\\redirect126a\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "600",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native126-network\\redirect126a\\input.events"
+  ],
+  "pid": 36140,
+  "exit_code": 0,
+  "ended_utc": "2026-12-06T12:06:51.288849+00:00",
+  "root_exe_sha256_after": "eeb3fbd0a74eb61c980d18e4b605ef8a7224b5147afd5a437849bc3353fa4d63",
+  "user_settings_sha256_after": "148894dac9c3f02c9b985c80edf47dd4508f3b4d6e5ceaa26650841af9b97083",
+  "captures": {
+    "address-dialog.png": "4dab7394fdbe1d5ad10c9b306c67089c1eaabe0731c1d5954d5d94a1bcada598",
+    "final-state.png": "78f4e991174fb19bcc2a88fd2873375971783b58940ddca1411fc70a98154eb8",
+    "join-page.png": "15379f8aebf857c0a16dd33c29963402b4b915f79174700506ead7defa124f7d",
+    "redirect-early.png": "0d7f231ba6899abe67f5398042f0be9f40467107f63229e6f4b84495ba7a99ed",
+    "redirect-later.png": "96ab1546e7b3999eea1b134bb8fddb14949390d34637d7a46b5a031abcf08730",
+    "remote-card.png": "c3b39666393d9905efa318b6bfd0ca67edf2e7d962ad672f0a4d9d941f3ac0bc"
+  },
+  "both_protocol_endpoints_closed": true,
+  "automatic_target_connect_observed": true
+}

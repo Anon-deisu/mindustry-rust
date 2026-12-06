@@ -5,8 +5,14 @@ use mindustry::{
     arc::math::Vec2,
     core::runtime_context::UnitFrameContext,
     ctype::RuntimeUnlockContext,
-    input::Key,
-    ui::fragments::placement_fragment::PlacementContext,
+    input::{
+        Key,
+        command_panel_runtime::{apply_command_panel_action, build_command_panel_view},
+    },
+    ui::fragments::{
+        command_panel::CommandPanelAction,
+        placement_fragment::PlacementContext,
+    },
 };
 use std::{collections::HashSet, io, time::{Duration, Instant}};
 use winit::event::ElementState;
@@ -67,9 +73,85 @@ impl CommandGesture {
 }
 
 impl super::Application {
+    /// PlacementFragment's command table observes the actual selectedUnits Seq.
+    /// The visible rows are refreshed after command-mode/selection changes and
+    /// before Scene delivers an input event to the table.
+    pub(super) fn refresh_native_command_panel(&mut self) {
+        let view = self.desktop_input.handler.command_mode.then(|| {
+            build_command_panel_view(
+                &self.desktop_input.handler.command_units,
+                &self.logic.world,
+                &self.logic.units,
+                &self.ui.bundle,
+            )
+        });
+        self.ui.placement.set_command_view(
+            view, self.native.as_ref().unwrap().renderer.font_metrics(),
+        );
+    }
+
+    pub(super) fn apply_native_command_panel_actions(
+        &mut self,
+        actions: Vec<CommandPanelAction>,
+    ) -> io::Result<()> {
+        if actions.is_empty() {
+            return Ok(());
+        }
+        let selected = self.desktop_input.handler.command_units.clone();
+        let player = self.logic.players.player(self.local_player_id).reference.clone();
+        self.with_input_simulation(|_, _, _, _, _, _, logic, services| {
+            let mut frame = UnitFrameContext {
+                event_owners: mindustry::core::simulation_events::EventOwners::default(),
+                detached_turrets: Vec::new(),
+                weather: &mut logic.weather,
+                state: &mut logic.state,
+                paths: &mut logic.pathfinder,
+                fog: &mut logic.fog,
+                players: &mut logic.players,
+                effects: &mut logic.effects,
+                spawner: &mut logic.spawner,
+                unit_physics: &mut logic.physics,
+                services,
+            };
+            for action in actions {
+                // Capture the same filtered wire-ID array as the original
+                // clicked/shortcut listener before its synchronous Call.
+                let request = apply_command_panel_action(
+                    &selected, &logic.world, &logic.units, &action,
+                );
+                for call in request.calls {
+                    mindustry::net::input_calls::call_input(
+                        &mut frame, &mut logic.world, &mut logic.units,
+                        &mut logic.combat, Some(player.id()), call,
+                    )?;
+                }
+                if request.selection_changed {
+                    frame.fire_trigger(
+                        &mut logic.world, &mut logic.units, &mut logic.combat,
+                        mindustry::game::event_type::Trigger::UnitCommandChange,
+                    )?;
+                }
+            }
+            Ok(())
+        })?;
+        self.refresh_native_command_panel();
+        Ok(())
+    }
+
+    pub(super) fn update_native_command_panel_shortcuts(
+        &mut self,
+        keyboard_captured: bool,
+    ) -> io::Result<()> {
+        self.refresh_native_command_panel();
+        let actions = self.ui.placement.command_panel_shortcuts(
+            &self.input, &self.bindings, keyboard_captured || !self.ui.hud.shown(),
+        );
+        self.apply_native_command_panel_actions(actions)
+    }
     /// Original scene listeners accepting this down, independently of the
     /// scene's hover hit. The matching touch focus is retained by the dispatcher.
     pub(super) fn command_scene_pointer_down_handled(&mut self, button: Key) -> bool {
+        self.refresh_native_command_panel();
         if self.ui.has_dialog() || self.native_minimap_pointer_down_handled(button) {
             return true;
         }

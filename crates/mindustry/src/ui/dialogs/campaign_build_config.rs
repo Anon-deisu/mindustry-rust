@@ -98,7 +98,7 @@ pub fn landing_pad_actions(
                 .any(|sector| {
                     sector.key != destination
                         && sector.has_base(&view.logic.state)
-                        && sector.info.borrow().has_export(view.logic.world.items.resolve(item).id())
+                        && sector.info.borrow().has_export(item)
                         && sector.info.borrow().destination != Some(destination)
                 })
         });
@@ -158,7 +158,7 @@ pub fn set_launch_destination(other: SectorId, logic: &Logic, planets: &mut Plan
 
 /// Source LandingPad reroutes every eligible exporter and persists each edited sector metadata.
 pub fn redirect_exports(
-    item: ContentId,
+    item: &ItemRef,
     logic: &Logic,
     planets: &mut Planets,
     settings: &mut Settings,
@@ -188,7 +188,7 @@ pub fn redirect_exports(
 }
 
 pub fn landing_pad_display(
-    item: Option<ContentId>,
+    item: Option<&ItemRef>,
     fake: bool,
     building_team: crate::TeamId,
     view: &CampaignView<'_>,
@@ -218,15 +218,15 @@ pub fn landing_pad_display(
         {
             continue;
         }
-        let Some(export) = info
-            .export
-            .get(&item)
-            .filter(|export| export.mean > 0.0)
+        let exports = info.export.borrow();
+        let Some(export) = exports
+            .get(item)
+            .filter(|export| export.borrow().mean > 0.0)
         else {
             continue;
         };
         sources += 1;
-        per_second += export.mean;
+        per_second += export.borrow().mean;
     }
     let source_text = if sources == 0 {
         view.bundle.resolve("@none").into()
@@ -239,7 +239,7 @@ pub fn landing_pad_display(
         result.push_str(&view.bundle.format(
             "landing.import",
             &[
-                icons.unicode_str(&view.logic.world.items[item as usize].name),
+                icons.unicode_str(&view.logic.world.items.resolve(item).name),
                 &((per_second * 60.0) as i32).to_string(),
             ],
         ));

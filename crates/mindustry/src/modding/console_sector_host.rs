@@ -195,10 +195,12 @@ impl CanonicalRuntime<'_> {
                     let HostValue::Object(HostObject::ItemSeq(items)) = argument(args, 0)? else {
                         return Err(error("Sector item transfer expects ItemSeq"));
                     };
-                    let items = items.borrow();
+                    // Source ItemSeq may be the sector's own info.items object.
+                    // The shared entry points release each source slot borrow
+                    // before mutating the destination or saving its JSON body.
                     if name == "addItems" {
-                        sector.add_items(
-                            &items,
+                        sector.add_items_ref(
+                            items,
                             self.logic.state,
                             network_client,
                             live,
@@ -209,8 +211,8 @@ impl CanonicalRuntime<'_> {
                             &self.logic.world.items,
                         )
                     } else {
-                        sector.remove_items(
-                            &items,
+                        sector.remove_items_ref(
+                            items,
                             self.logic.state,
                             network_client,
                             live,

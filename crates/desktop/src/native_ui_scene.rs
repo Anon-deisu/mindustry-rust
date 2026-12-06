@@ -135,6 +135,10 @@ impl Application {
     }
 
     pub(super) fn input_context_ui(&mut self, event: UiInput) -> io::Result<Option<ContextInput>> {
+        // MenuFragment.checkPlay reads Mods.hasContentErrors at the actual click.
+        // Scripts live beside Mods in this launcher; the original predicate includes both.
+        self.ui.menu.content_errors = self.mods.has_content_errors()
+            || self.scripts.as_ref().is_some_and(|scripts| scripts.has_errored());
         if matches!(&event, UiInput::KeyEscape) && self.ui.editor.shown
             && !self.ui.editor_scene_active()
         {
@@ -1388,6 +1392,7 @@ impl Application {
         if !self.logic.state.is_game() {
             return;
         }
+        self.refresh_native_command_panel();
         let native_size = self.native.as_ref().unwrap().window.inner_size();
         let cursor = self.camera.world_point(self.input.pointer,native_size.width,native_size.height);
         let scene_has_mouse = self.performance_overlay.captures_pointer(self.input.pointer)

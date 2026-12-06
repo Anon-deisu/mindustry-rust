@@ -1,3 +1,7 @@
+# Latest checkpoint: 126c
+
+Unit Boost/selection, GroundZero Objective and supported-mod content-error menu gates passed actual126c runs. Historical126b GC/API and126a desktop/network scopes retain their versions. The fixed1937-file source includes the locked Boa GC patch and both upstream licenses. [Exact acceptance and delivery](docs/SNAPSHOT126C.md). Root and embedded-assets builds are126c.
+
 # Latest checkpoint: 125e
 
 The original ItemTurret ammo hover bar is restored. Actual Salvo ammo0/30/26 and proportional orange fill passed the960-frame run. One source file changed over125d. [Scope, evidence and delivery](docs/SNAPSHOT125E.md). Root and embedded-assets builds are125e.

@@ -1,0 +1,36 @@
+{
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "accepted_utc": "2026-12-06T15:04:11.221809+00:00",
+  "snapshot": "diagnostic126c",
+  "source_manifest_sha256": "12e1e57698303a5843d230a97aa31c1ec837421e30518f39c58e759cc1f11153",
+  "source_files_verified": 1937,
+  "desktop_sha256": "9e7b806c007885854b03507de3db5dc947f4c86cf9472a0b7f93a9ff380e7019",
+  "previous_root_scopes_record": "target\\verification\\root-reviewed126c-scopes.json",
+  "previous_root_scopes_sha256": "ed9347afd41aaac4f4208bde52ce586676e232462c809f1d93da5fbeae6277f8",
+  "native_records": {
+    "gc126b": "target\\verification\\native126b-gc\\acceptance.json",
+    "api126b": "target\\verification\\native127-api\\acceptance126b.json",
+    "command126c": "target\\verification\\native127-command\\acceptance126c.json",
+    "objective126c": "target\\verification\\native127-ui-routes\\objective\\acceptance.json"
+  },
+  "ui_routes_record": "target\\verification\\native127-ui-routes\\acceptance126c.json",
+  "ui_routes_sha256": "c2fa07711c8619e00a739e5f14a6db333348a2804ef34e4111d652d51c7f2239",
+  "verified": [
+    "126b normal build completes the exact prior thirdConsole/Rules sequence true-false-true without8GiB allocation abort.",
+    "126b realFi operations,actualFBO2buildingPNG export andSectorInfo sharedMap/stat/ItemSeq identity andrestoration accepted.",
+    "126c real savedQuasar commandcontroller binding restores activeMove andstance panel;Boostclick lifts5observedunits thenreturns them;type removal andexit restorepanes.",
+    "126c actualGroundZero PauseObjective displays originaldescription andpropermodalstate restoration.",
+    "126c supportedprivatebrokenmod produces realcontenterror,fivegameentry actions showoriginalerrorinfo;afterremoving onlyfixture sameprofileCustomGame opensmaplist.",
+    "Fixed126c workspace/desktop/server compiled withzeroerrors;ammo125e fix retained."
+  ],
+  "scope_limits": [
+    "All originalscope limitations in linkedrecords apply;fullgame,fullmodcompatibility andallcommand/stance APIs remain incomplete.",
+    "GC/API observations are historical126b scopes,Command/Objective/modgate are126c; no needless duplicate runtime runs were made.",
+    "126a EditorResume,SaveStats andlocalhostredirect have separate historical evidence;notnew126c fullnetwork acceptance.",
+    "InitialminGameVersion0 modfixture wasUnsupported andispartial,notgatepass."
+  ],
+  "root_review": "Read source/buildrecords andverified1937frozen sources+binary previously;directlyviewedCommand/Boost/restore,GC/API renderedresults,GroundZeroObjective andmodgate/cleanCustomGame frames. Reused priorfrozen evidence checks andverifiedonlynewgate artifacts now.",
+  "current_root_not_yet_replaced": true,
+  "user_settings_unchanged": true,
+  "new_tests_added_or_run": false
+}

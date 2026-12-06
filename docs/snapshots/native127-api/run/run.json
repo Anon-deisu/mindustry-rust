@@ -1,0 +1,50 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic126b-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native127-api\\run\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--hidden",
+    "--frames",
+    "760",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native127-api\\run\\input.events"
+  ],
+  "exe_sha256": "e7a7d21b6cb480c5bcdef36355a59c4ca05e9e3f7c2784c351ae78c342cba9fa",
+  "source_manifest_sha256": "4c1f10c5663af1796cf2ea68339cc4a2caf74a71a902c2399b075ca9ada7135f",
+  "started_utc": "2026-12-06T13:34:24.306559+00:00",
+  "user_settings_before": "ba0ded9aa35a16e0b3673218de4dd78c38dc33ced9bcc949a3d164f73ff73953",
+  "root_exe_sha256_before": "4a76cdd6258254f3a7b5139d5db1eacdac3247c9bc96be2ddae9aae1a7979fa8",
+  "profile_settings_at_launch": "f7e01541054bf2807cf06c3e2f6b1dbfa69c63ffb22a2164deee5bd05e8a3c7a",
+  "purpose": "Real saved scenario, ordinary schematic capture/new UI save, native Fi file operations and actual FBO preview export, then reversible SectorInfo nested host operations via ordinary Console.",
+  "profile_source": "D:\\MDT\\mindustryrust\\target\\verification\\native125-prep\\schematic125a-capture\\profile",
+  "window_owner": "/root/api_native127 after explicit parent handoff",
+  "pid": 34864,
+  "exit_code": 0,
+  "ended_utc": "2026-12-06T13:34:42.032667+00:00",
+  "user_settings_after": "ba0ded9aa35a16e0b3673218de4dd78c38dc33ced9bcc949a3d164f73ff73953",
+  "root_exe_sha256_after": "4a76cdd6258254f3a7b5139d5db1eacdac3247c9bc96be2ddae9aae1a7979fa8",
+  "captures": {
+    "captured-two-buildings.png": "9d85053fddfb9e9eeba365be9e8d6bab46ff43d4578dec4778150b0df9a6b196",
+    "fi-result.png": "884c8d012f8e7480985048efd4d90c706e12c05d25ad1413b3411e0094682703",
+    "listener-armed.png": "c350a5fce42b2a0888fc2d460d77249298a2a120dd27ce83d10fee2f6e8deba6",
+    "name-dialog.png": "3e94233ef0779baaf6efedf6c7d7978898aeb5ef35dc8ddd697806441748a3c2",
+    "preview-result.png": "0aa06fb842c7e52d89ef8155cc66eecfafcc74f32d838c62dc7f738aa07c932a",
+    "saved-ui.png": "0a654881dbb39b82b518f7e317c055f59c85c1ba258ea204534e60a6157815cf",
+    "sector-result.png": "ea4e6cabffe364fe341c9867b87e0d4d61e13057d48614ebbaf5245fd800445c",
+    "world-after-api.png": "b59d23502597d586180c016190840f43449ee880f1b30178ac57c2f085986128"
+  },
+  "generated_artifacts": {
+    "tmp\\schematic_preview_native127.png": "ce0891e396f3e3eeec439523df7c63eca886b74f9cc6e03e52431daf799b09b7",
+    "tmp\\schematic_native127\\schematic.msch": "96da74ce699026b5bc2b241e614398fbd313d8b1f6d8103d7055c18e8b1892e8"
+  }
+}

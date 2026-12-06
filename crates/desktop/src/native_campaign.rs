@@ -182,6 +182,14 @@ impl super::Application {
         self.native_campaign.high_score.get()
     }
 
+    // PausedDialog reads the current preset's localized objective description.
+    pub(super) fn campaign_objective_description(&self) -> Option<&str> {
+        let sector = self.logic.state.rules.borrow().sector?;
+        let preset = self.planets.all[sector.planet as usize].sectors[sector.id as usize]
+            .borrow().preset?;
+        self.sector_presets.all[preset as usize].description.as_deref()
+    }
+
     pub(super) fn handle_native_campaign_action(
         &mut self,
         action: UiAction,
@@ -193,9 +201,24 @@ impl super::Application {
                 let sector = self.logic.state.rules.borrow().sector.unwrap();
                 self.handle_planet_command(PlanetCommand::AbandonSector(sector))?;
             }
+            UiAction::PauseCommand(PauseCommand::SavePlanetStats) => {
+                // PausedDialog.shown saves the active campaign planet before
+                // any pause-menu command, independently of SaveWriteEvent.
+                let planet = self.logic.state.get_planet();
+                self.planets.all[planet as usize].save_stats(
+                    &self.planets.all,
+                    &mut self.ui.settings.settings,
+                    &self.content,
+                    &self.logic.world.blocks,
+                )?;
+            }
             UiAction::Campaign => self.show_campaign()?,
             UiAction::PauseCommand(PauseCommand::Research) => self.show_campaign_research(),
             UiAction::PauseCommand(PauseCommand::PlanetMap) => self.show_campaign()?,
+            UiAction::PauseCommand(PauseCommand::Objective) => {
+                let description = self.campaign_objective_description().unwrap().to_owned();
+                self.ui.full_text.show("@objective", description);
+            }
             UiAction::PlanetCommand(command) => self.handle_planet_command(command)?,
             UiAction::ResearchCommand(command) => match command {
                 ResearchCommand::Database => {
@@ -465,7 +488,7 @@ impl super::Application {
                 } else {
                     {
                         let mut info = sector.info.borrow_mut();
-                        info.items.clear();
+                        info.items.borrow_mut().clear();
                         info.has_core = false;
                         info.production.clear();
                     }
@@ -548,7 +571,7 @@ impl super::Application {
                     return Ok(());
                 };
                 campaign_build_config::redirect_exports(
-                    self.logic.world.items.resolve(item).id(),
+                    item,
                     &self.logic,
                     &mut self.planets,
                     &mut self.ui.settings.settings,

@@ -1,0 +1,57 @@
+{
+  "status": "ACTUAL_SAVED_COMMAND_CONTROLLER_PANEL_BOOST_AND_TYPE_FILTER_ACCEPTED",
+  "created_utc": "2026-12-06T14:30:38.539993+00:00",
+  "candidate": "diagnostic126c",
+  "desktop_sha256": "9e7b806c007885854b03507de3db5dc947f4c86cf9472a0b7f93a9ff380e7019",
+  "source_manifest_sha256": "12e1e57698303a5843d230a97aa31c1ec837421e30518f39c58e759cc1f11153",
+  "pid": 36756,
+  "frames": 810,
+  "exit_code": 0,
+  "source_save_sha256": "04804de93b5026aa238afa5fa2bf790597c368131d5279fb0baf21a9a7c8c355",
+  "route": "Load genuine priorQuasar save; actualShift command mode andworldrectangle select8alliedQuasars; clickBoost stance; ordinaryF8Console reads existingunit elevations/isFlying; clicksameBoost again andreadrestored; rightclicktypeicon removes selection; releaseShift restoresbuildingpane. No simulation/selection injection.",
+  "verified": [
+    "Saved controller binding repair restores activeMove gold border and all6Quasar stance buttons. Actualselectedtype count8 is visible.",
+    "ActualBoost button becomeschecked; readonlyConsole for savedunitIDs297..301 reads elevation1.000/isFlyingtrue after0.000/false beforeclick.",
+    "Secondclick clearsBoost checkedstate; readonlyConsole confirms all5savedunits backat0.000/false.",
+    "Rightclick actualQuasartypeicon removes selectedtype anddisplays localized no-units panel.",
+    "ReleasingCommandMode restores originalbuilding/category/toolbar pane.",
+    "810frames exited0, no panic orTypeError inobserved output; userprofile settings and currentrootEXE unchanged."
+  ],
+  "actual_console_outputs": {
+    "before": "BEFORE 297:0.000:false|298:0.000:false|299:0.000:false|300:0.000:false|301:0.000:false",
+    "boost": "BOOST 297:1.000:true|298:1.000:true|299:1.000:true|300:1.000:true|301:1.000:true",
+    "restored": "RESTORED 297:0.000:false|298:0.000:false|299:0.000:false|300:0.000:false|301:0.000:false"
+  },
+  "observation": "Directly inspected actual GPU framebuffer screenshots; source confirms existing native mouse ->CommandPanelAction ->SetUnitStance InputCall ->CommandAI ->update_boosting; readonlyConsole observes realUnit bodies,not button-only inference.",
+  "limits": [
+    "RepresentativeQuasar/Boost action only. Other commands,stances,shortcutbindings,large1000-unit chunking andmixed-type selection were not exercised.",
+    "Eightunits were selected,but exactelevation output follows only five originalsavedIDs; no claimall8wereindividuallyqueried.",
+    "No new save/load afterstancechange; sourceSave was copied from earlieractualscene.",
+    "Original126b no-stance partial remainsunchanged historicalevidence."
+  ],
+  "historical_partial": {
+    "path": "target/verification/native127-command/partial126b.json",
+    "sha256": "1fb9a0a2e6d6d81d389e886d8249eb644cad03ec60fd389fc9daadd34f845f7b"
+  },
+  "evidence": {
+    "target\\verification\\native127-command\\native126c\\run.json": "5d1dc1288681b61f9395dbef882413a47ab448489222f353aa3cf1003904e034",
+    "target\\verification\\native127-command\\native126c\\input.events": "c318b3a20b11035aca48caa63c2731433c383cf75fdc4c5aacab398eb8ff02b9",
+    "target\\verification\\native127-command\\native126c\\prepared.json": "5e926546de0554cb263a023d98a3dd531b54bfdb18e2bc7b432789d6b07ce4bd",
+    "target\\verification\\native127-command\\native126c\\stderr.log": "b81c44c25837b3a21ad3ab65ac5f4aa3aa1086f1f8629f4fe6760754462de347",
+    "target\\verification\\native127-command\\native126c\\selected-command-panel.png": "b5a356842ae51d9cb47494692af72f96dc7f459be8a4f50ba6c163756897fe2e",
+    "target\\verification\\native127-command\\native126c\\before-result.png": "33a0713d0cb96f2d7a9c2fdb240bc69a3019647a1fa145eaab5ffa6443b690b5",
+    "target\\verification\\native127-command\\native126c\\boost-on-panel.png": "28443c0ca878cc05ae430383afe42a5200806f1de297558137ecb3644c8f4252",
+    "target\\verification\\native127-command\\native126c\\boost-result.png": "56d63df4bad241ec1d0f803bae24539bff017becdb1334ff9224fef9113145a0",
+    "target\\verification\\native127-command\\native126c\\boost-off-panel.png": "b0d6b36ee6ba0a01f490055aec03203a812cd7325acff753a8dd524b1f1b1d0c",
+    "target\\verification\\native127-command\\native126c\\restored-result.png": "c529f7aa014cf5888ea0056c71aa8cb9690fde6b260c99fb3c1ba2f982c9f451",
+    "target\\verification\\native127-command\\native126c\\after-type-remove.png": "32cb8fbd253b7da7bfae44141a2e802efcd0397b588b5e172c55171dc370b937",
+    "target\\verification\\native127-command\\native126c\\building-pane-restored.png": "e1e87ec1db59de510942bf4e807cd632d57333291927d9453adde7cd7c307784"
+  },
+  "user_settings_before": "71217727858ce6af4c9c4ef082d627d77abf3354533ea21507224a79df32b520",
+  "user_settings_after": "71217727858ce6af4c9c4ef082d627d77abf3354533ea21507224a79df32b520",
+  "root_exe_before": "4a76cdd6258254f3a7b5139d5db1eacdac3247c9bc96be2ddae9aae1a7979fa8",
+  "root_exe_after": "4a76cdd6258254f3a7b5139d5db1eacdac3247c9bc96be2ddae9aae1a7979fa8",
+  "production_source_changes": [],
+  "cargo_or_tests_run": false,
+  "window_released_to": "/root/ui_routes_native127"
+}

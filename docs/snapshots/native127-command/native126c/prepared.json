@@ -1,0 +1,12 @@
+{
+  "status": "PREPARED_NOT_RUN",
+  "prepared_utc": "2026-12-06T14:20:11.291379+00:00",
+  "candidate": "diagnostic126c",
+  "exe_sha256": "9e7b806c007885854b03507de3db5dc947f4c86cf9472a0b7f93a9ff380e7019",
+  "source_manifest_sha256": "12e1e57698303a5843d230a97aa31c1ec837421e30518f39c58e759cc1f11153",
+  "source_save_sha256": "04804de93b5026aa238afa5fa2bf790597c368131d5279fb0baf21a9a7c8c355",
+  "profile_settings_sha256": "ee1a2cd51eb3115dee03b00b8ce2cf5498fdd368fa6a81ecf79a4bcf377ba43a",
+  "frames": 810,
+  "route": "Same actualQuasar save and command selection route as126b, with realperformance panel moved left-top afterloading to leaveConsole readable. Expectedcomplete panel has5commands/6stances; Boostbottomrow(1309.5,1012.5),typeicon(927,832.5) derived fromactualsource bounds.",
+  "no_world_or_selection_injection": true
+}

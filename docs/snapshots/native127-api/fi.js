@@ -1,0 +1,1 @@
+(()=>{const f=s127seed.file.sibling("native127-fi.txt");f.writeString("native127-fi",false);const a=f.readString(),c=f.parent().child(f.name()),equal=f.equals(c),same=f===c,removed=f.delete();return "FI "+[a,equal,same,removed,f.exists()].join("|");})()

@@ -888,7 +888,7 @@ impl EntityReader<'_> {
         // UnitComp.afterRead resets non-keepState controllers to the type's normal factory.
         unit.controller =
             crate::entities::units::unit_controller::assign_kind(def, unit.team, &self.lifecycle.rules().borrow());
-        let controller = match saved {
+        let mut controller = match saved {
             SavedController::Command {
                 base,
                 target,
@@ -960,6 +960,12 @@ impl EntityReader<'_> {
                 }
             }
         };
+        // UnitComp.afterRead binds the decoded controller to this Unit object
+        // before either live-group installation or payload retention. Keeping
+        // only its numeric ID loses CommandAI/LogicAI ownership on lookup.
+        if let Some(controller) = &mut controller {
+            controller.bind_sync_unit(&unit, def, &self.lifecycle.rules().borrow());
+        }
         Ok((unit, controller))
     }
     fn read_plan(&self, input: &mut Reads<&mut dyn Read>) -> io::Result<Option<BuildPlan>> {

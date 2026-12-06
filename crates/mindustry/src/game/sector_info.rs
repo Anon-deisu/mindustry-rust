@@ -4,10 +4,11 @@ use crate::{
     arc::{math::windowed_mean::WindowedMean, util::interval::Interval},
     content::{Blocks, ContentRegistry},
     ctype::{ContentRef, ContentType, ContentValue},
-    type_::{ItemRef, ItemSeq, ItemStackRef, SectorId},
+    type_::{ItemRef, ItemSeq, ItemSeqRef, ItemStackRef, ItemStore, SectorId},
     world::BlockStore,
 };
 use std::collections::HashMap;
+use super::{ExportStatRef, SectorStatMap};
 
 #[derive(Clone, Debug)]
 pub struct ExportStat {
@@ -34,11 +35,11 @@ impl std::fmt::Display for ExportStat {
 
 #[derive(Clone, Debug)]
 pub struct SectorInfo {
-    pub production: HashMap<ContentId, ExportStat>,
-    pub raw_production: HashMap<ContentId, ExportStat>,
-    pub export: HashMap<ContentId, ExportStat>,
-    pub imports: HashMap<ContentId, ExportStat>,
-    pub items: ItemSeq,
+    pub production: SectorStatMap,
+    pub raw_production: SectorStatMap,
+    pub export: SectorStatMap,
+    pub imports: SectorStatMap,
+    pub items: ItemSeqRef,
     pub best_core_type: ContentRef,
     pub storage_capacity: i32,
     pub has_core: bool,
@@ -66,7 +67,7 @@ pub struct SectorInfo {
     pub shown: bool,
     pub import_cooldown_timers: HashMap<ItemRef, f32>,
     pub import_rate_cache: Option<Vec<f32>>,
-    pub last_imported: ItemSeq,
+    pub last_imported: ItemSeqRef,
     time: Interval,
     core_deltas: Option<Vec<i32>>,
     production_deltas: Option<Vec<i32>>,
@@ -76,11 +77,11 @@ impl SectorInfo {
     pub const REFRESH_PERIOD: f32 = 60.0;
     pub fn new(item_count: usize, best_core_type: ContentRef) -> Self {
         Self {
-            production: HashMap::new(),
-            raw_production: HashMap::new(),
-            export: HashMap::new(),
-            imports: HashMap::new(),
-            items: ItemSeq::new(item_count),
+            production: SectorStatMap::new(),
+            raw_production: SectorStatMap::new(),
+            export: SectorStatMap::new(),
+            imports: SectorStatMap::new(),
+            items: ItemSeqRef::new(ItemSeq::new(item_count)),
             best_core_type,
             storage_capacity: 0,
             has_core: true,
@@ -108,7 +109,7 @@ impl SectorInfo {
             shown: false,
             import_cooldown_timers: HashMap::new(),
             import_rate_cache: None,
-            last_imported: ItemSeq::new(item_count),
+            last_imported: ItemSeqRef::new(ItemSeq::new(item_count)),
             time: Interval::new(1),
             core_deltas: None,
             production_deltas: None,
@@ -134,36 +135,34 @@ impl SectorInfo {
             .get_or_insert_with(|| vec![0; item_count]);
         values[item as usize] = values[item as usize].wrapping_add(amount);
     }
-    pub fn handle_item_export(&mut self, item: ContentId, amount: i32) {
-        self.export.entry(item).or_default().counter += amount as f32;
+    pub fn handle_item_export(&mut self, item: &ItemRef, amount: i32) {
+        stat_for(&self.export, item).borrow_mut().counter += amount as f32;
     }
-    pub fn handle_stack_export(&mut self, stack: &ItemStackRef, items: &crate::type_::ItemStore) {
+    pub fn handle_stack_export(&mut self, stack: &ItemStackRef, _items: &ItemStore) {
         let stack = stack.borrow();
-        self.handle_item_export(items.resolve(stack.item.as_ref().unwrap()).id(), stack.amount);
+        self.handle_item_export(stack.item.as_ref().unwrap(), stack.amount);
     }
-    pub fn handle_item_import(&mut self, item: ContentId, amount: i32) {
-        self.imports.entry(item).or_default().counter += amount as f32;
+    pub fn handle_item_import(&mut self, item: &ItemRef, amount: i32) {
+        stat_for(&self.imports, item).borrow_mut().counter += amount as f32;
     }
-    pub fn get_export(&mut self, item: ContentId) -> f32 {
-        self.export.entry(item).or_default().mean
+    pub fn get_export(&mut self, item: &ItemRef) -> f32 {
+        stat_for(&self.export, item).borrow().mean
     }
-    pub fn has_export(&self, item: ContentId) -> bool {
-        self.export.get(&item).is_some_and(|stat| stat.mean > 0.0)
+    pub fn has_export(&self, item: &ItemRef) -> bool {
+        self.export.borrow().get(item).is_some_and(|stat| stat.borrow().mean > 0.0)
     }
-    pub fn export_rates(&self) -> HashMap<ContentId, f32> {
-        self.export
-            .iter()
-            .map(|(&item, stat)| (item, stat.mean))
+    /// Original exportRates allocates a new map while retaining its Item keys.
+    pub fn export_rates(&self) -> super::rules_collections::RuleMap<ItemRef, f32> {
+        self.export.borrow().iter()
+            .map(|(item, stat)| (item.clone(), stat.borrow().mean))
             .collect()
     }
     pub fn any_exports(&self) -> bool {
         if self.export.is_empty() {
             return false;
         }
-        self.export
-            .values()
-            .fold(0.0, |total, stat| total + stat.mean)
-            >= 0.01
+        self.export.borrow().values()
+            .fold(0.0, |total, stat| total + stat.borrow().mean) >= 0.01
     }
     /// Import sources have already passed the source's base/destination/identity checks.
     pub fn refresh_import_rates<'a>(
@@ -180,18 +179,18 @@ impl SectorInfo {
             rates.fill(0.0);
         }
         for source in sources {
-            for (&item, stat) in &source.export {
-                rates[item as usize] += stat.mean;
+            for (item, stat) in source.export.borrow().iter() {
+                rates[item.id() as usize] += stat.borrow().mean;
             }
         }
     }
     pub fn import_stats<'a>(
         sources: impl IntoIterator<Item = &'a SectorInfo>,
-    ) -> HashMap<ContentId, ExportStat> {
-        let mut imports: HashMap<ContentId, ExportStat> = HashMap::new();
+    ) -> SectorStatMap {
+        let imports = SectorStatMap::new();
         for source in sources {
-            for (&item, stat) in &source.export {
-                imports.entry(item).or_default().mean += stat.mean;
+            for (item, stat) in source.export.borrow().iter() {
+                stat_for(&imports, item).borrow_mut().mean += stat.borrow().mean;
             }
         }
         imports
@@ -270,7 +269,7 @@ impl SectorInfo {
         state: &super::GameState,
         time: f32,
         network_client: bool,
-        item_count: usize,
+        items: &ItemStore,
     ) {
         let planet = &planets[destination.planet as usize];
         let info_ref = planet.sectors[destination.id as usize].borrow().info.clone();
@@ -279,9 +278,9 @@ impl SectorInfo {
         // traversal excludes every source aliasing this Info before borrowing
         // source bodies, and resolves target Info identities across planets.
         let mut rates = info.import_rate_cache.take();
-        info.update(time, network_client, item_count, |item| {
+        info.update(time, network_client, items, |item| {
             rates.get_or_insert_with(|| {
-                Self::calculate_import_rates(&info_ref, planet, planets, state, item_count)
+                Self::calculate_import_rates(&info_ref, planet, planets, state, items.len())
             })[item as usize]
         });
         info.import_rate_cache = rates;
@@ -295,8 +294,8 @@ impl SectorInfo {
     ) -> Vec<f32> {
         let mut rates = vec![0.0; item_count];
         for sector in Self::import_sources(receiver, planet, planets, state) {
-            for (&item, stat) in &sector.info.borrow().export {
-                rates[item as usize] += stat.mean;
+            for (item, stat) in sector.info.borrow().export.borrow().iter() {
+                rates[item.id() as usize] += stat.borrow().mean;
             }
         }
         rates
@@ -306,53 +305,59 @@ impl SectorInfo {
         &mut self,
         time: f32,
         network_client: bool,
-        item_count: usize,
+        items: &ItemStore,
         mut import_rate: impl FnMut(ContentId) -> f32,
     ) {
         if network_client || !self.time.get(0, Self::REFRESH_PERIOD, time) {
             return;
         }
-        Self::update_stats(&mut self.export);
-        Self::update_stats(&mut self.imports);
-        let core_deltas = self.core_deltas.get_or_insert_with(|| vec![0; item_count]);
-        let production_deltas = self
-            .production_deltas
-            .get_or_insert_with(|| vec![0; item_count]);
-        for index in 0..item_count {
-            let item = index as ContentId;
-            Self::update_delta(item, &mut self.production, core_deltas);
-            Self::update_delta(item, &mut self.raw_production, production_deltas);
-            let raw = self.raw_production[&item].mean;
-            let production = self.production.get_mut(&item).unwrap();
-            production.mean = java_min(production.mean, raw);
-            if let Some(export) = self.export.get_mut(&item) {
-                export.mean = java_min(export.mean, raw + java_max(-production.mean, 0.0));
+        Self::update_stats(&self.export);
+        Self::update_stats(&self.imports);
+        let core_deltas = self.core_deltas.get_or_insert_with(|| vec![0; items.len()]);
+        let production_deltas = self.production_deltas.get_or_insert_with(|| vec![0; items.len()]);
+        for index in 0..items.len() {
+            let item = items.current_ref(index as ContentId);
+            Self::update_delta(&item, &self.production, core_deltas);
+            Self::update_delta(&item, &self.raw_production, production_deltas);
+            let raw = stat_for(&self.raw_production, &item).borrow().mean;
+            let production = stat_for(&self.production, &item);
+            let capped = java_min(production.borrow().mean, raw);
+            production.borrow_mut().mean = capped;
+            if let Some(export) = self.export.borrow().get(&item).cloned() {
+                let capped = java_min(export.borrow().mean, raw + java_max(-capped, 0.0));
+                export.borrow_mut().mean = capped;
             }
-            if let Some(import) = self.imports.get_mut(&item) {
-                import.mean = java_min(import.mean, import_rate(item));
+            if let Some(import) = self.imports.borrow().get(&item).cloned() {
+                let capped = java_min(import.borrow().mean, import_rate(item.id()));
+                import.borrow_mut().mean = capped;
             }
         }
         core_deltas.fill(0);
         production_deltas.fill(0);
     }
-    fn update_stats(map: &mut HashMap<ContentId, ExportStat>) {
-        for stat in map.values_mut() {
+    fn update_stats(map: &SectorStatMap) {
+        for stat in map.borrow().values() {
+            let mut stat = stat.borrow_mut();
             if !stat.loaded {
-                stat.means.fill(stat.mean);
+                let mean = stat.mean;
+                stat.means.fill(mean);
                 stat.loaded = true;
             }
-            stat.means.add(java_max(stat.counter, 0.0));
+            let counter = stat.counter;
+            stat.means.add(java_max(counter, 0.0));
             stat.counter = 0.0;
             stat.mean = stat.means.raw_mean();
         }
     }
-    fn update_delta(item: ContentId, map: &mut HashMap<ContentId, ExportStat>, deltas: &[i32]) {
-        let stat = map.entry(item).or_default();
+    fn update_delta(item: &ItemRef, map: &SectorStatMap, deltas: &[i32]) {
+        let reference = stat_for(map, item);
+        let mut stat = reference.borrow_mut();
         if !stat.loaded {
-            stat.means.fill(stat.mean);
+            let mean = stat.mean;
+            stat.means.fill(mean);
             stat.loaded = true;
         }
-        stat.means.add(deltas[item as usize] as f32);
+        stat.means.add(deltas[item.id() as usize] as f32);
         stat.mean = stat.means.raw_mean();
     }
     pub fn write_to_state(
@@ -390,7 +395,7 @@ impl SectorInfo {
                 .as_ref()
                 .unwrap().share();
             storage.clear();
-            self.items.each(&world.items, |item, amount| storage.add(&item, amount));
+            self.items.borrow().each(&world.items, |item, amount| storage.add(&item, amount));
             let mut stored = Vec::new();
             storage.each(&world.items, |item, amount| stored.push((item, amount)));
             for (item, amount) in stored {
@@ -408,7 +413,7 @@ impl SectorInfo {
         spawn_count: usize,
         launch_pad_efficiencies: impl IntoIterator<Item = f32>,
     ) {
-        self.items.clear();
+        self.items.borrow_mut().clear();
         let cores = state.teams.cores(state.rules.borrow().default_team);
         let core = cores
             .first()
@@ -416,7 +421,7 @@ impl SectorInfo {
         if let Some(core) = core {
             let storage = core.items.as_ref().unwrap();
             for index in 0..storage.length() {
-                self.items
+                self.items.borrow_mut()
                     .set(index as ContentId, storage.get_id(index as ContentId));
             }
             if self.spawn_position == 0 {
@@ -465,8 +470,15 @@ impl SectorInfo {
             }
             self.light_coverage += unit_light;
         }
-        for (&item, stat) in &mut self.production {
-            stat.mean = java_min(stat.mean, self.raw_production.entry(item).or_default().mean);
+        // Only the temporary traversal retains handles: values and keys are
+        // the same native objects. Release the table before accessing a raw
+        // production map that may be the same allocation as production.
+        let production_entries: Vec<_> = self.production.borrow().iter()
+            .map(|(item, stat)| (item.clone(), stat.clone())).collect();
+        for (item, stat) in production_entries {
+            let raw = stat_for(&self.raw_production, &item).borrow().mean;
+            let capped = java_min(stat.borrow().mean, raw);
+            stat.borrow_mut().mean = capped;
         }
         if !launch_pad_efficiencies
             .into_iter()
@@ -491,15 +503,15 @@ impl SectorInfo {
             ("imports", &self.imports),
         ] {
             let mut values = Map::new();
-            for (&item, stat) in stats {
+            for (item, stat) in stats.borrow().iter() {
                 values.insert(
-                    content_name(registry, ContentType::Item, item)?.into(),
-                    serde_json::json!({"mean":stat.mean}),
+                    item.declared_name().into(),
+                    serde_json::json!({"mean":stat.borrow().mean}),
                 );
             }
             object.insert(field.into(), Value::Object(values));
         }
-        object.insert("items".into(), self.items.to_json(item_defs));
+        object.insert("items".into(), self.items.borrow().to_json(item_defs));
         object.insert(
             "bestCoreType".into(),
             blocks.resolve(&self.best_core_type).name.clone().into(),
@@ -568,9 +580,9 @@ impl SectorInfo {
                     .as_object()
                     .ok_or_else(|| format!("SectorInfo.{field} must be an object"))?
                 {
-                    let item = registry
+                    let item = registry.item_reference(registry
                         .id(ContentType::Item, name)
-                        .unwrap_or(crate::content::Items::COPPER);
+                        .unwrap_or(crate::content::Items::COPPER));
                     let entry = value.as_object().ok_or("ExportStat must be an object")?;
                     let mean = match entry.get("mean") {
                         Some(value) => {
@@ -580,16 +592,16 @@ impl SectorInfo {
                     };
                     stats.insert(
                         item,
-                        ExportStat {
+                        ExportStatRef::new(ExportStat {
                             mean,
                             ..ExportStat::default()
-                        },
+                        }),
                     );
                 }
             }
         }
         if let Some(value) = object.get("items") {
-            info.items.read_json(value, item_defs)?;
+            info.items.borrow_mut().read_json(value, item_defs)?;
         }
         if let Some(value) = object.get("bestCoreType") {
             let name = value
@@ -655,6 +667,14 @@ impl SectorInfo {
         }
         Ok(info)
     }
+}
+
+/// ObjectMap.get(item, ExportStat::new) retains one mutable ExportStat body.
+fn stat_for(map: &SectorStatMap, item: &ItemRef) -> ExportStatRef {
+    if let Some(stat) = map.borrow().get(item).cloned() {
+        return stat;
+    }
+    map.borrow_mut().entry(item.clone()).or_insert_with(ExportStatRef::default).clone()
 }
 
 // JsonIO's UnlockableContent serializer accepts only the original subclass kinds.

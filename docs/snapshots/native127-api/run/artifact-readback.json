@@ -1,0 +1,49 @@
+{
+  "scope": "Read actual isolated-profile output only. Exact file-copy identity, original MSCH shape, PNG dimensions and decoded image statistics. Visual rendering acceptance requires opening the actual preview image.",
+  "schematic": {
+    "path": "D:\\MDT\\mindustryrust\\target\\verification\\native127-api\\run\\profile\\schematics\\native127-preview.msch",
+    "sha256": "96da74ce699026b5bc2b241e614398fbd313d8b1f6d8103d7055c18e8b1892e8",
+    "bytes": 131,
+    "version": 1,
+    "width": 2,
+    "height": 1,
+    "tags": {
+      "contentMap": "{\"0\":{\"copper\":0}}",
+      "labels": "[]",
+      "name": "native127-preview",
+      "description": ""
+    },
+    "blocks": [
+      "item-source",
+      "conveyor"
+    ],
+    "tile_count": 2
+  },
+  "copied_schematic": {
+    "path": "D:\\MDT\\mindustryrust\\target\\verification\\native127-api\\run\\profile\\tmp\\schematic_native127\\schematic.msch",
+    "sha256": "96da74ce699026b5bc2b241e614398fbd313d8b1f6d8103d7055c18e8b1892e8",
+    "bytes": 131,
+    "source_bytes_identical": true
+  },
+  "preview": {
+    "path": "D:\\MDT\\mindustryrust\\target\\verification\\native127-api\\run\\profile\\tmp\\schematic_preview_native127.png",
+    "sha256": "ce0891e396f3e3eeec439523df7c63eca886b74f9cc6e03e52431daf799b09b7",
+    "bytes": 3207,
+    "width": 128,
+    "height": 96,
+    "source_renderer_expected_dimensions": [
+      128,
+      96
+    ],
+    "decoded_rgba_sha256": "8fa05cbb9f8ad15dcf34f3544b18554811e8932fe9ceff3e89bcb441d3b84962",
+    "transparent_pixels": 6964,
+    "opaque_pixels": 2040,
+    "partial_alpha_pixels": 3284,
+    "distinct_rgba_colors": 58,
+    "visual_inspection_status": "PENDING_ACTUAL_VIEW"
+  },
+  "fi_roundtrip_file_absent": true,
+  "old_schematic_unchanged": true,
+  "png_decoder_source": "D:\\MDT\\mindustryrust\\target\\verification\\user-build-preview-scale\\native\\measure_preview.py",
+  "png_decoder_source_sha256": "41b4f7e6479ebc02571f3342e8cc252c1e5fbcda9600e03f79f4fe1ade018608"
+}

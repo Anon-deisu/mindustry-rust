@@ -149,7 +149,7 @@ impl SchematicsLibrary {
             &|reference| context.world.resolve_building_ref(context.units, reference, None).tile,
         );
         if result.is_ok() {
-            schematic.borrow_mut().file = Some(path);
+            schematic.borrow_mut().file = Some(crate::arc::files::Fi::new(path));
         }
         // Schematics.add catches the file error, then still checks/sorts the same object.
         self.check_loadout(&schematic, true, context);

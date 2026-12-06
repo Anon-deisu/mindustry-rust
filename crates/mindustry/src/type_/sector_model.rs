@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/type/Sector.java
-use super::{ItemSeq, Planet, SectorId, SectorPreset};
+use super::{ItemSeq, ItemSeqRef, Planet, SectorId, SectorPreset};
 use crate::{
     ContentId,
     arc::{
@@ -279,21 +279,64 @@ impl Sector {
         blocks: &BlockStore,
         item_defs: &super::ItemStore,
     ) -> io::Result<()> {
+        self.add_items_slots(items.slot_count(), |id| items.get(id), state,
+            network_client, live_core, planet_name, settings, registry, blocks, item_defs)
+    }
+    /// Java may pass this sector's own retained inventory to addItems. Read
+    /// each slot before mutating storage instead of borrowing the argument
+    /// ItemSeq for the duration of the transfer.
+    pub fn add_items_ref(
+        &mut self,
+        items: &ItemSeqRef,
+        state: &GameState,
+        network_client: bool,
+        live_core: Option<(&mut ItemModule, i32)>,
+        planet_name: &str,
+        settings: &mut Settings,
+        registry: &ContentRegistry,
+        blocks: &BlockStore,
+        item_defs: &super::ItemStore,
+    ) -> io::Result<()> {
+        let slot_count = items.borrow().slot_count();
+        self.add_items_slots(slot_count, |id| items.borrow().get(id), state,
+            network_client, live_core, planet_name, settings, registry, blocks, item_defs)
+    }
+    fn add_items_slots(
+        &mut self,
+        slot_count: usize,
+        mut amount_at: impl FnMut(ContentId) -> i32,
+        state: &GameState,
+        network_client: bool,
+        live_core: Option<(&mut ItemModule, i32)>,
+        planet_name: &str,
+        settings: &mut Settings,
+        registry: &ContentRegistry,
+        blocks: &BlockStore,
+        item_defs: &super::ItemStore,
+    ) -> io::Result<()> {
         if self.is_being_played(state, network_client) {
             if let Some((storage, cap)) = live_core {
-                items.each(item_defs, |item, amount| {
-                    storage.add(&item, (cap - storage.get(&item)).min(amount));
-                });
+                for slot in 0..slot_count {
+                    let amount = amount_at(slot as ContentId);
+                    if amount != 0 {
+                        let item = item_defs.current_ref(slot as ContentId);
+                        storage.add(&item, (cap - storage.get(&item)).min(amount));
+                    }
+                }
             }
         } else if self.has_base(state) {
             {
-                let mut info = self.info.borrow_mut();
-                items.each(item_defs, |item, amount| {
-                    let item = item_defs.resolve(&item).id();
-                    let amount = (info.storage_capacity - info.items.get(item)).min(amount);
-                    info.items.add(item, amount);
-                });
-                info.items.check_negative();
+                let info = self.info.borrow();
+                for slot in 0..slot_count {
+                    let amount = amount_at(slot as ContentId);
+                    if amount != 0 {
+                        let item = item_defs.current_ref(slot as ContentId);
+                        let mut stored = info.items.borrow_mut();
+                        let amount = (info.storage_capacity - stored.get(item.id())).min(amount);
+                        stored.add(item.id(), amount);
+                    }
+                }
+                info.items.borrow_mut().check_negative();
             }
             self.save_info(planet_name, settings, registry, blocks, item_defs)?;
         }
@@ -312,14 +355,30 @@ impl Sector {
                 result.add_module(storage, item_defs);
             }
         } else {
-            result.add_seq(&self.info.borrow().items, item_defs);
+            result.add_seq(&self.info.borrow().items.borrow(), item_defs);
         }
         result
     }
     pub fn remove_items(&mut self, items: &ItemSeq, state: &GameState, network_client: bool,
         live_core: Option<(&mut ItemModule, i32)>, planet_name: &str, settings: &mut Settings, registry: &ContentRegistry, blocks: &BlockStore, item_defs: &super::ItemStore) -> io::Result<()> {
-        let mut removed = items.copy();
-        items.each(item_defs, |item, amount| removed.set(item_defs.resolve(&item).id(), amount.wrapping_neg()));
+        self.remove_items_copy(items.copy(), state, network_client, live_core, planet_name, settings, registry, blocks, item_defs)
+    }
+    pub fn remove_items_ref(&mut self, items: &ItemSeqRef, state: &GameState, network_client: bool,
+        live_core: Option<(&mut ItemModule, i32)>, planet_name: &str, settings: &mut Settings, registry: &ContentRegistry, blocks: &BlockStore, item_defs: &super::ItemStore) -> io::Result<()> {
+        let removed = items.borrow().copy();
+        self.remove_items_copy(removed, state, network_client, live_core, planet_name, settings, registry, blocks, item_defs)
+    }
+    /// Source removeItems explicitly copies once, then negates that copy's
+    /// live slots before passing it to addItems.
+    fn remove_items_copy(&mut self, mut removed: ItemSeq, state: &GameState, network_client: bool,
+        live_core: Option<(&mut ItemModule, i32)>, planet_name: &str, settings: &mut Settings, registry: &ContentRegistry, blocks: &BlockStore, item_defs: &super::ItemStore) -> io::Result<()> {
+        for slot in 0..removed.slot_count() {
+            let amount = removed.get(slot as ContentId);
+            if amount != 0 {
+                let item = item_defs.current_ref(slot as ContentId);
+                removed.set(item.id(), amount.wrapping_neg());
+            }
+        }
         self.add_items(&removed, state, network_client, live_core, planet_name, settings, registry, blocks, item_defs)
     }
     pub fn remove_item(&mut self, item: &ContentRef, amount: i32, state: &GameState, network_client: bool,

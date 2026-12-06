@@ -43,7 +43,23 @@ impl MarkerAtlas for RuntimeRegionView<'_> {
 pub struct NativeMarkerGraphics<'scope, 'renderer> {
     pub renderer: &'scope RefCell<&'renderer mut Renderer>,
 }
+impl mindustry::graphics::schematic_renderer::SchematicPreviewHost for NativeMarkerGraphics<'_, '_> {
+    fn save_preview(
+        &mut self,
+        schematic: &mindustry::game::SchematicHandle,
+        world: &World,
+        path: &Path,
+    ) -> io::Result<()> {
+        // Reuse Schematics.getBuffer and the real framebuffer PNG readback.
+        // No renderer guard is retained before or after this original call.
+        self.renderer.borrow_mut().save_schematic_preview(schematic, world, path)
+            .map_err(|cause| io::Error::other(cause.to_string()))
+    }
+}
 impl MarkerGraphics for NativeMarkerGraphics<'_, '_> {
+    fn schematic_previews(&mut self) -> &mut dyn mindustry::graphics::schematic_renderer::SchematicPreviewHost {
+        self
+    }
     fn lookup_region(&mut self, texture: &TextureReference, content_icon: Option<&TextureRegion>, world: &mut World, units: &mut UnitWorld) -> io::Result<MarkerRegion> {
         self.renderer.borrow_mut().lookup_marker_region(texture, content_icon, world, units)
     }

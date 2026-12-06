@@ -43,6 +43,7 @@ writeable = "=0.6.2"
 jiff = "=0.2.15"
 
 [patch.crates-io]
+boa_gc = { path = "vendor/boa_gc-0.20.0" }
 freetype-sys = { path = "crates/native/freetype-sys" }
 
 [workspace.metadata.upstream]

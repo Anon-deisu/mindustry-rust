@@ -5,20 +5,11 @@ use super::{
     script_host::{HostError, HostValue},
 };
 use crate::{ctype::{ContentRef, ContentValue}, type_::{ItemSeq, ItemStackRef}};
-use std::{cell::{Ref, RefCell, RefMut}, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
-#[derive(Clone, Debug)]
-pub struct SharedItemSeq(Rc<RefCell<ItemSeq>>);
+pub type SharedItemSeq = crate::type_::ItemSeqRef;
 
 impl SharedItemSeq {
-    pub(super) fn new(sequence: ItemSeq) -> Self {
-        Self(Rc::new(RefCell::new(sequence)))
-    }
-
-    pub(super) fn borrow(&self) -> Ref<'_, ItemSeq> { self.0.borrow() }
-    pub(super) fn borrow_mut(&self) -> RefMut<'_, ItemSeq> { self.0.borrow_mut() }
-    pub(super) fn allocation_id(&self) -> usize { Rc::as_ptr(&self.0) as usize }
-    pub(super) fn ptr_eq(&self, other: &Self) -> bool { Rc::ptr_eq(&self.0, &other.0) }
     pub(super) fn identity_key(&self) -> String { format!("itemseq:{}", self.allocation_id()) }
     pub(super) fn class_name(&self) -> &'static str { "mindustry.type.ItemSeq" }
     pub(super) fn fields(&self) -> &'static [&'static str] { &["total"] }

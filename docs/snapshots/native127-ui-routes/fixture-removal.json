@@ -1,0 +1,14 @@
+﻿{
+    "removed_files":  [
+                          {
+                              "path":  "D:\\MDT\\mindustryrust\\target\\verification\\native127-ui-routes\\profile-mod\\mods\\native127-content-error\\mod.json",
+                              "sha256":  "f245528a48d34622dddd65ddad8e82799f3d60b8cc5907f3788956f515955847"
+                          },
+                          {
+                              "path":  "D:\\MDT\\mindustryrust\\target\\verification\\native127-ui-routes\\profile-mod\\mods\\native127-content-error\\content\\items\\broken.json",
+                              "sha256":  "a5338d955b09046ec0b16f3a9625b7955c763aae07dc722e474e6078745f932f"
+                          }
+                      ],
+    "utc":  "2026-12-06T14:57:27.4096338Z",
+    "fixture_exists":  false
+}

@@ -1,0 +1,72 @@
+{
+  "status": "ACTUAL_CONTENT_ERROR_MENU_GATE_AND_SAME_PROFILE_RECOVERY_ACCEPTED",
+  "created_utc": "2026-12-06T15:01:43.928175+00:00",
+  "candidate": "diagnostic126c",
+  "source_manifest_sha256": "12e1e57698303a5843d230a97aa31c1ec837421e30518f39c58e759cc1f11153",
+  "desktop_sha256": "9e7b806c007885854b03507de3db5dc947f4c86cf9472a0b7f93a9ff380e7019",
+  "runs": {
+    "mod-errors-supported": {
+      "pid": 16068,
+      "frames": 455,
+      "exit_code": 0,
+      "record": "target\\verification\\native127-ui-routes\\mod-errors-supported\\run.json",
+      "record_sha256": "5ca3517e3a3b5d0179ea50e747efd3b611365b70cc7baf041fea35eb16db20ec",
+      "captures": {
+        "campaign-gated.png": "372d315ae850e5981f5dfb3763cf2f4ee24d7ea7ff29450f21d5a97f8c1bf020",
+        "custom-gated.png": "8a2b53bfc329844eea07bbb886ab12aeaf7e1d9459bc5b3ea30b7b93920c8cb2",
+        "editor-gated.png": "c504e94a9856be6cf03034da588d31e742f848142964b1d4489599ad1ed0f066",
+        "final-menu.png": "06b6c45a8384d8d0bb0a7b2f0b79c937a65370d026c99eeca81e473aa2794338",
+        "join-gated.png": "d5a634c01ea3e1fcb8586b70f6c8b0eb53b451c525cc52c9714848c2c68d520f",
+        "load-gated.png": "eda388457f41146cc74f9142297ea35bfca1ea6b8720a3eb20c60456666dba51",
+        "startup-dismissed.png": "f4df2c7ffa5122d820a6236ab21742d58b3d6f3430da9da7337f60c7dbfbb3fe",
+        "startup.png": "f5d37efb1ab8bb485b06c499bc3a1d9b818c6fa502baa7ef975a4b73235c547c"
+      }
+    },
+    "mod-cleared": {
+      "pid": 52576,
+      "frames": 160,
+      "exit_code": 0,
+      "record": "target\\verification\\native127-ui-routes\\mod-cleared\\run.json",
+      "record_sha256": "1a7779f164c23cc5fcad8f9f559ffd1a6a0812c57bbe5851e70ca431cd31f7a6",
+      "captures": {
+        "custom-open-later.png": "15ba4dbbe0c02a6d2ceda06ed0ca24b5542a822da4e1b0ef931b086baf204cb1",
+        "custom-open.png": "5f3e819baed18b21584ecb2a858a2c4fd624a2833468ed10c970acc44f0e04ad",
+        "startup.png": "ba60b07bcbe93f5d85cfbb126ff57fcabb7de943f6959220d19b5b23e4aa39d9"
+      }
+    }
+  },
+  "verified": [
+    "Private supportedminGameVersion136 datafixture produced actualrecoverableContentParser error before contentregistration;originalstartupdialog was captured and dismissed byordinaryEscape.",
+    "CustomGame,Campaign,Join,Load andEditor each showed localizedmod.noerrorplay Info after theiractualmainmenu click;all stayedMenu andCustomGame maplist did not open.",
+    "Removed exactlythe two selfcreatedfixturefiles from sameprivateprofile afterprocess exit;secondnative startuphadno contenterror andordinaryCustomGame opened actualmaplist.",
+    "Originalusersettings andinstalledrootEXE hashesunchanged duringeachrun;all processesnaturallyexited0."
+  ],
+  "directly_viewed": [
+    "mod-errors-supported/startup.png",
+    "mod-errors-supported/custom-gated.png",
+    "mod-errors-supported/campaign-gated.png",
+    "mod-errors-supported/join-gated.png",
+    "mod-errors-supported/load-gated.png",
+    "mod-errors-supported/editor-gated.png",
+    "mod-cleared/custom-open-later.png"
+  ],
+  "limits": [
+    "Thisdatafixturecoverscontentparsererror only;Scripts.has_errored is notruntime-exercised.",
+    "OnlyCustomGame is theerror-free sameprofilecontrol;normalCampaign/Join/Load/Editor are notrerunhere.",
+    "Firstfixture minGameVersion0 was Unsupported and neverexercisederrorpredicate;originalrun retained aspartial,notpass orimplementationfailure.",
+    "No fullmodcompatibility or realnetworkconnection acceptance."
+  ],
+  "evidence": {
+    "target\\verification\\native127-ui-routes\\mod-errors-supported\\run.json": "5ca3517e3a3b5d0179ea50e747efd3b611365b70cc7baf041fea35eb16db20ec",
+    "target\\verification\\native127-ui-routes\\mod-errors-supported\\input.events": "c689c80924ae2d020acb6e4dc3de63afe99f6fc0e432b7bb161a335d8845244c",
+    "target\\verification\\native127-ui-routes\\mod-errors-supported\\stderr.log": "d046c52db7f1d99c9d411b6e91f0451293e7063b6cfbb9cf34927582693bc484",
+    "target\\verification\\native127-ui-routes\\mod-cleared\\run.json": "1a7779f164c23cc5fcad8f9f559ffd1a6a0812c57bbe5851e70ca431cd31f7a6",
+    "target\\verification\\native127-ui-routes\\mod-cleared\\input.events": "bacb63193fc37846abdef8d19caf4ba6533864218204c70bd7dc26e95d4a17b7",
+    "target\\verification\\native127-ui-routes\\mod-cleared\\stderr.log": "b5b92cc6e86b22726c49852c6f6e463a87f80950b3c4bf116d17838f6938b043",
+    "target\\verification\\native127-ui-routes\\fixture-removal.json": "a51f6d620cd79a228e06a63f3c7b921d1a12862ebe22f26ae911f35d597e4cef",
+    "target\\verification\\native127-ui-routes\\mod-errors\\partial.json": "2825df0f40c6a07a35d8e33f81d8548552a87c6bf04fdfb61cabed22f9e49c77"
+  },
+  "user_profiles_changed": false,
+  "production_source_changes": [],
+  "native_window_released": true
+}

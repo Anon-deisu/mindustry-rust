@@ -2188,16 +2188,17 @@ impl PlanetDialog {
             ("@sectors.export", &info.export),
             ("@sectors.import", &info.imports),
         ] {
-            if stats.values().any(|stat| (stat.mean * 60.0) as i32 > 1) {
+            let stats = stats.borrow();
+            if stats.values().any(|stat| (stat.borrow().mean * 60.0) as i32 > 1) {
                 lines.push(view.bundle.resolve(title).into());
-                let mut ids: Vec<_> = stats.keys().copied().collect();
-                ids.sort_unstable();
-                for item in ids {
-                    let rate = (stats[&item].mean * 60.0) as i32;
+                let mut items: Vec<_> = stats.keys().cloned().collect();
+                items.sort_by_key(|item| view.logic.world.items.resolve(item).id());
+                for item in items {
+                    let rate = (stats[&item].borrow().mean * 60.0) as i32;
                     if rate > 1 {
                         lines.push(format!(
                             "  {} [lightgray]{} {}",
-                            view.logic.world.items[item as usize].localized_name,
+                            view.logic.world.items.resolve(&item).localized_name,
                             crate::ui::format::format_amount(rate as i64, view.bundle),
                             view.bundle.resolve("@unit.perminute")
                         ));

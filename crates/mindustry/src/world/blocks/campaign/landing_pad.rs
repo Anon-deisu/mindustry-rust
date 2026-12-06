@@ -313,7 +313,7 @@ impl LandingPadBuild {
         self.config.as_ref().is_some_and(|item| {
             sector.has_base(state)
                 && Some(sector.key) != state.rules.borrow().sector
-                && sector.info.borrow().has_export(item.id())
+                && sector.info.borrow().has_export(item)
                 && sector.info.borrow().destination != state.rules.borrow().sector
         })
     }

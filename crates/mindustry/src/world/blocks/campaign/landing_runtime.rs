@@ -340,7 +340,7 @@ pub fn update(
                 let sector = frame.state.rules.borrow().sector.unwrap();
                 frame.services.planets[sector.planet as usize].sectors[sector.id as usize].borrow()
                     .info.borrow_mut()
-                    .handle_item_import(arriving.id(), capacity);
+                    .handle_item_import(&arriving, capacity);
             }
             with_pad_state(world, access.world, &source, |pad| {
                 pad.arriving = None;

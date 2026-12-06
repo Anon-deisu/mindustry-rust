@@ -123,7 +123,6 @@ struct Application {
     frames: u64,
     draw_list: DrawList,
     error: Option<String>,
-    pending_actions: Vec<UiAction>,
     logic: Logic,
     content: ContentRegistry,
     planets: mindustry::content::Planets,
@@ -583,7 +582,6 @@ impl Application {
             performance_overlay_touch: None,
             plan_config_touch: None,
             error: None,
-            pending_actions: Vec::new(),
             logic,
             content: loader.registry,
             planets,
@@ -1479,6 +1477,14 @@ impl Application {
                 self.dispatch_ui_actions(actions, event_loop);
                 return;
             }
+            self.refresh_native_command_panel();
+            if self.ui.hud.shown() {
+                let command_actions = self.ui.placement.command_panel_input(event.clone());
+                if let Err(error) = self.apply_native_command_panel_actions(command_actions) {
+                    self.ui.show_error_message(error.to_string());
+                    return;
+                }
+            }
             let unlock = mindustry::ctype::RuntimeUnlockContext {
                 state: &self.logic.state,
                 network_client: self.logic.network_client,
@@ -1677,8 +1683,7 @@ impl Application {
                     if let Err(error) = self.toggle_control_pause() { self.fail(event_loop, error); }
                 }
                 action => {
-                    eprintln!("UI action pending core integration: {action:?}");
-                    self.pending_actions.push(action);
+                    eprintln!("UI action not integrated: {action:?}");
                 }
             }
         }
@@ -2171,7 +2176,7 @@ impl Application {
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)?
                     .as_millis() as i64,
-                keyboard_captured,
+                keyboard_captured || self.desktop_input.handler.command_mode,
                 &mut self.desktop_input.handler.block,
                 &context,
             );
@@ -2236,6 +2241,7 @@ impl Application {
         );
         self.camera.x = position.x;
         self.camera.y = position.y;
+        self.update_native_command_panel_shortcuts(scene_has_keyboard)?;
         let zoom = self.desktop_input.camera_zoom_amount(
             &self.input,
             &self.bindings,
@@ -2597,6 +2603,8 @@ impl Application {
         }
         PerfCounter::Ui.begin_part();
         self.ui.sync_game(&self.logic.state);
+        self.ui.paused_dialog.objective_description =
+            self.campaign_objective_description().map(str::to_owned);
         PerfCounter::Ui.end_part();
         self.sync_audio_listener();
         self.visual_effects.consume(&mut self.logic, &mut self.audio);

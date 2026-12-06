@@ -77,3 +77,17 @@ source files, dependencies, or resources.
 The previous contents of Anon-deisu/mindustry-rust are not a source for this
 port. The previous remote commit is retained only as Git history for normal,
 non-force updates of the repository.
+
+Boa garbage collector (boa_gc)
+  Package: boa_gc 0.20.0, from the Boa project (https://github.com/boa-dev/boa),
+  crate source commit 20fe60fcc6b2c738a13d9f42a125b1ec58b06ae2; source archive
+  checksum 2425c0b7720d42d73eaa6a883fbb77a5c920da8694964a3d79a67597ac55cce2.
+  License expression: Unlicense OR MIT. The original license texts are included
+  verbatim in docs/licenses/vendor/boa_gc-0.20.0/LICENSE-UNLICENSE and
+  docs/licenses/vendor/boa_gc-0.20.0/LICENSE-MIT. The exact vendored path,
+  original file hashes, and license-source revisions are recorded in
+  docs/licenses/vendor/boa_gc-0.20.0/source-lock.json; the complete source is
+  included under game/vendor/boa_gc-0.20.0 in Mindustry-Bundled-Source.zip.
+  The pinned crate is locally patched from the Cargo registry path via
+  Cargo.toml [patch.crates-io]. Only src/lib.rs has the weak-phase marking
+  correction documented in the vendored README.port.md and source lock.

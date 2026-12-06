@@ -785,7 +785,7 @@ impl Logic {
             if let Some(sector) = current_sector {
                 crate::game::SectorInfo::update_sector_stats(
                     sector, services.planets, &self.state, self.time.time,
-                    self.network_client, self.world.items.len(),
+                    self.network_client, &self.world.items,
                 );
             }
             if self.state.is_campaign() {

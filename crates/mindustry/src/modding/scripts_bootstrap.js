@@ -207,7 +207,7 @@ var scriptName = "base.js";
                 [Symbol.iterator]: {value: () => nativeIteration(proxy.iterator())}
             });
         }
-        if (key.startsWith("rulescollection:") && (className === "arc.struct.ObjectMap" || className === "arc.struct.StringMap") && !constructible) {
+        if ((key.startsWith("rulescollection:") || key.startsWith("sectormap:")) && (className === "arc.struct.ObjectMap" || className === "arc.struct.StringMap") && !constructible) {
             Object.defineProperties(target, {
                 each: {value: consumer => {
                     const iterator = proxy.entries();
@@ -479,7 +479,12 @@ var scriptName = "base.js";
         ["JsonValue", "arc.util.serialization.JsonValue"],
         ["JsonReader", "arc.util.serialization.JsonReader"],
         ["ItemSeq", "mindustry.type.ItemSeq"],
+        // Register nested class before its owner, as EventType.Trigger above.
+        ["ExportStat", "mindustry.game.SectorInfo.ExportStat"],
+        ["SectorInfo", "mindustry.game.SectorInfo"],
         ["Schematic", "mindustry.game.Schematic"],
+        ["Fi", "arc.files.Fi"],
+        ["FileType", "arc.Files.FileType"],
         ["ItemStack", "mindustry.type.ItemStack"],
         ["AdminAction", "mindustry.net.Packets.AdminAction"],
         ["MenuResult", "mindustry.ui.builder.MenuResult"],

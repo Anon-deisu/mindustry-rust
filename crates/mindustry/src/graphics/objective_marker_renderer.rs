@@ -30,6 +30,9 @@ pub struct MarkerRegion {
 /// Runtime services and drawing borrow the same native texture owner. SetMarker
 /// invokes lookup synchronously; drawing only performs the source prepareTexture.
 pub trait MarkerGraphics {
+    /// Both operations use the same native renderer's scoped mutable provider.
+    /// An explicit capability projection also works before trait upcasting is stable.
+    fn schematic_previews(&mut self) -> &mut dyn crate::graphics::schematic_renderer::SchematicPreviewHost;
     fn lookup_region(&mut self, texture: &TextureReference, content_icon: Option<&TextureRegion>, world: &mut World, units: &mut UnitWorld) -> io::Result<MarkerRegion>;
     fn prepare_texture(&mut self, texture: &TextureReference, world: &mut World, units: &mut UnitWorld) -> io::Result<bool>;
     fn measure(&self, font: FontKind, text: &str, scale: f32) -> [f32; 2];

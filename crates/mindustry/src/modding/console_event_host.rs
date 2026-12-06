@@ -387,6 +387,8 @@ impl EventRuntime<'_, '_> {
                 registry: context.scripts.registry,
                 schematics: context.actions.schematics.as_deref_mut(),
                 schematic_errors: context.actions.schematic_errors.as_deref_mut(),
+                schematic_preview: context.actions.marker_graphics.as_mut()
+                    .map(|graphics| graphics.schematic_previews()),
                 planets: context.planets,
                 presets: context.presets,
                 universe: &*context.actions.universe,

@@ -1,0 +1,73 @@
+{
+  "status": "PASS_ACTUAL_FI_GPU_PREVIEW_AND_SECTORINFO_NESTED_NATIVE",
+  "accepted_utc": "2026-12-06T13:44:14.465641+00:00",
+  "candidate": "diagnostic126b",
+  "desktop_sha256": "e7a7d21b6cb480c5bcdef36355a59c4ca05e9e3f7c2784c351ae78c342cba9fa",
+  "source_manifest_sha256": "4c1f10c5663af1796cf2ea68339cc4a2caf74a71a902c2399b075ca9ada7135f",
+  "pid": 34864,
+  "frames": 760,
+  "exit_code": 0,
+  "interaction": "Load genuine saved Sandbox via main-menu; register ordinary SchematicCreateEvent listener; real Period key rectangle selection and new UI save create file-backed two-building schematic; actual F8/Text/Enter executes preview,Fi,and reversibleSectorInfo expressions. No external evaluator or injected world/hosts.",
+  "actual_console_outputs": {
+    "preview": {
+      "sameFile": true,
+      "labelsSame": true,
+      "type": "absolute",
+      "sourceExists": true,
+      "preview": "profile/tmp/schematic_preview_native127.png",
+      "bytes": 3207,
+      "png": true,
+      "copy": "profile/tmp/schematic_native127/schematic.msch",
+      "copyBytes": 131,
+      "sourceBytes": 131,
+      "distinct": true
+    },
+    "fi": "FI native127-fi|true|false|true|false",
+    "sector": "SECTOR_NESTED true true true true true true true true true"
+  },
+  "verified": [
+    "Actual UI-created Schematic.file exposes stable nativeFi identity; the same object invokes actualRenderer/FBO export and file copy services.",
+    "Directly viewed generated128x96PNG: real orangeItemSource and arrowConveyor images are present with transparent background; decodedPNG has6964transparent/2040opaque/3284partial-alpha pixels. PNG signature was not the sole rendering evidence.",
+    "Source/copy MSCH are byte-identical131bytes; actual file reads2x1,2tiles,item-source+conveyor. Existingnative125-schematic remains byte-identical.",
+    "NativeFi writes/reads its dedicated small sibling file, distinguishes path equality from identity, deletes exactly that file and reports absence.",
+    "SectorInfo field reads share assignedMap/ItemSeq bodies; replacing fields preserves retained oldmap/stat and sequences; entry iterator removal leaves heldStat alive; finally restores originalexport/items/lastImported allocations.",
+    "All actualConsole results directly inspected in framebuffer captures; no panic/TypeError appeared in observed command output.",
+    "760frames normalexit0, source verificationprofile unchanged; current user settings and deliveredrootEXE hashes unchanged."
+  ],
+  "scope_limits": [
+    "Covers a two-block preview, not every block/config/shader or previeworientation case.",
+    "Fi coverage is the exercised absolute-file/path/copy/read/write/delete methods; no external/internal/classpath platform parity claim.",
+    "No Steam publishing or external communication occurred.",
+    "SectorInfo coverage is oneexportMap plus items/lastImported andEntry retention; no allmaps/nullability/WindowedMean or persistence-production claim.",
+    "labelsSame establishes getter identity only; sharedlabel mutation was already separately accepted125a and not repeated here.",
+    "This is one126bAPI scope, not unit-command UI or overallcandidate/fullgame acceptance."
+  ],
+  "preview_visual_inspection": "Direct tool view showed real two building artwork; sourcePNG ce0891e396f3e3eeec439523df7c63eca886b74f9cc6e03e52431daf799b09b7",
+  "evidence": {
+    "target\\verification\\native127-api\\run\\run.json": "b9456dd3c2ce02742dae74b7c53d429856114127c393df49b4584eeac9d278f8",
+    "target\\verification\\native127-api\\run\\stderr.log": "6e751856a553a642c4109c3fc04a52f51c829261c56d1897e02212b7ef43fb63",
+    "target\\verification\\native127-api\\run\\input.events": "8550d31149e215e87a101e3ccad7d75bc0d434ad060e0ee2268780d0a7b7579d",
+    "target\\verification\\native127-api\\run\\prepared.json": "becf9901c77ba729ef499b2da58a0b300e11d736cc9671631aa471864e9e17ca",
+    "target\\verification\\native127-api\\run\\artifact-readback.json": "5f00f4265270e1ed33cf0955b010c6b8386833e6282088d5eee473f030d65cf3",
+    "target\\verification\\native127-api\\run\\preview-result.png": "0aa06fb842c7e52d89ef8155cc66eecfafcc74f32d838c62dc7f738aa07c932a",
+    "target\\verification\\native127-api\\run\\fi-result.png": "884c8d012f8e7480985048efd4d90c706e12c05d25ad1413b3411e0094682703",
+    "target\\verification\\native127-api\\run\\sector-result.png": "ea4e6cabffe364fe341c9867b87e0d4d61e13057d48614ebbaf5245fd800445c",
+    "target\\verification\\native127-api\\run\\captured-two-buildings.png": "9d85053fddfb9e9eeba365be9e8d6bab46ff43d4578dec4778150b0df9a6b196",
+    "target\\verification\\native127-api\\run\\name-dialog.png": "3e94233ef0779baaf6efedf6c7d7978898aeb5ef35dc8ddd697806441748a3c2",
+    "target\\verification\\native127-api\\run\\saved-ui.png": "0a654881dbb39b82b518f7e317c055f59c85c1ba258ea204534e60a6157815cf",
+    "target\\verification\\native127-api\\run\\profile\\tmp\\schematic_preview_native127.png": "ce0891e396f3e3eeec439523df7c63eca886b74f9cc6e03e52431daf799b09b7",
+    "target\\verification\\native127-api\\run\\profile\\tmp\\schematic_native127\\schematic.msch": "96da74ce699026b5bc2b241e614398fbd313d8b1f6d8103d7055c18e8b1892e8",
+    "target\\verification\\native127-api\\run\\profile\\schematics\\native127-preview.msch": "96da74ce699026b5bc2b241e614398fbd313d8b1f6d8103d7055c18e8b1892e8",
+    "target\\verification\\native127-api\\preview.js": "762d9db6ed1c2b31b3c7ef5e0ae9b34a99a7507701811975e213124b4658e550",
+    "target\\verification\\native127-api\\fi.js": "3c638da8430b4c643ab9f8222d740fbd83974906ef89a8e3c7e1c3a78c2dc098",
+    "target\\verification\\native127-api\\sector.js": "9606066a10ff14aa91e0b2d723f5eb68b249ccf99d2328d37173850a4d264c28",
+    "target\\verification\\native127-api\\listener.js": "21a0ceeede920bc22e59899a396bce982b7b8431d219ca675fe076ffeb32ad7a"
+  },
+  "user_settings_before": "ba0ded9aa35a16e0b3673218de4dd78c38dc33ced9bcc949a3d164f73ff73953",
+  "user_settings_after": "ba0ded9aa35a16e0b3673218de4dd78c38dc33ced9bcc949a3d164f73ff73953",
+  "root_executable_before": "4a76cdd6258254f3a7b5139d5db1eacdac3247c9bc96be2ddae9aae1a7979fa8",
+  "root_executable_after": "4a76cdd6258254f3a7b5139d5db1eacdac3247c9bc96be2ddae9aae1a7979fa8",
+  "window_released": true,
+  "new_tests": false,
+  "production_source_changes": []
+}

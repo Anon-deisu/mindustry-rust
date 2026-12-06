@@ -17,6 +17,17 @@ use crate::{
 };
 use std::rc::Rc;
 
+/// The client's actual Schematics.savePreview GPU operation. Runtime/event
+/// providers reborrow the same renderer for the duration of this synchronous call.
+pub trait SchematicPreviewHost {
+    fn save_preview(
+        &mut self,
+        schematic: &SchematicHandle,
+        world: &World,
+        path: &std::path::Path,
+    ) -> std::io::Result<()>;
+}
+
 pub const SCHEMATIC_PADDING: i32 = 2;
 pub const SCHEMATIC_RESOLUTION: i32 = 32;
 pub const MAX_PREVIEWS_MOBILE: usize = 32;

@@ -168,6 +168,8 @@ enum Hit {
 }
 
 pub struct PlacementFragment {
+    command_panel: super::command_panel::CommandPanel,
+    command_view: Option<super::command_panel::CommandPanelView>,
     categories: PlacementCategories,
     pub menu_hover_block: Option<ContentRef>,
     pub flow: super::placement_flow::PlacementFlow,
@@ -191,6 +193,8 @@ pub struct PlacementFragment {
 impl Default for PlacementFragment {
     fn default() -> Self {
         Self {
+            command_panel: super::command_panel::CommandPanel::default(),
+            command_view: None,
             categories: PlacementCategories::default(),
             menu_hover_block: None,
             flow: super::placement_flow::PlacementFlow::default(),
@@ -218,8 +222,41 @@ impl PlacementFragment {
         self.width = width;
         self.height = height;
         self.scale = scale;
+        self.command_panel.resize(width, height, scale);
+    }
+    /// The command pane replaces the block/category stack while command mode is active.
+    pub fn set_command_view(
+        &mut self,
+        view: Option<super::command_panel::CommandPanelView>,
+        metrics: &dyn crate::ui::element::TextMetrics,
+    ) {
+        if self.command_view.is_some() != view.is_some() {
+            self.pressed = None;
+            self.menu_hover_block = None;
+        }
+        self.command_panel.set_text_metrics(metrics);
+        if let Some(view) = &view {
+            self.command_panel.sync_view(view);
+            self.command_panel.input(UiInput::PointerMoved { x: self.pointer[0], y: self.pointer[1] }, view);
+        } else if self.command_view.is_some() {
+            self.command_panel.clear();
+        }
+        self.command_view = view;
+    }
+    pub fn command_panel_input(&mut self, event: UiInput) -> Vec<super::command_panel::CommandPanelAction> {
+        let Some(view) = &self.command_view else { return Vec::new(); };
+        self.command_panel.input(event, view)
+    }
+    pub fn command_panel_shortcuts(
+        &self, input: &InputState, bindings: &KeyBindings, keyboard_captured: bool,
+    ) -> Vec<super::command_panel::CommandPanelAction> {
+        if keyboard_captured { return Vec::new(); }
+        let Some(view) = &self.command_view else { return Vec::new(); };
+        crate::input::command_panel_runtime::command_panel_shortcuts(view, input, bindings)
     }
     pub fn world_loaded(&mut self, selected: &mut Option<ContentRef>) {
+        self.command_view = None;
+        self.command_panel.clear();
         self.categories.set_current(Category::Distribution);
         *selected = None;
         self.menu_hover_block = None;
@@ -301,7 +338,7 @@ impl PlacementFragment {
         selected: &mut Option<ContentRef>,
         context: &PlacementContext<'_, U>,
     ) -> bool {
-        if keyboard_captured {
+        if keyboard_captured || self.command_view.is_some() {
             return false;
         }
         for (index, binding) in BLOCK_SELECT.into_iter().enumerate() {
@@ -407,6 +444,9 @@ impl PlacementFragment {
         }
     }
     fn frame(&self) -> Bounds {
+        if let Some(view) = &self.command_view {
+            return self.command_panel.frame(view);
+        }
         Bounds::new(
             self.width - 302.0 * self.scale,
             0.0,
@@ -426,7 +466,7 @@ impl PlacementFragment {
     /// The block ScrollPane requests scroll focus on enter; its update clears
     /// that focus as soon as the hovered actor is outside this pane.
     pub fn has_scroll_focus(&self, point: [f32; 2]) -> bool {
-        self.grid().contains(point[0], point[1])
+        self.command_view.is_none() && self.grid().contains(point[0], point[1])
     }
     fn category_bounds(&self, index: usize) -> Bounds {
         let frame = self.frame();
@@ -461,7 +501,7 @@ impl PlacementFragment {
         };
         Some(Bounds::new(
             self.frame().x,
-            254.0 * self.scale,
+            self.frame().height + 4.0 * self.scale,
             302.0 * self.scale,
             (50.0 + block.requirements.len() as f32 * 22.0 + extra) * self.scale,
         ))
@@ -553,7 +593,7 @@ impl PlacementFragment {
             self.building_consumption.clear();
             self.unit_hover.prepare(logic, reference, player_team, network_active, settings, icons, bundle);
             let height = self.unit_hover.height(logic, reference, network_active, settings, icons, self.scale, bundle, metrics);
-            let bounds = Bounds::new(self.frame().x, 254.0 * self.scale, 302.0 * self.scale, height);
+            let bounds = Bounds::new(self.frame().x, self.frame().height + 4.0 * self.scale, 302.0 * self.scale, height);
             self.hovered_bounds = Some(bounds);
             self.unit_hover.draw(list, logic, reference, network_active, settings, icons, bounds,
                 self.scale, bundle, metrics, logic.time.delta, bar_top_width);
@@ -564,7 +604,7 @@ impl PlacementFragment {
         self.building_bars.prepare(logic,reference,player_team,bundle);
         self.building_consumption.prepare(logic,reference,player_team,planets,presets);
         let height = super::building_flow_view::height(&logic.world,&logic.units,reference,player_team,network_active,&self.building_bars,&self.building_consumption,self.scale,bundle,metrics);
-        let bounds = Bounds::new(self.frame().x,254.0*self.scale,302.0*self.scale,height);
+        let bounds = Bounds::new(self.frame().x,self.frame().height+4.0*self.scale,302.0*self.scale,height);
         self.hovered_bounds = Some(bounds);
         super::building_flow_view::draw(list,&logic.world,&logic.units,reference,player_team,network_active,&mut self.building_bars,&mut self.building_consumption,bounds,self.scale,bundle,styles,metrics,logic.time.delta,bar_top_width,&logic.state.env_attrs);
     }
@@ -575,7 +615,10 @@ impl PlacementFragment {
         selected: Option<&ContentRef>,
         context: &PlacementContext<'_, U>,
     ) -> bool {
-        self.frame().contains(point[0], point[1])
+        self.command_view.as_ref().map_or_else(
+                || self.frame().contains(point[0], point[1]),
+                |view| self.command_panel.has_mouse(point, view),
+            )
             || self.hovered_bounds.is_some_and(|bounds| bounds.contains(point[0], point[1]))
             || self
                 .info_bounds(selected, context)
@@ -583,11 +626,15 @@ impl PlacementFragment {
     }
 
     pub fn consumption_tooltip_targets(&self) -> Vec<crate::arc::scene::ui::tooltip::TooltipTarget> {
-        if self.hovered_bounds.is_some() {
+        let mut targets = if self.hovered_bounds.is_some() {
             self.building_consumption.tooltip_targets()
         } else {
             Vec::new()
+        };
+        if let Some(view) = &self.command_view {
+            targets.extend(self.command_panel.tooltip_targets(view));
         }
+        targets
     }
 
     pub fn consumption_hand_cursor_at<U: UnlockContext>(
@@ -596,7 +643,8 @@ impl PlacementFragment {
         selected: Option<&ContentRef>,
         context: &PlacementContext<'_, U>,
     ) -> bool {
-        matches!(self.hit_at(point, selected, context), Some(Hit::Consumption(_)))
+        self.command_view.as_ref().is_some_and(|view| self.command_panel.hand_cursor_at(point, view))
+            || matches!(self.hit_at(point, selected, context), Some(Hit::Consumption(_)))
     }
 
     fn hit<U: UnlockContext>(
@@ -632,6 +680,9 @@ impl PlacementFragment {
                 };
                 if !hidden { return Some(Hit::Consumption(content)); }
             }
+        }
+        if self.command_view.is_some() {
+            return None;
         }
         for (index, category) in self.categories().into_iter().enumerate() {
             if !self.categories.is_empty(category)
@@ -695,6 +746,10 @@ impl PlacementFragment {
         selected: Option<&ContentRef>,
         context: &PlacementContext<'_, U>,
     ) -> bool {
+        if let Some(view) = &self.command_view {
+            return self.command_panel.has_mouse(point, view)
+                || left_button && self.hit_at(point, selected, context).is_some();
+        }
         self.grid().contains(point[0], point[1])
             || left_button && self.hit_at(point, selected, context).is_some()
     }
@@ -728,7 +783,7 @@ impl PlacementFragment {
                 };
             }
             UiInput::Scroll { amount }
-                if self.grid().contains(self.pointer[0], self.pointer[1]) =>
+                if self.command_view.is_none() && self.grid().contains(self.pointer[0], self.pointer[1]) =>
             {
                 let content_height = (self
                     .unlocked_by_category(self.categories.current(), context)
@@ -840,6 +895,10 @@ impl PlacementFragment {
         let grid = self.grid();
         list.z = crate::graphics::Layer::MAX + 1.0;
         list.reset();
+        let state = &context.logic.state;
+        if let Some(view) = &self.command_view {
+            self.command_panel.draw(list, view, bundle, styles);
+        } else {
         list.nine_patch(
             "pane-2",
             [frame.x, 0.0, 202.0 * self.scale, 250.0 * self.scale],
@@ -859,7 +918,6 @@ impl PlacementFragment {
             4.0 * self.scale,
         );
         list.push_clip(grid.rect());
-        let state = &context.logic.state;
         for (index, id) in self
             .unlocked_by_category(self.categories.current(), context)
             .into_iter()
@@ -962,6 +1020,7 @@ impl PlacementFragment {
                 icon_code(icon).unwrap(),
                 [bounds.x + 24.0 * self.scale, bounds.y + 24.0 * self.scale],
             );
+        }
         }
         if let (Some(id), Some(bounds)) = (
             self.menu_hover_block.as_ref().or(selected),

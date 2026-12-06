@@ -1,0 +1,46 @@
+{
+  "status": "ACTUAL_GROUNDZERO_PAUSE_OBJECTIVE_ACCEPTED",
+  "created_utc": "2026-12-06T14:50:27.794098+00:00",
+  "candidate": "diagnostic126c",
+  "source_manifest_sha256": "12e1e57698303a5843d230a97aa31c1ec837421e30518f39c58e759cc1f11153",
+  "desktop_sha256": "9e7b806c007885854b03507de3db5dc947f4c86cf9472a0b7f93a9ff380e7019",
+  "pid": 52228,
+  "frames": 450,
+  "exit_code": 0,
+  "accepted": [
+    "Real campaign entry displays actual GroundZero and a visible Objective button in Pause.",
+    "Actual FullText title and all three localized original SectorPreset description lines match bundle_zh_CN.",
+    "First Escape closes FullText and leaves Pause shown;second Escape restoresPlaying.",
+    "Source verificationprofile,user settings and installed EXE hashes unchanged."
+  ],
+  "expected_original_text": {
+    "objective": "任务目标",
+    "sector.groundZero.name": "零号地区",
+    "sector.groundZero.description": "这是最佳起点。敌人威胁较低，资源稀少。\n尽量收集铅和铜。\n然后继续前进。"
+  },
+  "trace_ticks": {
+    "objective-loaded": 264.6113764643669,
+    "objective-parent-paused": 382.68640810251236,
+    "objective-open": 382.68640810251236,
+    "objective-closed": 382.68640810251236,
+    "objective-resumed": 444.8076415657997
+  },
+  "limits": [
+    "Only official GroundZero presetdescription branch;no-description sectors and livepreset mutation were not exercised.",
+    "This is Objective UI scope only;mod gate has separate records."
+  ],
+  "evidence": {
+    "target\\verification\\native127-ui-routes\\objective\\run.json": "ba5e9fd12402b1789c142e60e75b05da51922b9d614f270bfe9be6226f43079b",
+    "target\\verification\\native127-ui-routes\\objective\\input.events": "1b85b9efb06b22a37e9b9e23ded2e09cd074629bd3928b79dfd7f5fdf0b442f4",
+    "target\\verification\\native127-ui-routes\\objective\\stderr.log": "b2eb5810c462dc6777a202941893639e9ec8a23e5daef093f6bd8b88c91bec38",
+    "target\\verification\\native127-ui-routes\\objective\\pause-objective-button.png": "6366c453a587a94f2b54a7d241f1d2112900db2e301c0678a6975369dce47692",
+    "target\\verification\\native127-ui-routes\\objective\\objective-text.png": "f434c540f8bcc051f75d7fda070369f641e3b97aaa435ccef5a93dcdea18c205",
+    "target\\verification\\native127-ui-routes\\objective\\objective-closed-parent-paused.png": "ddd92ce3c111f13aea25af2e0347c724b43ab93c8c64ab87adefac0f358705ba",
+    "target\\verification\\native127-ui-routes\\objective\\resumed.png": "19a8198a5fc4ab33e77a77f9aecb102e5fdbbb4fe72d7de7236cf075dd06b06e"
+  },
+  "directly_viewed": [
+    "objective-text.png",
+    "objective-closed-parent-paused.png"
+  ],
+  "native_process_exited": true
+}

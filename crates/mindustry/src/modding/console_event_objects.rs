@@ -454,7 +454,7 @@ impl EventFieldObject {
                 "ping",
                 "port",
             ],
-            Self::Schematic(_) => &["width", "height", "tiles", "labels", "tags"],
+            Self::Schematic(_) => &["width", "height", "tiles", "labels", "tags", "file"],
             Self::AdminActionClass => &["kick", "ban", "trace", "wave", "switchTeam"],
             Self::AdminAction(_) => &[],
             Self::MenuResultClass => &[
@@ -516,7 +516,7 @@ impl EventFieldObject {
             Self::Host(_) => &["equals"],
             Self::Schematic(_) => &[
                 "powerProduction", "powerConsumption", "requirements", "hasCore", "findCore",
-                "save", "addSteamID", "removeSteamID",
+                "save", "addSteamID", "removeSteamID", "createSteamFolder", "createSteamPreview",
                 "name",
                 "description",
                 "getSteamID",
@@ -655,6 +655,7 @@ impl EventFieldObject {
                 match name {
                     "width" => Ok(number_value(value.width)),
                     "height" => Ok(number_value(value.height)),
+                    "file" => Ok(optional_value(value.file.clone(), |file| object(HostObject::Fi(file)))),
                     "tiles" => Ok(object(HostObject::SchematicCollection(super::console_schematic_collections::SchematicCollectionObject::Tiles(value.tiles.clone())))),
                     "labels" => Ok(object(HostObject::SchematicCollection(super::console_schematic_collections::SchematicCollectionObject::Labels(value.labels.clone())))),
                     "tags" => Ok(object(HostObject::RuleCollection(super::console_rule_children::RuleCollectionObject::Tags(value.tags.clone())))),
@@ -764,6 +765,13 @@ impl EventFieldObject {
             }
             (Self::Schematic(schematic), "height") => {
                 schematic.borrow_mut().height = int_value(&value)?
+            }
+            (Self::Schematic(schematic), "file") => {
+                schematic.borrow_mut().file = match value {
+                    HostValue::Null => None,
+                    HostValue::Object(HostObject::Fi(file)) => Some(file),
+                    _ => return Err(error("Expected Fi or null")),
+                };
             }
             (Self::Schematic(schematic), "labels") => {
                 let HostValue::Object(HostObject::SchematicCollection(

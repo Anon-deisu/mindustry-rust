@@ -1,0 +1,55 @@
+20 trace startup
+20 capture D:/MDT/mindustryrust/target/verification/native127-ui-routes/mod-errors-supported/startup.png
+30 key escape down
+31 key escape up
+45 trace startup-dismissed
+45 capture D:/MDT/mindustryrust/target/verification/native127-ui-routes/mod-errors-supported/startup-dismissed.png
+65 move 307.5 262.5
+66 left down
+67 left up
+85 move 652.5 472.5
+86 left down
+87 left up
+105 trace custom-gated
+105 capture D:/MDT/mindustryrust/target/verification/native127-ui-routes/mod-errors-supported/custom-gated.png
+115 key escape down
+116 key escape up
+145 move 307.5 262.5
+146 left down
+147 left up
+165 move 652.5 262.5
+166 left down
+167 left up
+185 trace campaign-gated
+185 capture D:/MDT/mindustryrust/target/verification/native127-ui-routes/mod-errors-supported/campaign-gated.png
+195 key escape down
+196 key escape up
+225 move 307.5 262.5
+226 left down
+227 left up
+245 move 652.5 367.5
+246 left down
+247 left up
+265 trace join-gated
+265 capture D:/MDT/mindustryrust/target/verification/native127-ui-routes/mod-errors-supported/join-gated.png
+275 key escape down
+276 key escape up
+305 move 307.5 262.5
+306 left down
+307 left up
+325 move 652.5 577.5
+326 left down
+327 left up
+345 trace load-gated
+345 capture D:/MDT/mindustryrust/target/verification/native127-ui-routes/mod-errors-supported/load-gated.png
+355 key escape down
+356 key escape up
+385 move 307.5 472.5
+386 left down
+387 left up
+415 trace editor-gated
+415 capture D:/MDT/mindustryrust/target/verification/native127-ui-routes/mod-errors-supported/editor-gated.png
+425 key escape down
+426 key escape up
+440 trace final-menu
+440 capture D:/MDT/mindustryrust/target/verification/native127-ui-routes/mod-errors-supported/final-menu.png

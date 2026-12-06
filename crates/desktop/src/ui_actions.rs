@@ -274,6 +274,26 @@ impl super::Application {
                 self.logic.state.playtesting_map = Some(testing);
                 self.ui.editor.hide_completed();
             }
+            UiAction::PauseCommand(PauseCommand::CustomizeRules) => {
+                self.ui.show_game_rules(
+                    &self.logic.state,
+                    &self.content,
+                    &self.logic.world.blocks,
+                    &|reference| {
+                        self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile
+                    },
+                    &mindustry::io::json_io::JsonReadContext {
+                        building: &|position| self.logic.world.current_build_ref(position),
+                        marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(
+                            &self.native.as_ref().unwrap().renderer,
+                        ),
+                        unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal,
+                    },
+                )?;
+            }
+            UiAction::PauseCommand(PauseCommand::ResumeEditing) => {
+                self.run_exit_save(true)?;
+            }
             UiAction::PauseCommand(PauseCommand::ResumeAfterPlaytest) => {
                 self.resume_editor_playtest()?;
             }
@@ -1132,7 +1152,7 @@ impl super::Application {
         self.ui.settings.settings.autosave()
     }
 
-    fn join_command(&mut self, command: JoinCommand) -> Result<(), Box<dyn Error>> {
+    pub(super) fn join_command(&mut self, command: JoinCommand) -> Result<(), Box<dyn Error>> {
         match command {
             JoinCommand::Name(name) => self.set_player_name(name)?,
             JoinCommand::ChooseColor => self
@@ -1671,7 +1691,7 @@ impl super::Application {
         result.map_err(Into::into)
     }
 
-    fn menu_command(&mut self, command: MenuCommand) -> Result<(), Box<dyn Error>> {
+    pub(super) fn menu_command(&mut self, command: MenuCommand) -> Result<(), Box<dyn Error>> {
         match command {
             MenuCommand::MinimapPing { position, text } => {
                 let text = mindustry::ui::format::format_icons(&text, self.native.as_ref().unwrap().renderer.content_icons());

@@ -1,12 +1,13 @@
 // Source: core/src/mindustry/game/Schematic.java
 use super::{SchematicMap, SchematicSeq};
+use crate::arc::files::Fi;
 use crate::{ctype::ContentRef, io::type_io::Object, type_::{ItemSeq, ItemStore}, world::BlockStore};
 use std::{
     collections::HashMap,
     cell::RefCell,
     rc::Rc,
     io,
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 pub type StileRef = Rc<RefCell<Stile>>;
@@ -45,7 +46,7 @@ pub struct Schematic {
     pub tags: SchematicMap,
     pub width: i32,
     pub height: i32,
-    pub file: Option<PathBuf>,
+    pub file: Option<Fi>,
     pub mod_name: Option<String>,
 }
 impl Schematic {
@@ -143,17 +144,13 @@ impl Schematic {
     pub fn steam_tag(&self) -> &'static str {
         "schematic"
     }
-    pub fn create_steam_folder(&self, id: &str, temporary_directory: &Path) -> io::Result<PathBuf> {
-        let target = temporary_directory
-            .join(format!("schematic_{id}"))
-            .join("schematic.msch");
-        std::fs::create_dir_all(target.parent().unwrap())?;
-        std::fs::copy(
-            self.file
-                .as_ref()
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Schematic has no file"))?,
-            &target,
-        )?;
+    pub fn create_steam_folder(&self, id: &str, temporary_directory: &Path) -> io::Result<Fi> {
+        let target = Fi::new(temporary_directory)
+            .child(&format!("schematic_{id}"))
+            .child("schematic.msch");
+        self.file.as_ref()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Schematic has no file"))?
+            .copy_to(&target)?;
         Ok(target)
     }
     pub fn create_steam_preview(
@@ -161,8 +158,8 @@ impl Schematic {
         id: &str,
         temporary_directory: &Path,
         save_preview: impl FnOnce(&Self, &Path) -> io::Result<()>,
-    ) -> io::Result<PathBuf> {
-        let target = temporary_directory.join(format!("schematic_preview_{id}.png"));
+    ) -> io::Result<Fi> {
+        let target = Fi::new(temporary_directory).child(&format!("schematic_preview_{id}.png"));
         save_preview(self, &target)?;
         Ok(target)
     }

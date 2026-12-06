@@ -100,7 +100,7 @@ impl Schematics {
             .borrow_mut()
             .entry("name".into())
             .or_insert_with(|| path.file_stem().unwrap().to_string_lossy().into_owned());
-        schematic.file = Some(path.to_owned());
+        schematic.file = Some(crate::arc::files::Fi::new(path));
         Ok(schematic)
     }
     pub fn read(

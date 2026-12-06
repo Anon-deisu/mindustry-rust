@@ -1,0 +1,65 @@
+--- boa_gc-0.20.0-original/src/lib.rs
++++ boa_gc-0.20.0-patched/src/lib.rs
+@@ -380,11 +380,15 @@
+ 
+             while let Some(node) = tracer.next() {
+                 // SAFETY: node must be valid as this phase cannot drop any node.
+-                let trace_fn = unsafe { node.as_ref() }.trace_fn();
+-
+-                // SAFETY: The function pointer is appropriate for this node type because we extract it from it's VTable.
+-                unsafe {
+-                    trace_fn(node, tracer);
++                let node_ref = unsafe { node.as_ref() };
++                if !node_ref.header.is_marked() {
++                    node_ref.header.mark();
++                    let trace_fn = node_ref.trace_fn();
++
++                    // SAFETY: The marked node is live and its VTable selects its trace function.
++                    unsafe {
++                        trace_fn(node, tracer);
++                    }
+                 }
+             }
+         }
+@@ -399,11 +403,15 @@
+ 
+             while let Some(node) = tracer.next() {
+                 // SAFETY: node must be valid as this phase cannot drop any node.
+-                let trace_fn = unsafe { node.as_ref() }.trace_fn();
+-
+-                // SAFETY: The function pointer is appropriate for this node type because we extract it from it's VTable.
+-                unsafe {
+-                    trace_fn(node, tracer);
++                let node_ref = unsafe { node.as_ref() };
++                if !node_ref.header.is_marked() {
++                    node_ref.header.mark();
++                    let trace_fn = node_ref.trace_fn();
++
++                    // SAFETY: The marked node is live and its VTable selects its trace function.
++                    unsafe {
++                        trace_fn(node, tracer);
++                    }
+                 }
+             }
+         }
+@@ -421,11 +429,15 @@
+ 
+                 while let Some(node) = tracer.next() {
+                     // SAFETY: node must be valid as this phase cannot drop any node.
+-                    let trace_fn = unsafe { node.as_ref() }.trace_fn();
+-
+-                    // SAFETY: The function pointer is appropriate for this node type because we extract it from it's VTable.
+-                    unsafe {
+-                        trace_fn(node, tracer);
++                    let node_ref = unsafe { node.as_ref() };
++                    if !node_ref.header.is_marked() {
++                        node_ref.header.mark();
++                        let trace_fn = node_ref.trace_fn();
++
++                        // SAFETY: The marked node is live and its VTable selects its trace function.
++                        unsafe {
++                            trace_fn(node, tracer);
++                        }
+                     }
+                 }
+ 

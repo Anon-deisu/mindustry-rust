@@ -56,7 +56,9 @@ use mindustry::{
     },
     ui::{
         Ui, UiAction,
+        dialogs::join_dialog::JoinCommand,
         menu_builder::{MenuBuilder, MenuResult, NodeBuilder},
+        menus::MenuCommand,
     },
 };
 use std::{
@@ -66,6 +68,13 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
+
+/// Commands produced while an RPC owns the split desktop context. They run
+/// on the same thread when that borrow ends, before the next network event.
+enum ClientUiAction {
+    Join(JoinCommand),
+    Menu(MenuCommand),
+}
 
 pub struct NativeNetworkState {
     cancel_loading: Rc<Cell<bool>>,
@@ -273,7 +282,7 @@ struct DesktopClientContext<'a> {
     render_dirty: &'a mut bool,
     universe: &'a mut Universe,
     schematics: &'a mut mindustry::game::SchematicsLibrary,
-    pending_actions: &'a mut Vec<UiAction>,
+    pending_actions: &'a mut Vec<ClientUiAction>,
     cancel_loading: Rc<Cell<bool>>,
     restart_tasks: mindustry::arc::util::time::DelayQueue<TeamId>,
     server: &'a mut NetServer,
@@ -1364,7 +1373,8 @@ impl super::Application {
         let script_mouse_world = self.script_mouse_world();
         let maps = self.ui.settings.settings.get_data_directory().join("maps");
         let audio = crate::native_audio_host::NativeAudioAccess::new(&mut self.audio, &self.disabled_music);
-        run(
+        let mut pending_actions = Vec::new();
+        let result = run(
             &mut self.net_client,
             &mut self.logic,
             &mut self.net,
@@ -1387,7 +1397,7 @@ impl super::Application {
                 render_dirty: &mut self.map_render_dirty,
                 universe: &mut self.universe,
                 schematics: &mut self.schematics,
-                pending_actions: &mut self.pending_actions,
+                pending_actions: &mut pending_actions,
                 cancel_loading: self.network_state.cancel_loading.clone(),
                 restart_tasks: self.network_state.restart_tasks.clone(),
                 server: &mut self.net_server,
@@ -1406,7 +1416,21 @@ impl super::Application {
                 blocks: &mut self.blocks,
                 fog_renderer: &mut self.fog_renderer,
             },
-        )
+        );
+        // Re-enter the ordinary handlers only after DesktopClientContext has
+        // released its Logic/Ui/Net borrows. A local batch also covers calls
+        // released by setClientLoaded, and cannot retain stale actions across
+        // a disconnect/reset or feed unimplemented UI actions back into itself.
+        for action in pending_actions {
+            let action_result = match action {
+                ClientUiAction::Join(command) => self.join_command(command),
+                ClientUiAction::Menu(command) => self.menu_command(command),
+            };
+            if let Err(error) = action_result {
+                self.ui.show_error_message(error.to_string());
+            }
+        }
+        result
     }
 
     fn receive_network_stream(&mut self, stream: Streamable) -> io::Result<()> {
@@ -2290,7 +2314,7 @@ fn receive_client_rpc(
             .menus
             .update(net.active(), net.client(), logic.state.is_game())
             .into_iter()
-            .map(UiAction::MenuCommand),
+            .map(ClientUiAction::Menu),
     );
     match packet.id {
         RpcId::SyncVariable => {
@@ -2443,7 +2467,7 @@ fn receive_client_rpc(
                     .menus
                     .menu_builder(builder)
                     .into_iter()
-                    .map(UiAction::MenuCommand),
+                    .map(ClientUiAction::Menu),
             );
         }
         RpcId::MenuBuilderUpdate => {
@@ -2470,7 +2494,7 @@ fn receive_client_rpc(
                     .menus
                     .hide_menu_builder(id)
                     .into_iter()
-                    .map(UiAction::MenuCommand),
+                    .map(ClientUiAction::Menu),
             );
         }
         RpcId::TextInput | RpcId::TextInput2 => {
@@ -2557,7 +2581,7 @@ fn receive_client_rpc(
                     .join
                     .connect_to(ip, port, &context.ui.bundle)
                     .into_iter()
-                    .map(UiAction::JoinCommand),
+                    .map(ClientUiAction::Join),
             );
         }
         RpcId::EntitySnapshot => {
@@ -2962,7 +2986,7 @@ fn receive_client_rpc(
                         .join
                         .reconnect()
                         .into_iter()
-                        .map(UiAction::JoinCommand),
+                        .map(ClientUiAction::Join),
                 );
             } else if !reason.quiet() {
                 let key = reason.extra_text_key();

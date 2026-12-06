@@ -1,0 +1,16 @@
+{
+  "status": "PARTIAL_FIXTURE_UNSUPPORTED_CONTENT_ERROR_PRECONDITION_NOT_REACHED",
+  "created_utc": "2026-12-06T14:50:27.797097+00:00",
+  "pid": 29264,
+  "exit_code": 0,
+  "reason": "Fixture minGameVersion0 is outdated for nonJava mods (required136), so real loader marksUnsupported and never parses []. No startup content error;actualCustom map list opened. This is not a gatepass or evidence of gateimplementationfailure.",
+  "source_contract": "diagnostic126c-src/crates/mindustry/src/modding/mods.rs:332 is_outdated/335 is_supported",
+  "evidence": {
+    "target\\verification\\native127-ui-routes\\mod-errors\\run.json": "11d2389c9a4618cc71a3531198d870f3cb58d9c6eadf254eb872af18e500bbd9",
+    "target\\verification\\native127-ui-routes\\mod-errors\\input.events": "a7b75d762d81f82afc1b4d06e1f0f7c461cd4be07fcc121a46e67f23280c95fd",
+    "target\\verification\\native127-ui-routes\\mod-errors\\stderr.log": "49ca5124f01b2ffbb984656c8b97432ca516e88d7202ca04c5e7bf17980a0cd7",
+    "target\\verification\\native127-ui-routes\\mod-errors\\startup.png": "537c1bda9a114ac07bade20c4a399e4f160999b6c24c238df35b6867a4300012",
+    "target\\verification\\native127-ui-routes\\mod-errors\\custom-gated.png": "f295e7f03336ef8bec89a08a71937a8647a2bc058cbd1b01c78534bb31c74c60"
+  },
+  "next_action": "Change only privatefixture mod.json minGameVersion to136 and repeat necessarygate route once;originalfixture/run retained."
+}

@@ -1,0 +1,58 @@
+20 move 307.5 262.5
+21 left down
+22 left up
+40 move 652.5 577.5
+41 left down
+42 left up
+65 move 675 350
+66 left down
+67 left up
+210 trace loaded-real-save
+215 move 100 500
+240 key f8 down
+241 key f8 up
+250 text globalThis.s127seed=null; Events.on(EventType.SchematicCreateEvent,e=>{globalThis.s127seed=e.schematic;}); "preview-listener-armed"
+260 key enter down
+261 key enter up
+280 capture D:/MDT/mindustryrust/target/verification/native127-api/run/listener-armed.png
+295 key f8 down
+296 key f8 up
+310 move 753 507
+311 key period down
+320 move 821 543
+325 key period up
+345 capture D:/MDT/mindustryrust/target/verification/native127-api/run/captured-two-buildings.png
+360 move 675 1000
+361 left down
+362 left up
+375 capture D:/MDT/mindustryrust/target/verification/native127-api/run/name-dialog.png
+385 text native127-preview
+395 key enter down
+396 key enter up
+430 capture D:/MDT/mindustryrust/target/verification/native127-api/run/saved-ui.png
+445 key escape down
+446 key escape up
+455 key escape down
+456 key escape up
+465 key f8 down
+466 key f8 up
+480 text (()=>{const s=s127seed,f=s.file,p=s.createSteamPreview("native127"),c=s.createSteamFolder("native127"),b=p.readBytes();return JSON.stringify({sameFile:f===s.file,labelsSame:s.labels===s.labels,type:f.type().name(),sourceExists:f.exists(),preview:p.path(),bytes:p.length(),png:b[0]===-119&&b[1]===80&&b[2]===78&&b[3]===71,copy:c.path(),copyBytes:c.length(),sourceBytes:f.length(),distinct:p!==f});})()
+490 key enter down
+491 key enter up
+515 capture D:/MDT/mindustryrust/target/verification/native127-api/run/preview-result.png
+545 key enter down
+546 key enter up
+560 text (()=>{const f=s127seed.file.sibling("native127-fi.txt");f.writeString("native127-fi",false);const a=f.readString(),c=f.parent().child(f.name()),equal=f.equals(c),same=f===c,removed=f.delete();return "FI "+[a,equal,same,removed,f.exists()].join("|");})()
+570 key enter down
+571 key enter up
+595 capture D:/MDT/mindustryrust/target/verification/native127-api/run/fi-result.png
+625 key enter down
+626 key enter up
+640 text (()=>{const s=Vars.content.planet("serpulo").sectors.get(0),info=s.info,oldMap=info.export,oldItems=info.items,oldImported=info.lastImported,originalSize=oldMap.size;let checks;try{const m=oldMap.copy();m.clear();const stat=new SectorInfo.ExportStat();stat.mean=3.5;m.put(Items.copper,stat);info.export=m;const mapShared=s.info.export===m&&s.info.export.get(Items.copper)===stat;const retained=info.export;info.export=oldMap;stat.counter=4;const detachedMap=retained.get(Items.copper)===stat&&retained.get(Items.copper).counter===4;const a=new ItemSeq(),b=new ItemSeq();info.items=a;info.lastImported=b;a.add(Items.copper,7);b.add(Items.lead,2);const itemsShared=s.info.items===a&&s.info.items.get(Items.copper)===7,importsShared=s.info.lastImported===b&&s.info.lastImported.get(Items.lead)===2;const heldItems=info.items,heldImported=info.lastImported;info.items=oldItems;info.lastImported=oldImported;a.add(Items.copper,1);b.add(Items.lead,1);const detachedItems=heldItems===a&&heldItems.get(Items.copper)===8,detachedImported=heldImported===b&&heldImported.get(Items.lead)===3;const it=retained.entries(),entry=it.next(),heldStat=entry.value;it.remove();heldStat.mean=5.5;const removed=retained.size===0&&retained.get(Items.copper)===null,entryRetained=entry.value===stat&&heldStat===stat&&stat.mean===5.5;checks=[mapShared,detachedMap,itemsShared,importsShared,detachedItems,detachedImported,removed,entryRetained];}finally{info.export=oldMap;info.items=oldItems;info.lastImported=oldImported;}const restored=s.info.export===oldMap&&s.info.items===oldItems&&s.info.lastImported===oldImported&&oldMap.size===originalSize;return "SECTOR_NESTED "+checks.concat([restored]).join(" ");})()
+650 key enter down
+651 key enter up
+675 capture D:/MDT/mindustryrust/target/verification/native127-api/run/sector-result.png
+700 key f8 down
+701 key f8 up
+720 capture D:/MDT/mindustryrust/target/verification/native127-api/run/world-after-api.png
+725 trace final-world

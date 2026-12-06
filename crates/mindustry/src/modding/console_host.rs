@@ -36,6 +36,10 @@ pub enum HostObject {
     EventClass(&'static str),
     FloorChange(crate::game::event_type::TileFloorChangeEvent),
     OverlayChange(crate::game::event_type::TileOverlayChangeEvent),
+    FiClass,
+    Fi(crate::arc::files::Fi),
+    FileTypeClass,
+    FileType(crate::arc::files::FileType),
     SchematicClass,
     SchematicTileClass,
     SchematicCollection(super::console_schematic_collections::SchematicCollectionObject),
@@ -97,6 +101,8 @@ impl HostObject {
             Self::EventField(v) => v.identity_key(),
             Self::Bullet(v) => format!("bullet:{}", v.allocation_id()),
             Self::CommandPosition(v) => format!("vec2:{}", std::rc::Rc::as_ptr(v) as usize),
+            Self::Fi(v) => format!("fi:{}", v.allocation_id()),
+            Self::FileType(v) => format!("filetype:{}", v.as_str()),
             Self::ItemSeqIterator(v) => v.identity_key(),
             Self::Json(v) => v.identity_key(),
             Self::JsonWriter(v) => v.identity_key(),
@@ -161,6 +167,8 @@ impl HostObject {
             Self::EventClass(name) => super::console_event_objects::class_full_name(name).unwrap(),
             Self::FloorChange(_) => "mindustry.game.EventType.TileFloorChangeEvent",
             Self::OverlayChange(_) => "mindustry.game.EventType.TileOverlayChangeEvent",
+            Self::FiClass | Self::Fi(_) => "arc.files.Fi",
+            Self::FileTypeClass | Self::FileType(_) => "arc.Files.FileType",
             Self::ItemSeqIterator(v) => v.class_name(),
             Self::JsonClass | Self::Json(_) => "arc.util.serialization.Json",
             Self::JsonWriterClass | Self::JsonWriter(_) => "arc.util.serialization.JsonWriter",
@@ -227,6 +235,7 @@ impl HostObject {
             Self::EventTypeClass => &["Trigger", "TileFloorChangeEvent", "TileOverlayChangeEvent"],
             Self::FloorChange(_) => &["tile", "previous", "floor"],
             Self::OverlayChange(_) => &["tile", "previous", "overlay"],
+            Self::FileTypeClass => super::console_fi_host::FILE_TYPE_FIELDS,
             Self::JsonWriterClass => &["OutputType"],
             Self::JsonOutputTypeClass => &["json", "javascript", "minimal"],
             Self::JsonValueClass => super::console_json_value::class_fields(),
@@ -366,6 +375,10 @@ impl HostObject {
             Self::Bullet(_) => &["rotation", "isAdded"],
             Self::Events => &["__run", "__on", "__remove", "__clear", "__fire"],
             Self::Trigger(_) => &["name", "ordinal"],
+            Self::FiClass => &["<init>", "get"],
+            Self::Fi(_) => super::console_fi_host::FI_METHODS,
+            Self::FileTypeClass => &["values", "valueOf"],
+            Self::FileType(_) => &["name", "ordinal", "toString"],
             Self::ItemSeqIterator(v) => v.methods(),
             Self::JsonClass | Self::JsonWriterClass | Self::StringWriterClass | Self::JsonReaderClass => &["<init>"],
             Self::Json(v) => v.methods(),
@@ -533,6 +546,7 @@ pub(super) struct ScriptRuntimeServices<'a> {
     pub registry: &'a crate::content::ContentRegistry,
     pub schematics: Option<&'a mut crate::game::SchematicsLibrary>,
     pub schematic_errors: Option<&'a mut crate::ui::notifications::ErrorMessage>,
+    pub schematic_preview: Option<&'a mut dyn crate::graphics::schematic_renderer::SchematicPreviewHost>,
     pub planets: &'a mut [crate::type_::Planet],
     pub presets: &'a [crate::type_::SectorPreset],
     pub universe: &'a crate::game::Universe,
@@ -623,6 +637,8 @@ impl ConsoleRuntime<'_, '_> {
                 registry: self.services.registry,
                 schematics: self.services.schematics.as_deref_mut(),
                 schematic_errors: self.services.schematic_errors.as_deref_mut(),
+                schematic_preview: self.services.marker_graphics.as_mut()
+                    .map(|graphics| graphics.schematic_previews()),
                 planets: self.services.planets,
                 presets: self.services.presets,
                 universe: &*self.services.universe,
@@ -835,7 +851,11 @@ impl HostRuntime for CanonicalRuntime<'_> {
             "JsonValue" => HostObject::JsonValueClass,
             "JsonReader" => HostObject::JsonReaderClass,
             "ItemSeq" => HostObject::ItemSeqClass,
+            "SectorInfo" => HostObject::SectorChild(super::console_sector_children::SectorChildObject::InfoClass),
+            "ExportStat" => HostObject::SectorChild(super::console_sector_children::SectorChildObject::ExportStatClass),
             "Schematic" => HostObject::SchematicClass,
+            "Fi" => HostObject::FiClass,
+            "FileType" => HostObject::FileTypeClass,
             "ItemStack" => HostObject::ItemStackClass,
             "Vars" => HostObject::Vars,
             "Core" => HostObject::Core,
@@ -856,6 +876,7 @@ impl HostRuntime for CanonicalRuntime<'_> {
         use HostObject::*;
         Ok(match receiver {
             RuleCollection(value) => value.get(name)?,
+            FileTypeClass => super::console_fi_host::type_field(name)?,
             SchematicClass if name == "Stile" => object(SchematicTileClass),
             SchematicCollection(value) => value.get(name)?,
             SchematicTile(value) => super::console_schematic_collections::tile_get(value, name)?,
@@ -1209,6 +1230,8 @@ impl HostRuntime for CanonicalRuntime<'_> {
                 }
                 Ok(nullable(self.logic.units.unit_ref(*value.borrow()), Unit))
             }
+            FiClass | Fi(_) | FileTypeClass | FileType(_) =>
+                super::console_fi_host::call(receiver, name, args),
             SchematicClass | SchematicTileClass => self.schematic_class_call(receiver, name, args),
             SchematicCollection(value) => value.call(name, args),
             SchematicTile(value) => super::console_schematic_collections::tile_call(value, name, args),
@@ -1404,6 +1427,10 @@ impl CanonicalRuntime<'_> {
         use crate::arc::util::floating_decimal::float_to_java_string;
         use HostObject::*;
         Ok(match receiver {
+            Fi(value) => value.path_string(),
+            FiClass => "arc.files.Fi".into(),
+            FileType(value) => value.as_str().into(),
+            FileTypeClass => "arc.Files$FileType".into(),
             ItemSeqIterator(value) => value.display_string(),
             Json(value) => value.display_string(),
             JsonWriter(value) => value.display_string(),

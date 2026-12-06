@@ -302,7 +302,7 @@ impl Universe {
                 for sector in &mut planets[planet_id].sectors {
                 let sector = &mut *sector.borrow_mut();
                     if sector.has_base(state) && !sector.is_being_played(state, network_client) {
-                        sector.info.borrow_mut().last_imported.clear();
+                        sector.info.borrow().last_imported.borrow_mut().clear();
                     }
                 }
                 for source_id in 0..planets[planet_id].sectors.len() {
@@ -323,8 +323,8 @@ impl Universe {
                         continue;
                     }
                     let mut items = ItemSeq::new(registry.count(ContentType::Item));
-                    for (&item, stat) in &source.info.borrow().export {
-                        items.add(item, (stat.mean * new_seconds_passed as f32) as i32);
+                    for (item, stat) in &*source.info.borrow().export.borrow() {
+                        items.add(item.id(), (stat.borrow().mean * new_seconds_passed as f32) as i32);
                     }
                     drop(source_borrow);
                     let mut destination_borrow = planets[planet_id].sectors[destination.id as usize].borrow_mut();
@@ -339,7 +339,7 @@ impl Universe {
                         settings,
                         registry,
                     )?;
-                    destination.info.borrow_mut().last_imported.add_seq(&items, &world.items);
+                    destination.info.borrow().last_imported.borrow_mut().add_seq(&items, &world.items);
                 }
             }
             for index in 0..planets[planet_id].sectors.len() {
@@ -367,32 +367,34 @@ impl Universe {
                 }
                 sector.info.borrow_mut().minutes_captured += Self::TURN_DURATION / 60.0 / 60.0;
                 if !sector.is_being_played(state, network_client) {
-                    let mut info_borrow = sector.info.borrow_mut();
-                    let info = &mut *info_borrow;
-                    for (&item, stat) in &info.production {
-                        let amount = (stat.mean * new_seconds_passed as f32) as i32;
-                        info.items.add(
-                            item,
-                            amount.min(
-                                info.storage_capacity
-                                    .wrapping_sub(info.items.get(item)),
-                            ),
-                        );
+                    let info = sector.info.borrow();
+                    for (item, stat) in &*info.production.borrow() {
+                        let amount = (stat.borrow().mean * new_seconds_passed as f32) as i32;
+                        let mut stored = info.items.borrow_mut();
+                        let available = info.storage_capacity.wrapping_sub(stored.get(item.id()));
+                        stored.add(item.id(), amount.min(available));
                     }
                     if legacy {
-                        for (&item, stat) in &mut info.export {
-                            if info.items.get(item) <= 0
-                                && info.production.entry(item).or_default().mean < 0.0
-                                && stat.mean > 0.0
-                            {
-                                stat.mean = (info.last_imported.get(item) as f32
-                                    / new_seconds_passed as f32)
-                                    .min(stat.mean);
+                        for (item, stat) in &*info.export.borrow() {
+                            if info.items.borrow().get(item.id()) <= 0 {
+                                // The Java get(key, provider) may read the same
+                                // map being traversed by export.each.
+                                let existing = info.production.borrow().get(item).cloned();
+                                let produced = match existing {
+                                    Some(value) => value,
+                                    None => info.production.borrow_mut().entry(item.clone())
+                                        .or_insert_with(super::ExportStatRef::default).clone(),
+                                };
+                                if produced.borrow().mean < 0.0 && stat.borrow().mean > 0.0 {
+                                    let imported = info.last_imported.borrow().get(item.id()) as f32;
+                                    let mut stat = stat.borrow_mut();
+                                    stat.mean = (imported / new_seconds_passed as f32).min(stat.mean);
+                                }
                             }
                         }
                     }
-                    info.items.check_negative();
-                    drop(info_borrow);
+                    info.items.borrow_mut().check_negative();
+                    drop(info);
                     save_info(sector, registry, settings, &world.blocks, &world.items)?;
                 }
                 drop(sector_borrow);

@@ -22,3 +22,5 @@ pub use binding::{Binding, BindingValue, InputState, Key, KeyBindings};
 pub use place_mode::PlaceMode;
 pub use input_handler::InputHandler;
 pub use desktop_input::{DesktopInput,DesktopInputEvent};
+
+pub mod command_panel_runtime;

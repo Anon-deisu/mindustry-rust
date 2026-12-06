@@ -1652,7 +1652,10 @@ impl Ui {
         }
         let mut actions = self.menu.input(event);
         actions.retain(|action| {
-            if *action == UiAction::About {
+            if *action == UiAction::ModContentError {
+                self.show_info("@mod.noerrorplay");
+                false
+            } else if *action == UiAction::About {
                 self.about.ios = self.menu.platform.ios;
                 self.about.steam = self.menu.platform.steam;
                 self.about.show();

@@ -356,9 +356,10 @@ impl<S: GameService> ServiceRuntime<S> {
             for sector in &planet.sectors {
                 let sector = &*sector.borrow();
                 if sector.has_base(state) {
-                    for value in sector.info.borrow().production.values() {
-                        if value.mean > 0.0 {
-                            production += value.mean * 60.0;
+                    for value in sector.info.borrow().production.borrow().values() {
+                        let mean = value.borrow().mean;
+                        if mean > 0.0 {
+                            production += mean * 60.0;
                         }
                     }
                     items = items.wrapping_add(
