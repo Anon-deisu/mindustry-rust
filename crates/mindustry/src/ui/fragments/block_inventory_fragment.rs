@@ -144,7 +144,7 @@ impl BlockInventoryFragment {
             return false;
         }
         let unit = player.unit(world, units).unwrap();
-        let definition = units.unit_type(unit.type_id);
+        let definition = units.resolve_unit_type(unit.type_ref());
         unit.accepts_item(item, definition)
             && (player.x - build.x).powi(2) + (player.y - build.y).powi(2)
                 <= Self::ITEM_TRANSFER_RANGE.powi(2)
@@ -182,7 +182,7 @@ impl BlockInventoryFragment {
         let item = self.last_item.unwrap();
         let player = frame.players.resolve_handle(player_handle);
         let unit = player.unit(world, units).unwrap();
-        let amount = requested.min(unit.max_accepted(item, units.unit_type(unit.type_id)));
+        let amount = requested.min(unit.max_accepted(item, units.resolve_unit_type(unit.type_ref())));
         if amount > 0 {
             handler.request_item_ref(
                 world,

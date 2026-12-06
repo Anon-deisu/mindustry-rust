@@ -49,6 +49,83 @@ pub enum LInstruction {
         value: VarRef,
         params: [VarRef; 4],
     },
+    Query {
+        shape: super::QueryShape,
+        kind: super::QueryType,
+        team: VarRef,
+        x: VarRef,
+        y: VarRef,
+        width: VarRef,
+        height: VarRef,
+    },
+    SetProp {
+        property: VarRef,
+        of: VarRef,
+        value: VarRef,
+    },
+    SpawnBullet {
+        result: VarRef,
+        from: VarRef,
+        weapon: VarRef,
+        x: VarRef,
+        y: VarRef,
+        rotation: VarRef,
+        team: VarRef,
+        owner: VarRef,
+        damage: VarRef,
+        velocity_scl: VarRef,
+        life_scl: VarRef,
+        aim_x: VarRef,
+        aim_y: VarRef,
+    },
+    WeatherSense {
+        result: VarRef,
+        weather: VarRef,
+    },
+    WeatherSet {
+        weather: VarRef,
+        state: VarRef,
+    },
+    Sync {
+        variable: VarRef,
+    },
+    ClientData {
+        channel: VarRef,
+        value: VarRef,
+        reliable: VarRef,
+    },
+    PlaySound {
+        positional: bool,
+        id: VarRef,
+        volume: VarRef,
+        pitch: VarRef,
+        pan: VarRef,
+        x: VarRef,
+        y: VarRef,
+        limit: VarRef,
+    },
+    PlayMusic {
+        name: VarRef,
+        interrupt: VarRef,
+    },
+    Message {
+        kind: super::MessageType,
+        duration: VarRef,
+        success: VarRef,
+    },
+    LocalePrint { name: VarRef },
+    SetMarker {
+        kind: super::LMarkerControl,
+        id: VarRef,
+        params: [VarRef; 3],
+    },
+    MakeMarker {
+        kind: String,
+        id: VarRef,
+        x: VarRef,
+        y: VarRef,
+        replace: VarRef,
+    },
     Fetch {
         kind: super::FetchType,
         result: VarRef,
@@ -231,6 +308,91 @@ pub trait LogicHost {
         value: &VarRef,
         params: &[VarRef; 4],
     ) -> std::io::Result<()>;
+    fn query(
+        &mut self,
+        kind: super::QueryType,
+        team: Option<TeamId>,
+        rect: crate::arc::math::geom::Rect,
+        circle: Option<(f32, f32, f32)>,
+        result: &Rc<super::l_var::LogicSequence>,
+    );
+    fn set_prop(
+        &mut self,
+        property: &VarRef,
+        of: &VarRef,
+        value: &VarRef,
+    ) -> Result<(), LogicExecutionError>;
+    fn spawn_bullet(
+        &mut self,
+        result: &VarRef,
+        from: &VarRef,
+        weapon: &VarRef,
+        x: &VarRef,
+        y: &VarRef,
+        rotation: &VarRef,
+        team: &VarRef,
+        owner: &VarRef,
+        damage: &VarRef,
+        velocity_scl: &VarRef,
+        life_scl: &VarRef,
+        aim_x: &VarRef,
+        aim_y: &VarRef,
+    ) -> Result<(), LogicExecutionError>;
+    fn weather_sense(&mut self, weather: &VarRef, result: &VarRef);
+    fn weather_set(&mut self, weather: &VarRef, state: &VarRef) -> Result<(), LogicExecutionError>;
+    fn allow_logic_data(&self) -> bool;
+    fn sync_variable(
+        &mut self,
+        processor: &BuildingRef,
+        variable: &VarRef,
+    ) -> Result<(), LogicExecutionError>;
+    fn client_data(
+        &mut self,
+        channel: &VarRef,
+        value: &VarRef,
+        reliable: &VarRef,
+    ) -> Result<(), LogicExecutionError>;
+    fn play_sound(
+        &mut self,
+        positional: bool,
+        id: &VarRef,
+        volume: &VarRef,
+        pitch: &VarRef,
+        pan: &VarRef,
+        x: &VarRef,
+        y: &VarRef,
+        limit: &VarRef,
+    ) -> Result<(), LogicExecutionError>;
+    fn play_music(
+        &mut self,
+        name: &VarRef,
+        interrupt: &VarRef,
+    ) -> Result<(), LogicExecutionError>;
+    /// Returns false only while the original UI message slot is occupied.
+    /// The busy branch preserves the processor's text buffer for its retry.
+    fn flush_message(
+        &mut self,
+        kind: super::MessageType,
+        duration: &VarRef,
+        text_buffer: &mut Vec<u16>,
+    ) -> Result<bool, LogicExecutionError>;
+    fn is_wait_variable(&self, variable: &VarRef) -> bool;
+    fn localized_map_text(&self, name: &[u16]) -> Vec<u16>;
+    fn set_marker(
+        &mut self,
+        kind: super::LMarkerControl,
+        id: &VarRef,
+        params: &[VarRef; 3],
+        text_buffer: &mut Vec<u16>,
+    ) -> Result<(), LogicExecutionError>;
+    fn make_marker(
+        &mut self,
+        kind: &str,
+        id: &VarRef,
+        x: &VarRef,
+        y: &VarRef,
+        replace: &VarRef,
+    ) -> Result<(), LogicExecutionError>;
     fn fetch(
         &mut self,
         kind: super::FetchType,
@@ -239,7 +401,7 @@ pub trait LogicHost {
         extra: Option<&LogicObject>,
         result: &mut LVar,
     );
-    fn status(&mut self, clear: bool, effect: &VarRef, unit: &VarRef, duration: &VarRef);
+    fn status(&mut self, clear: bool, effect: &VarRef, unit: &VarRef, duration: &VarRef) -> Result<(), LogicExecutionError>;
     fn effect(&mut self, effect: i32, x: f32, y: f32, rotation: f32, color: Color, data: Option<LogicObject>);
     fn set_objective_flag(&mut self, name: &[u16], value: bool) -> Result<(), LogicExecutionError>;
     fn unit_locate(
@@ -344,7 +506,7 @@ impl LExecutor {
         host: &mut dyn LogicHost,
         delta: f32,
     ) -> Result<Self, super::LogicError> {
-        let assembler = LAssembler::assemble(code, true, globals)?;
+        let assembler = LAssembler::assemble(code, true, globals, host.allow_logic_data())?;
         let mut executor = Self::load(assembler, 0);
         for _ in 1..max_instructions {
             let counter = executor.counter.borrow().numval;
@@ -467,6 +629,114 @@ impl LExecutor {
             LInstruction::SetRule { rule, value, params } => {
                 host.set_rule(rule, &value, &params)?;
             }
+            LInstruction::Query { shape, kind, team, x, y, width, height } => {
+                let Some(query_result) = self.query_result.as_ref() else {
+                    return Ok(());
+                };
+                let previous = match query_result.borrow().obj() {
+                    Some(LogicObject::Sequence(sequence)) => Some(sequence.clone()),
+                    _ => None,
+                };
+                let results = match previous {
+                    Some(sequence) => sequence,
+                    None => {
+                        let sequence = Rc::new(super::l_var::LogicSequence {
+                            ordered: false,
+                            items: RefCell::new(Vec::new()),
+                        });
+                        query_result.borrow_mut().setconst(Some(LogicObject::Sequence(sequence.clone())));
+                        sequence
+                    }
+                };
+                let x = x.borrow().numf_world();
+                let y = y.borrow().numf_world();
+                let width = width.borrow().numf_world();
+                let height = height.borrow().numf_world();
+                let (rect, circle) = if shape == super::QueryShape::Circle {
+                    (
+                        crate::arc::math::geom::Rect::new(x - width, y - width, width * 2.0, width * 2.0),
+                        Some((x, y, width)),
+                    )
+                } else {
+                    (crate::arc::math::geom::Rect::new(x, y, width, height), None)
+                };
+                results.items.borrow_mut().clear();
+                let team = team.borrow().team();
+                host.query(kind, team, rect, circle, &results);
+            }
+            LInstruction::SetProp { property, of, value } => {
+                host.set_prop(&property, &of, &value)?;
+            }
+            LInstruction::SpawnBullet {
+                result, from, weapon, x, y, rotation, team, owner, damage,
+                velocity_scl, life_scl, aim_x, aim_y,
+            } => {
+                host.spawn_bullet(
+                    &result, &from, &weapon, &x, &y, &rotation, &team, &owner,
+                    &damage, &velocity_scl, &life_scl, &aim_x, &aim_y,
+                )?;
+            }
+            LInstruction::WeatherSense { result, weather } => {
+                host.weather_sense(&weather, &result);
+            }
+            LInstruction::WeatherSet { weather, state } => {
+                host.weather_set(&weather, &state)?;
+            }
+            LInstruction::Sync { variable } => {
+                use crate::arc::util::Time;
+                if !variable.borrow().constant
+                    && {
+                        let sync_time = variable.borrow().sync_time;
+                        Time::millis().wrapping_sub(sync_time) > 1000 / 20
+                    }
+                    && self.processor.is_some()
+                {
+                    variable.borrow_mut().sync_time = Time::millis();
+                    host.sync_variable(self.processor.as_ref().unwrap(), &variable)?;
+                }
+            }
+            LInstruction::ClientData { channel, value, reliable } => {
+                host.client_data(&channel, &value, &reliable)?;
+            }
+            LInstruction::PlaySound { positional, id, volume, pitch, pan, x, y, limit } => {
+                host.play_sound(positional, &id, &volume, &pitch, &pan, &x, &y, &limit)?;
+            }
+            LInstruction::PlayMusic { name, interrupt } => {
+                host.play_music(&name, &interrupt)?;
+            }
+            LInstruction::Message { kind, duration, success } => {
+                // This assignment precedes all parameter reads, including aliases
+                // of duration and @wait, exactly as FlushMessageI.run.
+                success.borrow_mut().setnum(1.0);
+                if !host.flush_message(kind, &duration, &mut self.text_buffer)? {
+                    if host.is_wait_variable(&success) {
+                        self.counter.borrow_mut().numval -= 1.0;
+                        self.yield_now = true;
+                    } else {
+                        success.borrow_mut().setnum(0.0);
+                    }
+                }
+            }
+            LInstruction::LocalePrint { name } => {
+                if self.text_buffer.len() >= Self::MAX_TEXT_BUFFER {
+                    return Ok(());
+                }
+                let name = {
+                    let name = name.borrow();
+                    if !name.isobj {
+                        return Ok(());
+                    }
+                    print_value(&name, host)
+                };
+                // LocalePrintI appends the whole property after its one limit test.
+                self.text_buffer.extend(host.localized_map_text(&name));
+            }
+            LInstruction::SetMarker { kind, id, params } => {
+                host.set_marker(kind, &id, &params, &mut self.text_buffer)?;
+            }
+            LInstruction::MakeMarker { kind, id, x, y, replace } => {
+                host.make_marker(&kind, &id, &x, &y, &replace)?;
+            }
             LInstruction::Fetch { kind, result, team, index, extra } => {
                 let index = index.borrow().numi();
                 let team = team.borrow().team();
@@ -483,7 +753,7 @@ impl LExecutor {
                 host.fetch(kind, team, index, extra.as_ref(), &mut result.borrow_mut());
             }
             LInstruction::Status { clear, effect, unit, duration } => {
-                host.status(clear, &effect, &unit, &duration);
+                host.status(clear, &effect, &unit, &duration)?;
             }
             LInstruction::Effect { effect, x, y, rotation, color, data } => {
                 if let Some(effect) = effect {
@@ -727,7 +997,7 @@ impl LExecutor {
                         let result = if address < 0 {
                             None
                         } else {
-                            value.get(address as usize).cloned().flatten()
+                            value.items.borrow().get(address as usize).cloned().flatten()
                         };
                         output.borrow_mut().setobj(result);
                     }
@@ -764,7 +1034,7 @@ impl LExecutor {
                 ) {
                     let size = match &target {
                         Some(LogicObject::String(text)) => Some(text.len()),
-                        Some(LogicObject::Sequence(seq)) => Some(seq.len()),
+                        Some(LogicObject::Sequence(seq)) => Some(seq.items.borrow().len()),
                         _ => None,
                     };
                     if let Some(size) = size {
@@ -888,6 +1158,15 @@ impl LExecutor {
                     // DisplayCmd is the source's numeric graphics protocol.
                     Some(LogicObject::Block(reference)) => {
                         (reference.id() as i32) << 5 | crate::ctype::ContentType::Block as i32
+                    }
+                    Some(LogicObject::TeamEntry(reference)) => {
+                        (reference.id() as i32) << 5 | crate::ctype::ContentType::Team as i32
+                    }
+                    Some(LogicObject::Weather(reference)) => {
+                        (reference.id() as i32) << 5 | crate::ctype::ContentType::Weather as i32
+                    }
+                    Some(LogicObject::UnitType(reference)) => {
+                        (reference.id() as i32) << 5 | crate::ctype::ContentType::Unit as i32
                     }
                     Some(LogicObject::Content { kind, id }) => {
                         (*id as i32) << 5 | (*kind as i32 & 31)

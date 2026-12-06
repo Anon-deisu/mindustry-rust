@@ -469,7 +469,7 @@ impl FogControl {
             let mut unit_events = Vec::new();
             for reference in &team_data.units {
                 let unit = units.resolve_ref(world, reference, None);
-                let radius = units.unit_type(unit.type_id).fog_radius;
+                let radius = units.resolve_unit_type(unit.type_ref()).fog_radius;
                 if radius <= 0.0 {
                     continue;
                 }

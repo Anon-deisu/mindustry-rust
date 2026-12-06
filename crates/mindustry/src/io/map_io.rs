@@ -324,24 +324,26 @@ pub fn load_map(
     file: &Path,
     world: &mut World,
     registry: &ContentRegistry,
+    weathers: &[crate::type_::Weather],
     combat: &mut CombatWorld,
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
 ) -> io::Result<Map> {
-    load_map_with(file, world, registry, None, combat, access, frame)
+    load_map_with(file, world, registry, weathers, None, combat, access, frame)
 }
 /// FilterContext supplies its post-load work here; editor loads pass no hook.
 pub fn load_map_with(
     file: &Path,
     world: &mut World,
     registry: &ContentRegistry,
+    weathers: &[crate::type_::Weather],
     before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
     combat: &mut CombatWorld,
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
 ) -> io::Result<Map> {
     load_map_context(
-        file, world, registry, before_end, true, combat, access, frame,
+        file, world, registry, weathers, before_end, true, combat, access, frame,
     )
 }
 
@@ -350,6 +352,7 @@ pub fn load_map_context(
     file: &Path,
     world: &mut World,
     registry: &ContentRegistry,
+    weathers: &[crate::type_::Weather],
     before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
     finish_load: bool,
     combat: &mut CombatWorld,
@@ -361,6 +364,7 @@ pub fn load_map_context(
         file,
         world,
         registry,
+        weathers,
         &document,
         before_end,
         finish_load,
@@ -384,7 +388,7 @@ pub struct MapPatchContext<'a> {
     pub random_uuid: &'a mut dyn FnMut() -> String,
     pub planet: Option<&'a str>,
     pub block_post_init: &'a mut crate::modding::data_patcher::BlockPostInit<'a>,
-    pub effect_reader: &'a dyn Fn(&crate::io::json_reader::Jval, &mut Vec<String>) -> Result<String, String>,
+    pub effect_reader: &'a crate::modding::declared_assets::EffectReader<'a>,
     pub sounds: crate::modding::declared_sounds::DeclaredSounds,
     pub runtime: Option<&'a mut dyn crate::modding::data_manager::DataAssetRuntime>,
     /// Runtime loads dispatch the original synchronous, mutable-asset event here.
@@ -397,6 +401,7 @@ pub fn load_map_patched(
     file: &Path,
     world: &mut World,
     registry: &mut ContentRegistry,
+    weathers: &[crate::type_::Weather],
     context: MapPatchContext<'_>,
     before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
     finish_load: bool,
@@ -410,6 +415,7 @@ pub fn load_map_patched(
         file,
         world,
         registry,
+        weathers,
         &document,
         before_end,
         finish_load,
@@ -495,14 +501,15 @@ pub fn apply_document_patches(
 
 pub struct MapEntityContext<'a> {
     pub units: &'a mut crate::entities::UnitWorld,
-    pub rules: &'a crate::game::Rules,
+    pub lifecycle: &'a mut dyn super::entity_save::EntityReadLifecycle,
+    pub weathers: &'a [crate::type_::Weather],
     pub header: &'a ContentHeader,
     pub time: f32,
     pub read_buildings: Option<&'a mut Vec<crate::world::building_ref::BuildingRef>>,
 }
 
 /// SaveReadState's map-to-entities phase retains only mapper, clock and object
-/// identities. Rules and unit content are borrowed after each synchronous created().
+/// identities. Rules and unit content are borrowed through the actual frame after each synchronous created().
 pub struct MapReadState<'a> {
     pub header: &'a ContentHeader,
     pub time: f32,
@@ -513,6 +520,7 @@ pub fn install_document(
     file: &Path,
     world: &mut World,
     registry: &ContentRegistry,
+    weathers: &[crate::type_::Weather],
     document: &save_io::SaveDocument,
     before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
     finish_load: bool,
@@ -533,6 +541,7 @@ pub fn install_document(
         frame.state.rules = super::json_io::read::<crate::game::Rules>(
             map.tags.get("rules").map_or("{}", String::as_str),
             registry,
+            &crate::io::json_io::JsonReadContext { building: &|position| world.current_build_ref(position), marker_textures: frame.services.marker_textures, unit_internal: &|reference| access.world.resolve_unit_type(reference).internal },
         )
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     }
@@ -561,6 +570,7 @@ pub fn install_document(
         Some(before_end) => install_stored_map(
             world,
             registry,
+            weathers,
             &header,
             &stored,
             document.version,
@@ -574,6 +584,7 @@ pub fn install_document(
         None => install_stored_map(
             world,
             registry,
+            weathers,
             &header,
             &stored,
             document.version,
@@ -593,6 +604,7 @@ pub fn install_document(
 pub fn install_stored_map(
     world: &mut World,
     registry: &ContentRegistry,
+    weathers: &[crate::type_::Weather],
     header: &ContentHeader,
     stored: &StoredMap,
     version: i32,
@@ -657,7 +669,8 @@ pub fn install_stored_map(
                 let mut input = Reads::new(saved.data.as_slice());
                 let mut entity_context = MapEntityContext {
                     units: &mut *access.world,
-                    rules: &frame.state.rules,
+                    lifecycle: &mut *frame,
+                    weathers,
                     header,
                     time: entities.as_ref().map_or(world.time, |context| context.time),
                     read_buildings: None,
@@ -667,11 +680,10 @@ pub fn install_stored_map(
                     world,
                     registry,
                     header,
-                    &frame.state.rules,
                     id,
                     saved.revision,
                     version <= 3,
-                    Some(&mut entity_context),
+                    &mut entity_context,
                 )?;
                 if input.position() as usize != saved.data.len() {
                     return Err(io::Error::new(

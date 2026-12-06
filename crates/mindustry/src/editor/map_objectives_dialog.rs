@@ -85,16 +85,16 @@ impl MapObjectivesDialog {
         let target=self.logic_target.take().unwrap();
         if let Some(code)=code { self.fields.accept_logic(&mut target.borrow_mut(),code); }
     }
-    pub fn receive_clipboard_all(&mut self,text:&str,registry:&ContentRegistry)->io::Result<()> {
+    pub fn receive_clipboard_all(&mut self,text:&str,registry:&ContentRegistry, read: &crate::io::json_io::JsonReadContext<'_>)->io::Result<()> {
         self.page=Page::Canvas;
         let value=crate::io::json_reader::parse(text).map_err(io::Error::other)?;
-        let objectives=MapObjectives::from_json(&value,registry).map_err(io::Error::other)?;
+        let objectives=MapObjectives::from_json(&value,registry,read).map_err(io::Error::other)?;
         self.canvas.rebuild(objectives.into_all());
         Ok(())
     }
-    pub fn receive_clipboard_one(&mut self,text:&str,registry:&ContentRegistry)->io::Result<()> {
+    pub fn receive_clipboard_one(&mut self,text:&str,registry:&ContentRegistry, read: &crate::io::json_io::JsonReadContext<'_>)->io::Result<()> {
         let value=crate::io::json_reader::parse(text).map_err(io::Error::other)?;
-        if let Some(objective)=MapObjective::from_clipboard_json(&value,registry).map_err(io::Error::other)? {
+        if let Some(objective)=MapObjective::from_clipboard_json(&value,registry,read).map_err(io::Error::other)? {
             self.canvas.paste_at_pointer(ObjectiveRef::new(objective));
         }
         Ok(())
@@ -259,7 +259,7 @@ impl MapObjectivesDialog {
         }
         list.reset();
     }
-    pub fn input(&mut self,event:UiInput,bundle:&Bundle,metrics:&impl TextMetrics,context:&DatabaseContext<'_>)
+    pub fn input(&mut self,event:UiInput,bundle:&Bundle,metrics:&impl TextMetrics,context:&DatabaseContext<'_>, textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>)
         ->io::Result<Vec<MapObjectivesCommand>> {
         if self.fields.shown {
             let target=self.field_target.as_ref().unwrap().clone();
@@ -313,7 +313,7 @@ impl MapObjectivesDialog {
                 match key {
                     TextFieldKey::C=>{
                         if let Some(index)=self.canvas.copy_target() {
-                            let json=self.canvas.objectives[index].borrow().to_clipboard_json(context.registry, &context.logic.world.blocks).map_err(io::Error::other)?;
+                            let json=self.canvas.objectives[index].borrow().to_clipboard_json(context.registry, &context.logic.world.blocks, &|reference| context.logic.world.resolve_building_ref(&context.logic.units, reference, None).tile).map_err(io::Error::other)?;
                             return Ok(vec![MapObjectivesCommand::Copy(json.to_string())]);
                         }
                         return Ok(Vec::new());
@@ -331,14 +331,14 @@ impl MapObjectivesDialog {
             self.shown=false;return Ok(vec![MapObjectivesCommand::Closed]);
         }
         if event==UiInput::KeyEnter && self.page==Page::ConfirmClear {
-            return self.activate(Hit::Confirm,context.registry, &context.logic.world.blocks);
+            return self.activate(Hit::Confirm,context.registry, &context.logic.world.blocks, &|reference| context.logic.world.resolve_building_ref(&context.logic.units, reference, None).tile, &crate::io::json_io::JsonReadContext { building: &|position| context.logic.world.current_build_ref(position), marker_textures: textures, unit_internal: &|reference| context.logic.units.resolve_unit_type(reference).internal });
         }
         let hit=self.buttons().into_iter().find(|(hit,r,_,enabled)|*enabled && r.contains(self.frame.pointer[0],self.frame.pointer[1]) && (!matches!(hit,Hit::Type(_)) || self.add_pane().contains(self.frame.pointer[0],self.frame.pointer[1]))).map(|(hit,_,_,_)|hit);
         match event {
             UiInput::PointerDown if hit.is_some()=>{ self.pressed=hit;return Ok(Vec::new()); }
             UiInput::PointerUp if self.pressed.is_some()=>{
                 let pressed=self.pressed.take();
-                if hit==pressed { return self.activate(hit.unwrap(),context.registry, &context.logic.world.blocks); }
+                if hit==pressed { return self.activate(hit.unwrap(),context.registry, &context.logic.world.blocks, &|reference| context.logic.world.resolve_building_ref(&context.logic.units, reference, None).tile, &crate::io::json_io::JsonReadContext { building: &|position| context.logic.world.current_build_ref(position), marker_textures: textures, unit_internal: &|reference| context.logic.units.resolve_unit_type(reference).internal }); }
                 return Ok(Vec::new());
             }
             _=>{}
@@ -356,13 +356,13 @@ impl MapObjectivesDialog {
         }
         Ok(Vec::new())
     }
-    fn activate(&mut self,hit:Hit,registry:&ContentRegistry,blocks:&BlockStore)->io::Result<Vec<MapObjectivesCommand>> {
+    fn activate(&mut self,hit:Hit,registry:&ContentRegistry,blocks:&BlockStore, position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition, read: &crate::io::json_io::JsonReadContext<'_>)->io::Result<Vec<MapObjectivesCommand>> {
         Ok(match hit {
             Hit::Back=>{self.shown=false;vec![MapObjectivesCommand::Closed]}
             Hit::Add=>{self.add_scroll=0.;self.page=Page::Add;Vec::new()}
             Hit::Menu=>{self.page=Page::Menu;Vec::new()}
             Hit::Copy=>{
-                let json=MapObjectives::from_refs(self.canvas.objectives.clone()).to_json(registry, blocks).map_err(io::Error::other)?;
+                let json=MapObjectives::from_refs(self.canvas.objectives.clone()).to_json(registry, blocks, position).map_err(io::Error::other)?;
                 self.page=Page::Canvas;vec![MapObjectivesCommand::Copy(json.to_string())]
             }
             Hit::Paste=>vec![MapObjectivesCommand::PasteAll],
@@ -370,7 +370,7 @@ impl MapObjectivesDialog {
             Hit::Cancel=>{self.page=if self.page==Page::ConfirmClear {Page::Menu}else{Page::Canvas};Vec::new()}
             Hit::Confirm=>{self.canvas.rebuild(Vec::new());self.page=Page::Canvas;Vec::new()}
             Hit::Type(index)=>{
-                let mut objectives=MapObjectives::from_json(&serde_json::json!([{"class":TYPES[index]}]),registry).map_err(io::Error::other)?.into_all();
+                let mut objectives=MapObjectives::from_json(&serde_json::json!([{"class":TYPES[index]}]),registry,read).map_err(io::Error::other)?.into_all();
                 self.canvas.query(objectives.remove(0));self.page=Page::Canvas;Vec::new()
             }
             Hit::QueryCancel=>{self.canvas.stop_query();Vec::new()}

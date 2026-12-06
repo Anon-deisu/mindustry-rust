@@ -24,13 +24,13 @@ use std::io::{Read, Write};
 #[derive(Debug)]
 pub struct TargetDummy {
     pub dps_update_time: i32,
-    pub unit_type: ContentId,
+    pub unit_type: crate::ctype::ContentRef,
     pub pull_scale: f32,
     pub empty_str: String,
 }
 impl TargetDummy {
     pub const MAX_DUMMY_SIZE: f32 = 30.0;
-    pub fn new(block: &mut Block) -> Self {
+    pub fn new(block: &mut Block, unit_type: crate::ctype::ContentRef) -> Self {
         let dps_update_time = block.timers;
         block.timers += 1;
         block.update = true;
@@ -44,7 +44,7 @@ impl TargetDummy {
         block.save_config = true;
         Self {
             dps_update_time,
-            unit_type: UnitTypes::DUMMY,
+            unit_type,
             pull_scale: 0.33,
             empty_str: "---".into(),
         }
@@ -58,7 +58,7 @@ pub trait TargetDummyContext {
     fn unit_mut(&mut self, reference: &UnitRef) -> &mut Unit;
     fn unit_by_id(&self, id: EntityId) -> Option<UnitRef>;
     /// UnitType.create(team), TargetDummyUnit.building(build), set(x,y), rotation=90, add().
-    fn spawn_unit(&mut self, unit_type: ContentId, building: &Building)
+    fn spawn_unit(&mut self, unit_type: &crate::ctype::ContentRef, building: &Building)
     -> std::io::Result<UnitRef>;
     fn unit_tether_spawned(&mut self, building: &Building, unit: EntityId) -> std::io::Result<()>;
     fn update_boosting(&mut self, unit: &UnitRef, boosting: bool);
@@ -200,7 +200,7 @@ impl TargetDummyBuild {
             self.unit_team = building.team;
         }
         if self.unit.is_none() && !context.client() {
-            let unit = context.spawn_unit(definition.with_target_dummy(|config| config.unit_type), building)?;
+            let unit = context.spawn_unit(&definition.with_target_dummy(|config| config.unit_type.clone()), building)?;
             let id = unit.id();
             self.unit = Some(unit);
             context.unit_tether_spawned(building, id)?;

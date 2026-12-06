@@ -20,7 +20,7 @@ void main(){vec3 p=transform*vec3(position,1.0);gl_Position=vec4(p.xy/viewport*2
 
 /// Pixel-space positions already include atlas trimming and sprite rotation.
 pub struct BlockBuildDraw {
-    pub texture: glow::Texture,
+    pub texture: Option<glow::Texture>,
     pub texture_size: [u32; 2],
     pub uv: [f32; 4],
     pub points: [[f32; 2]; 4],
@@ -30,7 +30,7 @@ pub struct BlockBuildDraw {
     pub alpha: f32,
 }
 pub struct UnitBuildDraw {
-    pub texture: glow::Texture,
+    pub texture: Option<glow::Texture>,
     pub uv: [f32; 4],
     pub points: [[f32; 2]; 4],
     pub color: Color,
@@ -39,7 +39,7 @@ pub struct UnitBuildDraw {
     pub time: f32,
 }
 pub struct UnitArmorDraw {
-    pub texture: glow::Texture,
+    pub texture: Option<glow::Texture>,
     pub uv: [f32; 4],
     pub points: [[f32; 2]; 4],
     pub color: Color,
@@ -273,7 +273,7 @@ void main(){
             gl.uniform_1_f32(Some(&self.time), frame.time);
             gl.uniform_1_f32(Some(&self.alpha), frame.alpha);
             gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(frame.texture));
+            gl.bind_texture(glow::TEXTURE_2D, frame.texture);
             self.draw_vertices(gl, frame.uv, frame.points, frame.color);
         }
     }
@@ -302,7 +302,7 @@ void main(){
                 frame.build_color.a,
             );
             gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(frame.texture));
+            gl.bind_texture(glow::TEXTURE_2D, frame.texture);
             self.draw_vertices(gl, frame.uv, frame.points, frame.color);
         }
     }
@@ -324,7 +324,7 @@ void main(){
             gl.uniform_1_f32(Some(&shader.progress), frame.progress);
             gl.uniform_1_f32(Some(&shader.time), frame.time);
             gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(frame.texture));
+            gl.bind_texture(glow::TEXTURE_2D, frame.texture);
             self.draw_vertices(gl, frame.uv, frame.points, frame.color);
         }
     }

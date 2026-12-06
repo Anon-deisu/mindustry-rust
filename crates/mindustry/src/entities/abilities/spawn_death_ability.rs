@@ -1,7 +1,9 @@
 // Source: core/src/mindustry/entities/abilities/SpawnDeathAbility.java
 use super::{AbilityData, AbilityUnit};
 use crate::{
-    ContentId, EntityId, TeamId,
+    TeamId,
+    entities::UnitRef,
+    ctype::ContentRef,
     arc::math::{Mathf, Vec2},
 };
 
@@ -12,18 +14,18 @@ pub trait SpawnDeathWorld {
     fn random_signed(&mut self, amount: f32) -> f32;
     fn spawn_unit(
         &mut self,
-        unit_type: ContentId,
+        unit_type: &ContentRef,
         team: TeamId,
         x: f32,
         y: f32,
-    ) -> std::io::Result<EntityId>;
-    fn set_unit_rotation(&mut self, unit: EntityId, rotation: f32);
+    ) -> std::io::Result<UnitRef>;
+    fn set_unit_rotation(&mut self, unit: &UnitRef, rotation: f32);
 }
 
 #[derive(Clone, Debug)]
 pub struct SpawnDeathAbility {
     pub base: AbilityData,
-    pub unit: Option<ContentId>,
+    pub unit: Option<ContentRef>,
     pub amount: i32,
     pub rand_amount: i32,
     pub spread: f32,
@@ -42,7 +44,7 @@ impl Default for SpawnDeathAbility {
     }
 }
 impl SpawnDeathAbility {
-    pub fn new(unit: ContentId, amount: i32, spread: f32) -> Self {
+    pub fn new(unit: ContentRef, amount: i32, spread: f32) -> Self {
         Self {
             unit: Some(unit),
             amount,
@@ -65,7 +67,7 @@ impl SpawnDeathAbility {
                 let offset = Vec2::new(Mathf::cos(angle) * length, Mathf::sin(angle) * length);
                 let (x, y) = unit.position();
                 let spawned = world.spawn_unit(
-                    self.unit.unwrap(),
+                    self.unit.as_ref().unwrap(),
                     unit.team(),
                     x + offset.x,
                     y + offset.y,
@@ -75,7 +77,7 @@ impl SpawnDeathAbility {
                 } else {
                     unit.rotation() + world.random_signed(5.0)
                 };
-                world.set_unit_rotation(spawned, rotation);
+                world.set_unit_rotation(&spawned, rotation);
             }
         }
         Ok(())

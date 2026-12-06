@@ -529,7 +529,20 @@ impl UnitWorld {
         world: &mut World,
         reference: &UnitRef,
     ) -> Option<Box<ControllerState>> {
-        let id = self.resolve_ref(world, reference, None).id;
+        self.take_controller_ref_with_detached(world, reference, None)
+    }
+    pub(crate) fn take_controller_ref_with_detached(
+        &mut self,
+        world: &mut World,
+        reference: &UnitRef,
+        detached: Option<&mut Unit>,
+    ) -> Option<Box<ControllerState>> {
+        let id = self.resolve_ref(world, reference, detached.as_deref()).id;
+        if let Some(payload) = detached.and_then(|unit| {
+            unit.payloads.iter_mut().find_map(|payload| find_unit_payload_mut(payload, reference))
+        }) {
+            return payload.controller_state.take();
+        }
         if self.retired_units.contains_key(&reference.object_id())
             || self.retired_controllers.contains_key(&reference.object_id())
         {
@@ -601,7 +614,8 @@ impl UnitWorld {
         reference: &UnitRef,
         rules: &crate::game::Rules,
     ) -> Result<(), crate::ai::types::command_ai::CommandError> {
-        let definition = self.unit_type_ref(self.resolve_ref(world, reference, None).type_id);
+        let type_ref = self.resolve_ref(world, reference, None).type_ref().clone();
+        let definition = self.unit_types.resolve(&type_ref);
         let unit = resolve_parts_mut(
             &mut self.units,
             &mut self.block_units,
@@ -614,7 +628,7 @@ impl UnitWorld {
         let previous = unit.controller.clone();
         let controller = match crate::ai::types::AiRuntime::loaded_controller(
             unit,
-            &definition,
+            definition,
             rules,
             world.time,
             &mut world.rng,

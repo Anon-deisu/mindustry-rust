@@ -42,7 +42,7 @@ pub fn draw_building_plans(
     let mut inserted = 0;
     for request in std::mem::take(&mut draw.builder_plans) {
         let unit = units.resolve_ref(world, &request.unit, None);
-        let definition = units.unit_type(unit.type_id);
+        let definition = units.resolve_unit_type(unit.type_ref());
         if logic.state.is_paused()
             || unit.local
             || !unit.actively_building(definition, world, &logic.state.rules, logic.state.is_editor())

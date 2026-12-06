@@ -652,16 +652,6 @@ impl CustomRulesDialog {
         (field.set)(rules, value);
         self.changed = true;
     }
-    pub fn input(
-        &mut self,
-        event: UiInput,
-        rules: &mut Rules,
-        reset_rules: &Rules,
-        bundle: &Bundle,
-    ) {
-        self.input_with_reset(event, rules, || reset_rules.clone(), bundle);
-    }
-
     pub fn input_with_reset(
         &mut self,
         event: UiInput,
@@ -669,6 +659,25 @@ impl CustomRulesDialog {
         reset: impl FnOnce() -> Rules,
         bundle: &Bundle,
     ) {
+        if self.input(event, rules, bundle) {
+            *rules = reset();
+            self.reset_completed(rules);
+        }
+    }
+
+    pub fn reset_completed(&mut self, rules: &Rules) {
+        self.changed = true;
+        self.show(rules);
+        self.edit_shown = true;
+    }
+
+    /// Returns true when the application must invoke the current reset provider.
+    pub fn input(
+        &mut self,
+        event: UiInput,
+        rules: &mut Rules,
+        bundle: &Bundle,
+    ) -> bool {
         match event {
             UiInput::TextField(_) => {}
             UiInput::KeyLeft
@@ -726,12 +735,7 @@ impl CustomRulesDialog {
                         }
                         Some(Hit::Child(child)) => self.child_request = Some(child),
                         Some(Hit::Planet(id)) => self.planet_choice = Some(id),
-                        Some(Hit::Reset) => {
-                            *rules = reset();
-                            self.changed = true;
-                            self.show(rules);
-                            self.edit_shown = true;
-                        }
+                        Some(Hit::Reset) => return true,
                         Some(Hit::Team(team)) => {
                             self.team_shown[team as usize] = !self.team_shown[team as usize]
                         }
@@ -823,6 +827,7 @@ impl CustomRulesDialog {
                 _ => {}
             },
         }
+        false
     }
     pub fn has_field_focus(&self) -> bool {
         self.shown && self.focused.is_some() && !self.edit_shown && !self.has_content_child()

@@ -146,6 +146,10 @@ impl super::Application {
             units: &self.logic.units,
             network_client: self.logic.network_client,
             researched: &self.logic.state.rules.researched,
+            tech_node: &|key| mindustry::content::runtime_context::read_tech_node(
+                &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
+                &self.planets.all, &self.sector_presets.all, key,
+            ),
         };
         let report = self.schematics.load(
             &self.loadouts,
@@ -297,6 +301,15 @@ impl super::Application {
             }
             UiAction::GameDataCommand(command) => self.game_data_command(command)?,
             UiAction::RulesPlanet(id) => self.ui.apply_rules_planet(id, &self.planets),
+            UiAction::RulesReset => self.ui.reset_rules(
+                &self.logic.state, &self.content, &self.logic.world.blocks, &mut self.waves,
+                &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile,
+                &mindustry::io::json_io::JsonReadContext {
+                    building: &|position| self.logic.world.current_build_ref(position),
+                    marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer),
+                    unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal,
+                },
+            )?,
             UiAction::ControlsCommand(command) => self.controls_command(command)?,
             UiAction::SettingsCommand(command) => match command {
                 SettingsCommand::Controls => self.ui.controls.show(),
@@ -500,6 +513,7 @@ impl super::Application {
                     &self.logic.state.rules,
                     &self.content,
                     &self.logic.world.blocks,
+                    &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile,
                 )?,
             );
             self.ui.editor.editor.tags.remove("width");
@@ -526,12 +540,16 @@ impl super::Application {
                         .spawned_by_core
                 });
             if let Some(unit) = player_unit {
-                self.logic.units.remove_ref(
-                    &mut self.logic.world,
-                    &mut self.logic.combat,
-                    &unit,
-                    None,
-                );
+                self.with_simulation(|logic, services| {
+                    logic.units.remove_ref(
+                        &mut logic.world,
+                        &mut logic.combat,
+                        services,
+                        &unit,
+                        None,
+                    );
+                    Ok(())
+                })?;
             }
             if let Err(message) = self.ui.editor.validate_save(&self.ui.custom.list.maps) {
                 validation_failed = true;
@@ -612,7 +630,7 @@ impl super::Application {
             };
             let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
             let stone = logic.world.block_ref(mindustry::content::Blocks::STONE);
-            editor.editor.begin_edit_map(&mut logic.world, registry, map, stone,
+            editor.editor.begin_edit_map(&mut logic.world, registry, &logic.weather.definitions, map, stone,
                 &mut logic.combat, &mut access, &mut frame)
         })?;
         self.map_render_dirty = true;
@@ -635,7 +653,7 @@ impl super::Application {
             };
             let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
             let stone = logic.world.block_ref(mindustry::content::Blocks::STONE);
-            editor.editor.begin_edit_map(&mut logic.world, registry, &map,
+            editor.editor.begin_edit_map(&mut logic.world, registry, &logic.weather.definitions, &map,
                 stone, &mut logic.combat, &mut access, &mut frame)
         })?;
         self.map_render_dirty = true;
@@ -647,7 +665,7 @@ impl super::Application {
             return Err("@editor.errorimage".into());
         }
         let map = mindustry::io::map_io::read_map_info(path, &self.logic.world, &self.content)?;
-        self.logic.state.rules = map.rules(&self.content, &mut self.waves)?;
+        self.logic.state.rules = map.rules(&self.content, &mut self.waves, &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal })?;
         self.with_editor_simulation(|editor, logic, services| {
             let registry = services.registry;
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
@@ -665,6 +683,7 @@ impl super::Application {
             editor.begin_edit_map(
                 &mut logic.world,
                 registry,
+                &logic.weather.definitions,
                 &map,
                 &mut logic.combat,
                 &mut access,
@@ -702,6 +721,11 @@ impl super::Application {
                     &text, &self.content, blocks,
                     |reference| SchematicBlockKind::for_block(blocks.resolve(reference)),
                     &|position| self.logic.world.build_at(position).map(mindustry::world::Building::object_ref),
+                    &self.logic.world.team_entries,
+                    &|key| mindustry::content::runtime_context::read_tech_node(
+                        &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
+                        &self.planets.all, &self.sector_presets.all, key,
+                    ),
                 )?;
                 let schematic = self.add_imported_schematic(schematic);
                 self.schematic_imported(&schematic);
@@ -835,6 +859,10 @@ impl super::Application {
             units: &self.logic.units,
             network_client: self.logic.network_client,
             researched: &self.logic.state.rules.researched,
+            tech_node: &|key| mindustry::content::runtime_context::read_tech_node(
+                &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
+                &self.planets.all, &self.sector_presets.all, key,
+            ),
         };
         if let Err(error) = self.schematics.add(Rc::clone(&schematic), &context) {
             self.ui.show_error_message(error.to_string());
@@ -958,6 +986,11 @@ impl super::Application {
                             &file, &self.content, blocks,
                             |reference| SchematicBlockKind::for_block(blocks.resolve(reference)),
                             &|position| self.logic.world.build_at(position).map(mindustry::world::Building::object_ref),
+                            &self.logic.world.team_entries,
+                            &|key| mindustry::content::runtime_context::read_tech_node(
+                                &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
+                                &self.planets.all, &self.sector_presets.all, key,
+                            ),
                         );
                         match schematic {
                             Ok(schematic) => {
@@ -1337,7 +1370,7 @@ impl super::Application {
                 bundle: Some(&self.ui.bundle),
             };
             for node in nodes {
-                self.tech_tree.get_mut(node).reset(&mut context);
+                self.tech_tree.original_ref(node).reset(&mut context);
             }
         }
         let mut context = RuntimeUnlockContext {
@@ -1355,6 +1388,7 @@ impl super::Application {
             ContentType::Weather,
             ContentType::Sector,
             ContentType::Planet,
+            ContentType::Team,
         ] {
             for id in 0..self.content.count(kind) {
                 let content = unlockable_content(
@@ -1545,6 +1579,10 @@ impl super::Application {
 
     fn menu_command(&mut self, command: MenuCommand) -> Result<(), Box<dyn Error>> {
         match command {
+            MenuCommand::MinimapPing { position, text } => {
+                let text = mindustry::ui::format::format_icons(&text, self.native.as_ref().unwrap().renderer.content_icons());
+                self.submit_location_ping_optional(position[0], position[1], Some(&text))?;
+            }
             MenuCommand::MenuChoose { menu_id, option } => {
                 self.submit_menu_choice(menu_id, option)?
             }

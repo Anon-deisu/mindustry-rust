@@ -5,8 +5,8 @@ use crate::{
     TilePosition,
     core::World,
     entities::UnitWorld,
-    content::{ContentRegistry, Loadouts},
-    ctype::{ContentRef, ContentValue},
+    content::{ContentRegistry, Loadouts, TechNodeRef},
+    ctype::{ContentKey, ContentRef, ContentValue},
     world::{
         Block, BlockStore, Building, BuildingRef,
         meta::{BlockFlag, BuildVisibility},
@@ -25,6 +25,7 @@ pub struct SchematicLibraryContext<'a> {
     pub blocks: &'a BlockStore,
     pub world: &'a World,
     pub units: &'a UnitWorld,
+    pub tech_node: &'a dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
     pub network_client: bool,
     pub researched: &'a HashSet<ContentValue>,
 }
@@ -116,6 +117,8 @@ impl SchematicsLibrary {
             context.blocks,
             kind,
             &|position| context.world.build_at(position).map(Building::object_ref),
+            &context.world.team_entries,
+            context.tech_node,
         )?));
         self.all.push(Rc::clone(&schematic));
         self.check_loadout(&schematic, true, context);
@@ -250,6 +253,8 @@ impl SchematicsLibrary {
             context.blocks,
             kind,
             &|position| context.world.build_at(position).map(Building::object_ref),
+            &context.world.team_entries,
+            context.tech_node,
         )?));
         self.add(Rc::clone(&schematic), context)?;
         Ok(schematic)
@@ -266,6 +271,8 @@ impl SchematicsLibrary {
             context.blocks,
             kind,
             &|position| context.world.build_at(position).map(Building::object_ref),
+            &context.world.team_entries,
+            context.tech_node,
         )?));
         self.add(Rc::clone(&schematic), context)?;
         Ok(schematic)

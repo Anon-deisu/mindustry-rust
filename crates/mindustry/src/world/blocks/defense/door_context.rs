@@ -144,7 +144,7 @@ impl DoorContext for DoorRuntimeContext<'_, '_, '_, '_> {
                     .units
                     .resolve_ref(self.core.world, &reference, self.detached_unit.as_deref());
                 unit.is_grounded()
-                    && !self.core.units.unit_type(unit.type_id).allow_leg_step
+                    && !self.core.units.resolve_unit_type(unit.type_ref()).allow_leg_step
                     && unit.hitbox.hitbox_tile(unit.x, unit.y).overlaps(rectangle)
             })
     }
@@ -270,7 +270,7 @@ impl AutoDoorContext for AutoDoorRuntimeContext<'_, '_, '_, '_> {
                     .core
                     .units
                     .resolve_ref(self.core.world, &reference, None);
-                unit.is_grounded() && !self.core.units.unit_type(unit.type_id).allow_leg_step
+                unit.is_grounded() && !self.core.units.resolve_unit_type(unit.type_ref()).allow_leg_step
             })
     }
     fn toggle(

@@ -218,9 +218,29 @@ impl CanvasBlock {
     }
 }
 
+/// The original Canvas Texture and its staging pixels. The allocation is bound
+/// by updateTexture's native upload; remove disposes that same object immediately.
+#[derive(Clone, Debug)]
+pub struct CanvasTexture {
+    pixels: CanvasPixmap,
+    pub allocation: Option<crate::graphics::draw::TextureAllocation>,
+}
+impl CanvasTexture {
+    fn new(width: i32, height: i32) -> Self {
+        Self { pixels: CanvasPixmap::new(width, height), allocation: None }
+    }
+}
+impl std::ops::Deref for CanvasTexture {
+    type Target = CanvasPixmap;
+    fn deref(&self) -> &CanvasPixmap { &self.pixels }
+}
+impl std::ops::DerefMut for CanvasTexture {
+    fn deref_mut(&mut self) -> &mut CanvasPixmap { &mut self.pixels }
+}
+
 #[derive(Clone, Debug)]
 pub struct CanvasBuild {
-    pub texture: Option<CanvasPixmap>,
+    pub texture: Option<CanvasTexture>,
     pub data: Vec<u8>,
     pub blending: u8,
     pub invalidated: bool,
@@ -271,7 +291,7 @@ impl CanvasBuild {
             return false;
         }
         let pixmap = self.texture.get_or_insert_with(|| {
-            CanvasPixmap::new(definition.canvas_size, definition.canvas_size)
+            CanvasTexture::new(definition.canvas_size, definition.canvas_size)
         });
         definition.make_pixmap(&self.data, pixmap);
         self.invalidated = false;
@@ -368,6 +388,9 @@ impl CanvasBuild {
         }
     }
     pub fn remove(&mut self) {
+        if let Some(texture) = &self.texture {
+            if let Some(allocation) = &texture.allocation { allocation.dispose(); }
+        }
         self.texture = None;
     }
     pub fn on_configure_build_tapped(own_id: crate::EntityId, other_id: crate::EntityId) -> bool {

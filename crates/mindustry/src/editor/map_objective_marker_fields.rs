@@ -4,7 +4,7 @@ use crate::{
     arc::{graphics::Color, math::Vec2},
     game::objective_markers::{
         LightMarker, LineMarker, MarkerKind, ObjectiveMarker, PointMarker, QuadMarker, ShapeMarker,
-        ShapeTextMarker, TextMarker, TextureMarker, TextureReference,
+        ShapeTextMarker, TextMarker, TextureHolder, TextureMarker, TextureReference,
     },
     world::TILE_SIZE,
 };
@@ -119,7 +119,7 @@ fn position(out: &mut Vec<MarkerField>, name: &str, value: Vec2) {
 /// Texture text is supplied by the real content/building context, like String.valueOf.
 pub fn fields(
     marker: &ObjectiveMarker,
-    texture_text: impl Fn(&TextureReference) -> String,
+    texture_text: impl Fn(&TextureHolder) -> String,
 ) -> Vec<MarkerField> {
     let mut out = vec![
         MarkerField::new(
@@ -204,14 +204,14 @@ pub fn fields(
                 // Unlike pos, the original width/height fields have no TilePos annotation.
                 MarkerField::float("width", value.width),
                 MarkerField::float("height", value.height),
-                MarkerField::text("texture", texture_text(&value.texture.value), false),
+                MarkerField::text("texture", texture_text(&value.texture), false),
                 MarkerField::color("color", value.color),
             ]);
         }
         MarkerKind::Quad(value) => {
             out.push(MarkerField::text(
                 "texture",
-                texture_text(&value.texture.value),
+                texture_text(&value.texture),
                 false,
             ));
             // The original Vertices interpreter has stride six but edits only x/y/color/u/v.
@@ -363,13 +363,13 @@ pub fn set(marker: &mut ObjectiveMarker, path: &str, value: MarkerValue) {
             "rotation" => marker.rotation = value.float(),
             "width" => marker.width = value.float(),
             "height" => marker.height = value.float(),
-            "texture" => marker.texture.value = TextureReference::String(value.text()),
+            "texture" => marker.texture.borrow_mut().value = TextureReference::String(value.text()),
             "color" => marker.color = value.color(),
             _ => unreachable!(),
         },
         MarkerKind::Quad(marker) => {
             if path == "texture" {
-                marker.texture.value = TextureReference::String(value.text());
+                marker.texture.borrow_mut().value = TextureReference::String(value.text());
             } else {
                 let (vertex, component) = path
                     .strip_prefix("vertices.")

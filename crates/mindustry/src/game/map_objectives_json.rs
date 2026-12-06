@@ -10,12 +10,12 @@ use crate::{
 use serde_json::{Map, Value};
 
 impl MapObjectives {
-    pub fn to_json(&self, registry: &ContentRegistry, blocks: &BlockStore) -> Result<Value, String> {
+    pub fn to_json(&self, registry: &ContentRegistry, blocks: &BlockStore, position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition) -> Result<Value, String> {
         let all = self.all();
         let mut array = Vec::with_capacity(all.len());
         for reference in all.iter() {
             let objective = reference.borrow();
-            let mut value = objective_to_json(&objective, registry, blocks)?;
+            let mut value = objective_to_json(&objective, registry, blocks, position)?;
             let object = value.as_object_mut().unwrap();
             object.insert("parents".into(), Value::Array(objective.parents.iter().map(|parent| {
                 all.iter().position(|entry| entry == parent)
@@ -27,7 +27,7 @@ impl MapObjectives {
         }
         Ok(Value::Array(array))
     }
-    pub fn from_json(value: &Value, registry: &ContentRegistry) -> Result<Self, String> {
+    pub fn from_json(value: &Value, registry: &ContentRegistry, read_context: &crate::io::json_io::JsonReadContext<'_>) -> Result<Self, String> {
         let array = value.as_array().ok_or("MapObjectives must be an array")?;
         let mut all = Vec::with_capacity(array.len());
         for value in array {
@@ -37,7 +37,7 @@ impl MapObjectives {
             if class.chars().next().is_some_and(char::is_lowercase) {
                 return Ok(Self::default());
             }
-            let mut objective = objective_from_json(object, class, registry)?;
+            let mut objective = objective_from_json(object, class, registry, read_context)?;
             if let Some(value) = object.get("editorPos") {
                 let packed: i32 = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
                 objective.editor_x = (packed >> 16) as i16 as i32;
@@ -59,10 +59,10 @@ impl MapObjectives {
 impl MapObjective {
     /// JsonIO.json.toJson(objective, Object.class), not the MapObjectives
     /// sequence serializer. Parents and editor coordinates are transient.
-    pub fn to_clipboard_json(&self, registry: &ContentRegistry, blocks: &BlockStore) -> Result<Value, String> {
-        objective_to_json(self, registry, blocks)
+    pub fn to_clipboard_json(&self, registry: &ContentRegistry, blocks: &BlockStore, position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition) -> Result<Value, String> {
+        objective_to_json(self, registry, blocks, position)
     }
-    pub fn from_clipboard_json(value: &Value, registry: &ContentRegistry) -> Result<Option<Self>, String> {
+    pub fn from_clipboard_json(value: &Value, registry: &ContentRegistry, read_context: &crate::io::json_io::JsonReadContext<'_>) -> Result<Option<Self>, String> {
         if value.is_null() {
             return Ok(None);
         }
@@ -78,7 +78,7 @@ impl MapObjective {
             "destroyBlocks" => "DestroyBlocks", "destroyCore" => "DestroyCore",
             "commandMode" => "CommandMode", "flag" => "Flag", class => class,
         };
-        objective_from_json(object, class, registry).map(Some)
+        objective_from_json(object, class, registry, read_context).map(Some)
     }
 }
 
@@ -86,7 +86,8 @@ fn objective_to_json(
     objective: &MapObjective,
     registry: &ContentRegistry,
     blocks: &BlockStore,
-) -> Result<Value, String> {
+        position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition,
+    ) -> Result<Value, String> {
     let mut object = Map::new();
     object.insert("class".into(), objective.kind.type_name().into());
     object.insert("hidden".into(), objective.hidden.into());
@@ -112,7 +113,7 @@ fn objective_to_json(
             objective
                 .markers
                 .iter()
-                .map(|marker| marker.to_json(registry, blocks))
+                .map(|marker| marker.to_json(registry, blocks, position))
                 .collect::<Result<_, _>>()?,
         ),
     );
@@ -141,7 +142,7 @@ fn objective_to_json(
         MapObjectiveKind::UnitCount { unit, count } => {
             object.insert(
                 "unit".into(),
-                name(registry, ContentType::Unit, *unit)?.into(),
+                unit.declared_name().into(),
             );
             object.insert("count".into(), (*count).into());
         }
@@ -204,7 +205,8 @@ fn objective_from_json(
     object: &Map<String, Value>,
     class: &str,
     registry: &ContentRegistry,
-) -> Result<MapObjective, String> {
+        read_context: &crate::io::json_io::JsonReadContext<'_>,
+    ) -> Result<MapObjective, String> {
     use MapObjectiveKind::*;
     let kind = match class {
         "Research" | "Produce" => {
@@ -241,7 +243,7 @@ fn objective_from_json(
             count: read(object, "count", 1)?,
         },
         "UnitCount" => UnitCount {
-            unit: content(object, "unit", ContentType::Unit, "dagger", registry)?,
+            unit: registry.unit_reference(content(object, "unit", ContentType::Unit, "dagger", registry)?),
             count: read(object, "count", 1)?,
         },
         "DestroyUnits" => DestroyUnits {
@@ -300,7 +302,7 @@ fn objective_from_json(
             .as_array()
             .ok_or("MapObjective.markers must be an array")?
             .iter()
-            .map(|value| ObjectiveMarker::from_json(value, registry))
+            .map(|value| ObjectiveMarker::from_json(value, registry, read_context.building, read_context.marker_textures))
             .collect::<Result<_, _>>()?;
     }
     Ok(objective)
@@ -327,10 +329,13 @@ fn name(registry: &ContentRegistry, kind: ContentType, id: ContentId) -> Result<
 fn content_name<'a>(
     registry: &'a ContentRegistry,
     blocks: &'a BlockStore,
-    value: &ContentValue,
+    value: &'a ContentValue,
 ) -> Result<&'a str, String> {
     match value {
         ContentValue::Block(reference) => Ok(&blocks.resolve(reference).name),
+        ContentValue::Unit(reference) => Ok(reference.declared_name()),
+        ContentValue::Weather(reference) => Ok(reference.declared_name()),
+        ContentValue::TeamEntry(reference) => Ok(reference.declared_name()),
         ContentValue::Other(key) => name(registry, key.content_type, key.id),
     }
 }

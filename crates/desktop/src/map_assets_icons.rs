@@ -138,6 +138,10 @@ impl Application {
                 self.logic.world.resolve_block_mut(reference).load_icon(renderer);
                 continue;
             }
+            if let PatchTarget::TeamEntry(reference) = target {
+                self.logic.world.team_entries.resolve_mut(reference).load_icon(renderer);
+                continue;
+            }
             let key = target.key();
             match key.content_type {
                 ContentType::Item => self.logic.world.items[key.id as usize].load_icon(renderer),
@@ -169,6 +173,8 @@ impl Application {
                 let key = target.key();
                 let path = if let PatchTarget::Block(reference) = &target {
                     self.logic.world.resolve_block(reference).minfo.asset.as_deref()
+                } else if let PatchTarget::TeamEntry(reference) = &target {
+                    self.logic.world.team_entries.resolve(reference).minfo.asset.as_deref()
                 } else { match key.content_type {
                     ContentType::Item => self.logic.world.items[key.id as usize].minfo.asset.as_deref(),
                     ContentType::Liquid => self.logic.world.liquids[key.id as usize].minfo.asset.as_deref(),
@@ -230,6 +236,9 @@ impl Application {
                 saver.current_hash.clone_from(hash);
                 let result = if let PatchTarget::Block(reference) = target {
                     create_block_icons(&mut self.logic.world, reference, &mut saver, linear)
+                } else if let PatchTarget::TeamEntry(_) = target {
+                    // TeamEntry inherits UnlockableContent's empty createIcons.
+                    Ok(())
                 } else { match key.content_type {
                     ContentType::Item => create_item_icons(&self.logic.world.items[key.id as usize], &mut saver),
                     ContentType::Liquid => Ok(()), // Liquid inherits empty UnlockableContent.createIcons.

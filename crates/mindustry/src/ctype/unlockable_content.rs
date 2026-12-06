@@ -62,8 +62,8 @@ pub struct UnlockableContent {
     pub database_tabs: HashSet<ContentValue>,
     pub database_category: Option<String>,
     pub database_tag: Option<String>,
-    pub tech_node: Option<usize>,
-    pub tech_nodes: Vec<usize>,
+    pub tech_node: Option<crate::content::TechNodeRef>,
+    pub tech_nodes: Vec<crate::content::TechNodeRef>,
     unlocked: std::cell::Cell<bool>,
 }
 
@@ -258,6 +258,12 @@ impl UnlockableContent {
     pub fn content_value(&self) -> ContentValue {
         if self.content_type == ContentType::Block {
             ContentValue::Block(self.reference())
+        } else if self.content_type == ContentType::Weather {
+            ContentValue::Weather(self.reference())
+        } else if self.content_type == ContentType::Team {
+            ContentValue::TeamEntry(self.reference())
+        } else if self.content_type == ContentType::Unit {
+            ContentValue::Unit(self.reference())
         } else {
             ContentValue::Other(self.key())
         }

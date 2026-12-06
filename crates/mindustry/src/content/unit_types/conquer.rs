@@ -61,7 +61,7 @@ pub(super) fn conquer(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     weapon.x = 0.0;
     weapon.y = -2.0;
     weapon.shadow = 50.0;
-    weapon.heat_color = Color::value_of("f9350f").unwrap();
+    weapon.heat_color = Color::value_of("f9350f").unwrap().into();
     weapon.shoot_warmup_speed = 0.06;
     weapon.cooldown_time = 110.0;
     weapon.min_warmup = 0.9;

@@ -13,7 +13,6 @@ use crate::{
 pub struct MapPlayDialog {
     pub custom_rules: super::custom_rules_dialog::CustomRulesDialog,
     prepared_rules: Option<crate::game::Rules>,
-    reset_rules: Option<crate::game::Rules>,
     pub shown: bool,
     pub selected_gamemode: Gamemode,
     pub last_map: Option<Map>,
@@ -32,7 +31,6 @@ impl Default for MapPlayDialog {
         Self {
             custom_rules: super::custom_rules_dialog::CustomRulesDialog::new(true),
             prepared_rules: None,
-            reset_rules: None,
             shown: false,
             selected_gamemode: Gamemode::Survival,
             last_map: None,
@@ -50,7 +48,6 @@ impl Default for MapPlayDialog {
 impl MapPlayDialog {
     pub fn show(&mut self, map: Map, preview: Option<TextureRegion>) {
         self.prepared_rules = None;
-        self.reset_rules = None;
         self.custom_rules.changed = false;
         self.custom_rules.shown = false;
         if !self.selected_gamemode.valid(map.spawns, map.teams.len()) {
@@ -74,18 +71,32 @@ impl MapPlayDialog {
     pub fn prepare_rules(
         &mut self,
         registry: &crate::content::ContentRegistry,
-        blocks: &crate::world::BlockStore,
+        _blocks: &crate::world::BlockStore,
         waves: &mut crate::game::Waves,
+        _position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition, read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<(), String> {
         if self.shown && self.prepared_rules.is_none() {
             let rules = self.last_map.as_ref().unwrap().apply_rules(
                 self.selected_gamemode,
                 registry,
                 waves,
+                read,
             )?;
-            self.reset_rules = Some(rules.copy(registry, blocks)?);
             self.prepared_rules = Some(rules);
         }
+        Ok(())
+    }
+    pub fn reset_rules(
+        &mut self,
+        registry: &crate::content::ContentRegistry,
+        waves: &mut crate::game::Waves,
+        read: &crate::io::json_io::JsonReadContext<'_>,
+    ) -> Result<(), String> {
+        let rules = self.last_map.as_ref().unwrap().apply_rules(
+            self.selected_gamemode, registry, waves, read,
+        )?;
+        self.custom_rules.reset_completed(&rules);
+        self.prepared_rules = Some(rules);
         Ok(())
     }
     /// Unedited maps use the control loader's standard applyRules path.
@@ -106,23 +117,24 @@ impl MapPlayDialog {
         &self,
         registry: &crate::content::ContentRegistry,
         blocks: &crate::world::BlockStore,
+        position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition,
     ) -> Result<String, String> {
         let mut rules = self.prepared_rules.as_ref().unwrap().clone();
-        rules.spawns.clear();
-        crate::io::json_io::write(&rules, registry, blocks)
+        rules.spawns = crate::game::SpawnGroups::new();
+        crate::io::json_io::write(&rules, registry, blocks, position)
     }
     pub fn paste_rules_text(
         &mut self,
         text: &str,
         registry: &crate::content::ContentRegistry,
-        blocks: &crate::world::BlockStore,
+        _blocks: &crate::world::BlockStore,
+        _position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition, read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<(), String> {
         self.custom_rules.clipboard_completed();
-        let mut rules: crate::game::Rules = crate::io::json_io::read(text, registry)?;
+        let mut rules: crate::game::Rules = crate::io::json_io::read(text, registry, read)?;
         let previous = self.prepared_rules.as_ref().unwrap();
         rules.spawns = previous.spawns.clone();
         rules.objectives = previous.objectives.clone();
-        let rules = rules.copy(registry, blocks)?;
         self.custom_rules.changed = true;
         self.custom_rules.show(&rules);
         self.prepared_rules = Some(rules);
@@ -257,12 +269,13 @@ impl MapPlayDialog {
     }
     pub fn input(&mut self, event: UiInput, bundle: &Bundle) -> Vec<UiAction> {
         if self.custom_rules.shown {
-            self.custom_rules.input(
+            if self.custom_rules.input(
                 event,
                 self.prepared_rules.as_mut().unwrap(),
-                self.reset_rules.as_ref().unwrap(),
                 bundle,
-            );
+            ) {
+                return vec![UiAction::RulesReset];
+            }
             if let Some(id) = self.custom_rules.take_planet_choice() {
                 return vec![UiAction::RulesPlanet(id)];
             }
@@ -302,7 +315,6 @@ impl MapPlayDialog {
                         Some(index) => {
                             self.selected_gamemode = Gamemode::ALL[index];
                             self.prepared_rules = None;
-                            self.reset_rules = None;
                             self.custom_rules.changed = false;
                         }
                         None => {}

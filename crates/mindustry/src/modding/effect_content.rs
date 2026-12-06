@@ -1,21 +1,23 @@
 // Source: core/src/mindustry/mod/ContentParser.java (Effect class parser)
-// Source: core/src/mindustry/entities/effect/{MultiEffect,RadialEffect,WrapEffect}.java
+// Source: core/src/mindustry/entities/effect/{MultiEffect,RadialEffect,WrapEffect,SeqEffect,SoundEffect}.java
+use super::declared_assets::EffectSoundContext;
 use super::patch_fields::{boolean, color, integer, interpolation_value, number, string};
 use crate::{
     arc::{graphics::Color, math::Interp},
-    entities::effect::{Effect, EffectCreation, EffectSystem, ExplosionEffect, ParticleEffect, TriangleEffect, WaveEffect},
+    entities::effect::{Effect, EffectCreation, EffectSystem, ExplosionEffect, ParticleEffect, SeqEffect, SoundEffect, TriangleEffect, WaveEffect},
     io::json_reader::Jval,
 };
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Copy)]
-enum Class { Base, Particle, Wave, Explosion, Triangle, Radial, Multi, Wrap }
+enum Class { Base, Particle, Wave, Explosion, Triangle, Radial, Multi, Wrap, Seq, Sound }
 
 /// Constructs into the actual EffectSystem. The returned private name retains
 /// that definition; it is not an Fx symbol available to later JSON string reads.
 pub(super) fn read(
     value: &Jval,
     effects: &mut EffectSystem,
+    sounds: &EffectSoundContext<'_>,
     warnings: &mut Vec<String>,
     allow_class_resolution: bool,
 ) -> Result<String, String> {
@@ -29,7 +31,7 @@ pub(super) fn read(
     if let Jval::Array(children) = value {
         // Java evaluates the array argument before invoking new MultiEffect.
         let children = children.iter()
-            .map(|child| read_id(child, effects, warnings, allow_class_resolution))
+            .map(|child| read_id(child, effects, sounds, warnings, allow_class_resolution))
             .collect::<Result<Vec<_>, _>>()?;
         let name = effects.inline_name();
         effects.register_multi(name.clone(), children);
@@ -51,6 +53,8 @@ pub(super) fn read(
         Class::Explosion => ExplosionEffect::new().register(effects, name.clone()),
         Class::Triangle => TriangleEffect::new().register(effects, name.clone()),
         Class::Multi => effects.register_multi(name.clone(), Vec::new()),
+        Class::Seq => SeqEffect::new().register(effects, name.clone()),
+        Class::Sound => effects.register_sound(name.clone(), SoundEffect::new()),
         Class::Radial => {
             let none = effects.find("none").unwrap().id;
             effects.register_radial(name.clone(), none, 4, 90.0, 0.0, 0.0, 0.0)
@@ -94,8 +98,8 @@ pub(super) fn read(
                     .downcast_mut::<ExplosionEffect>().unwrap();
                 explosion(data, &field, value, warnings)?
             }
-            Class::Radial | Class::Multi | Class::Wrap => {
-                wrapper(class, id, &field, value, effects, warnings, allow_class_resolution)?
+            Class::Radial | Class::Multi | Class::Wrap | Class::Seq | Class::Sound => {
+                wrapper(class, id, &field, value, effects, sounds, warnings, allow_class_resolution)?
             }
         };
         if !known {
@@ -105,8 +109,8 @@ pub(super) fn read(
     Ok(name)
 }
 
-fn read_id(value: &Jval, effects: &mut EffectSystem, warnings: &mut Vec<String>, allow_class_resolution: bool) -> Result<i32, String> {
-    let name = read(value, effects, warnings, allow_class_resolution)?;
+fn read_id(value: &Jval, effects: &mut EffectSystem, sounds: &EffectSoundContext<'_>, warnings: &mut Vec<String>, allow_class_resolution: bool) -> Result<i32, String> {
+    let name = read(value, effects, sounds, warnings, allow_class_resolution)?;
     Ok(effects.find(&name).unwrap().id)
 }
 
@@ -116,6 +120,7 @@ impl Class {
             Self::Base => "Effect", Self::Particle => "ParticleEffect", Self::Wave => "WaveEffect",
             Self::Explosion => "ExplosionEffect", Self::Triangle => "TriangleEffect",
             Self::Radial => "RadialEffect", Self::Multi => "MultiEffect", Self::Wrap => "WrapEffect",
+            Self::Seq => "SeqEffect", Self::Sound => "SoundEffect",
         }
     }
 }
@@ -144,7 +149,9 @@ fn resolve_class(name: &str, allow_class_resolution: bool, warnings: &mut Vec<St
         Some("mindustry.entities.effect.RadialEffect") => Class::Radial,
         Some("mindustry.entities.effect.MultiEffect") => Class::Multi,
         Some("mindustry.entities.effect.WrapEffect") => Class::Wrap,
-        Some("mindustry.entities.effect.NoiseEffect" | "mindustry.entities.effect.SeqEffect" | "mindustry.entities.effect.SoundEffect") =>
+        Some("mindustry.entities.effect.SeqEffect") => Class::Seq,
+        Some("mindustry.entities.effect.SoundEffect") => Class::Sound,
+        Some("mindustry.entities.effect.NoiseEffect") =>
             return Err(format!("Effect class '{name}' requires its native constructor")),
         Some(_) if mapped.is_some() || qualified.is_some() => return Err(format!("Class '{name}' is not an Effect constructor")),
         _ => {
@@ -229,21 +236,41 @@ fn explosion(target: &mut ExplosionEffect, name: &str, value: &Jval, warnings: &
         "smokeRad" => smoke_rad: scalar, "smokes" => smokes: count, "sparks" => sparks: count,
     ))
 }
-fn wrapper(class: Class, id: i32, name: &str, value: &Jval, effects: &mut EffectSystem, warnings: &mut Vec<String>, allow_class_resolution: bool) -> Result<bool, String> {
+fn wrapper(class: Class, id: i32, name: &str, value: &Jval, effects: &mut EffectSystem, sounds: &EffectSoundContext<'_>, warnings: &mut Vec<String>, allow_class_resolution: bool) -> Result<bool, String> {
     match (class, name) {
-        (Class::Multi, "effects") => {
-            let Jval::Array(children) = value else { return Err("MultiEffect.effects requires an Effect array".into()); };
-            let children = children.iter().map(|child| read_id(child, effects, warnings, allow_class_resolution))
+        (Class::Multi | Class::Seq, "effects") => {
+            let Jval::Array(children) = value else { return Err(format!("{}.effects requires an Effect array", class.name())); };
+            let children = children.iter().map(|child| read_id(child, effects, sounds, warnings, allow_class_resolution))
                 .collect::<Result<Vec<_>, _>>()?;
-            let EffectCreation::Multi(target) = effects.creation_mut(id) else { unreachable!() };
-            *target = children;
+            if matches!(class, Class::Seq) {
+                let data = effects.definitions.get(&id).unwrap().definition_data.as_ref().unwrap()
+                    .downcast_ref::<RefCell<SeqEffect<()>>>().unwrap();
+                data.borrow_mut().effects = children;
+            } else {
+                let EffectCreation::Multi(target) = effects.creation_mut(id) else { unreachable!() };
+                *target = children;
+            }
         }
-        (Class::Radial | Class::Wrap, "effect") => {
-            let child = read_id(value, effects, warnings, allow_class_resolution)?;
+        (Class::Radial | Class::Wrap | Class::Sound, "effect") => {
+            let child = read_id(value, effects, sounds, warnings, allow_class_resolution)?;
             match effects.creation_mut(id) {
                 EffectCreation::Radial { effect, .. } | EffectCreation::Wrap { effect, .. } => *effect = child,
+                EffectCreation::Sound(target) => target.borrow_mut().effect = Some(child),
                 EffectCreation::Multi(_) => unreachable!(),
             }
+        }
+        (Class::Sound, "sound") => {
+            let sound = sounds.read(value, warnings)?;
+            let EffectCreation::Sound(target) = effects.creation_mut(id) else { unreachable!() };
+            target.borrow_mut().sound = sound;
+        }
+        (Class::Sound, _) => {
+            let EffectCreation::Sound(target) = effects.creation_mut(id) else { unreachable!() };
+            let target = &mut *target.borrow_mut();
+            return Ok(fields!(target, name, value, warnings;
+                "minPitch" => min_pitch: scalar, "maxPitch" => max_pitch: scalar,
+                "minVolume" => min_volume: scalar, "maxVolume" => max_volume: scalar,
+            ));
         }
         (Class::Radial, _) => {
             let EffectCreation::Radial { amount, rotation_spacing, rotation_offset, length_offset, effect_rotation_offset, .. } = effects.creation_mut(id) else { unreachable!() };

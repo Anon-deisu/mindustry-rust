@@ -26,6 +26,7 @@ pub struct LightningBranch {
     pub owner: Option<EntityId>,
     pub owner_unit: Option<super::unit_ref::UnitRef>,
     pub owner_building: Option<crate::world::BuildingRef>,
+    pub owner_bullet: Option<super::entity_pool::EntityHandle>,
     pub team: TeamId,
     pub color: Color,
     pub damage: f32,

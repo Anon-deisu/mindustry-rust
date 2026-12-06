@@ -24,7 +24,7 @@ impl WeaponTargetRef {
                     position: Vec2::new(unit.x, unit.y),
                     delta: Vec2::new(unit.delta_x, unit.delta_y),
                     hit_size: unit.hit_size,
-                    priority: units.unit_type(unit.type_id).target_priority,
+                    priority: units.resolve_unit_type(unit.type_ref()).target_priority,
                     flying: unit.is_flying(),
                     under_bullets: false,
                     valid: unit_is_valid(unit, world, units, detached, detached_building),

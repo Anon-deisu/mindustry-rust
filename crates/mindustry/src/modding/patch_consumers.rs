@@ -348,13 +348,21 @@ fn read_declared_using(
     Ok(warnings)
 }
 
+// Dynamic, payload, and conditional-power classes participate in Java's
+// isAssignableFrom removal; readBlockConsumers adds no constructor keys for them.
 fn remove_family(name: &str) -> Result<fn(&Consumer) -> bool, String> {
     Ok(match name {
         "all" => |_| true,
-        "power" => |value| matches!(value, Consumer::Power(_)),
+        "power" => |value| matches!(value, Consumer::Power(_) | Consumer::PowerCondition(_)),
+        "powerCondition" => |value| matches!(value, Consumer::PowerCondition(_)),
         "items" => |value| matches!(value, Consumer::Items(_)),
+        "itemDynamic" => |value| matches!(value, Consumer::ItemDynamic(_)),
         "liquid" => |value| matches!(value, Consumer::Liquid(_) | Consumer::LandingPadLiquid(_)),
         "liquids" => |value| matches!(value, Consumer::Liquids(_)),
+        "liquidsDynamic" => |value| matches!(value, Consumer::LiquidsDynamic(_)),
+        "payloadDynamic" => |value| matches!(value, Consumer::PayloadDynamic(_)),
+        "payloadFilter" => |value| matches!(value, Consumer::PayloadFilter(_)),
+        "payloads" => |value| matches!(value, Consumer::Payloads(_)),
         "itemFilter" => |value| {
             matches!(
                 value,
@@ -462,6 +470,9 @@ impl PatchObject for Consumer {
             (Self::Power(value), "usage") => Field::F32(&mut value.usage),
             (Self::Power(value), "capacity") => Field::F32(&mut value.capacity),
             (Self::Power(value), "buffered") => Field::Bool(&mut value.buffered),
+            (Self::PowerCondition(value), "usage") => Field::F32(&mut value.power.usage),
+            (Self::PowerCondition(value), "capacity") => Field::F32(&mut value.power.capacity),
+            (Self::PowerCondition(value), "buffered") => Field::Bool(&mut value.power.buffered),
             (Self::Items(value), "items") => Field::RequiredItems(&mut value.items),
             (Self::Liquids(value), "liquids") => Field::RequiredLiquids(&mut value.liquids),
             (Self::Liquid(value), "liquid") => {

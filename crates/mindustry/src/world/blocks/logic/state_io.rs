@@ -81,6 +81,13 @@ impl LogicRuntime {
                                 rules,
                                 &self.globals,
                                 content,
+                                &|kind, id| content(kind, id).and_then(|id| match kind {
+                                    ContentType::Block => Some(world.block_ref(id)),
+                                    ContentType::Weather => Some(self.registry.weather_reference(id)),
+                                    ContentType::Unit => Some(self.registry.unit_reference(id)),
+                                    ContentType::Team => world.team_entries.current(id),
+                                    _ => None,
+                                }),
                                 &|id| units.unit_ref(id),
                             );
                             self.states.insert(id, state);
@@ -98,6 +105,13 @@ impl LogicRuntime {
                                 rules,
                                 &self.globals,
                                 content,
+                                &|kind, id| content(kind, id).and_then(|id| match kind {
+                                    ContentType::Block => Some(world.block_ref(id)),
+                                    ContentType::Weather => Some(self.registry.weather_reference(id)),
+                                    ContentType::Unit => Some(self.registry.unit_reference(id)),
+                                    ContentType::Team => world.team_entries.current(id),
+                                    _ => None,
+                                }),
                                 &|id| units.unit_ref(id),
                             )
                         }
@@ -129,6 +143,7 @@ impl LogicState {
         block: &Block,
         input: &mut Reads<R>,
         revision: u8,
+        tech_node: &dyn Fn(crate::ctype::ContentKey) -> io::Result<Option<crate::content::TechNodeRef>>,
     ) -> io::Result<()> {
         match (self, definition) {
             (Self::Canvas(state), LogicDefinition::Canvas(_)) => state.read_saved(input),
@@ -137,9 +152,9 @@ impl LogicState {
                 state.read(input, revision)
             }
             (Self::Processor(state), LogicDefinition::Processor(definition)) => {
-                state.read_saved(input, revision, definition, block.privileged)
+                state.read_saved(input, revision, definition, block.privileged, tech_node)
             }
-            (Self::Memory(state), LogicDefinition::Memory(_)) => state.read_saved(input, revision),
+            (Self::Memory(state), LogicDefinition::Memory(_)) => state.read_saved(input, revision, tech_node),
             (Self::Message(state), LogicDefinition::Message(_)) => state.read_saved(input),
             (Self::Display(state), LogicDefinition::Display(_)) => state.read(input, revision),
             _ => unreachable!("logic state belongs to its block definition"),
@@ -179,6 +194,7 @@ impl LogicState {
         rules: &Rules,
         globals: &GlobalVars,
         content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
+        reference: &impl Fn(ContentType, ContentId) -> Option<crate::ctype::ContentRef>,
         unit_exists: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> Result<(), AssembleError> {
         match (self, definition) {
@@ -189,12 +205,13 @@ impl LogicState {
                 rules,
                 globals,
                 content,
+                reference,
                 unit_exists,
             ),
             (Self::Memory(state), LogicDefinition::Memory(_)) => {
                 state.finish_read(
                     content,
-                    &|id| content(ContentType::Block, id).map(|id| world.block_ref(id)),
+                    reference,
                     &|position| world.build_at(position).map(Building::object_ref),
                     unit_exists,
                 );

@@ -39,3 +39,21 @@ pub mod consume_item_charged;
 pub mod consume_item_list;
 pub use consume_item_charged::ConsumeItemCharged;
 pub use consume_item_list::ConsumeItemList;
+
+pub mod consume_item_dynamic;
+pub use consume_item_dynamic::ConsumeItemDynamic;
+
+pub mod consume_liquids_dynamic;
+pub use consume_liquids_dynamic::ConsumeLiquidsDynamic;
+
+pub mod consume_payload_dynamic;
+pub use consume_payload_dynamic::ConsumePayloadDynamic;
+
+pub mod consume_payload_filter;
+pub use consume_payload_filter::ConsumePayloadFilter;
+
+pub mod consume_payloads;
+pub use consume_payloads::ConsumePayloads;
+
+pub mod consume_power_condition;
+pub use consume_power_condition::ConsumePowerCondition;

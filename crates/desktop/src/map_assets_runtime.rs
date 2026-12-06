@@ -24,9 +24,11 @@ impl super::Application {
         let owner = self.logic.state.data.clone();
         let linear = self.ui.settings.settings.get_bool("linear");
         let mut runtime = NativeAssetRuntime {
+            system_language: self.ui.system_locale.split('_').next().unwrap(),
+            mobile: self.ui.menu.platform.mobile,
             owner: owner.clone(),
             renderer: &mut self.native.as_mut().unwrap().renderer,
-            audio: crate::native_audio_host::NativeAudioAccess::new(&mut self.audio),
+            audio: crate::native_audio_host::NativeAudioAccess::new(&mut self.audio, &self.disabled_music),
             bundle: &mut self.ui.bundle,
             state: &mut self.native_assets,
             linear,

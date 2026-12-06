@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/input/InputHandler.java:2183-2228
+use crate::ai::block_indexer::BuildingIndexContext;
 // Source: core/src/mindustry/entities/comp/UnitComp.java:232-249,508-514
 use crate::{
     TeamId,
@@ -118,7 +119,7 @@ pub fn selected_command_buildings(
     rectangle.normalize();
     let mut result = world
         .block_indexer
-        .intersect_team_buildings(world, team, rectangle);
+        .intersect_team_buildings(world, &BuildingIndexContext::new(world, units), team, rectangle);
     result.retain(|reference| {
         let building = world.resolve_building_ref(units, reference, None);
         is_commandable_building(world, building, rules)

@@ -175,6 +175,14 @@ impl UnitTypes {
         "assembly-drone",
         "dummy",
     ];
+    /// UnitTypes.java assigns these original static fields. Its three nested
+    /// MissileUnitType declarations belong only to BulletType.spawnUnit, and the
+    /// unused `missile` field is never assigned a content object.
+    pub const fn has_static_field(id: ContentId) -> bool {
+        id >= Self::DAGGER && id <= Self::DUMMY
+            && !matches!(id, Self::ANTHICUS_MISSILE | Self::QUELL_MISSILE | Self::DISRUPT_MISSILE)
+    }
+
     /// Identity registration is separate from initialization of unit gameplay definitions.
     pub fn register_names(registry: &mut ContentRegistry) -> Result<(), DuplicateContentName> {
         for name in Self::NAMES {
@@ -186,7 +194,7 @@ impl UnitTypes {
     /// Constructs every definition in Java source order, including nested missile units.
     /// The canonical content initialization pass resolves bullets and initializes units once.
     pub fn load(
-        registry: &ContentRegistry,
+        registry: &mut ContentRegistry,
         combat: &mut CombatWorld,
         liquids: &[crate::type_::Liquid],
     ) -> Self {
@@ -247,8 +255,10 @@ impl UnitTypes {
         all.extend([unit, missile]);
         let (unit, missile) = erekir_air::disrupt(registry, combat);
         all.extend([unit, missile]);
-        all.push(Self::renale());
-        all.push(Self::latum());
+        let renale = Self::renale();
+        let renale_ref = renale.unlockable.content.reference();
+        all.push(renale);
+        all.push(Self::latum(renale_ref));
         all.push(Self::evoke(combat));
         all.push(Self::incite(combat));
         all.push(Self::emanate(combat));
@@ -256,6 +266,14 @@ impl UnitTypes {
         all.push(Self::manifold());
         all.push(Self::assembly_drone());
         all.push(support::dummy());
+        for unit in &all {
+            let reference = unit.unlockable.content.reference();
+            if Self::has_static_field(unit.id) {
+                registry.bind_builtin_unit(reference);
+            } else {
+                registry.bind_unit(reference);
+            }
+        }
         Self { all }
     }
 
@@ -389,7 +407,7 @@ impl UnitTypes {
             shots: 3,
             shot_delay: 3.0,
             ..ShootPattern::default()
-        });
+        }).into();
         weapon.eject_effect = "casing1".into();
         weapon.mirror = false;
         let mut bullet = BasicBulletType::new(2.5, 9.0);
@@ -510,7 +528,7 @@ impl UnitTypes {
         weapon.shoot = Pattern::Single(ShootPattern {
             shots: 2,
             ..ShootPattern::default()
-        });
+        }).into();
         weapon.inaccuracy = 5.0;
         weapon.velocity_rnd = 0.2;
         weapon.shoot_sound = "shootMissileLong".into();
@@ -731,7 +749,7 @@ impl UnitTypes {
             shots: 2,
             shot_delay: 4.0,
             ..ShootPattern::default()
-        });
+        }).into();
         weapon.shoot_sound = "shootAlpha".into();
         weapon.bullet = combat.allocate_definition(Self::core_bolt(3.0, 4.5, 60.0, 3, 0.03).into());
         unit.weapons.push(weapon);
@@ -755,7 +773,7 @@ impl UnitTypes {
         weapon.y = 2.0;
         let mut shoot = ShootSpread::new(2, 2.0);
         shoot.base.shot_delay = 3.0;
-        weapon.shoot = Pattern::Spread(shoot);
+        weapon.shoot = Pattern::Spread(shoot).into();
         weapon.inaccuracy = 3.0;
         weapon.shoot_sound = "shootAlpha".into();
         weapon.bullet = combat.allocate_definition(Self::core_bolt(3.5, 5.0, 70.0, 4, 0.04).into());
@@ -999,7 +1017,7 @@ impl UnitTypes {
         weapon.mirror = false;
         weapon.x = 0.0;
         weapon.y = -0.75;
-        weapon.heat_color = Color::rgba8888(0xf9350fff);
+        weapon.heat_color = Color::rgba8888(0xf9350fff).into();
         weapon.cooldown_time = 30.0;
         let mut bullet = BasicBulletType::with_sprite(4.0, 40.0, "missile-large");
         bullet.base.smoke_effect = "shootBigSmoke".into();
@@ -1216,7 +1234,7 @@ impl UnitTypes {
         weapon.shoot_cone = 2.0;
         weapon.x = 0.0;
         weapon.y = -1.0;
-        weapon.heat_color = Color::rgba8888(0xf9350fff);
+        weapon.heat_color = Color::rgba8888(0xf9350fff).into();
         weapon.cooldown_time = 30.0;
         let mut bullet = BasicBulletType::with_sprite(7.0, 120.0, "missile-large");
         bullet.width = 7.5;
@@ -1366,7 +1384,7 @@ impl UnitTypes {
         weapon.x = 0.0;
         weapon.y = 0.0;
         weapon.shadow = 28.0;
-        weapon.heat_color = Color::rgba8888(0xf9350fff);
+        weapon.heat_color = Color::rgba8888(0xf9350fff).into();
         weapon.cooldown_time = 80.0;
         let mut bullet = BasicBulletType::with_sprite(8.0, 150.0, "missile-large");
         bullet.width = 9.5;
@@ -1587,7 +1605,7 @@ impl UnitTypes {
             shots: 2,
             shot_delay: 3.0,
             ..ShootPattern::default()
-        });
+        }).into();
         weapon.inaccuracy = 5.0;
         weapon.velocity_rnd = 0.1;
         weapon.shoot_sound = "shootMissileShort".into();
@@ -1644,7 +1662,7 @@ impl UnitTypes {
         weapon.layer_offset = -0.01;
         weapon.rotate = false;
         weapon.mirror = false;
-        weapon.shoot = Pattern::Helix(ShootHelix::default());
+        weapon.shoot = Pattern::Helix(ShootHelix::default()).into();
         let mut bullet = BasicBulletType::new(5.0, 22.0 / 0.75);
         bullet.width = 7.0;
         bullet.height = 12.0;
@@ -1718,7 +1736,7 @@ impl UnitTypes {
             shots: 3,
             shot_delay: 0.5,
             ..ShootPattern::default()
-        });
+        }).into();
         weapon.eject_effect = "none".into();
         weapon.recoil = 2.5;
         weapon.shoot_sound = "shootPulsar".into();
@@ -1799,7 +1817,7 @@ impl UnitTypes {
             shots: 3,
             shot_delay: 4.0,
             ..ShootPattern::default()
-        });
+        }).into();
         let mut bullet = BasicBulletType::new(8.0, 70.0);
         bullet.width = 11.0;
         bullet.height = 20.0;
@@ -1883,7 +1901,7 @@ impl UnitTypes {
         weapon.shoot_y = 4.0;
         weapon.reload = 63.0;
         weapon.cooldown_time = 42.0;
-        weapon.heat_color = Pal::TURRET_HEAT;
+        weapon.heat_color = Pal::TURRET_HEAT.into();
         let mut bullet = ArtilleryBulletType::new(3.0, 40.0);
         bullet.basic.base.shoot_effect = "unit-merui-shoot".into();
         bullet.basic.base.collides_tiles = true;
@@ -1959,7 +1977,7 @@ impl UnitTypes {
         weapon.reload = 40.0;
         weapon.base_rotation = -35.0;
         weapon.shoot_cone = 360.0;
-        weapon.shoot = Pattern::Spread(ShootSpread::new(2, 11.0));
+        weapon.shoot = Pattern::Spread(ShootSpread::new(2, 11.0)).into();
         let mut bullet = BasicBulletType::new(5.0, 16.0);
         bullet.base.homing_power = 0.19;
         bullet.base.homing_delay = 4.0;
@@ -1980,7 +1998,7 @@ impl UnitTypes {
         unit.weapons.push(weapon);
         unit
     }
-    fn latum() -> UnitType {
+    fn latum(renale: crate::ctype::ContentRef) -> UnitType {
         let mut unit = NeoplasmUnitType::new(Self::LATUM, "latum");
         unit.constructor = UnitEntityKind::Crawl;
         unit.health = 20000.0;
@@ -1999,7 +2017,7 @@ impl UnitTypes {
         unit.speed = 1.0;
         unit.abilities
             .push(Ability::SpawnDeath(SpawnDeathAbility::new(
-                Self::RENALE,
+                renale,
                 5,
                 11.0,
             )));
@@ -2266,8 +2284,8 @@ impl UnitTypes {
             fraction_repair_speed: 0.06,
             target_units: false,
             target_buildings: true,
-            laser_color: Pal::ACCENT,
-            heal_color: Pal::ACCENT,
+            laser_color: Pal::ACCENT.into(),
+            heal_color: Pal::ACCENT.into(),
             ..RepairBeamWeapon::default()
         };
         let mut weapon = Weapon::repair_beam("", config);
@@ -2308,8 +2326,8 @@ impl UnitTypes {
             fraction_repair_speed: 0.06,
             target_units: false,
             target_buildings: true,
-            laser_color: Pal::ACCENT,
-            heal_color: Pal::ACCENT,
+            laser_color: Pal::ACCENT.into(),
+            heal_color: Pal::ACCENT.into(),
             ..RepairBeamWeapon::default()
         };
         let mut weapon = Weapon::repair_beam("", config);
@@ -2365,8 +2383,8 @@ impl UnitTypes {
             fraction_repair_speed: 0.03,
             target_units: false,
             target_buildings: true,
-            laser_color: Pal::ACCENT,
-            heal_color: Pal::ACCENT,
+            laser_color: Pal::ACCENT.into(),
+            heal_color: Pal::ACCENT.into(),
             ..RepairBeamWeapon::default()
         };
         let mut weapon = Weapon::repair_beam("", config);
@@ -2424,7 +2442,7 @@ impl UnitTypes {
         shoot.base.shots = 6;
         shoot.base.shot_delay = 1.5;
         shoot.barrels = 3;
-        weapon.shoot = Pattern::Alternate(shoot);
+        weapon.shoot = Pattern::Alternate(shoot).into();
         let mut bullet = MissileBulletType::new(4.2, 42.0);
         bullet.basic.base.homing_power = 0.12;
         bullet.basic.width = 8.0;
@@ -2463,7 +2481,7 @@ impl UnitTypes {
             shots: 3,
             shot_delay: 4.0,
             ..ShootPattern::default()
-        });
+        }).into();
         weapon.inaccuracy = 1.0;
         let mut bullet = BasicBulletType::new(7.0, 57.0);
         bullet.width = 13.0;

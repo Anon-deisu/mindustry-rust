@@ -10,10 +10,18 @@ impl Application {
     /// Mouse ownership of the actual native scene actors. This is shared with
     /// the building hover display; a configuration panel is not a world target.
     pub(super) fn native_world_mouse_captured(&mut self) -> bool {
-        if self.ui.has_dialog()
+        self.native_non_hint_mouse_captured() || self.ui.hints.has_mouse(self.input.pointer)
+    }
+
+    /// The existing scene actors above the hints also determine its ClickListener hit.
+    pub(super) fn native_non_hint_mouse_captured(&mut self) -> bool {
+        if self.performance_overlay.captures_pointer(self.input.pointer)
+            || self.native_minimap_has_mouse() || self.ui.has_dialog()
+            || self.desktop_input.handler.plan_config.borrow().has_config_mouse(self.input.pointer)
             || self.ui.config.has_config_mouse(self.input.pointer)
             || self.ui.inventory.has_mouse(self.input.pointer)
             || self.ui.hud.has_mouse(self.input.pointer, &self.logic)
+            || self.ui.hud_unit_info.has_mouse(self.input.pointer)
         {
             return true;
         }
@@ -78,6 +86,13 @@ impl Application {
         }
         self.draw_list.reset();
         self.draw_list.z = Layer::OVERLAY_UI;
+        let native = self.native.as_ref().unwrap();
+        mindustry::graphics::building_select_base::draw_select(
+            &self.logic.world, &self.logic.units, &self.logic.state, &reference,
+            &self.ui.bundle, self.ui.settings.settings.get_bool("pixelate"),
+            native.window.scale_factor() as f32 * self.ui_scale, &mut self.draw_list,
+            |font, text, scale| native.renderer.font_metrics().glyph_layout_metrics(font, text, scale),
+        );
         building_selection::draw_item_select(
             &self.logic.world, &self.logic.units, &reference, &mut self.draw_list,
         );

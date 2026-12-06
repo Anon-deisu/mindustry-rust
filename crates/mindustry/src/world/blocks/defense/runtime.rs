@@ -775,20 +775,36 @@ impl DefenseRuntime {
         frame: &mut UnitFrameContext<'_, '_>,
     ) {
         let effect = {
+            let force = frame.detached_turrets.iter().rev().find_map(|entry| {
+                if entry.building != building.reference {
+                    return None;
+                }
+                match &entry.state {
+                    crate::core::runtime_context::BorrowedRangedState::Force {
+                        broken, radscl, phase_heat,
+                    } => Some((*broken, *radscl, *phase_heat)),
+                    crate::core::runtime_context::BorrowedRangedState::Turret(_) => None,
+                }
+            }).or_else(|| {
+                match self.states.get(&building.id) {
+                    Some(DefenseState::Force { broken, radscl, phase_heat, .. }) =>
+                        Some((broken, radscl, phase_heat)),
+                    _ => None,
+                }
+            });
             if let (
                 Some(DefenseBlock::Force(config)),
-                Some(DefenseState::Force {
-                    broken: false,
-                    radscl,
-                    phase_heat,
-                    ..
-                }),
+                Some((broken, radscl, phase_heat)),
             ) = (
                 self.blocks.get(&building.block.object_id()).map(Definition::borrow).as_deref(),
-                self.states.get(&building.id),
+                force,
             ) {
-                let radius = (config.radius + phase_heat * config.phase_radius_boost) * radscl;
-                (radius > 1.0).then(|| (config.force_shrink_effect.clone(), radius))
+                if !*broken {
+                    let radius = (config.radius + phase_heat * config.phase_radius_boost) * radscl;
+                    (radius > 1.0).then(|| (config.force_shrink_effect.clone(), radius))
+                } else {
+                    None
+                }
             } else {
                 None
             }

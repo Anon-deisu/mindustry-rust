@@ -271,9 +271,14 @@ impl LogicAI {
                 context.delta,
             );
         } else if let Some(mount) = unit.mounts.first() {
-            if !definition.weapons[mount.weapon_index].ignore_rotation {
+            let weapon = mount.borrow().weapon.clone();
+            if !weapon.borrow().ignore_rotation {
+                let angle = {
+                    let mount = mount.borrow();
+                    Angles::angle_between(unit.x, unit.y, mount.aim_x, mount.aim_y)
+                };
                 unit.look_at(
-                    Angles::angle_between(unit.x, unit.y, mount.aim_x, mount.aim_y),
+                    angle,
                     definition,
                     context.delta,
                 );

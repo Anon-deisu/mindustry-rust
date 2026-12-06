@@ -223,6 +223,9 @@ impl LandingBuildings {
                 frame.services.settings.get_bool_or("effects", true),
                 &world.timers,
                 |_| None,
+                |random, sound, x, y, pitch, volume| {
+                    frame.services.logic_sound_at(random, sound, x, y, pitch, volume, true);
+                },
             );
         }
         frame.emit_position_effect(

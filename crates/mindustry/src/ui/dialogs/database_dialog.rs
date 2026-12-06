@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/ui/dialogs/DatabaseDialog.java
-//! Ordered database presentation. Block rows retain their original content references.
+//! Ordered database presentation. Block and Unit rows retain their original content references.
 use super::{database_context::DatabaseContext, network_widgets::DialogFrame};
 use crate::{
     arc::scene::ui::text_field::{TextField, TextFieldCommand, TextFieldStyle},
@@ -448,7 +448,7 @@ impl DatabaseDialog {
             let center = [b.x + b.width / 2.0, b.y + b.height / 2.0];
             let planet_icon = match value {
                 ContentValue::Other(key) => context.planet_icon(*key),
-                ContentValue::Block(_) => None,
+                ContentValue::Block(_) | ContentValue::Unit(_) | ContentValue::Weather(_) | ContentValue::TeamEntry(_) => None,
             };
             if value == &ContentValue::Other(context.sun()) {
                 list.color = WHITE;

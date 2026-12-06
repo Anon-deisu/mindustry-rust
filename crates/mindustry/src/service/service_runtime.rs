@@ -8,18 +8,17 @@ use crate::{
     arc::settings::Settings,
     content::{Planets, UnitTypes},
     core::World,
-    entities::{Unit, UnitWorld},
+    entities::{Unit, UnitWorld, unit_type_store::UnitTypeStore},
     game::{
         GameState,
         event_type::{LaunchItemEvent, Trigger},
     },
-    type_::{Planet, Sector, SectorPreset, UnitType},
+    type_::{Planet, Sector, SectorPreset},
     world::blocks::power::PowerWorld,
 };
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::HashSet,
     io,
-    sync::Arc,
 };
 
 pub struct ServiceRuntime<S: GameService> {
@@ -122,7 +121,7 @@ impl<S: GameService> ServiceRuntime<S> {
     pub fn unit_created_types(
         &mut self,
         unit: &Unit,
-        unit_types: &BTreeMap<ContentId, Arc<UnitType>>,
+        unit_types: &UnitTypeStore,
         state: &GameState,
         settings: &mut Settings,
         context: &AchievementContext<'_>,
@@ -130,7 +129,7 @@ impl<S: GameService> ServiceRuntime<S> {
         if state.is_campaign() && unit.team == state.rules.default_team {
             if self
                 .units_built
-                .insert(unit_types[&unit.type_id].name.clone())
+                .insert(unit_types.resolve(unit.type_ref()).name.clone())
             {
                 let count = unit_types
                     .values()
@@ -141,7 +140,7 @@ impl<S: GameService> ServiceRuntime<S> {
                 self.max_stat(SStat::UnitTypesBuilt, count, context);
                 self.save(settings)?;
             }
-            if Self::is_t5(unit) {
+            if Self::is_t5(unit, unit_types) {
                 self.complete(Achievement::BuildT5, context);
             }
         }
@@ -155,16 +154,17 @@ impl<S: GameService> ServiceRuntime<S> {
         }
     }
 
-    fn is_t5(unit: &Unit) -> bool {
-        matches!(
-            unit.type_id,
-            UnitTypes::OMURA
-                | UnitTypes::REIGN
-                | UnitTypes::TOXOPID
-                | UnitTypes::ECLIPSE
-                | UnitTypes::OCT
-                | UnitTypes::CORVUS
-        )
+    fn is_t5(unit: &Unit, unit_types: &UnitTypeStore) -> bool {
+        [
+            UnitTypes::OMURA,
+            UnitTypes::REIGN,
+            UnitTypes::TOXOPID,
+            UnitTypes::ECLIPSE,
+            UnitTypes::OCT,
+            UnitTypes::CORVUS,
+        ]
+        .into_iter()
+        .any(|id| unit.type_ref() == unit_types.builtin_ref(id))
     }
 
     pub fn unit_drowned(
@@ -182,10 +182,11 @@ impl<S: GameService> ServiceRuntime<S> {
         &mut self,
         carrier: &Unit,
         unit: Option<&Unit>,
+        unit_types: &UnitTypeStore,
         state: &GameState,
         context: &AchievementContext<'_>,
     ) {
-        if carrier.is_player() && state.is_campaign() && unit.is_some_and(Self::is_t5) {
+        if carrier.is_player() && state.is_campaign() && unit.is_some_and(|unit| Self::is_t5(unit, unit_types)) {
             self.complete(Achievement::PickupT5, context);
         }
     }
@@ -408,7 +409,7 @@ impl<S: GameService> ServiceRuntime<S> {
         while index < group.size() {
             let reference = group.index(index);
             let unit = units.resolve_ref(world, &reference, None);
-            if unit.type_id == UnitTypes::POLY && unit.team == player_team {
+            if unit.type_ref() == units.unit_types.builtin_ref(UnitTypes::POLY) && unit.team == player_team {
                 polys = polys.wrapping_add(1);
             }
             index += 1;

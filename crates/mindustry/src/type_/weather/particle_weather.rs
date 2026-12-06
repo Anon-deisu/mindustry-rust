@@ -6,6 +6,14 @@ use crate::{
     graphics::draw::{RegionSource, TextureRegion},
 };
 
+/// One native standalone asset binding, retained after the first draw.
+#[derive(Debug)]
+pub struct WeatherNoiseTexture {
+    pub path: String,
+    pub width: f32,
+    pub height: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct ParticleWeather {
     pub particle_region: String,
@@ -37,6 +45,7 @@ pub struct ParticleWeather {
     pub noise_layer_scl_m: f32,
     pub noise_layer_color_m: f32,
     pub noise_path: String,
+    pub noise: Option<std::rc::Rc<WeatherNoiseTexture>>,
 }
 impl Default for ParticleWeather {
     fn default() -> Self {
@@ -70,6 +79,7 @@ impl Default for ParticleWeather {
             noise_layer_scl_m: 0.99,
             noise_layer_color_m: 1.0,
             noise_path: "noiseAlpha".into(),
+            noise: None,
         }
     }
 }

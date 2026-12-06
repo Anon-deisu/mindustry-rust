@@ -95,7 +95,7 @@ impl DrawTurret {
                 };
                 state.current_ammo(config).map(|content| match content {
                     crate::world::blocks::payloads::PayloadContent::Block(reference) => ContentValue::Block(reference),
-                    crate::world::blocks::payloads::PayloadContent::Unit(id) => ContentValue::Other(ContentKey { content_type: ContentType::Unit, id }),
+                    crate::world::blocks::payloads::PayloadContent::Unit(reference) => ContentValue::Unit(reference),
                     crate::world::blocks::payloads::PayloadContent::Other(key) => ContentValue::Other(key),
                 })
             }

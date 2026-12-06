@@ -4,7 +4,7 @@ use crate::{
     arc::graphics::Color,
     ctype::{ContentType, UnlockableContent},
     graphics::{layer::Layer, pal::Pal},
-    type_::{ItemStack, Weapon},
+    type_::{ItemStack, weapon_array::WeaponArray},
     world::meta::{BlockFlag, env},
 };
 use std::collections::HashSet;
@@ -295,7 +295,7 @@ pub struct UnitType {
     pub ai_controller: Option<ControllerFactory>,
     pub controller: ControllerSelection,
     pub path_cost: Option<crate::ai::control_pathfinder::ControlPathCost>,
-    pub weapons: Vec<Weapon>,
+    pub weapons: WeaponArray,
     pub abilities: Vec<crate::entities::abilities::Ability>,
     pub parts: Vec<crate::entities::part::DrawPart>,
     pub immunities: HashSet<ContentId>,
@@ -325,8 +325,8 @@ pub struct UnitType {
     pub mine_items: Vec<ContentId>,
     pub mech_leg_color: Color,
     pub tread_rects: Vec<crate::arc::math::geom::Rect>,
-    pub segment_unit: Option<ContentId>,
-    pub segment_end_unit: Option<ContentId>,
+    pub segment_unit: Option<crate::ctype::ContentRef>,
+    pub segment_end_unit: Option<crate::ctype::ContentRef>,
     pub build_time: std::cell::Cell<f32>,
     pub total_requirements: std::cell::RefCell<Option<Vec<ItemStack>>>,
     pub cached_requirements: std::cell::RefCell<Option<Vec<ItemStack>>>,
@@ -369,7 +369,7 @@ impl UnitType {
     pub fn estimate_dps(
         &self,
         bullets: &[crate::entities::bullet::BulletDefinition],
-        unit_dps: &dyn Fn(ContentId) -> f32,
+        unit_dps: &dyn Fn(&crate::ctype::ContentRef) -> f32,
     ) -> f32 {
         if self.dps_estimate.get() < 0.0 {
             self.dps_estimate.set(
@@ -381,7 +381,7 @@ impl UnitType {
             if self
                 .weapons
                 .iter()
-                .any(|weapon| bullets[weapon.bullet as usize].kill_shooter)
+                .any(|weapon| bullets[weapon.borrow().bullet as usize].kill_shooter)
             {
                 self.dps_estimate.set(self.dps_estimate.get() / 15.0);
             }
@@ -586,7 +586,7 @@ impl UnitType {
             ai_controller: None,
             controller: ControllerSelection::Default,
             path_cost: None,
-            weapons: Vec::new(),
+            weapons: WeaponArray::default(),
             abilities: Vec::new(),
             parts: Vec::new(),
             immunities: HashSet::new(),
@@ -787,8 +787,9 @@ impl UnitType {
     ) -> Vec<crate::graphics::draw::TextureRegion> {
         let mut result = Vec::new();
         for weapon in &self.weapons {
-            for part in &weapon.parts {
-                result.extend(part.get_outlines(regions));
+            let parts = weapon.borrow().parts.clone();
+            for part in &parts {
+                result.extend(part.borrow().get_outlines(regions));
             }
         }
         for part in &self.parts {
@@ -809,8 +810,8 @@ impl UnitType {
         for part in &mut self.parts {
             part.load(&name);
         }
-        for weapon in &mut self.weapons {
-            weapon.load_parts();
+        for weapon in &self.weapons {
+            weapon.borrow_mut().load_parts();
         }
         self.region = Some(atlas.region(&name));
         let preview = format!("{name}-preview");
@@ -902,7 +903,11 @@ impl UnitType {
         self.path_cost_id = self.path_cost.unwrap() as i32;
     }
     /// The simulation-dependent portion of UnitType.init. Call once after weapon and bullet registration.
-    pub fn init_gameplay(&mut self, combat: &mut crate::entities::CombatWorld) {
+    pub fn init_gameplay(
+        &mut self,
+        combat: &mut crate::entities::CombatWorld,
+        effects: &mut crate::entities::effect::EffectSystem,
+    ) {
         use crate::arc::math::Mathf;
         self.allow_leg_step = matches!(
             self.constructor,
@@ -962,29 +967,29 @@ impl UnitType {
         if self.range < 0.0 {
             self.range = f32::MAX;
             for weapon in &self.weapons {
-                if !weapon.use_attack_range {
+                if !weapon.borrow().use_attack_range {
                     continue;
                 }
-                self.range = self.range.min(weapon.range(&combat.bullet_types) - margin);
+                self.range = self.range.min(weapon.borrow().range(&combat.bullet_types) - margin);
                 self.max_range = self
                     .max_range
-                    .max(weapon.range(&combat.bullet_types) - margin);
+                    .max(weapon.borrow().range(&combat.bullet_types) - margin);
             }
         }
         if self.max_range < 0.0 {
             self.max_range = 0.0f32.max(self.range);
             for weapon in &self.weapons {
-                if weapon.use_attack_range {
+                if weapon.borrow().use_attack_range {
                     self.max_range = self
                         .max_range
-                        .max(weapon.range(&combat.bullet_types) - margin);
+                        .max(weapon.borrow().range(&combat.bullet_types) - margin);
                 }
             }
         }
         if self.fog_radius < 0.0 {
             self.fog_radius = (58.0f32 * 3.0).max(self.hit_size * 2.0) / 8.0;
         }
-        if !self.weapons.iter().any(|w| w.use_attack_range) {
+        if !self.weapons.iter().any(|w| w.borrow().use_attack_range) {
             if self.range < 0.0 || self.range == f32::MAX {
                 self.range = self.mine_range;
             }
@@ -999,7 +1004,7 @@ impl UnitType {
             self.segment_spacing = self.hit_size;
         }
         if self.aim_dst < 0.0 {
-            self.aim_dst = if self.weapons.iter().any(|w| !w.rotate) {
+            self.aim_dst = if self.weapons.iter().any(|w| !w.borrow().rotate) {
                 self.hit_size * 2.0
             } else {
                 self.hit_size / 2.0
@@ -1017,6 +1022,12 @@ impl UnitType {
                 -90.0,
             ));
         }
+        if self.tread_effect.is_none() {
+            self.tread_effect = Some(crate::entities::effect::tread_dust::register(
+                effects,
+                self.unlockable.content.reference(),
+            ));
+        }
         if self.mine_beam_offset == f32::NEG_INFINITY {
             self.mine_beam_offset = self.hit_size / 2.0;
         }
@@ -1024,35 +1035,40 @@ impl UnitType {
             ability.init();
         }
         let mut mapped = Vec::new();
-        for mut weapon in std::mem::take(&mut self.weapons) {
-            if weapon.recoil_time < 0.0 {
-                weapon.recoil_time = weapon.reload;
+        for weapon in self.weapons.iter() {
+            {
+                let mut fields = weapon.borrow_mut();
+                if fields.recoil_time < 0.0 {
+                    fields.recoil_time = fields.reload;
+                }
             }
-            if weapon.mirror {
-                let mut copy = weapon.copy();
-                copy.flip();
-                weapon.recoil_time *= 2.0;
-                copy.recoil_time *= 2.0;
-                weapon.reload *= 2.0;
-                copy.reload *= 2.0;
-                weapon.other_side = mapped.len() as i32 + 1;
-                copy.other_side = mapped.len() as i32;
+            let mirror = weapon.borrow().mirror;
+            if mirror {
+                let copy = weapon.source_copy();
+                copy.borrow_mut().flip();
+                weapon.borrow_mut().recoil_time *= 2.0;
+                copy.borrow_mut().recoil_time *= 2.0;
+                weapon.borrow_mut().reload *= 2.0;
+                copy.borrow_mut().reload *= 2.0;
+                weapon.borrow_mut().other_side = mapped.len() as i32 + 1;
+                copy.borrow_mut().other_side = mapped.len() as i32;
                 mapped.push(weapon);
                 mapped.push(copy);
             } else {
                 mapped.push(weapon);
             }
         }
-        self.weapons = mapped;
-        for weapon in &mut self.weapons {
-            weapon.init();
-            weapon.init_behavior(combat);
+        self.weapons = WeaponArray::from_refs(mapped);
+        for weapon in &self.weapons {
+            let mut fields = weapon.borrow_mut();
+            fields.init();
+            fields.init_behavior(combat);
         }
         self.can_heal = self
             .weapons
             .iter()
-            .any(|w| combat.bullet_types[w.bullet as usize].heals());
-        self.can_attack = self.weapons.iter().any(|w| !w.no_attack);
+            .any(|w| combat.bullet_types[w.borrow().bullet as usize].heals());
+        self.can_attack = self.weapons.iter().any(|w| !w.borrow().no_attack);
         if self.commands.is_empty() {
             self.commands.push(crate::ai::UnitCommand::MOVE);
             if self.allowed_in_payloads {

@@ -170,7 +170,7 @@ impl PlayerRenderer {
         ) else {
             return;
         };
-        let clip = context.units.unit_type(unit.type_id).hit_size * 2.0;
+        let clip = context.units.resolve_unit_type(unit.type_ref()).hit_size * 2.0;
         if !context
             .camera
             .overlaps_xy(player.x - clip / 2.0, player.y - clip / 2.0, clip, clip)

@@ -18,7 +18,8 @@ pub trait StatusFieldWorld: AbilityWorld {
         target: &UnitRef,
         effect: ContentId,
         duration: f32,
-    );
+    ) -> std::io::Result<()>;
+    fn status_position(&self, owner: &Self::Unit, target: &UnitRef) -> (f32, f32);
 }
 
 #[derive(Clone, Debug)]
@@ -68,7 +69,12 @@ impl StatusFieldAbility {
             ..Self::default()
         }
     }
-    pub fn update<W: StatusFieldWorld>(&mut self, unit: &mut W::Unit, world: &mut W, delta: f32)
+    pub fn update<W: StatusFieldWorld>(
+        &mut self,
+        unit: &mut W::Unit,
+        world: &mut W,
+        delta: f32,
+    ) -> std::io::Result<()>
     where
         W::Unit: StatusFieldUnit,
     {
@@ -76,12 +82,15 @@ impl StatusFieldAbility {
         if self.timer >= self.reload && (!self.on_shoot || unit.is_shooting()) {
             let (x, y) = unit.position();
             for other in world.nearby_allied(unit, unit.team(), x, y, self.range) {
-                world.apply_status(unit, &other.reference, self.effect.unwrap(), self.duration);
+                if let Some(effect) = self.effect {
+                    world.apply_status(unit, &other.reference, effect, self.duration)?;
+                }
+                let (other_x, other_y) = world.status_position(unit, &other.reference);
                 world.effect(
                     unit,
                     &self.apply_effect,
-                    other.x,
-                    other.y,
+                    other_x,
+                    other_y,
                     0.0,
                     if self.parentize_effects {
                         Some(other.reference.clone())
@@ -90,6 +99,7 @@ impl StatusFieldAbility {
                     },
                 );
             }
+            let (x, y) = unit.position();
             let x = x + Angles::trnsx_xy(unit.rotation(), self.effect_y, self.effect_x);
             let y = y + Angles::trnsy_xy(unit.rotation(), self.effect_y, self.effect_x);
             world.colored_effect(
@@ -112,5 +122,6 @@ impl StatusFieldAbility {
             );
             self.timer = 0.0;
         }
+        Ok(())
     }
 }

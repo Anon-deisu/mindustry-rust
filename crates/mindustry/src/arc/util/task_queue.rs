@@ -8,6 +8,7 @@ use std::{
 
 enum PostedTask<T> {
     Local(u64),
+    Registered(u64, Arc<()>),
     Thread(Arc<dyn Fn() -> T + Send + Sync>),
 }
 
@@ -15,6 +16,7 @@ impl<T> Clone for PostedTask<T> {
     fn clone(&self) -> Self {
         match self {
             Self::Local(id) => Self::Local(*id),
+            Self::Registered(id, lease) => Self::Registered(*id, Arc::clone(lease)),
             Self::Thread(factory) => Self::Thread(Arc::clone(factory)),
         }
     }
@@ -28,6 +30,13 @@ struct QueueState<T> {
 struct LocalTasks<T> {
     next_id: u64,
     values: HashMap<u64, T>,
+    registered: HashMap<u64, (std::sync::Weak<()>, T)>,
+}
+
+impl<T> LocalTasks<T> {
+    fn collect_registered(&mut self) {
+        self.registered.retain(|_, (lease, _)| lease.strong_count() != 0);
+    }
 }
 
 /// Application posts, separate from simulation Time.run. Posts made while a
@@ -42,6 +51,29 @@ pub struct TaskQueue<T> {
 /// pending sequence and that factory produces its task on the application thread.
 pub struct ThreadPoster<T> {
     state: Arc<Mutex<QueueState<T>>>,
+}
+
+/// A reusable post of one original owner-thread task. The task value stays in
+/// the application registry; handles and queued entries retain the same lease.
+/// No Rc-backed application value crosses the timer or worker thread boundary.
+pub struct RegisteredTask<T> {
+    state: Arc<Mutex<QueueState<T>>>,
+    id: u64,
+    lease: Arc<()>,
+}
+
+impl<T> Clone for RegisteredTask<T> {
+    fn clone(&self) -> Self {
+        Self { state: Arc::clone(&self.state), id: self.id, lease: Arc::clone(&self.lease) }
+    }
+}
+
+impl<T> RegisteredTask<T> {
+    pub fn post(&self) {
+        self.state.lock().unwrap().pending.push(PostedTask::Registered(
+            self.id, Arc::clone(&self.lease),
+        ));
+    }
 }
 
 impl<T> Clone for ThreadPoster<T> {
@@ -72,6 +104,7 @@ impl<T> Default for TaskQueue<T> {
             local: Rc::new(RefCell::new(LocalTasks {
                 next_id: 0,
                 values: HashMap::new(),
+                registered: HashMap::new(),
             })),
         }
     }
@@ -112,6 +145,7 @@ impl<T> TaskQueue<T> {
                 local.values.remove(&id);
             }
         }
+        local.collect_registered();
     }
 
     pub fn post(&self, task: T) {
@@ -129,6 +163,21 @@ impl<T> TaskQueue<T> {
         ThreadPoster {
             state: Arc::clone(&self.state),
         }
+    }
+
+    /// Registers one reusable task without posting it. Its original value is
+    /// retained while any handle or pending/executing post retains the lease.
+    pub fn register_local(&self, task: T) -> RegisteredTask<T> {
+        let lease = Arc::new(());
+        let id = {
+            let mut local = self.local.borrow_mut();
+            local.collect_registered();
+            let id = local.next_id;
+            local.next_id += 1;
+            local.registered.insert(id, (Arc::downgrade(&lease), task));
+            id
+        };
+        RegisteredTask { state: Arc::clone(&self.state), id, lease }
     }
 }
 
@@ -154,6 +203,7 @@ impl<T: Clone> TaskQueue<T> {
                     local.values.remove(&id);
                 }
             }
+            local.collect_registered();
             let QueueState { pending, executed } = &mut *state;
             std::mem::swap(pending, executed);
         }
@@ -164,6 +214,7 @@ impl<T: Clone> TaskQueue<T> {
             index += 1;
             let task = match task {
                 PostedTask::Local(id) => self.local.borrow().values[&id].clone(),
+                PostedTask::Registered(id, _lease) => self.local.borrow().registered[&id].1.clone(),
                 PostedTask::Thread(factory) => factory(),
             };
             execute(task)?;

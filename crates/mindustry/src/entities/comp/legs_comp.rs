@@ -4,10 +4,31 @@ use crate::{
     arc::math::{Angles, Mathf, Rand, Vec2},
     type_::UnitType,
 };
+/// One original Leg Vec2 allocation, also retained by LegDestroyData.
+#[derive(Clone, Debug, Default)]
+pub struct LegPosition(std::rc::Rc<std::cell::Cell<Vec2>>);
+impl LegPosition {
+    pub fn new(position: Vec2) -> Self {
+        Self(std::rc::Rc::new(std::cell::Cell::new(position)))
+    }
+    pub fn get(&self) -> Vec2 { self.0.get() }
+    pub fn set(&self, position: Vec2) { self.0.set(position); }
+    fn clamp_around(&self, origin: Vec2, min: f32, max: f32) {
+        let mut position = self.get();
+        clamp_around(&mut position, origin, min, max);
+        self.set(position);
+    }
+    fn lerp_delta(&self, target: Vec2, alpha: f32, delta: f32) {
+        let mut position = self.get();
+        position.lerp_delta(target, alpha, delta);
+        self.set(position);
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Leg {
-    pub joint: Vec2,
-    pub base: Vec2,
+    pub joint: LegPosition,
+    pub base: LegPosition,
     pub group: i32,
     pub moving: bool,
     pub stage: f32,
@@ -70,21 +91,21 @@ impl LegsComp {
         length: f32,
         random: &mut Rand,
     ) {
-        self.legs = vec![Leg::default(); def.leg_count as usize];
+        self.legs = (0..def.leg_count).map(|_| Leg::default()).collect();
         if def.lock_leg_base {
             self.base_rotation = rotation;
         }
         for index in 0..self.legs.len() {
             let angle = self.leg_angle(index, def);
             let offset = self.leg_offset(index, def);
-            self.legs[index].joint = Vec2::new(
+            self.legs[index].joint.set(Vec2::new(
                 Angles::trnsx(angle, length / 2.0) + offset.x + x,
                 Angles::trnsy(angle, length / 2.0) + offset.y + y,
-            );
-            self.legs[index].base = Vec2::new(
+            ));
+            self.legs[index].base.set(Vec2::new(
                 Angles::trnsx(angle, length) + offset.x + x,
                 Angles::trnsy(angle, length) + offset.y + y,
-            );
+            ));
         }
         self.total_length = random.random_max(100.0);
     }
@@ -98,15 +119,17 @@ pub struct LegStep {
 impl LegsComp {
     pub fn update(
         unit: &mut super::unit_comp::Unit,
-        def: &UnitType,
+        units: &mut crate::entities::UnitWorld,
         world: &mut crate::core::World,
         delta: f32,
         mut step: impl FnMut(
             &mut super::unit_comp::Unit,
+            &mut crate::entities::UnitWorld,
             &mut crate::core::World,
             LegStep,
         ) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
+        let def = units.resolve_unit_type(unit.type_ref());
         let legs = unit.legs.as_mut().unwrap();
         let distance = Mathf::len(unit.delta_x, unit.delta_y);
         if distance > 0.001 {
@@ -147,20 +170,19 @@ impl LegsComp {
         let air = world.block_ref(crate::content::Blocks::AIR);
         let mut index = 0;
         while index < unit.legs.as_ref().unwrap().legs.len() {
+            let def = units.resolve_unit_type(unit.type_ref());
             let legs = unit.legs.as_mut().unwrap();
             let angle = legs.leg_angle(index, def);
             let offset = legs.leg_offset(index, def);
             let base = Vec2::new(offset.x + unit.x, offset.y + unit.y);
             let len = legs.legs.len();
             let leg = &mut legs.legs[index];
-            clamp_around(
-                &mut leg.joint,
+            leg.joint.clamp_around(
                 base,
                 def.leg_min_length * length / 2.0,
                 def.leg_max_length * length / 2.0,
             );
-            clamp_around(
-                &mut leg.base,
+            leg.base.clamp_around(
                 base,
                 def.leg_min_length * length,
                 def.leg_max_length * length,
@@ -184,7 +206,7 @@ impl LegsComp {
             } else {
                 Mathf::lerp_delta(leg.stage, 0.0, 0.1, delta)
             };
-            if let Some(tile) = world.tile_world(leg.base.x, leg.base.y) {
+            if let Some(tile) = world.tile_world(leg.base.get().x, leg.base.get().y) {
                 let floor = world.floor(&tile.floor).unwrap();
                 if tile.block == air && floor.is_deep() {
                     deeps += 1;
@@ -197,16 +219,17 @@ impl LegsComp {
                     && index as i32 % div == leg.group
                 {
                     let contact = LegStep {
-                        x: leg.base.x,
-                        y: leg.base.y,
+                        x: leg.base.get().x,
+                        y: leg.base.get().y,
                     };
                     // This callback is the source contact phase: the original
                     // Unit still owns its legs, before group/joint updates and
                     // before the next leg reads its floor or allocates effects.
-                    step(unit, world, contact)?;
+                    step(unit, units, world, contact)?;
                 }
                 unit.legs.as_mut().unwrap().legs[index].group = group;
             }
+            let def = units.resolve_unit_type(unit.type_ref());
             let legs = unit.legs.as_mut().unwrap();
             let leg = &mut legs.legs[index];
             let destination = Vec2::new(
@@ -217,7 +240,7 @@ impl LegsComp {
             crate::graphics::inverse_kinematics::InverseKinematics::solve(
                 length / 2.0,
                 length / 2.0,
-                Vec2::new(leg.base.x - base.x, leg.base.y - base.y),
+                Vec2::new(leg.base.get().x - base.x, leg.base.get().y - base.y),
                 side,
                 &mut joint,
             );
@@ -229,14 +252,12 @@ impl LegsComp {
                 leg.joint.lerp_delta(joint, fraction / 2.0, delta);
             }
             leg.joint.lerp_delta(joint, def.leg_speed / 4.0, delta);
-            clamp_around(
-                &mut leg.joint,
+            leg.joint.clamp_around(
                 base,
                 def.leg_min_length * length / 2.0,
                 def.leg_max_length * length / 2.0,
             );
-            clamp_around(
-                &mut leg.base,
+            leg.base.clamp_around(
                 base,
                 def.leg_min_length * length,
                 def.leg_max_length * length,
@@ -253,6 +274,66 @@ impl LegsComp {
         Ok(())
     }
 }
+/// LegsComp.destroy runs before the PayloadComp and UnitComp destroy bodies.
+pub(crate) fn destroy(
+    world: &mut crate::core::World,
+    units: &crate::entities::UnitWorld,
+    combat: &mut crate::entities::CombatWorld,
+    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    reference: &crate::entities::UnitRef,
+    detached: Option<&super::unit_comp::Unit>,
+) {
+    use crate::{arc::graphics::Color, entities::effect::LegDestroyData};
+    let unit = units.resolve_ref(world, reference, detached);
+    if unit.legs.is_none() || !unit.added || frame.services.headless {
+        return;
+    }
+    let radius = units.resolve_unit_type(unit.type_ref()).leg_region.as_ref().unwrap().height
+        / 4.0 / 1.45;
+    let mut index = 0;
+    while index < units.resolve_ref(world, reference, detached).legs.as_ref().unwrap().legs.len() {
+        let unit = units.resolve_ref(world, reference, detached);
+        let definition = units.resolve_unit_type(unit.type_ref());
+        let legs = unit.legs.as_ref().unwrap();
+        let mut origin = legs.leg_offset(index, definition);
+        origin.add_xy(unit.x, unit.y);
+        let joint = legs.legs[index].joint.clone();
+        let foot = legs.legs[index].base.clone();
+        let mut extension = foot.get();
+        extension.sub(joint.get()).inv().set_length(definition.leg_extension);
+
+        for endpoint in [LegPosition::new(origin), joint.clone(), foot.clone()] {
+            let position = endpoint.get();
+            let unit = units.resolve_ref(world, reference, detached);
+            let team = unit.team;
+            let effect = units.resolve_unit_type(unit.type_ref()).death_explosion_effect.clone();
+            combat.dynamic_explosion(
+                world, position.x, position.y, 0.0, 0.0, 0.0, radius,
+                frame.state.rules.damage_explosions, false, Some(team), &effect, 3.0, frame,
+            );
+        }
+
+        let unit = units.resolve_ref(world, reference, detached);
+        let region = units.resolve_unit_type(unit.type_ref()).leg_region.as_ref().unwrap().clone();
+        frame.emit_effect_data(
+            &world.timers, "legDestroy", origin.x, origin.y, 0.0, Color::WHITE,
+            Some(std::rc::Rc::new(LegDestroyData { region, a: origin, b: joint.clone() })),
+            None, None,
+        );
+        let unit = units.resolve_ref(world, reference, detached);
+        let region = units.resolve_unit_type(unit.type_ref()).leg_base_region.as_ref().unwrap().clone();
+        let position = joint.get();
+        let mut start = position;
+        start.add(extension);
+        frame.emit_effect_data(
+            &world.timers, "legDestroy", position.x, position.y, 0.0, Color::WHITE,
+            Some(std::rc::Rc::new(LegDestroyData { region, a: start, b: foot })),
+            None, None,
+        );
+        index += 1;
+    }
+}
+
 fn clamp_around(vector: &mut Vec2, base: Vec2, min: f32, max: f32) {
     vector.x -= base.x;
     vector.y -= base.y;

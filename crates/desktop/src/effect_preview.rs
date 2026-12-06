@@ -112,7 +112,7 @@ impl EffectPreviewGeometry for Renderer {
             }
             // Native full-screen meshes and sorted Draw callbacks submit no
             // BoundsBatch sprite geometry while computing effect preview bounds.
-            Primitive::Caustics { .. } => {}
+            Primitive::Caustics { .. } | Primitive::Minimap { .. } => {}
             Primitive::Sprite {
                 region,
                 center,
@@ -321,6 +321,9 @@ impl EffectPreviewGeometry for Renderer {
                 out.extend(rect(x, y, w, h));
             }
             Primitive::Quad(p) | Primitive::TexturedQuad { points: p, .. } => out.extend(p),
+            Primitive::RawTextureVertices { vertices, .. } => {
+                for vertex in vertices.chunks_exact(6) { out.push([vertex[0], vertex[1]]); }
+            }
             Primitive::Polygon(p) => {
                 for i in 1..p.len().saturating_sub(1) {
                     out.extend([p[0], p[i], p[i + 1]]);

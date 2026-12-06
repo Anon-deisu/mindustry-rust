@@ -31,6 +31,59 @@ struct TileableDrawGeometry {
 }
 
 impl Renderer {
+    /// ObjectiveMarker.lookupRegion calls rootDisplay.ensureBuffer without
+    /// processing its command queue. The later prepareTexture is a separate call.
+    pub(in crate::renderer) fn ensure_marker_display(
+        &mut self, world: &mut World, units: &mut UnitWorld, receiver: &BuildingRef,
+    ) -> Result<String, Box<dyn Error>> {
+        let root = logic_state(world, units, receiver).display().unwrap().root.clone();
+        with_logic_building(world, units, &root, |building, state, world, _| {
+            let definition = world.processors.definitions[&building.block.object_id()].borrow();
+            let (buffer, background) = match (&*definition, state) {
+                (LogicDefinition::Display(config), LogicState::Display(state)) => (state.ensure_buffer(config).clone(), config.background_color),
+                (LogicDefinition::TileableDisplay(config), LogicState::TileableDisplay(state)) => {
+                    state.ensure_buffer(config);
+                    (state.buffer.as_ref().unwrap().clone(), config.display.background_color)
+                }
+                _ => unreachable!("A display root retains its original display state"),
+            };
+            let key = BufferKey(buffer.id);
+            if !self.logic_gpu.buffers.contains_key(&key) { self.create_logic_buffer(key, buffer, background)?; }
+            Ok(key.region_name())
+        })
+    }
+
+    pub(in crate::renderer) fn prepare_marker_display(
+        &mut self, world: &mut World, units: &mut UnitWorld, receiver: &BuildingRef,
+    ) -> Result<bool, Box<dyn Error>> {
+        let root = logic_state(world, units, receiver).display().unwrap().root.clone();
+        if logic_state(world, units, &root).display().unwrap().buffer.as_ref().is_none_or(|buffer| buffer.is_disposed()) {
+            return Ok(false);
+        }
+        self.process_original_display(world, units, &root, None, &mut HashMap::new())?;
+        Ok(true)
+    }
+
+    pub(in crate::renderer) fn marker_canvas(
+        &mut self, world: &mut World, units: &mut UnitWorld, reference: &BuildingRef, lookup: bool,
+    ) -> Result<Option<String>, Box<dyn Error>> {
+        with_logic_building(world, units, reference, |building, state, world, _| {
+            let LogicState::Canvas(state) = state else { unreachable!("Canvas receiver owns Canvas state"); };
+            let name = format!("canvas-{}", building.object_id);
+            if !lookup && state.texture.as_ref().and_then(|texture| texture.allocation.as_ref())
+                .is_none_or(|allocation| allocation.disposed()) {
+                return Ok(None);
+            }
+            let definition = world.processors.definitions[&building.block.object_id()].borrow();
+            let LogicDefinition::Canvas(config) = &*definition else { unreachable!("Canvas receiver keeps Canvas definition"); };
+            if state.update_texture(config, false) || state.texture.as_ref().unwrap().allocation.is_none() {
+                self.upload_canvas_texture(&name, state.texture.as_mut().unwrap())?;
+                self.logic_gpu.canvases.insert(building.object_id);
+            }
+            Ok(Some(name))
+        })
+    }
+
     /// One actual world frame owns a single Tileable frame claim. GPU resources
     /// remain owned by the same carried/retired LogicState when it is off-screen.
     pub(crate) fn begin_logic_payload_frame(&mut self, world: &World, units: &UnitWorld) {
@@ -145,10 +198,9 @@ impl Renderer {
                 (LogicDefinition::Canvas(config), LogicState::Canvas(state)) => {
                     if draw_displays {
                         let dirty = state.update_texture(config, false);
-                        if dirty || !self.logic_gpu.canvases.contains(&building.object_id) {
-                            let image = state.texture.as_ref().unwrap();
-                            self.upload_logic_rgba(&format!("canvas-{}", building.object_id),
-                                image.width as u32, image.height as u32, &image.rgba)?;
+                        if dirty || state.texture.as_ref().unwrap().allocation.is_none() {
+                            self.upload_canvas_texture(&format!("canvas-{}", building.object_id),
+                                state.texture.as_mut().unwrap())?;
                             self.logic_gpu.canvases.insert(building.object_id);
                         }
                         self.logic_gpu.payload_canvases.insert(building.object_id);
@@ -160,7 +212,7 @@ impl Renderer {
                     BlockRenderer::draw_building_default(building, block, self, draw);
                     if draw_displays {
                         let key = key.unwrap();
-                        let buffer = self.logic_gpu.buffers[&key];
+                        let buffer = self.logic_gpu.buffers[&key].clone();
                         draw.blend = BlendMode::Disabled;
                         draw.sprite(key.region_name(), building.x, building.y,
                             buffer.texture.width as f32 * config.scale_factor * 0.25,
@@ -306,14 +358,14 @@ impl Renderer {
     }
 }
 
-pub(super) fn logic_state<'a>(world: &'a World, units: &'a UnitWorld, reference: &BuildingRef) -> &'a LogicState {
+pub(in crate::renderer) fn logic_state<'a>(world: &'a World, units: &'a UnitWorld, reference: &BuildingRef) -> &'a LogicState {
     if let Some(building) = world.buildings.values().find(|building| building.reference == *reference) {
         &world.processors.states[&building.id]
     } else {
         world.building_ref_parts(units).find_payload(reference).unwrap().logic.as_deref().unwrap()
     }
 }
-pub(super) fn with_logic_building<R>(world: &mut World, units: &mut UnitWorld, reference: &BuildingRef,
+pub(in crate::renderer) fn with_logic_building<R>(world: &mut World, units: &mut UnitWorld, reference: &BuildingRef,
     action: impl FnOnce(&Building, &mut LogicState, &mut World, &mut UnitWorld) -> R) -> R
 {
     with_building_ref(world, units, reference, |target, world, units| match target {

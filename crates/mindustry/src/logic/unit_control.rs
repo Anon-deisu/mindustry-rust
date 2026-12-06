@@ -40,20 +40,18 @@ pub fn bind(
         *binds = vec![0; count];
     }
     match kind.obj() {
-        Some(LogicObject::Content { kind: 6, id })
-            if units
-                .unit_types
-                .get(id)
-                .is_some_and(|def| def.logic_controllable) =>
+        Some(LogicObject::UnitType(reference))
+            if units.resolve_unit_type(reference).logic_controllable =>
         {
-            let sequence = runtime.unit_cache.get(&(access.team, *id));
+            let id = reference.id();
+            let sequence = runtime.unit_cache.get(&(access.team, id));
             if let Some(sequence) = sequence.filter(|sequence| !sequence.is_empty()) {
-                binds[*id as usize] %= sequence.len() as i32;
-                let index = binds[*id as usize];
+                binds[id as usize] %= sequence.len() as i32;
+                let index = binds[id as usize];
                 if index < (sequence.len() as i32) {
                     output.setconst(Some(LogicObject::Unit(sequence[index as usize].clone())));
                 }
-                binds[*id as usize] = binds[*id as usize].wrapping_add(1);
+                binds[id as usize] = binds[id as usize].wrapping_add(1);
             } else {
                 output.setconst(None);
             }
@@ -62,7 +60,7 @@ pub fn bind(
             if {
                 let unit = units.resolve_ref(world, reference, None);
                 (unit.team == access.team || access.privileged)
-                    && units.unit_type(unit.type_id).logic_controllable
+                    && units.resolve_unit_type(unit.type_ref()).logic_controllable
             } =>
         {
             output.setconst(Some(LogicObject::Unit(reference.clone())))
@@ -166,7 +164,7 @@ pub fn control(
         LUnitControl::Flag => units.units.get_mut(&id).unwrap().flag = p1.num(),
         LUnitControl::Mine => {
             let unit = &units.units[&id];
-            let definition = units.unit_type(unit.type_id);
+            let definition = units.resolve_unit_type(unit.type_ref());
             if unit.can_mine_any(definition, &frame.state.rules) {
                 let tile = world.tile_world(x, y);
                 let mine = if unit.valid_mine(tile, true, definition, world) {
@@ -198,7 +196,7 @@ pub fn control(
             if super::payload_control::is_payload_unit(units, id) {
                 std::mem::swap(&mut world.processors, runtime);
                 let result = if p1.bool() {
-                    super::payload_control::take_unit(world, units, frame, id)
+                    super::payload_control::take_unit(world, units, combat, frame, id)
                 } else {
                     super::payload_control::take_building(world, units, combat, frame, id)
                 };
@@ -209,7 +207,7 @@ pub fn control(
         }
         LUnitControl::PayEnter => {
             std::mem::swap(&mut world.processors, runtime);
-            let result = super::payload_control::enter(world, units, frame, id);
+            let result = super::payload_control::enter(world, units, combat, frame, id);
             std::mem::swap(&mut world.processors, runtime);
             if let Some(task) = result? {
                 world
@@ -225,7 +223,7 @@ pub fn control(
             };
             let block = world.resolve_block(block_reference);
             let unit = &units.units[&id];
-            let definition = units.unit_types[&unit.type_id].clone();
+            let definition = units.resolve_unit_type(unit.type_ref());
             if !(frame.state.rules.logic_unit_build || access.privileged)
                 || !unit.can_build(&definition)
                 || !block.can_be_built()
@@ -266,6 +264,15 @@ pub fn control(
                             reference.clone(),
                         )))
                     }
+                    Some(LogicObject::TeamEntry(reference)) => {
+                        Some(std::rc::Rc::new(crate::io::type_io::Object::TeamEntry(reference.clone())))
+                    }
+                    Some(LogicObject::Weather(reference)) => {
+                        Some(std::rc::Rc::new(crate::io::type_io::Object::Weather(reference.clone())))
+                    }
+                    Some(LogicObject::UnitType(reference)) => {
+                        Some(std::rc::Rc::new(crate::io::type_io::Object::UnitType(reference.clone())))
+                    }
                     Some(LogicObject::Content { kind, id }) => {
                         Some(std::rc::Rc::new(crate::io::type_io::Object::Content(
                             crate::ctype::ContentType::ALL[*kind as usize],
@@ -280,22 +287,22 @@ pub fn control(
                     _ => None,
                 };
             }
-            let unit = units.units.get_mut(&id).unwrap();
-            unit.clear_building();
-            if world.tile(tx, ty).is_some_and(|tile| {
-                !(&tile.block == block_reference
-                    && tile
-                        .build_id()
-                        .and_then(|id| world.buildings.get(&id))
-                        .is_some_and(|b| b.rotation == rotation))
-            }) {
-                unit.update_building = true;
-                unit.add_build(plan, true, &definition, world);
-            }
+            units.with_unit_ref_mut_access(world, reference, |unit, world, units| {
+                unit.clear_building();
+                if world.tile(tx, ty).is_some_and(|tile| {
+                    !(&tile.block == block_reference
+                        && tile.build_id().and_then(|id| world.buildings.get(&id))
+                            .is_some_and(|b| b.rotation == rotation))
+                }) {
+                    unit.update_building = true;
+                    let definition = units.resolve_unit_type(unit.type_ref());
+                    unit.add_build(plan, true, definition, world);
+                }
+            });
         }
         LUnitControl::Deconstruct => {
             let unit = &units.units[&id];
-            let definition = units.unit_types[&unit.type_id].clone();
+            let definition = units.resolve_unit_type(unit.type_ref());
             if !(frame.state.rules.logic_unit_deconstruct || access.privileged)
                 || !unit.can_build(&definition)
             {
@@ -320,22 +327,20 @@ pub fn control(
                 plan.breaking = true;
             }
             let plan = ai.plan.clone();
-            let unit = units.units.get_mut(&id).unwrap();
-            unit.clear_building();
-            if crate::world::build::Build::valid_break_with_rules(
-                world,
-                &frame.state.rules,
-                team,
-                tx,
-                ty,
-            ) {
-                unit.update_building = true;
-                unit.add_build(plan, true, &definition, world);
-            }
+            units.with_unit_ref_mut_access(world, reference, |unit, world, units| {
+                unit.clear_building();
+                if crate::world::build::Build::valid_break_with_rules(
+                    world, &frame.state.rules, team, tx, ty,
+                ) {
+                    unit.update_building = true;
+                    let definition = units.resolve_unit_type(unit.type_ref());
+                    unit.add_build(plan, true, definition, world);
+                }
+            });
         }
         LUnitControl::GetBlock => {
             let unit = &units.units[&id];
-            let def = units.unit_type(unit.type_id);
+            let def = units.resolve_unit_type(unit.type_ref());
             let tile = if unit.within(x, y, def.max_range.max(def.build_range)) {
                 world.tile_world(x, y)
             } else {
@@ -450,7 +455,7 @@ pub fn control(
             let Some(items) = &target.items else {
                 return Ok(());
             };
-            let def = units.unit_type(unit.type_id);
+            let def = units.resolve_unit_type(unit.type_ref());
             if target.team == unit.team
                 && world.building_is_valid(target)
                 && unit.within(
@@ -463,12 +468,7 @@ pub fn control(
                     .get(item)
                     .min(p3.numi().min(unit.max_accepted(item, def)));
                 if taken > 0 {
-                    let (target_id, x, y, type_id) = (
-                        target.id,
-                        target.x,
-                        target.y,
-                        unit.type_id,
-                    );
+                    let (target_id, x, y) = (target.id, target.x, target.y);
                     let removed = crate::world::blocks::distribution::stack_refs::remove_stack_ref(
                         world,
                         &mut UnitCombatAccess::new(units),
@@ -480,12 +480,10 @@ pub fn control(
                         None,
                     );
                     if removed != 0 {
-                        let definition = units.unit_type_ref(type_id);
-                        units.resolve_ref_mut(world, reference, None).add_item(
-                            item,
-                            removed,
-                            &definition,
-                        );
+                        units.with_unit_ref_mut_access(world, reference, |unit, _, units| {
+                            let definition = units.resolve_unit_type(unit.type_ref());
+                            unit.add_item(item, removed, definition);
+                        });
                         runtime.item_transfers.push(LogicItemTransfer {
                             unit: id,
                             building: target_id,

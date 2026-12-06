@@ -10,16 +10,27 @@ use crate::{
     },
 };
 use std::collections::VecDeque;
-use std::{cell::Cell, rc::Rc, sync::atomic::{AtomicU64, Ordering}};
+use std::{cell::{Cell, RefCell}, rc::Rc, sync::atomic::{AtomicU64, Ordering}};
 
 static NEXT_DISPLAY_BUFFER: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Debug)]
 pub struct LogicDisplayBufferData {
     pub id: u64,
     pub width: i32,
     pub height: i32,
     disposed: Cell<bool>,
+    native: RefCell<Option<LogicDisplayNative>>,
+}
+struct LogicDisplayNative {
+    texture: crate::graphics::draw::TextureAllocation,
+    release_framebuffer: Box<dyn Fn()>,
+}
+impl std::fmt::Debug for LogicDisplayBufferData {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("LogicDisplayBufferData").field("id", &self.id)
+            .field("width", &self.width).field("height", &self.height)
+            .field("disposed", &self.disposed.get()).finish()
+    }
 }
 /// The original nullable FrameBuffer object shared by a display root, merge
 /// references and its native GPU allocation. Clone retains that one object.
@@ -29,10 +40,23 @@ impl LogicDisplayBuffer {
     pub fn new(width: i32, height: i32) -> Self {
         Self(Rc::new(LogicDisplayBufferData {
             id: NEXT_DISPLAY_BUFFER.fetch_add(1, Ordering::Relaxed),
-            width, height, disposed: Cell::new(false),
+            width, height, disposed: Cell::new(false), native: RefCell::new(None),
         }))
     }
-    pub fn dispose(&self) { self.disposed.set(true); }
+    pub fn bind_native(&self, texture: crate::graphics::draw::TextureAllocation, release_framebuffer: impl Fn() + 'static) {
+        *self.native.borrow_mut() = Some(LogicDisplayNative {
+            texture, release_framebuffer: Box::new(release_framebuffer),
+        });
+    }
+    pub fn dispose(&self) {
+        let native = self.native.borrow_mut().take();
+        if let Some(native) = native {
+            // GLFrameBuffer disposes color attachments before its framebuffer.
+            native.texture.dispose();
+            (native.release_framebuffer)();
+        }
+        self.disposed.set(true);
+    }
     pub fn is_disposed(&self) -> bool { self.disposed.get() }
 }
 impl std::ops::Deref for LogicDisplayBuffer {

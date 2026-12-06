@@ -138,7 +138,7 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
             let block = self.world.resolve_block(&building.block);
             let should_consume = !unit.plans.is_empty()
                 && !building.is_heal_suppressed(block.suppressable, self.world.time);
-            return block.cons_power.as_ref().unwrap().power().requested_power(building, should_consume);
+            return block.cons_power.as_ref().unwrap().requested_power(building, should_consume);
         }
         if self.world.defense.blocks.get(&building.block.object_id()).is_some_and(|definition|
             matches!(&*definition.borrow(), crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(_))) {
@@ -149,11 +149,14 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
             let state = payload.and_then(|p| p.defense.as_ref()).and_then(|p| p.defense.as_ref())
                 .or_else(|| self.world.defense.states.get(&building.id)).unwrap();
             let crate::world::blocks::defense::runtime::DefenseState::RepairTurret(state) = state else { unreachable!() };
-            return if state.target.is_some() { self.world.resolve_block(&building.block).cons_power.as_ref().unwrap().power().usage } else { 0.0 };
+            return self.world.resolve_block(&building.block).cons_power.as_ref().unwrap().requested_power_with_inputs(
+            building, building.should_consume(),
+            &crate::world::consumers::consume_power_condition::PowerConditionInputs::Condition(&|| state.target.is_some()),
+        );
         }
         if self.world.cargo.definitions.contains_key(&building.block.object_id()) {
             let body = self.world.cargo.state_ref(reference);
-            return self.world.resolve_block(&building.block).cons_power.as_ref().unwrap().power()
+            return self.world.resolve_block(&building.block).cons_power.as_ref().unwrap()
                 .requested_power(building, body.borrow().should_consume(building));
         }
         if self.world.defense.blocks.get(&building.block.object_id()).is_some_and(|definition|
@@ -165,7 +168,7 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
             let state = payload.and_then(|p| p.defense.as_ref()).and_then(|p| p.defense.as_ref())
                 .or_else(|| self.world.defense.states.get(&building.id)).unwrap();
             let crate::world::blocks::defense::runtime::DefenseState::RepairTower(state) = state else { unreachable!() };
-            return self.world.resolve_block(&building.block).cons_power.as_ref().unwrap().power()
+            return self.world.resolve_block(&building.block).cons_power.as_ref().unwrap()
                 .requested_power(building, state.should_consume());
         }
         let parts = crate::world::blocks::defense::block_unit_world::building_ref_parts(self.world, self.access);
@@ -182,7 +185,7 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
             (_, Some(state)) => state.should_consume(building),
             _ => building.should_consume(),
         };
-        self.world.resolve_block(&building.block).cons_power.as_ref().unwrap().power().requested_power(building, should_consume)
+        self.world.resolve_block(&building.block).cons_power.as_ref().unwrap().requested_power(building, should_consume)
     }
     fn cheating(&self, reference: &BuildingRef) -> bool {
         self.world.logistics.cheating_teams.contains(&self.building(reference).team)

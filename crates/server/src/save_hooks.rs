@@ -72,6 +72,7 @@ pub struct ServerRulesLoadEvent {
     pub from_save: bool,
 }
 pub struct ServerSaveHooks<'a> {
+    pub logic_text: mindustry::logic::message_runtime::LogicText<'a>,
     pub tree: &'a TechTree,
     pub planets: &'a mut Planets,
     pub presets: &'a mut SectorPresets,
@@ -164,6 +165,9 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
         );
         let mut services = mindustry::core::runtime_context::RuntimeServices {
             sound: Some(&mut sound),
+            marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Headless,
+            marker_graphics: None,
+            logic_text: self.logic_text,
             announcements: None,
             placement: None,
             announcement_text: None,

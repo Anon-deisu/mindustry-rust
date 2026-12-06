@@ -35,7 +35,7 @@ impl HitboxComp {
         )
     }
     pub fn hitbox_tile(&self, x: f32, y: f32) -> Rect {
-        let size = if self.hit_size.is_nan() { f32::NAN } else { (self.hit_size * 0.66).min(7.8) };
+        let size = Mathf::min(self.hit_size * 0.66, 7.8);
         Rect::new(x - size / 2.0, y - size / 2.0, size, size)
     }
 }

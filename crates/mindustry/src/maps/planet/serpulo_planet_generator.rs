@@ -1012,7 +1012,7 @@ impl SerpuloPlanetGenerator {
         bases: &mut crate::ai::base_registry::BaseRegistry,
         params: &WorldParams,
         registry: &crate::content::ContentRegistry,
-        unit_flags: impl Fn(ContentId, &UnitCombatAccess<'_>) -> (bool, bool),
+        unit_flags: impl Fn(&crate::ctype::ContentRef, &UnitCombatAccess<'_>) -> (bool, bool),
         darkness: &impl Fn(&World, i32, i32) -> f32,
         callbacks: &mut BaseGeneratorCallbacks<'_, io::Error>,
         mut place_launch_loadout: impl FnMut(
@@ -1839,7 +1839,7 @@ impl SerpuloPlanetGenerator {
         frame: &mut UnitFrameContext<'_, '_>,
         key: SectorId,
         registry: &crate::content::ContentRegistry,
-        unit_flags: impl Fn(ContentId, &UnitCombatAccess<'_>) -> (bool, bool),
+        unit_flags: impl Fn(&crate::ctype::ContentRef, &UnitCombatAccess<'_>) -> (bool, bool),
         count_ground_spawns: impl Fn(&World, &UnitCombatAccess<'_>, &UnitFrameContext<'_, '_>) -> usize,
     ) -> io::Result<()> {
         let sector = &frame.services.planets[key.planet as usize].sectors[key.id as usize];

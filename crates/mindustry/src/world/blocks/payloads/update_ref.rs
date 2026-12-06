@@ -414,19 +414,15 @@ impl PayloadRuntime {
                 },
             );
             if complete {
-                let requirements = producer_config(definition).requirements(
-                    Some(world.resolve_block(&recipe)),
-                    &frame.state.rules,
-                );
                 with_building_ref_detached(
                     world,
                     units,
                     receiver,
                     detached.as_deref_mut(),
                     |target, world, _, _| {
-                        let building = match target {
-                            BuildingRefTarget::Live(id) => world.buildings.get_mut(&id).unwrap(),
-                            BuildingRefTarget::Payload(payload) => &mut payload.build,
+                        let (building, state) = match target {
+                            BuildingRefTarget::Live(id) => (world.buildings.get_mut(&id).unwrap(), &world.payloads.states[&id]),
+                            BuildingRefTarget::Payload(payload) => (&mut payload.build, payload.payloads.as_deref().unwrap()),
                         };
                         building.consume_inputs(
                             world.blocks.resolve(&building.block),
@@ -434,10 +430,7 @@ impl PayloadRuntime {
                                 items: &world.items,
                                 liquids: &world.liquids,
                             },
-                            ConsumptionInputs {
-                                items: Some(requirements),
-                                ..ConsumptionInputs::default()
-                            },
+                            ConsumptionInputs::for_payload(definition, state, &world.blocks, &frame.state.rules),
                         );
                     },
                 );

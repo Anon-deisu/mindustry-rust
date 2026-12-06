@@ -177,7 +177,7 @@ impl PointLaserBulletType {
             self.trail_effect(bullet, context);
         }
         // Deliberately shares timer 0 with the damage interval, as upstream does.
-        if self.trail_interval > 0.0 && timer(bullet, 0, self.trail_interval, time) {
+        if self.trail_interval > 0.0 && bullet.timer(0, self.trail_interval, time) {
             self.trail_effect(bullet, context);
         }
     }

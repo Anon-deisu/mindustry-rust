@@ -44,7 +44,7 @@ impl Default for LaunchRenderer {
             animator: None,
             land_time: 0.0,
             launching: false,
-            weather_alpha: 1.0,
+            weather_alpha: 0.0,
             duration: 0.0,
         }
     }

@@ -22,6 +22,7 @@ pub mod unit_type;
 pub mod unit_requirements;
 mod unit_stats;
 pub mod weapon;
+pub mod weapon_array;
 pub mod weapons;
 pub mod weather;
 
@@ -42,10 +43,17 @@ pub use sector_model::{Sector, SectorRect};
 pub use planet::{Planet, PlanetData, PlanetGeneratorKind};
 pub use sector_preset::SectorPreset;
 pub use sector_difficulty::SectorDifficulty;
-pub use status_effect::{StatusDamage, StatusEffect, StatusTarget, StatusTransition};
+pub use status_effect::{StatusDamage, StatusEffect, StatusTransition};
 pub use team_entry::TeamEntry;
 pub use unit_type::{ControllerFactory, ControllerSelection, UnitBodyDraw, UnitEngine, UnitEntityKind, UnitType, UnitTypeClass};
 pub use unit_requirements::{UnitProductionRecipe, UnitRequirementSource, UnitRequirements};
 pub use weapon::Weapon;
 pub use weapons::{RepairBeamWeapon, PointDefenseWeapon, MineWeapon, BuildWeapon};
 pub use weather::{Weather, WeatherEntry, WeatherKind};
+
+pub mod team_entry_store;
+pub use team_entry_store::TeamEntryStore;
+
+pub mod weapon_ref;
+mod weapon_ref_runtime;
+pub use weapon_ref::WeaponRef;

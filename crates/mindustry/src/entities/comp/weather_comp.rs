@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/type/Weather.java (WeatherStateComp)
 // Source: annotations/src/main/java/mindustry/annotations/entity/EntityProcess.java (pooled reset)
 use crate::{
-    ContentId, EntityId,
+    EntityId,
     arc::math::{Mathf, Rand, Vec2},
 };
 
@@ -17,7 +17,7 @@ pub struct WeatherState {
     pub x_target: f32,
     pub y_last: f32,
     pub y_target: f32,
-    pub weather: ContentId,
+    pub weather: Option<crate::ctype::ContentRef>,
     pub intensity: f32,
     pub opacity: f32,
     pub life: f32,
@@ -42,7 +42,7 @@ impl WeatherState {
             x_target: 0.0,
             y_last: 0.0,
             y_target: 0.0,
-            weather: -1,
+            weather: None,
             intensity: 1.0,
             opacity: 0.0,
             life: 0.0,
@@ -63,7 +63,7 @@ impl WeatherState {
         self.update_spacing = 0;
         // EntityProcess adds interpolation fields after allFieldSpecs, so its
         // generated reset does not include the four last/target values.
-        self.weather = -1;
+        self.weather = None;
         self.intensity = 1.0;
         self.opacity = 0.0;
         self.life = 0.0;

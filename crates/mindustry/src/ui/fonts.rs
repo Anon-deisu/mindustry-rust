@@ -321,3 +321,16 @@ icon_glyphs! {
     "box" => '\u{e81e}',
     "chartAlt" => '\u{e843}',
 }
+
+/// The original content-icon table, read at a synchronous UI call. Native scene
+/// callbacks may borrow that same table through their renderer owner capability.
+pub trait ContentIconSource {
+    fn unicode_str(&self, name: &str) -> String;
+    fn has_unicode_str(&self, name: &str) -> bool;
+    fn unicode(&self, name: &str) -> Option<char>;
+}
+impl ContentIconSource for ContentIcons {
+    fn unicode_str(&self, name: &str) -> String { ContentIcons::unicode_str(self, name).to_owned() }
+    fn has_unicode_str(&self, name: &str) -> bool { ContentIcons::has_unicode_str(self, name) }
+    fn unicode(&self, name: &str) -> Option<char> { ContentIcons::unicode(self, name) }
+}

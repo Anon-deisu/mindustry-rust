@@ -567,6 +567,9 @@ impl BuildPayload {
                 ));
         }
         self.build.stop_sound_loop();
+        if let Some(state) = self.logic.as_deref_mut() {
+            world.processors.remove_entity_state(state);
+        }
     }
     /// pickedUp runs before removal; onRemoved observes that same subtype state,
     /// and afterPickedUp runs only after the original body leaves its tile.

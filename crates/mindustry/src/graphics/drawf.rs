@@ -9,6 +9,12 @@ use crate::arc::{graphics::Color, math::Mathf};
 pub struct Drawf;
 
 impl Drawf {
+    /// Drawf.underwater forwards the deferred body to the floor pass. No batch
+    /// color, blend, Z, or bullet data is captured by the original Runnable.
+    pub fn underwater(draw: &mut DrawList, body: super::draw::UnderwaterDraw) {
+        draw.underwater_draw.push(body);
+    }
+
     /// ArmorPlateAbility's Shaders.armor pass. `time` is the already scaled
     /// source shader time, not world ticks.
     pub fn unit_armor(

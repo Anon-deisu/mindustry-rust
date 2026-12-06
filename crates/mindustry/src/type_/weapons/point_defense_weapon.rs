@@ -8,21 +8,21 @@ use crate::{
     entities::{
         CombatWorld, UnitCombatAccess,
         comp::unit_comp::Unit,
-        units::weapon_mount::{WeaponMount, WeaponTarget, WeaponTargetRef},
+        units::weapon_mount::{WeaponMountRef, WeaponTarget, WeaponTargetRef},
     },
-    type_::Weapon,
+    type_::{Weapon, weapon::WeaponBehavior, weapon_ref::{WeaponRef, WeaponColorRef}},
 };
 use std::io;
 
 #[derive(Clone, Debug)]
 pub struct PointDefenseWeapon {
-    pub color: Color,
+    pub color: WeaponColorRef,
     pub beam_effect: String,
 }
 impl Default for PointDefenseWeapon {
     fn default() -> Self {
         Self {
-            color: Color::WHITE,
+            color: Color::WHITE.into(),
             beam_effect: "pointBeam".into(),
         }
     }
@@ -91,11 +91,18 @@ impl PointDefenseWeapon {
             && bullet.type_id != -1
             && combat.bullet_types[bullet.type_id as usize].hittable)
     }
+    fn read_config<R>(base: &WeaponRef, read: impl FnOnce(&Self) -> R) -> R {
+        base.read(|base| {
+            let WeaponBehavior::PointDefense(config) = &base.behavior else {
+                unreachable!("PointDefenseWeapon method receiver");
+            };
+            read(config)
+        })
+    }
     pub fn shoot(
-        &self,
-        base: &Weapon,
+        base: &WeaponRef,
         unit: &Unit,
-        mount: &mut WeaponMount,
+        mount: &WeaponMountRef,
         world: &mut World,
         combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
@@ -104,11 +111,12 @@ impl PointDefenseWeapon {
         rotation: f32,
         units: &mut UnitCombatAccess<'_>,
     ) -> io::Result<()> {
-        let Some(WeaponTargetRef::Bullet(reference)) = mount.target.as_ref() else {
+        let target = mount.borrow().target.clone();
+        let Some(WeaponTargetRef::Bullet(reference)) = target else {
             return Ok(());
         };
-        let reference = reference.clone();
-        let damage = combat.bullet_types[base.bullet as usize].damage
+        let bullet_id = base.read(|base| base.bullet);
+        let damage = combat.bullet_types[bullet_id as usize].damage
             * unit.damage_multiplier
             * frame.state.rules.unit_damage(unit.team);
         let target = combat.captured_bullet_mut(&reference);
@@ -117,44 +125,46 @@ impl PointDefenseWeapon {
         } else {
             combat.remove_captured_bullet(world, &reference, units, frame)?;
         }
-        // Bullet.remove may execute callbacks. Java reads this same target's
-        // coordinates afterwards, rather than a pre-removal position snapshot.
-        let target = combat.captured_bullet_ref(&reference);
-        let position = Vec2::new(target.x, target.y);
+        // remove and each effect may patch the same Weapon or mutate its mount.
+        // Read each subsequent source expression from that original receiver.
+        let beam_effect = Self::read_config(base, |config| config.beam_effect.clone());
+        let color = Self::read_config(base, |config| config.color.get());
+        let position = {
+            let target = combat.captured_bullet_ref(&reference);
+            Vec2::new(target.x, target.y)
+        };
         frame.emit_effect_data(
             &world.timers,
-            &self.beam_effect,
+            &beam_effect,
             x,
             y,
             rotation,
-            self.color,
+            color,
             Some(std::rc::Rc::new(position)),
             None,
             None,
         );
-        frame.emit_plain_effect(
-            &world.timers,
-            &combat.bullet_types[base.bullet as usize].shoot_effect,
-            x,
-            y,
-            rotation,
-            self.color,
-        );
-        let target = combat.captured_bullet_ref(&reference);
-        frame.emit_plain_effect(
-            &world.timers,
-            &combat.bullet_types[base.bullet as usize].hit_effect,
-            target.x,
-            target.y,
-            0.0,
-            self.color,
-        );
+        let bullet_id = base.read(|base| base.bullet);
+        let shoot_effect = combat.bullet_types[bullet_id as usize].shoot_effect.clone();
+        let color = Self::read_config(base, |config| config.color.get());
+        frame.emit_plain_effect(&world.timers, &shoot_effect, x, y, rotation, color);
+        let bullet_id = base.read(|base| base.bullet);
+        let hit_effect = combat.bullet_types[bullet_id as usize].hit_effect.clone();
+        let (target_x, target_y) = {
+            let target = combat.captured_bullet_ref(&reference);
+            (target.x, target.y)
+        };
+        let color = Self::read_config(base, |config| config.color.get());
+        frame.emit_plain_effect(&world.timers, &hit_effect, target_x, target_y, 0.0, color);
+        let sound = base.read(|base| base.shoot_sound.clone());
         let pitch = world.rng.random(0.9, 1.1);
-        frame.services.sound_at(&mut world.rng, &base.shoot_sound, x, y, pitch, 1.0);
+        frame.services.sound_at(&mut world.rng, &sound, x, y, pitch, 1.0);
+        let mut mount = mount.borrow_mut();
         mount.recoil = 1.0;
         mount.heat = 1.0;
         Ok(())
     }
+
 }
 fn snapshot(bullet: &crate::entities::bullet::Bullet, hit_size: f32) -> WeaponTarget {
     WeaponTarget {

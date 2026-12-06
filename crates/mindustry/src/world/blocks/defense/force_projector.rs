@@ -123,7 +123,7 @@ pub trait ForceContext {
     fn default_team(&self) -> TeamId;
     fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<EntityId>;
     fn bullet(&self, id: EntityId) -> ShieldBulletSnapshot;
-    fn absorb_bullet(&mut self, id: EntityId) -> std::io::Result<crate::entities::entity_pool::EntityHandle>;
+    fn absorb_bullet(&mut self, id: EntityId, force: &mut ForceBuild) -> std::io::Result<crate::entities::entity_pool::EntityHandle>;
     fn absorbed_bullet(&mut self, bullet: &crate::entities::entity_pool::EntityHandle, hit_sound_volume: f32);
     fn absorbed_bullet_damage(&self, bullet: &crate::entities::entity_pool::EntityHandle) -> f32;
     fn absorb_explosion_effect(&mut self, x: f32, y: f32);
@@ -279,7 +279,7 @@ impl ForceBuild {
                         bullet.y,
                     )
                 {
-                    let absorbed = context.absorb_bullet(id)?;
+                    let absorbed = context.absorb_bullet(id, self)?;
                     context.absorbed_bullet(&absorbed, definition.with_force(|config| config.hit_sound_volume));
                     self.hit = 1.0;
                     self.buildup += context.absorbed_bullet_damage(&absorbed);

@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/bullet/BulletType.java
+use crate::ai::block_indexer::BuildingIndexContext;
 // Source: core/src/mindustry/entities/Damage.java
 use super::*;
 
@@ -65,6 +66,18 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             .insert(id, reference.clone());
         reference
     }
+    pub(super) fn tile_building_reference(
+        &self,
+        x: i32,
+        y: i32,
+    ) -> Option<crate::world::BuildingRef> {
+        let reference = self.world.tile(x, y)?.build.clone()?;
+        let building = self.building_reference(&reference);
+        self.hit_buildings
+            .borrow_mut()
+            .insert(building.id, reference.clone());
+        Some(reference)
+    }
     pub(super) fn heal_building_reference(
         &mut self,
         reference: &crate::world::BuildingRef,
@@ -114,13 +127,15 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             let units = &mut self.units;
             let owner = if let Some(reference) = &spawn.owner_unit {
                 Some(units.resolve_ref(self.world, reference, self.detached.as_deref()))
-            } else {
+            } else if spawn.owner_building.is_none() && spawn.owner_bullet.is_none() {
                 spawn.owner.and_then(|id| {
                     self.detached
                         .as_deref()
                         .filter(|owner| owner.id == id)
                         .or_else(|| units.unit(id))
                 })
+            } else {
+                None
             };
             if let Some(owner) = owner {
                 spawn.owner_velocity = Some(owner.vel);
@@ -134,18 +149,24 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                 self.frame,
                 self.detached.as_deref_mut(),
                 self.detached_building.as_deref_mut(),
-            )
+            ).map(|bullet| bullet.map(|reference| reference.id()))
         }
     }
-    pub(super) fn create_fire(&mut self, x: f32, y: f32) {
+    pub(super) fn create_fire(&mut self, x: f32, y: f32) -> std::io::Result<()> {
         let position = self.world.tile_world(x, y).map(|tile| tile.pos());
-        crate::entities::Fires::create_for_environment(
+        if crate::entities::Fires::create_for_environment(
             self.world,
             position,
             self.frame.services.net.client(),
             self.frame.state.rules.fire,
             self.frame.state.rules.env,
-        );
+        ) {
+            self.frame.fire_combat_trigger(
+                self.world, &mut self.units, self.combat, crate::game::event_type::Trigger::FireCreate,
+                self.detached.as_deref_mut(), self.detached_building.as_deref_mut(),
+            )?;
+        }
+        Ok(())
     }
     pub(super) fn liquid_hit(
         &mut self,
@@ -213,6 +234,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             owner: bullet.owner,
             owner_unit: bullet.owner_unit.clone(),
             owner_building: bullet.owner_building.clone(),
+            owner_bullet: bullet.owner_bullet.clone(),
             team: bullet.team,
             color: definition.lightning_color,
             damage,
@@ -272,7 +294,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                 units.enemy_units_in_rect(self.world, bullet.team, rect, self.detached.as_deref())
             {
                 let unit = units.resolve_ref(self.world, &reference, self.detached.as_deref());
-                let ty = units.unit_type(unit.type_id);
+                let ty = units.resolve_unit_type(unit.type_ref());
                 if unit.team == bullet.team
                     || unit.team == 0
                     || unit.dead
@@ -411,7 +433,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             let unit = units.resolve_ref(self.world, &reference, self.detached.as_deref());
             if unit.team == bullet.team
                 || !unit.check_target(definition.collides_air, definition.collides_ground)
-                || !unit.hittable(units.unit_type(unit.type_id))
+                || !unit.hittable(units.resolve_unit_type(unit.type_ref()))
                 || !unit.within(
                     x,
                     y,
@@ -427,7 +449,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             }
             let was_dead = unit.dead;
             let distance = Mathf::dst(unit.x, unit.y, x, y);
-            let type_hit_size = units.unit_type(unit.type_id).hit_size;
+            let type_hit_size = units.resolve_unit_type(unit.type_ref()).hit_size;
             let id = reference.id();
             let falloff_distance = if definition.scaled_splash_damage {
                 (distance - type_hit_size / 2.0).max(0.0)
@@ -520,7 +542,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                 let unit = units.resolve_ref(self.world, &reference, self.detached.as_deref());
                 if unit.team == bullet.team
                     || !unit.check_target(definition.collides_air, definition.collides_ground)
-                    || !unit.hittable(units.unit_type(unit.type_id))
+                    || !unit.hittable(units.resolve_unit_type(unit.type_ref()))
                     || !unit.within(x, y, radius)
                 {
                     continue;
@@ -528,13 +550,14 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                 if Mathf::chance(&mut self.world.rng, definition.status_chance as f64) {
                     units.apply_status_ref(
                         self.world,
+                        self.combat,
                         &reference,
                         definition.status,
                         definition.status_duration,
                         self.frame.state.rules.wave_team,
                         self.detached.as_deref_mut(),
                         self.frame,
-                    );
+                    )?;
                 }
             }
         }
@@ -592,14 +615,14 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
         y: f32,
     ) -> std::io::Result<()> {
         if !self.frame.services.net.client() {
-            if let Some(unit_type) = definition.despawn_unit {
+            if let Some(unit_type) = &definition.despawn_unit {
                 if Mathf::chance(&mut self.world.rng, definition.despawn_unit_chance as f64) {
                     for _ in 0..definition.despawn_unit_count {
                         let length = self.world.rng.random_max(definition.despawn_unit_radius);
                         let mut offset = Vec2::ZERO;
                         offset.rnd(&mut self.world.rng, length);
                         let units = &mut self.units;
-                        let id = units.world.spawn(
+                        let reference = units.world.spawn_ref_type(
                             unit_type,
                             bullet.team,
                             x + offset.x,
@@ -610,17 +633,16 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                                 frame: self.frame,
                             },
                         )?;
-                        units.units.get_mut(&id).unwrap().rotation = if definition.face_outwards {
+                        units.resolve_ref_mut(self.world, &reference, self.detached.as_deref_mut()).rotation = if definition.face_outwards {
                             offset.angle()
                         } else {
                             bullet.rotation()
                         };
                         self.combat.events.push(CombatEvent::UnitSpawned {
-                            unit: id,
-                            unit_type,
+                            unit: reference.id(),
+                            unit_type: unit_type.clone(),
                             projectile_type: bullet.type_id,
                         });
-                        let reference = units.units[&id].unit_ref();
                         self.combat
                             .notify_unit_spawn(self.world, units, self.frame, &reference)?;
                     }
@@ -711,7 +733,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             for _ in 0..definition.incend_amount {
                 let fx = x + self.world.rng.range(definition.incend_spread);
                 let fy = y + self.world.rng.range(definition.incend_spread);
-                self.create_fire(fx, fy);
+                self.create_fire(fx, fy)?;
             }
         }
         self.create_units(bullet, definition, x, y)?;
@@ -770,6 +792,9 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             if definition.heals() {
                 let candidates = self.world.block_indexer.each_block(
                     self.world,
+                    &BuildingIndexContext::new(self.world, self.units.world).with_detached(
+                        self.detached_building.as_deref().as_slice(), self.detached.as_deref().as_slice(), &[],
+                    ),
                     Some(bullet.team),
                     x,
                     y,
@@ -800,6 +825,9 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             if definition.make_fire {
                 let candidates = self.world.block_indexer.each_block(
                     self.world,
+                    &BuildingIndexContext::new(self.world, self.units.world).with_detached(
+                        self.detached_building.as_deref().as_slice(), self.detached.as_deref().as_slice(), &[],
+                    ),
                     None,
                     x,
                     y,
@@ -809,7 +837,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                 for id in candidates {
                     let building = &self.world.buildings[&id];
                     let (fx, fy) = (building.x, building.y);
-                    self.create_fire(fx, fy);
+                    self.create_fire(fx, fy)?;
                 }
             }
         }
@@ -893,6 +921,16 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
                 return Some(Self::unit_snapshot(unit));
             }
         }
+        if let Some(reference) = self.hit_buildings.borrow().get(&id) {
+            return Some(Self::target_snapshot(self.building_reference(reference)));
+        }
+        if let Some(building) = self
+            .detached_building
+            .as_deref()
+            .filter(|building| building.id == id)
+        {
+            return Some(Self::target_snapshot(building));
+        }
         self.world.buildings.get(&id).map(Self::target_snapshot)
     }
     fn capture_target(
@@ -933,8 +971,8 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         }
     }
     fn building_at(&self, x: i32, y: i32) -> Option<BulletBuilding> {
-        let building = self.world.build(x, y)?;
-        self.capture_building(building.id);
+        let reference = self.tile_building_reference(x, y)?;
+        let building = self.building_reference(&reference);
         let block = self.world.resolve_block(&building.block);
         Some(BulletBuilding {
             target: Self::target_snapshot(building),
@@ -943,6 +981,23 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             dead: building.dead,
             absorb_lasers: block.absorb_lasers,
         })
+    }
+    fn building_ref_at(&self, x: i32, y: i32) -> Option<crate::world::BuildingRef> {
+        self.world.tile(x, y).and_then(|tile| tile.build.clone())
+    }
+    fn resolve_building(&self, reference: &crate::world::BuildingRef) -> &Building {
+        self.building_reference(reference)
+    }
+    fn building_under_bullets(&self, reference: &crate::world::BuildingRef) -> bool {
+        let building = self.building_reference(reference);
+        self.world.resolve_block(&building.block).under_bullets
+    }
+    fn building_absorb_lasers(&self, reference: &crate::world::BuildingRef) -> bool {
+        let building = self.building_reference(reference);
+        self.world.resolve_block(&building.block).absorb_lasers
+    }
+    fn aim_building_ref(&self, tile: TilePosition) -> Option<crate::world::BuildingRef> {
+        self.world.tile_at(tile).and_then(|tile| tile.build.clone())
     }
     fn tile_at(&self, x: i32, y: i32) -> Option<BulletTile> {
         let tile = self.world.tile(x, y)?;
@@ -1275,10 +1330,8 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         }
         if definition.trail_interval > 0.0
             && can_spawn
-            && (self.world.time - bullet.timers[0] >= definition.trail_interval
-                || self.world.time < bullet.timers[0])
+            && bullet.timer(0, definition.trail_interval, self.world.time)
         {
-            bullet.timers[0] = self.world.time;
             self.trail_effect(bullet, definition);
         }
         self.update_bullet_interval(bullet, definition)?;
@@ -1296,10 +1349,8 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         if let BulletDefinition::Flak(flak) = &subtype {
             if bullet.time >= flak.flak_delay
                 && bullet.fdata >= 0.0
-                && (self.world.time - bullet.timers[2] >= flak.flak_interval
-                    || self.world.time < bullet.timers[2])
+                && bullet.timer(2, flak.flak_interval, self.world.time)
             {
-                bullet.timers[2] = self.world.time;
                 let units = &self.units;
                 let rect = crate::arc::math::geom::Rect::new(
                     bullet.x - flak.explode_range,
@@ -1316,7 +1367,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
                     let unit = units.resolve_ref(self.world, &reference, self.detached.as_deref());
                     if bullet.fdata < 0.0
                         || !unit.check_target(definition.collides_air, definition.collides_ground)
-                        || !unit.targetable(units.unit_type(unit.type_id), bullet.team)
+                        || !unit.targetable(units.resolve_unit_type(unit.type_ref()), bullet.team)
                     {
                         continue;
                     }
@@ -1333,7 +1384,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             }
         }
         if let BulletDefinition::Fire(fire) = &subtype {
-            fire.update_subclass(bullet, delta, self);
+            fire.update_subclass(bullet, delta, self)?;
         }
         if let BulletDefinition::Liquid(liquid_type) = subtype {
             let liquid = &self.world.liquids[liquid_type.liquid.unwrap() as usize];
@@ -1475,8 +1526,8 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         )?;
         let target_type = units
             .resolve_ref(self.world, &reference, self.detached.as_deref())
-            .type_id;
-        let knockback_multiplier = units.unit_type(target_type).knockback_multiplier;
+            .type_ref();
+        let knockback_multiplier = units.resolve_unit_type(target_type).knockback_multiplier;
         if knockback_multiplier > 0.0 {
             let unit = units.resolve_ref_mut(self.world, &reference, self.detached.as_deref_mut());
             let mut impulse = Vec2::new(unit.x - bullet.x, unit.y - bullet.y);
@@ -1498,13 +1549,14 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         if Mathf::chance(&mut self.world.rng, definition.status_chance as f64) {
             units.apply_status_ref(
                 self.world,
+                self.combat,
                 &reference,
                 definition.status,
                 definition.status_duration,
                 self.frame.state.rules.wave_team,
                 self.detached.as_deref_mut(),
                 self.frame,
-            );
+            )?;
         }
         self.frame.fire_combat_event(
             self.world,
@@ -1587,7 +1639,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         let target = self.building_reference(reference);
         if definition.make_fire && target.team != bullet.team {
             let (tx, ty) = (target.x, target.y);
-            self.create_fire(tx, ty);
+            self.create_fire(tx, ty)?;
         }
         let target = self.building_reference(reference);
         if definition.heals()
@@ -1746,7 +1798,9 @@ impl crate::entities::bullet::emp_bullet_type::EmpContext for CombatContext<'_, 
     ) -> Vec<crate::entities::bullet::emp_bullet_type::EmpBuilding> {
         self.world
             .block_indexer
-            .all_buildings(self.world, x, y, radius)
+            .all_buildings(self.world, &BuildingIndexContext::new(self.world, self.units.world).with_detached(
+                        self.detached_building.as_deref().as_slice(), self.detached.as_deref().as_slice(), &[],
+                    ), x, y, radius)
             .into_iter()
             .map(|id| {
                 self.capture_building(id);
@@ -1789,7 +1843,7 @@ impl crate::entities::bullet::emp_bullet_type::EmpContext for CombatContext<'_, 
             .filter_map(|reference| {
                 let unit = units.resolve_ref(self.world, &reference, self.detached.as_deref());
                 if unit.within(x, y, radius + unit.hit_size / 2.0)
-                    && unit.hittable(units.unit_type(unit.type_id))
+                    && unit.hittable(units.resolve_unit_type(unit.type_ref()))
                 {
                     self.hit_units.borrow_mut().insert(unit.id, reference);
                     Some(Self::unit_snapshot(unit))
@@ -1844,19 +1898,20 @@ impl crate::entities::bullet::emp_bullet_type::EmpContext for CombatContext<'_, 
         )?;
         Ok(())
     }
-    fn emp_status(&mut self, id: EntityId, status: ContentId, duration: f32) {
+    fn emp_status(&mut self, id: EntityId, status: ContentId, duration: f32) -> std::io::Result<()> {
         let reference = self.hit_units.borrow()[&id].clone();
         let units = &mut self.units;
         let wave_team = self.frame.state.rules.wave_team;
         units.apply_status_ref(
             self.world,
+            self.combat,
             &reference,
             status,
             duration,
             wave_team,
             self.detached.as_deref_mut(),
             self.frame,
-        );
+        )
     }
     fn emp_chance(&mut self, chance: f32) -> bool {
         Mathf::chance(&mut self.world.rng, chance as f64)
@@ -1949,7 +2004,7 @@ impl crate::entities::bullet::sap_bullet_type::SapContext for CombatContext<'_, 
                 crate::entities::bullet::sap_bullet_type::SapUnit {
                     target: Self::unit_snapshot(unit),
                     hitbox: unit.hitbox.hitbox(unit.x, unit.y),
-                    targetable: unit.targetable(units.unit_type(unit.type_id), team),
+                    targetable: unit.targetable(units.resolve_unit_type(unit.type_ref()), team),
                     check_target: unit.check_target(air, ground),
                 }
             })
@@ -2052,7 +2107,7 @@ impl crate::entities::bullet::point_bullet_type::PointContext for CombatContext<
                     hitbox: unit.hitbox.hitbox(unit.x, unit.y),
                     hit_size: unit.hit_size,
                     dead: unit.dead,
-                    hittable: unit.hittable(units.unit_type(unit.type_id)),
+                    hittable: unit.hittable(units.resolve_unit_type(unit.type_ref())),
                     check_target: unit.check_target(air, ground),
                 }
             })
@@ -2080,7 +2135,7 @@ impl crate::entities::bullet::point_laser_bullet_type::PointLaserContext
     }
     fn point_laser_unit_collides(&self, reference: &crate::entities::UnitRef, air: bool, ground: bool) -> bool {
         let unit = self.units.resolve_ref(self.world, reference, self.detached.as_deref());
-        unit.check_target(air, ground) && unit.hittable(self.units.unit_type(unit.type_id))
+        unit.check_target(air, ground) && unit.hittable(self.units.resolve_unit_type(unit.type_ref()))
     }
     fn point_laser_unit_collision(
         &mut self,
@@ -2187,7 +2242,7 @@ impl crate::entities::damage_laser::LineQueryContext for CombatDrawQuery<'_> {
             .map(|unit| crate::entities::damage_laser::LineUnit {
                 target: CombatContext::unit_snapshot(unit),
                 hitbox: unit.hitbox.hitbox(unit.x, unit.y),
-                hittable: unit.hittable(self.units.unit_type(unit.type_id)),
+                hittable: unit.hittable(self.units.resolve_unit_type(unit.type_ref())),
                 check_target: unit.check_target(air, ground),
             })
             .collect()
@@ -2213,13 +2268,22 @@ impl crate::entities::damage_laser::LineDamageContext for CombatContext<'_, '_, 
             .map(|u| crate::entities::damage_laser::LineUnit {
                 target: Self::unit_snapshot(u),
                 hitbox: u.hitbox.hitbox(u.x, u.y),
-                hittable: u.hittable(units.unit_type(u.type_id)),
+                hittable: u.hittable(units.resolve_unit_type(u.type_ref())),
                 check_target: u.check_target(air, ground),
             })
             .collect()
     }
-    fn line_building(&self, id: EntityId) -> BulletBuilding {
-        let building = self.captured_building(id);
+    fn line_building_at(
+        &self,
+        x: i32,
+        y: i32,
+    ) -> Option<(crate::world::BuildingRef, BulletBuilding)> {
+        let reference = self.tile_building_reference(x, y)?;
+        let building = self.line_building(&reference);
+        Some((reference, building))
+    }
+    fn line_building(&self, reference: &crate::world::BuildingRef) -> BulletBuilding {
+        let building = self.building_reference(reference);
         let block = self.world.resolve_block(&building.block);
         BulletBuilding {
             target: Self::target_snapshot(building),
@@ -2320,13 +2384,33 @@ impl crate::entities::damage_suppression::SuppressionContext
         y: f32,
         range: f32,
     ) -> Vec<Self::Building> {
-        self.world
+        let captured = std::cell::RefCell::new(BTreeMap::new());
+        let selected = self.world
             .block_indexer
-            .each_block(self.world, None, x, y, range, |building| {
-                building.team != team
-            })
+            .each_block_with(
+                self.world,
+                &BuildingIndexContext::new(self.world, self.units.world).with_detached(
+                    self.detached_building.as_deref().as_slice(),
+                    self.detached.as_deref().as_slice(),
+                    &[],
+                ),
+                None,
+                x,
+                y,
+                range,
+                |building| {
+                    if building.team != team {
+                        captured.borrow_mut().insert(building.id, building.object_ref());
+                        true
+                    } else {
+                        false
+                    }
+                },
+            );
+        let mut captured = captured.into_inner();
+        selected
             .into_iter()
-            .map(|id| self.world.buildings[&id].object_ref())
+            .map(|id| captured.remove(&id).unwrap())
             .collect()
     }
     fn building(
@@ -2436,12 +2520,7 @@ impl crate::entities::dynamic_explosion::DynamicExplosionContext for SchedulingC
         );
     }
     fn shake(&mut self, x: f32, y: f32, intensity: f32, duration: f32) {
-        self.combat.events.push(CombatEvent::Shake {
-            x,
-            y,
-            intensity,
-            duration,
-        });
+        self.frame.services.shake_at(intensity, duration, x, y);
     }
 }
 impl crate::entities::lightning::LightningContext for CombatContext<'_, '_, '_, '_> {
@@ -2456,6 +2535,7 @@ impl crate::entities::lightning::LightningContext for CombatContext<'_, '_, '_, 
         spawn.owner = branch.owner;
         spawn.owner_unit = branch.owner_unit;
         spawn.owner_building = branch.owner_building;
+        spawn.owner_bullet = branch.owner_bullet;
         spawn.damage = branch.damage * branch.damage_multiplier;
         spawn.damage_multiplier = branch.damage_multiplier;
         self.create(spawn)?;
@@ -2465,9 +2545,10 @@ impl crate::entities::lightning::LightningContext for CombatContext<'_, '_, '_, 
         self.world.rng.range(range)
     }
     fn insulated_enemy(&self, team: TeamId, x: i32, y: i32) -> bool {
-        self.world
-            .build(x, y)
-            .is_some_and(|b| b.team != team && self.world.resolve_block(&b.block).insulated)
+        self.tile_building_reference(x, y).is_some_and(|reference| {
+            let building = self.building_reference(&reference);
+            building.team != team && self.world.resolve_block(&building.block).insulated
+        })
     }
     fn nearby_enemy_units(
         &self,
@@ -2516,8 +2597,8 @@ impl damage::TileDamageWorld for CombatContext<'_, '_, '_, '_> {
         self.world.height()
     }
     fn building_at(&self, x: i32, y: i32) -> Option<damage::ExplosionBuilding> {
-        let b = self.world.build(x, y)?;
-        self.capture_building(b.id);
+        let reference = self.tile_building_reference(x, y)?;
+        let b = self.building_reference(&reference);
         Some(damage::ExplosionBuilding {
             id: b.id,
             team: b.team,
@@ -2556,8 +2637,8 @@ impl crate::entities::bullet::fire_bullet_type::FireBulletContext
     fn fire_chance_delta(&mut self, chance: f32, delta: f32) -> bool {
         Mathf::chance_delta(&mut self.world.rng, chance as f64, delta)
     }
-    fn fire_create(&mut self, x: f32, y: f32) {
-        self.create_fire(x, y);
+    fn fire_create(&mut self, x: f32, y: f32) -> std::io::Result<()> {
+        self.create_fire(x, y)
     }
     fn fire_effect(
         &mut self,

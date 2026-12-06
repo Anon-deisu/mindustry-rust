@@ -131,8 +131,10 @@ impl Weathers {
         }
         suspend.status_ground = false;
         suspend.hidden = true;
-        Ok(Self {
-            all: vec![snow, rain, sandstorm, sporestorm, fog, suspend],
-        })
+        let all = vec![snow, rain, sandstorm, sporestorm, fog, suspend];
+        for weather in &all {
+            registry.bind_weather(weather.reference());
+        }
+        Ok(Self { all })
     }
 }

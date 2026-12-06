@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/type/weapons/RepairBeamWeapon.java
+use crate::ai::block_indexer::BuildingIndexContext;
 // Source: core/src/mindustry/world/blocks/units/RepairTurret.java
 use crate::{
     arc::{
@@ -9,13 +10,13 @@ use crate::{
     entities::{
         CombatWorld, UnitCombatAccess,
         comp::unit_comp::Unit,
-        units::weapon_mount::{WeaponMount, WeaponTarget, WeaponTargetRef},
+        units::weapon_mount::{WeaponMount, WeaponMountRef, WeaponTarget, WeaponTargetRef},
     },
     graphics::{
         Drawf, Layer, Lod, Pal,
         draw::{DrawList, RegionSource, TextureRegion},
     },
-    type_::Weapon,
+    type_::{Weapon, weapon::WeaponBehavior, weapon_ref::{WeaponRef, WeaponColorRef}},
 };
 use std::io;
 
@@ -31,9 +32,9 @@ pub struct RepairBeamWeapon {
     pub width_sin_mag: f32,
     pub width_sin_scl: f32,
     pub recent_damage_multiplier: f32,
-    pub laser_color: Color,
-    pub laser_top_color: Color,
-    pub heal_color: Color,
+    pub laser_color: WeaponColorRef,
+    pub laser_top_color: WeaponColorRef,
+    pub heal_color: WeaponColorRef,
     pub heal_effect: String,
 }
 impl Default for RepairBeamWeapon {
@@ -49,9 +50,9 @@ impl Default for RepairBeamWeapon {
             width_sin_mag: 0.0,
             width_sin_scl: 4.0,
             recent_damage_multiplier: 0.1,
-            laser_color: Color::rgba8888(0x98ffa9ff),
-            laser_top_color: Color::WHITE,
-            heal_color: Pal::HEAL,
+            laser_color: Color::rgba8888(0x98ffa9ff).into(),
+            laser_top_color: Color::WHITE.into(),
+            heal_color: Pal::HEAL.into(),
             heal_effect: "healBlockFull".into(),
         }
     }
@@ -126,7 +127,8 @@ impl RepairBeamWeapon {
         }
         world
             .block_indexer
-            .find_tile(world, unit.team, x, y, range, |build| build.damaged(), false, None)
+            .find_tile(world, &BuildingIndexContext::new(world, units.world).with_detached(&[], &[unit], &[]),
+                unit.team, x, y, range, |build| build.damaged(), false, None)
             .map(|id| building_target(&world.buildings[&id], world))
     }
     pub fn resolve_target(
@@ -183,11 +185,18 @@ impl RepairBeamWeapon {
             && damaged
             && target.valid)
     }
+    fn read_config<R>(base: &WeaponRef, read: impl FnOnce(&Self) -> R) -> R {
+        base.read(|base| {
+            let WeaponBehavior::RepairBeam(config) = &base.behavior else {
+                unreachable!("RepairBeamWeapon method receiver");
+            };
+            read(config)
+        })
+    }
     pub fn after_update(
-        &self,
-        base: &Weapon,
+        base: &WeaponRef,
         unit: &mut Unit,
-        mount: &mut WeaponMount,
+        mount: &WeaponMountRef,
         world: &mut World,
         combat: &mut CombatWorld,
         units: &mut UnitCombatAccess<'_>,
@@ -195,39 +204,47 @@ impl RepairBeamWeapon {
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
         let rotation = unit.rotation - 90.0;
-        let wx = unit.x + Angles::trnsx_xy(rotation, base.x, base.y);
-        let wy = unit.y + Angles::trnsy_xy(rotation, base.x, base.y);
-        let heal = mount.heal.as_mut().unwrap();
-        let mut can_shoot = mount.shoot;
-        if !base.auto_target {
-            mount.target = None;
+        let wx = unit.x + base.read(|base| Angles::trnsx_xy(rotation, base.x, base.y));
+        let wy = unit.y + base.read(|base| Angles::trnsy_xy(rotation, base.x, base.y));
+        let mut can_shoot = mount.borrow().shoot;
+        if !base.read(|base| base.auto_target) {
+            mount.borrow_mut().target = None;
             if can_shoot {
-                heal.last_end.set(mount.aim_x, mount.aim_y);
-                if !base.rotate
-                    && !Angles::within(
-                        Angles::angle_between(wx, wy, mount.aim_x, mount.aim_y),
-                        unit.rotation,
-                        base.shoot_cone,
-                    )
                 {
-                    can_shoot = false;
+                    let mut mount = mount.borrow_mut();
+                    let (aim_x, aim_y) = (mount.aim_x, mount.aim_y);
+                    mount.heal.as_mut().unwrap().last_end.set(aim_x, aim_y);
+                }
+                if !base.read(|base| base.rotate) {
+                    let within = {
+                        let mount = mount.borrow();
+                        Angles::within(
+                            Angles::angle_between(wx, wy, mount.aim_x, mount.aim_y),
+                            unit.rotation,
+                            base.read(|base| base.shoot_cone),
+                        )
+                    };
+                    if !within { can_shoot = false; }
                 }
             }
-            heal.last_end
+            let range = base.read(|base| base.range(&combat.bullet_types));
+            mount.borrow_mut().heal.as_mut().unwrap().last_end
                 .sub(Vec2::new(wx, wy))
-                .limit(base.range(&combat.bullet_types))
+                .limit(range)
                 .add(Vec2::new(wx, wy));
-            if self.target_buildings {
+            if Self::read_config(base, |config| config.target_buildings) {
+                let endpoint = mount.borrow().heal.as_ref().unwrap().last_end;
                 World::raycast(
                     (wx / 8.0 + 0.5).floor() as i32,
                     (wy / 8.0 + 0.5).floor() as i32,
-                    (heal.last_end.x / 8.0 + 0.5).floor() as i32,
-                    (heal.last_end.y / 8.0 + 0.5).floor() as i32,
+                    (endpoint.x / 8.0 + 0.5).floor() as i32,
+                    (endpoint.y / 8.0 + 0.5).floor() as i32,
                     |x, y| {
                         if let Some(build) = world.build(x, y) {
                             if build.team == unit.team && build.damaged() {
+                                let mut mount = mount.borrow_mut();
                                 mount.target = Some(WeaponTargetRef::Building(build.object_ref()));
-                                heal.last_end.set(x as f32 * 8.0, y as f32 * 8.0);
+                                mount.heal.as_mut().unwrap().last_end.set(x as f32 * 8.0, y as f32 * 8.0);
                                 return true;
                             }
                         }
@@ -236,89 +253,97 @@ impl RepairBeamWeapon {
                 );
             }
         }
-        heal.strength = Mathf::lerp_delta(
-            heal.strength,
-            if if base.auto_target {
+        {
+            let mut mount = mount.borrow_mut();
+            let target = if base.read(|base| base.auto_target) {
                 mount.target.is_some()
             } else {
                 can_shoot
-            } {
-                1.0
-            } else {
-                0.0
-            },
-            0.2,
-            delta,
-        );
+            };
+            let heal = mount.heal.as_mut().unwrap();
+            heal.strength = Mathf::lerp_delta(heal.strength, if target { 1.0 } else { 0.0 }, 0.2, delta);
+        }
         if can_shoot {
-            if let Some(WeaponTargetRef::Building(reference)) = mount.target.as_ref() {
-                let build = world.resolve_building_ref_with_detached(
-                    units, reference, &[], &[unit], &[],
-                );
-                if build.damaged() {
-                    heal.effect_timer += delta;
-                    if heal.effect_timer >= base.reload {
+            let target = mount.borrow().target.clone();
+            if let Some(WeaponTargetRef::Building(reference)) = target {
+                let damaged = world.resolve_building_ref_with_detached(
+                    units, &reference, &[], &[unit], &[],
+                ).damaged();
+                if damaged {
+                    let due = {
+                        let mut mount = mount.borrow_mut();
+                        let heal = mount.heal.as_mut().unwrap();
+                        heal.effect_timer += delta;
+                        heal.effect_timer >= base.read(|base| base.reload)
+                    };
+                    if due {
+                        let effect = Self::read_config(base, |config| config.heal_effect.clone());
+                        let (x, y) = {
+                            let build = world.resolve_building_ref_with_detached(
+                                units, &reference, &[], &[unit], &[],
+                            );
+                            (build.x, build.y)
+                        };
+                        let color = Self::read_config(base, |config| config.heal_color.get());
+                        let block = world.resolve_building_ref_with_detached(
+                            units, &reference, &[], &[unit], &[],
+                        ).block.clone();
                         frame.emit_effect_data(
                             &world.timers,
-                            &self.heal_effect,
-                            build.x,
-                            build.y,
+                            &effect,
+                            x,
+                            y,
                             0.0,
-                            self.heal_color,
-                            Some(std::rc::Rc::new(crate::entities::effect::BlockEffectData {
-                                block: build.block.clone(),
-                            })),
+                            color,
+                            Some(std::rc::Rc::new(crate::entities::effect::BlockEffectData { block })),
                             None,
                             None,
                         );
-                        heal.effect_timer = 0.0;
+                        mount.borrow_mut().heal.as_mut().unwrap().effect_timer = 0.0;
                     }
                 }
             }
         }
-        let heal_result = if can_shoot {
-            match mount.target.as_ref() {
+        if can_shoot {
+            // The previous effect may have changed both target and Weapon fields.
+            let target = mount.borrow().target.clone();
+            match target {
                 Some(WeaponTargetRef::Building(reference)) => {
-                    let build = world.resolve_building_ref_with_detached(
-                        units, reference, &[], &[unit], &[],
-                    );
-                    let amount = self.repair_speed * heal.strength * delta
-                        + self.fraction_repair_speed * heal.strength * delta * build.max_health
-                            / 100.0;
-                    let multiplier = if build.was_recently_damaged(world.time) {
-                        self.recent_damage_multiplier
-                    } else {
-                        1.0
-                    };
+                    let repair_speed = Self::read_config(base, |config| config.repair_speed);
+                    let strength = mount.borrow().heal.as_ref().unwrap().strength;
+                    let fraction = Self::read_config(base, |config| config.fraction_repair_speed);
+                    let fraction_strength = mount.borrow().heal.as_ref().unwrap().strength;
+                    let max_health = world.resolve_building_ref_with_detached(
+                        units, &reference, &[], &[unit], &[],
+                    ).max_health;
+                    let amount = repair_speed * strength * delta
+                        + fraction * fraction_strength * delta * max_health / 100.0;
+                    let recent = world.resolve_building_ref_with_detached(
+                        units, &reference, &[], &[unit], &[],
+                    ).was_recently_damaged(world.time);
+                    let multiplier = if recent {
+                        Self::read_config(base, |config| config.recent_damage_multiplier)
+                    } else { 1.0 };
                     crate::world::blocks::defense::block_unit_world::heal_building_ref(
-                        world,
-                        combat,
-                        units,
-                        frame,
-                        reference,
-                        multiplier * amount,
-                        Some(unit),
-                        None,
+                        world, combat, units, frame, &reference, multiplier * amount,
+                        Some(unit), None,
                     )
                 }
                 Some(WeaponTargetRef::Unit(reference)) => {
-                    let target = units.resolve_ref_mut(world, reference, Some(unit));
-                    target.heal(
-                        self.repair_speed * heal.strength * delta
-                            + self.fraction_repair_speed
-                                * heal.strength
-                                * delta
-                                * target.max_health
-                                / 100.0,
-                    );
+                    let repair_speed = Self::read_config(base, |config| config.repair_speed);
+                    let strength = mount.borrow().heal.as_ref().unwrap().strength;
+                    let fraction = Self::read_config(base, |config| config.fraction_repair_speed);
+                    let fraction_strength = mount.borrow().heal.as_ref().unwrap().strength;
+                    let target = units.resolve_ref_mut(world, &reference, Some(unit));
+                    target.heal(repair_speed * strength * delta
+                        + fraction * fraction_strength * delta * target.max_health / 100.0);
                     Ok(())
                 }
                 _ => Ok(()),
             }
         } else {
             Ok(())
-        };
-        heal_result
+        }
     }
     /// Called after the ordinary weapon sprite/parts draw, exactly as super.draw precedes the beam.
     pub fn draw(
@@ -354,8 +379,8 @@ impl RepairBeamWeapon {
             self.beam_width + Mathf::absin(time, self.width_sin_scl, self.width_sin_mag),
             &mut heal.last_end,
             &mut heal.offset,
-            self.laser_color,
-            self.laser_top_color,
+            self.laser_color.get(),
+            self.laser_top_color.get(),
             &regions.region("laser-white"),
             &regions.region("laser-white-end"),
             &regions.region("laser-top"),

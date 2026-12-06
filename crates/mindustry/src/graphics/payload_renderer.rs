@@ -30,7 +30,6 @@ impl<B: TargetDummyDisplay> TargetDummyDisplay for BackendRegions<'_, B> {
     }
 }
 use crate::{
-    ContentId,
     arc::{
         graphics::Color,
         math::{Interp, Rand},
@@ -184,7 +183,7 @@ impl<'w, 'r, B: PayloadGraphics> PayloadRenderer<'w, 'r, B> {
         let elevation = unit.elevation;
         unit.elevation = 0.0;
         draw.scale = [1.0, 1.0];
-        let definition = self.units.unit_type(unit.type_id);
+        let definition = self.units.resolve_unit_type(unit.type_ref());
         self.draw_unit(unit, definition, draw);
         unit.elevation = elevation;
         let mut overlay = overlay.borrow_mut();
@@ -366,7 +365,7 @@ impl<B: PayloadGraphics> PayloadDraw for PayloadRenderer<'_, '_, B> {
     }
     fn payload_icon(&mut self, payload: &Payload) -> TextureRegion {
         match payload {
-            Payload::Unit(payload) => self.unit_full_icon(payload.unit.type_id),
+            Payload::Unit(payload) => self.unit_full_icon(payload.unit.type_ref()),
             Payload::Build(payload) => self
                 .unit_context
                 .world
@@ -389,7 +388,7 @@ impl<B: PayloadGraphics> PayloadDraw for PayloadRenderer<'_, '_, B> {
                 transform.x,
                 transform.y,
                 transform.rotation,
-                self.units.unit_type(payload.unit.type_id),
+                self.units.resolve_unit_type(payload.unit.type_ref()),
                 &BackendRegions(Rc::clone(&self.backend)),
                 draw,
                 self.unit_context.linear,
@@ -411,9 +410,9 @@ impl<B: PayloadGraphics> PayloadDraw for PayloadRenderer<'_, '_, B> {
             &BackendRegions(Rc::clone(&self.backend)),
         )
     }
-    fn unit_full_icon(&mut self, unit: ContentId) -> TextureRegion {
+    fn unit_full_icon(&mut self, unit: &ContentRef) -> TextureRegion {
         self.units
-            .unit_type(unit)
+            .resolve_unit_type(unit)
             .full_icon
             .as_ref()
             .expect("Unit full icons loaded before rendering")

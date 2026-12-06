@@ -154,7 +154,7 @@ pub(super) fn record_deposit(
         }
         Payload::Unit(payload) => {
             crate::entities::effect::PayloadEffectContent::UnitType(
-                units.unit_types[&payload.unit.type_id].clone(),
+                payload.unit.type_ref().clone(),
             )
         }
     };

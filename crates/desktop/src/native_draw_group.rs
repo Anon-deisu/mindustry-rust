@@ -35,6 +35,7 @@ pub fn draw_entities(
     random: &mut mindustry::arc::math::Rand,
     bundle: &mindustry::ui::Bundle,
     screen_size: [u32; 2],
+    weather_alpha: f32,
 ) -> Result<(), String> {
     let viewport = Rect::new(
         view.x - view.width / 2.0,
@@ -59,17 +60,12 @@ pub fn draw_entities(
         }
         match entity {
             DrawEntity::Unit(reference) => {
-                let definition = logic.units.unit_type_ref(
-                    logic
-                        .units
-                        .resolve_ref(&logic.world, &reference, None)
-                        .type_id,
-                );
                 let rules = &logic.state.rules;
                 let game = &logic.state;
                 let result = logic
                     .units
                     .with_unit_ref_mut_access(&mut logic.world, &reference, |unit, world, units| {
+                        let definition = units.resolve_unit_type(unit.type_ref());
                         let context = UnitDrawContext {
                             world,
                             rules,
@@ -85,16 +81,22 @@ pub fn draw_entities(
                             animate_shields,
                         };
                         let result = crate::native_payload_draw::draw_unit_body(
-                            unit, &definition, context, game, renderer, random, settings,
+                            unit, definition, context, game, renderer, random, settings,
                             bundle, screen_size, draw,
                         );
-                        UnitRenderer::draw_components(unit, &definition, &context, draw);
+                        UnitRenderer::draw_components(unit, definition, &context, draw);
                         result
                     });
                 let result = result.and_then(|()| renderer
                     .flush_logic_payloads(&mut logic.world, &mut logic.units, draw, screen_size)
                     .map_err(|error| error.to_string()));
                 if render_result.is_ok() { render_result = result; }
+            }
+            DrawEntity::Weather(reference) => {
+                mindustry::type_::weather::render::draw_weather(
+                    &reference, weather_alpha, renderer.draw_weather,
+                    settings.get_bool("showweather"), draw,
+                );
             }
             DrawEntity::Bullet(reference) => {
                 logic
@@ -103,7 +105,7 @@ pub fn draw_entities(
             }
             DrawEntity::Effect(reference) => {
                 logic.effects.draw_ref(
-                    &reference, &logic.world, &logic.units, renderer, draw, lights,
+                    &reference, &logic.world, &logic.units, &logic.combat, renderer, draw, lights,
                     lighting, delta, paused, animate_shields,
                 );
                 let result = crate::native_payload_draw::draw_effect_transfers(
@@ -155,6 +157,9 @@ pub fn draw_entities(
                     .draw(&logic.world, draw);
             }
             DrawEntity::Decal(reference) => logic.world.decals.resolve(&reference).draw(draw),
+            DrawEntity::LaunchCore(reference) => {
+                logic.world.launch_cores.resolve(&reference).draw(&logic.world, draw);
+            }
             DrawEntity::LaunchPayload(reference) => {
                 logic.world.draw_launch_payload(&reference, renderer, draw);
             }
@@ -184,12 +189,16 @@ fn entity_clip(logic: &Logic, entity: &DrawEntity, editor: bool) -> (f32, f32, f
     match entity {
         DrawEntity::Unit(reference) => {
             let unit = logic.units.resolve_ref(&logic.world, reference, None);
-            let definition = logic.units.unit_type(unit.type_id);
+            let definition = logic.units.resolve_unit_type(unit.type_ref());
             (
                 unit.x,
                 unit.y,
                 unit.clip_size(definition, &logic.world, &logic.state.rules, editor),
             )
+        }
+        DrawEntity::Weather(reference) => {
+            let state = logic.world.weather_entities.resolve(reference);
+            (state.x, state.y, f32::MAX)
         }
         DrawEntity::Bullet(reference) => {
             let bullet = logic.combat.captured_bullet_ref(reference);
@@ -224,6 +233,10 @@ fn entity_clip(logic: &Logic, entity: &DrawEntity, editor: bool) -> (f32, f32, f
             let decal = logic.world.decals.resolve(reference);
             (decal.x, decal.y, decal.clip_size())
         }
+        DrawEntity::LaunchCore(reference) => {
+            let core = logic.world.launch_cores.resolve(reference);
+            (core.x, core.y, core.clip_size())
+        }
         DrawEntity::LaunchPayload(reference) => {
             let payload = logic.world.launch_payload_ref(reference);
             // LaunchPayload inherits DrawComp.clipSize unchanged.
@@ -256,7 +269,7 @@ fn label_parent_position(logic: &Logic, parent: &WorldLabelParent) -> [f32; 2] {
                 [puddle.x, puddle.y]
             }
             SyncEntity::Weather(reference) => {
-                let weather = logic.weather.resolve(reference);
+                let weather = logic.world.weather_entities.resolve(reference);
                 [weather.x, weather.y]
             }
             SyncEntity::WorldLabel(reference) => {
@@ -281,6 +294,10 @@ fn label_parent_position(logic: &Logic, parent: &WorldLabelParent) -> [f32; 2] {
         WorldLabelParent::Decal(reference) => {
             let decal = logic.world.decals.resolve(reference);
             [decal.x, decal.y]
+        }
+        WorldLabelParent::LaunchCore(reference) => {
+            let core = logic.world.launch_cores.resolve(reference);
+            [core.x, core.y]
         }
         WorldLabelParent::LaunchPayload(reference) => {
             let payload = logic.world.launch_payload_ref(reference);

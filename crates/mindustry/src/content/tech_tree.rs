@@ -7,13 +7,62 @@ use crate::{
     ui::styles::Drawable,
 };
 use std::{
-    cell::RefCell,
-    collections::{HashMap, HashSet},
+    cell::{Ref, RefCell, RefMut},
+    collections::{BTreeSet, HashMap, HashSet},
+    hash::{Hash, Hasher},
     rc::Rc,
 };
 
 pub type TechNodeId = usize;
 pub type ResearchCostMultipliers = Rc<RefCell<HashMap<ContentId, f32>>>;
+
+/// One original TechNode body; arena movement never changes its object identity.
+#[derive(Clone, Debug)]
+pub struct TechNodeRef {
+    id: TechNodeId,
+    body: Rc<RefCell<TechNode>>,
+}
+impl TechNodeRef {
+    fn new(id: TechNodeId, node: TechNode) -> Self {
+        Self { id, body: Rc::new(RefCell::new(node)) }
+    }
+    pub fn id(&self) -> TechNodeId { self.id }
+    pub fn borrow(&self) -> Ref<'_, TechNode> { self.body.borrow() }
+    pub fn borrow_mut(&self) -> RefMut<'_, TechNode> { self.body.borrow_mut() }
+    pub fn allocation_id(&self) -> usize { Rc::as_ptr(&self.body) as usize }
+    pub fn reference_count(&self) -> usize { Rc::strong_count(&self.body) }
+    /// Java Object's numeric identity hash is runtime-specific; this is the original allocation.
+    pub fn identity_hash(&self) -> i32 { self.allocation_id() as i32 }
+    pub fn save<C: TechNodeSaveContext + ?Sized>(&self, context: &mut C) {
+        let content = self.borrow().content.clone();
+        let name = context.save_content_name(&content).to_owned();
+        let mut index = 0;
+        loop {
+            let stack = self.borrow().finished_requirements.get(index).copied();
+            let Some(stack) = stack else { break; };
+            let key = format!("req-{name}-{}", context.save_item_name(stack.item));
+            if context.save_setting_int(&key).unwrap_or(0) != stack.amount {
+                context.save_set_setting_int(&key, stack.amount);
+            }
+            index += 1;
+        }
+    }
+    pub fn reset(&self, context: &mut dyn TechTreeContext) {
+        for stack in &mut self.borrow_mut().finished_requirements { stack.amount = 0; }
+        self.save(context);
+    }
+}
+impl PartialEq for TechNodeRef {
+    fn eq(&self, other: &Self) -> bool { Rc::ptr_eq(&self.body, &other.body) }
+}
+impl Eq for TechNodeRef {}
+impl Hash for TechNodeRef {
+    fn hash<H: Hasher>(&self, state: &mut H) { self.allocation_id().hash(state); }
+}
+impl crate::arc::structs::object_set::JavaHash for TechNodeRef {
+    fn java_hash_code(&self) -> i32 { self.identity_hash() }
+}
+
 
 /// Access to the authoritative content and settings owners; no duplicate progression state is kept here.
 pub trait TechTreeContext {
@@ -52,7 +101,7 @@ impl<T: TechTreeContext + ?Sized> TechNodeSaveContext for T {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TechNode {
     pub depth: i32,
     pub icon: Option<Drawable>,
@@ -74,15 +123,19 @@ impl TechNode {
         requirements: Vec<ItemStack>,
         context: &dyn TechTreeContext,
     ) {
-        let name = &context.content(&self.content).name;
-        self.finished_requirements = requirements
-            .iter()
-            .map(|requirement| {
-                let key = format!("req-{name}-{}", context.item_name(requirement.item));
-                ItemStack::new(requirement.item, context.setting_int(&key).unwrap_or(0))
-            })
-            .collect();
+        self.finished_requirements = Self::finished_requirements_for(&self.content, &requirements, context);
         self.requirements = requirements;
+    }
+    pub fn finished_requirements_for(
+        content: &ContentValue,
+        requirements: &[ItemStack],
+        context: &dyn TechTreeContext,
+    ) -> Vec<ItemStack> {
+        let name = &context.content(content).name;
+        requirements.iter().map(|requirement| {
+            let key = format!("req-{name}-{}", context.item_name(requirement.item));
+            ItemStack::new(requirement.item, context.setting_int(&key).unwrap_or(0))
+        }).collect()
     }
     pub fn save<C: TechNodeSaveContext + ?Sized>(&self, context: &mut C) {
         let name = context.save_content_name(&self.content).to_owned();
@@ -121,7 +174,7 @@ impl TechNode {
 #[derive(Clone, Debug, Default)]
 pub struct TechTree {
     context: Option<TechNodeId>,
-    nodes: Vec<TechNode>,
+    nodes: Vec<Option<TechNodeRef>>,
     pub all: Vec<TechNodeId>,
     pub roots: Vec<TechNodeId>,
 }
@@ -132,11 +185,30 @@ impl TechTree {
     pub fn context(&self) -> Option<TechNodeId> {
         self.context
     }
-    pub fn get(&self, node: TechNodeId) -> &TechNode {
-        &self.nodes[node]
+    pub fn original_ref(&self, node: TechNodeId) -> &TechNodeRef {
+        self.nodes[node].as_ref().unwrap()
     }
-    pub fn get_mut(&mut self, node: TechNodeId) -> &mut TechNode {
-        &mut self.nodes[node]
+    pub fn reference(&self, node: TechNodeId) -> TechNodeRef {
+        self.original_ref(node).clone()
+    }
+    pub fn get(&self, node: TechNodeId) -> Ref<'_, TechNode> {
+        self.original_ref(node).borrow()
+    }
+    pub fn get_mut(&mut self, node: TechNodeId) -> RefMut<'_, TechNode> {
+        self.original_ref(node).borrow_mut()
+    }
+    /// Borrow the arena owners without increasing any node's reference count.
+    pub fn allocated(&self) -> impl Iterator<Item = &TechNodeRef> {
+        self.nodes.iter().flatten()
+    }
+    /// GC supplies the same live-allocation set used to sweep retained content.
+    /// Slots become tombstones: IDs are never compacted or reused.
+    pub fn sweep_retired(&mut self, reachable: &BTreeSet<usize>) {
+        for slot in &mut self.nodes {
+            if slot.as_ref().is_some_and(|node| !reachable.contains(&node.allocation_id())) {
+                *slot = None;
+            }
+        }
     }
     pub fn add_node(
         &mut self,
@@ -147,7 +219,7 @@ impl TechTree {
     ) -> TechNodeId {
         let id = self.nodes.len();
         let (depth, root_node, planet, multipliers) = if let Some(parent_id) = parent {
-            let parent = &mut self.nodes[parent_id];
+            let mut parent = self.get_mut(parent_id);
             parent.children.push(id);
             (
                 parent.depth + 1,
@@ -192,10 +264,11 @@ impl TechTree {
                 });
             }
         }
+        let node = TechNodeRef::new(id, node);
         let source_content = context.content_mut(&content);
-        source_content.tech_node = Some(id);
-        source_content.tech_nodes.push(id);
-        self.nodes.push(node);
+        source_content.tech_node = Some(node.clone());
+        source_content.tech_nodes.push(node.clone());
+        self.nodes.push(Some(node));
         self.all.push(id);
         id
     }
@@ -208,12 +281,12 @@ impl TechTree {
         children: impl FnOnce(&mut Self, &mut dyn TechTreeContext),
     ) -> TechNodeId {
         let id = self.add_node(self.context, content, requirements, context);
-        self.nodes[id].objectives.extend(objectives);
+        self.get_mut(id).objectives.extend(objectives);
         if let Some(parent) = self.context {
-            let parent_content = self.nodes[parent].content.key();
-            if parent_content.content_type == ContentType::Sector && !self.nodes[id].objectives.iter().any(|objective|
+            let parent_content = self.get(parent).content.key();
+            if parent_content.content_type == ContentType::Sector && !self.get(id).objectives.iter().any(|objective|
                 matches!(objective, Objective::SectorComplete { preset } if *preset == parent_content.id)) {
-                self.nodes[id].objectives.insert(0, Objective::SectorComplete { preset: parent_content.id });
+                self.get_mut(id).objectives.insert(0, Objective::SectorComplete { preset: parent_content.id });
             }
         }
         let previous = self.context;
@@ -250,8 +323,8 @@ impl TechTree {
         children: impl FnOnce(&mut Self, &mut dyn TechTreeContext),
     ) -> TechNodeId {
         let id = self.node_default(context, content, children);
-        self.nodes[id].name = Some(name.into());
-        self.nodes[id].requires_unlock = require_unlock;
+        self.get_mut(id).name = Some(name.into());
+        self.get_mut(id).requires_unlock = require_unlock;
         self.roots.push(id);
         id
     }
@@ -266,10 +339,14 @@ impl TechTree {
         let requirements = context.research_requirements(&content);
         self.node(context, content, requirements, objectives, children)
     }
-    pub fn each(&self, node: TechNodeId, visitor: &mut impl FnMut(&TechNode)) {
-        visitor(&self.nodes[node]);
-        for &child in &self.nodes[node].children {
+    pub fn each(&self, node: TechNodeId, visitor: &mut impl FnMut(&TechNodeRef)) {
+        visitor(self.original_ref(node));
+        let mut index = 0;
+        loop {
+            let child = self.get(node).children.get(index).copied();
+            let Some(child) = child else { break; };
             self.each(child, visitor);
+            index += 1;
         }
     }
     pub fn add_database_tab(
@@ -279,7 +356,8 @@ impl TechTree {
         context: &mut dyn TechTreeContext,
     ) {
         self.each(node, &mut |node| {
-            context.content_mut(&node.content).database_tabs.insert(tab.clone());
+            let content = node.borrow().content.clone();
+            context.content_mut(&content).database_tabs.insert(tab.clone());
         });
     }
     pub fn add_planet(
@@ -289,8 +367,9 @@ impl TechTree {
         context: &mut dyn TechTreeContext,
     ) {
         self.each(node, &mut |node| {
+            let content = node.borrow().content.clone();
             context
-                .content_mut(&node.content)
+                .content_mut(&content)
                 .shown_planets
                 .insert(planet);
         });
@@ -307,7 +386,7 @@ impl TechTree {
             self.roots
                 .iter()
                 .copied()
-                .find(|&node| self.nodes[node].planet == Some(planet))
+                .find(|&node| self.get(node).planet == Some(planet))
         });
         if let Some(root) = root.filter(|_| auto_assign_planet) {
             self.add_database_tab(
@@ -324,8 +403,9 @@ impl TechTree {
     }
     pub fn remove(&mut self, node: TechNodeId) {
         self.all.retain(|&id| id != node);
-        if let Some(parent) = self.nodes[node].parent {
-            self.nodes[parent].children.retain(|&id| id != node);
+        let parent = self.get(node).parent;
+        if let Some(parent) = parent {
+            self.get_mut(parent).children.retain(|&id| id != node);
         }
     }
 }

@@ -21,7 +21,7 @@ impl Application {
             MapObjectivesCommand::PasteAll=>{
                 let text=self.clipboard_text()?;
                 let result=match text {
-                    Some(text)=>self.ui.editor.objectives.receive_clipboard_all(&text,&self.content),
+                    Some(text)=>self.ui.editor.objectives.receive_clipboard_all(&text,&self.content, &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal }),
                     None=>Err(io::Error::new(io::ErrorKind::InvalidData,"Clipboard is empty")),
                 };
                 if let Err(error)=result {
@@ -31,7 +31,7 @@ impl Application {
             }
             MapObjectivesCommand::PasteOne=>{
                 if let Some(text)=self.clipboard_text()? {
-                    self.ui.editor.objectives.receive_clipboard_one(&text,&self.content)?;
+                    self.ui.editor.objectives.receive_clipboard_one(&text,&self.content, &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal })?;
                 }
             }
             MapObjectivesCommand::EditLogic(code)=>{

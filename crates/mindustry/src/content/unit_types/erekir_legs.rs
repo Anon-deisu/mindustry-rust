@@ -229,7 +229,7 @@ pub(super) fn cleroi(combat: &mut CombatWorld) -> UnitType {
     weapon.reload = 33.0;
     weapon.layer_offset = -0.002;
     weapon.alternate = false;
-    weapon.heat_color = Color::RED;
+    weapon.heat_color = Color::RED.into();
     weapon.cooldown_time = 25.0;
     weapon.smooth_reload_speed = 0.15;
     weapon.recoil = 2.0;
@@ -332,11 +332,11 @@ pub(super) fn tecta(combat: &mut CombatWorld) -> UnitType {
     weapon.cooldown_time = 40.0;
     weapon.inaccuracy = 3.0;
     weapon.velocity_rnd = 0.33;
-    weapon.heat_color = Color::RED;
+    weapon.heat_color = Color::RED.into();
     weapon.shoot = Pattern::Single(ShootPattern {
         shots: 3,
         ..ShootPattern::default()
-    });
+    }).into();
     let mut bullet = MissileBulletType::new(4.2, 51.0);
     bullet.homing_power = 0.2;
     bullet.weave_mag = 4.0;
@@ -415,13 +415,13 @@ pub(super) fn collaris(registry: &ContentRegistry, combat: &mut CombatWorld) -> 
     weapon.layer_offset = 0.02;
     weapon.shadow = 10.0;
     weapon.shoot_status = registry.id(ContentType::Status, "slow").unwrap();
-    weapon.heat_color = Color::RED;
+    weapon.heat_color = Color::RED.into();
     weapon.cooldown_time = weapon.reload * 1.2;
     weapon.shoot_status_duration = weapon.reload + 170.0;
     weapon.shoot = Pattern::Single(ShootPattern {
         shots: 1,
         ..ShootPattern::default()
-    });
+    }).into();
     for i in 0..5 {
         let fi = i as f32;
         let mut part = RegionPart::new("-blade");
@@ -575,7 +575,7 @@ pub(super) fn anthicus(
     weapon.show_stat_sprite = false;
     weapon.reload = 130.0;
     weapon.layer_offset = 0.01;
-    weapon.heat_color = Color::RED;
+    weapon.heat_color = Color::RED.into();
     weapon.cooldown_time = 60.0;
     weapon.smooth_reload_speed = 0.15;
     weapon.shoot_warmup_speed = 0.05;
@@ -590,7 +590,7 @@ pub(super) fn anthicus(
         shots: 2,
         shot_delay: 6.0,
         ..ShootPattern::default()
-    });
+    }).into();
     let mut part = RegionPart::new("-blade");
     part.mirror = true;
     part.move_rot = -25.0;
@@ -623,8 +623,8 @@ pub(super) fn anthicus(
     bullet.speed = 0.0;
     bullet.keep_velocity = false;
     bullet.inaccuracy = 2.0;
-    bullet.spawn_unit = Some(UnitTypes::ANTHICUS_MISSILE);
     let mut missile = MissileUnitType::new(UnitTypes::ANTHICUS_MISSILE, "anthicus-missile");
+    bullet.spawn_unit = Some(missile.unlockable.content.reference());
     missile.engine_size = 1.75;
     missile.engine_layer = Layer::EFFECT;
     missile.speed = 3.35;

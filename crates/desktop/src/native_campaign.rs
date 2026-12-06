@@ -156,6 +156,10 @@ impl super::Application {
             &self.logic.world,
             &self.content,
             |reference| SchematicBlockKind::for_block(self.logic.world.resolve_block(reference)),
+            &|key| mindustry::content::runtime_context::read_tech_node(
+                &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
+                &self.planets.all, &self.sector_presets.all, key,
+            ),
         )?;
         // These are the same schematic objects, not a second loadout library.
         let loadouts = Loadouts {
@@ -263,7 +267,7 @@ impl super::Application {
         };
         self.ui
             .planet_dialog
-            .prepare_loadouts(&view, &self.content, &mut self.waves)
+            .prepare_loadouts(&view, &self.content, &mut self.waves, mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer))
             .map_err(io::Error::other)?;
         let announced = self
             .ui
@@ -334,6 +338,7 @@ impl super::Application {
                         &self.logic.state.rules,
                         &self.content,
                         &self.logic.world.blocks,
+                        &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile,
                     )?;
                 }
             }
@@ -992,7 +997,7 @@ impl super::Application {
                             &mut mindustry::entities::UnitCombatAccess::new(&mut logic.units),
                             &mut frame, registry, default_team, wave_team, |filter, world, combat, access, frame| {
                             mindustry::world::blocks::logic::runtime::LogicRuntime::run_map_filter(
-                                filter, world, &mut *access.world, combat, frame, 1.0,
+                                filter, world, &mut *access.world, &logic.weather.definitions, combat, frame, 1.0,
                             ).map(|_| ()).map_err(|error| error.to_string())
                         }).map_err(io::Error::other)
                     })

@@ -37,6 +37,9 @@ impl EntityHandle {
     pub fn ptr_eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.current_id, &other.current_id)
     }
+    pub fn allocation_id(&self) -> usize {
+        Rc::as_ptr(&self.current_id) as usize
+    }
     pub fn reference_count(&self) -> usize {
         Rc::strong_count(&self.current_id)
     }

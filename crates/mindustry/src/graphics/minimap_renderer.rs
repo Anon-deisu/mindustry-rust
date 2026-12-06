@@ -330,18 +330,14 @@ pub struct MinimapDrawContext<'a> {
     pub global_time: f32,
     pub indicators: &'a [Indicator],
     pub spawn_icon: &'a TextureRegion,
-    /// Obtained from the canonical MapObjectives.running(), which updates its
-    /// dependency-finished cache before the immutable Logic draw borrow.
-    pub running_objectives: &'a [usize],
 }
 impl MinimapRenderer {
     /// `measure` is Fonts.outline GlyphLayout at the supplied font scale;
-    /// `draw_marker` is the existing ObjectiveMarker.draw backend, not an icon
-    /// substitute. The source determines selection, order and draw channel here.
+    /// Mutable objective/map marker drawing follows this frame in the native
+    /// actor continuation, after this immutable Logic borrow has ended.
     pub fn draw_entities(
         &mut self, context: &MinimapDrawContext<'_>,
         mut measure: impl FnMut(&str, f32, f32) -> [f32; 2],
-        mut draw_marker: impl FnMut(&crate::game::objective_markers::ObjectiveMarker, i32, &mut DrawList),
     ) -> MinimapFrame {
         let logic = context.logic;
         let world = &logic.world;
@@ -367,7 +363,7 @@ impl MinimapRenderer {
         entities.transform = transform;
         for reference in &self.units {
             let unit = logic.units.resolve_ref(world, reference, None);
-            let def = &logic.units.unit_types[&unit.type_id];
+            let def = logic.units.resolve_unit_type(unit.type_ref());
             if !def.draw_minimap || unit_in_fog(logic, unit, context.player_team) { continue; }
             let icon = def.ui_icon.as_ref().unwrap();
             let scale = context.ui_scale * TILE_SIZE * 3.0;
@@ -440,16 +436,8 @@ impl MinimapRenderer {
             rectangle(&mut overlays, Rect::new((x + 0.5 + offset)*TILE_SIZE-radius, (y + 0.5 + offset)*TILE_SIZE-radius, radius*2.0, radius*2.0));
         }
         overlays.reset();
-        for index in context.running_objectives {
-            let reference = rules.objectives.get_ref(*index as i32).unwrap();
-            let objective = reference.borrow();
-            for marker in &objective.markers {
-                if marker.common.minimap != -1 { draw_marker(marker, 1, &mut overlays); }
-            }
-        }
-        for id in &logic.state.markers.map_markers {
-            draw_marker(logic.state.markers.get(*id).unwrap(), 1, &mut overlays);
-        }
+        // The native continuation draws the original mutable markers after this
+        // immutable Logic view ends, in the same actor draw call and transform.
         overlays.reset();
         MinimapFrame { entities, fog, overlays }
     }

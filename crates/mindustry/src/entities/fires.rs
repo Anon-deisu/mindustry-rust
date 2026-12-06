@@ -42,7 +42,6 @@ impl FireContext {
 
 #[derive(Clone, Debug)]
 pub enum FireEvent {
-    Created,
     Extinguished,
     SoundLoop {
         x: f32,
@@ -138,14 +137,15 @@ impl Fires {
             .find(|fire| fire.identity.ptr_eq(handle))
             .unwrap()
     }
-    pub fn create(world: &mut World, tile: Option<TilePosition>, context: FireContext) {
+    /// Returns true after a new Fire is added and registered; the caller fires FireCreate immediately.
+    pub fn create(world: &mut World, tile: Option<TilePosition>, context: FireContext) -> bool {
         Self::create_for_environment(
             world,
             tile,
             context.network_client,
             context.fire_enabled,
             context.env,
-        );
+        )
     }
     pub fn create_for_environment(
         world: &mut World,
@@ -153,13 +153,13 @@ impl Fires {
         network_client: bool,
         fire_enabled: bool,
         environment: i32,
-    ) {
+    ) -> bool {
         if network_client || tile.is_none() || !fire_enabled || environment & env::OXYGEN == 0 {
-            return;
+            return false;
         }
         let position = tile.unwrap();
         let Some(tile) = world.tile_at(position) else {
-            return;
+            return false;
         };
         let index = tile.array(world.width());
         let (x, y) = (tile.worldx(), tile.worldy());
@@ -167,6 +167,7 @@ impl Fires {
             let fire = world.fires.resolve_mut(&reference);
             fire.lifetime = Self::BASE_LIFETIME;
             fire.time = 0.0;
+            false
         } else {
             let mut fire = Self::obtain(world);
             fire.tile = Some(position);
@@ -174,7 +175,7 @@ impl Fires {
             fire.x = x;
             fire.y = y;
             Self::add(world, fire);
-            world.fires.events.push(FireEvent::Created);
+            true
         }
     }
     pub fn get(world: &World, position: TilePosition) -> Option<&Fire> {

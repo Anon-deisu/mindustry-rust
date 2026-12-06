@@ -44,7 +44,7 @@ pub(super) fn toxopid(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     weapon.rotate = true;
     weapon.shadow = 12.0;
     weapon.recoil = 3.0;
-    weapon.shoot = Pattern::Spread(ShootSpread::new(2, 17.0));
+    weapon.shoot = Pattern::Spread(ShootSpread::new(2, 17.0)).into();
     let mut bullet = ShrapnelBulletType::default();
     bullet.length = 90.0;
     bullet.damage = 110.0;

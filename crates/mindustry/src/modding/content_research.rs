@@ -4,7 +4,7 @@ use super::{
     patch_fields::{Field, string},
 };
 use crate::{
-    content::{ContentRegistry, TechNodeId, TechTree, TechTreeContext},
+    content::{ContentRegistry, TechNode, TechNodeId, TechTree, TechTreeContext},
     ctype::{ContentKey, ContentType, ContentValue},
     game::Objective,
     io::json_reader::Jval,
@@ -78,9 +78,8 @@ impl ResearchNode {
                 return Err("Research objectives must be an array".into());
             };
             for objective in objectives {
-                tree.get_mut(self.node)
-                    .objectives
-                    .push(parse_objective(objective, prefix, registry)?);
+                let objective = parse_objective(objective, prefix, registry)?;
+                tree.get_mut(self.node).objectives.push(objective);
             }
         }
         if matches!(
@@ -96,8 +95,12 @@ impl ResearchNode {
         }
         if !self.custom_requirements {
             let requirements = context.research_requirements(&self.pending.content);
-            tree.get_mut(self.node)
-                .setup_requirements(requirements, context);
+            let content = tree.get(self.node).content.clone();
+            let finished_requirements =
+                TechNode::finished_requirements_for(&content, &requirements, context);
+            let mut node = tree.get_mut(self.node);
+            node.finished_requirements = finished_requirements;
+            node.requirements = requirements;
         }
         if let Some(planet) = property(value, "planet") {
             tree.get_mut(self.node).planet = Some(find(
@@ -127,7 +130,8 @@ impl ResearchNode {
             let mod_name = format!("{prefix}-{parent_name}");
             let renamed = crate::io::save_file_reader::map_fallback(parent_name);
             let parent = tree.all.iter().copied().find(|&id| {
-                let name = &context.content(&tree.get(id).content).name;
+                let content = tree.get(id).content.clone();
+                let name = &context.content(&content).name;
                 name == parent_name || name == &mod_name || name == renamed
             });
             if let Some(parent) = parent {
@@ -137,7 +141,7 @@ impl ResearchNode {
                 let planet = tree.get(parent).planet;
                 // The source reparents an already-created rootless node here;
                 // it does not rerun constructor depth/multiplier inheritance.
-                let node = tree.get_mut(self.node);
+                let mut node = tree.get_mut(self.node);
                 node.parent = Some(parent);
                 node.planet = planet;
             } else {
@@ -190,6 +194,7 @@ fn find_unlockable(
                 | ContentType::Weather
                 | ContentType::Sector
                 | ContentType::Planet
+                | ContentType::Team
         ) {
             continue;
         }
@@ -199,6 +204,12 @@ fn find_unlockable(
         {
             return Ok(if kind == ContentType::Block {
                 ContentValue::Block(registry.block_reference(id))
+            } else if kind == ContentType::Weather {
+                ContentValue::Weather(registry.weather_reference(id))
+            } else if kind == ContentType::Team {
+                ContentValue::TeamEntry(registry.team_entry_reference(id))
+            } else if kind == ContentType::Unit {
+                ContentValue::Unit(registry.unit_reference(id))
             } else {
                 ContentValue::Other(ContentKey { content_type: kind, id })
             });

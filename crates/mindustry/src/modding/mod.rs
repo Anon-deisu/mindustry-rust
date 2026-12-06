@@ -31,6 +31,7 @@ mod patch_objects;
 mod patch_patterns;
 mod patch_production;
 mod patch_turrets;
+mod patch_weapons;
 
 pub use mod_listing::{ModListing, ModRelease};
 pub use mods::{LoadedMod, ModMeta, ModState, Mods, resolve_dependencies};

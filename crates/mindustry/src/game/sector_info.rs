@@ -467,7 +467,7 @@ impl SectorInfo {
             let mut unit_light = 0.0;
             for reference in &team.units {
                 let unit = units.resolve_ref(world, reference, None);
-                unit_light += units.unit_type(unit.type_id).light_radius / 2.0;
+                unit_light += units.resolve_unit_type(unit.type_ref()).light_radius / 2.0;
             }
             self.light_coverage += unit_light;
         }
@@ -674,10 +674,13 @@ fn read_unlockable_content(registry: &ContentRegistry, name: &str) -> Option<Con
 fn content_value_name<'a>(
     registry: &'a ContentRegistry,
     blocks: &'a BlockStore,
-    content: &ContentValue,
+    content: &'a ContentValue,
 ) -> Result<&'a str, String> {
     match content {
         ContentValue::Block(reference) => Ok(&blocks.resolve(reference).name),
+        ContentValue::Unit(reference) => Ok(reference.declared_name()),
+        ContentValue::Weather(reference) => Ok(reference.declared_name()),
+        ContentValue::TeamEntry(reference) => Ok(reference.declared_name()),
         ContentValue::Other(key) => content_name(registry, key.content_type, key.id),
     }
 }

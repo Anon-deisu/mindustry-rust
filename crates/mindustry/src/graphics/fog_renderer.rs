@@ -114,7 +114,7 @@ impl FogRenderer {
                     &mut dynamic,
                     unit.x,
                     unit.y,
-                    units.unit_types[&unit.type_id].fog_radius * 8.0,
+                    units.resolve_unit_type(unit.type_ref()).fog_radius * 8.0,
                 );
             }
         }

@@ -258,7 +258,19 @@ impl RegionPart {
                 d.blend = BlendMode::Additive;
                 d.color = self.heat_color;
                 d.color.a = heat * self.heat_color.a;
-                self.rect(d, &r.region(&self.heat), x, y, rotation);
+                let region = r.region(&self.heat);
+                let width = region.width * region.scale * d.scale[0];
+                let height = region.height * region.scale * d.scale[1];
+                d.push(Primitive::Sprite {
+                    region: region.name,
+                    center: [x, y],
+                    size: [width, height],
+                    origin: [
+                        width / 2.0 + self.origin_x * region.scale * d.scale[0],
+                        height / 2.0 + self.origin_y * region.scale * d.scale[1],
+                    ],
+                    rotation,
+                });
                 d.blend = BlendMode::Normal;
                 d.color = Color::WHITE;
                 d.z = old_z;

@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/ai/types/PrebuildAI.java
+use crate::ai::block_indexer::BuildingIndexContext;
 use super::{AiContext, miner_ai::MinerTransfer};
 use crate::{
     ContentId, TilePosition,
@@ -107,6 +108,7 @@ impl PrebuildAI {
                     let size = block.size as f32 * 8.0 + 1.0;
                     world.block_indexer.any_building(
                         world,
+                        &BuildingIndexContext::new(world, context.units).with_detached(&[], &[unit], &[]),
                         unit.team,
                         Rect::new(
                             plan.x as f32 * 8.0 + block.offset - size / 2.0,
@@ -315,7 +317,7 @@ impl PrebuildAI {
         ) {
             self.collecting_items = false;
         }
-        let definition = context.units.unit_type(unit.type_id);
+        let definition = context.units.resolve_unit_type(unit.type_ref());
         let position = Vec2::new(core.x, core.y);
         self.base.circle(
             unit,

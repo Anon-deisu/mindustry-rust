@@ -124,12 +124,12 @@ pub fn read_call(
     combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     packet: &RpcPacket,
-    tech_node_exists: &impl Fn(
+    tech_node_ref: &impl Fn(
         crate::ctype::ContentKey,
         &World,
         &UnitWorld,
         &UnitFrameContext<'_, '_>,
-    ) -> io::Result<bool>,
+    ) -> io::Result<Option<crate::content::TechNodeRef>>,
 ) -> io::Result<()> {
     match packet.id {
         RpcId::ConstructFinish => {
@@ -153,7 +153,7 @@ pub fn read_call(
                     world,
                     units,
                     frame.services.registry,
-                    &|key| tech_node_exists(key, world, units, frame),
+                    &|key| tech_node_ref(key, world, units, frame),
                 )?;
                 let config = match config {
                     Object::Null => None,

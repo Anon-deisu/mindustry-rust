@@ -2,7 +2,7 @@
 use crate::{
     ContentId,
     arc::math::{Mathf, Vec2},
-    content::ContentRegistry,
+    content::{ContentRegistry, TechNodeRef},
     core::World,
     ctype::{ContentKey, ContentRef, ContentType},
     game::{SchematicHandle, Schematics, schematics::SchematicBlockKind},
@@ -78,6 +78,7 @@ impl BaseRegistry {
         world: &World,
         registry: &ContentRegistry,
         schematic_kind: impl Fn(&ContentRef) -> SchematicBlockKind,
+        tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
     ) -> io::Result<()> {
         self.cores.clear();
         self.parts.clear();
@@ -114,6 +115,8 @@ impl BaseRegistry {
                 &world.blocks,
                 &schematic_kind,
                 &|position| world.build_at(position).map(crate::world::Building::object_ref),
+                &world.team_entries,
+                tech_node,
             )?));
             let mut part = BasePart::new(Rc::clone(&schematic));
             let mut center = Vec2::ZERO;

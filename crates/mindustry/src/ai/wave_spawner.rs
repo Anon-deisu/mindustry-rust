@@ -6,7 +6,7 @@ use crate::{
     core::World,
     ctype::ContentRef,
     entities::{UnitWorld, simulation_timers::SimulationTask},
-    game::GameState,
+    game::{GameState, SpawnGroupRef},
     world::{Building, TILE_SIZE, Tile, TileRef, command_building::CommandPositionRef},
 };
 
@@ -15,7 +15,7 @@ use crate::{
 /// No operation has a no-op default.
 pub trait WaveSpawnHost {
     fn unit_world(&self) -> &UnitWorld;
-    fn unit_flying(&self, unit_type: ContentId) -> bool;
+    fn unit_flying(&self, unit_type: &ContentRef) -> bool;
     fn campaign_enemy_spawn_multiplier(&self, state: &GameState) -> f32;
     fn boss_status(&self) -> ContentId;
     fn core_command_position(&self, world: &World, core: &Building) -> Option<CommandPositionRef>;
@@ -35,7 +35,7 @@ pub trait WaveSpawnHost {
         world: &mut World,
         state: &mut GameState,
         spawner: &mut WaveSpawner,
-        group: usize,
+        group: &SpawnGroupRef,
         team: TeamId,
         x: f32,
         y: f32,
@@ -332,32 +332,37 @@ impl WaveSpawner {
                 index += 1;
             }
         }
-        let mut index = 0;
-        while index < state.rules.spawns.len() {
-            let mut spawned = state.rules.spawns[index].get_spawned(state.wave - 1);
-            if spawned == 0 {
-                index += 1;
+        let groups = state.rules.spawns.clone();
+        for group in groups.iter() {
+            if group.borrow().unit_type_ref().is_none() {
                 continue;
             }
-            let group = &state.rules.spawns[index];
+            let mut spawned = group.borrow_mut().get_spawned(state.wave - 1);
+            if spawned == 0 {
+                continue;
+            }
             if state.is_campaign() {
+                let boss = group.borrow().effect == Some(host.boss_status());
                 let amount = spawned as f32 * host.campaign_enemy_spawn_multiplier(state);
-                spawned = (if group.effect == Some(host.boss_status()) {
+                spawned = (if boss {
                     amount as i32
                 } else {
                     Mathf::round(amount)
                 })
                 .max(1);
             }
-            let flying = host.unit_flying(group.unit_type);
-            let spawn_filter = group.spawn;
+            let flying = {
+                let unit_type = group.borrow().unit_type_ref().unwrap();
+                host.unit_flying(&unit_type)
+            };
+            let spawn_filter = group.borrow().spawn;
             if flying {
                 for point in self.flyer_spawns(world, state, spawn_filter, host.unit_world()) {
                     for _ in 0..spawned {
                         // margin is zero, but the two RNG draws are observable.
                         let x = point.x + world.rng.random(-0.0, 0.0);
                         let y = point.y + world.rng.random(-0.0, 0.0);
-                        self.spawn_unit(world, state, index, x, y, host)?;
+                        self.spawn_unit(world, state, &group, x, y, host)?;
                     }
                 }
             } else {
@@ -375,7 +380,7 @@ impl WaveSpawner {
                         self.spawn_unit(
                             world,
                             state,
-                            index,
+                            &group,
                             point.x + vector.x,
                             point.y + vector.y,
                             host,
@@ -383,7 +388,6 @@ impl WaveSpawner {
                     }
                 }
             }
-            index += 1;
         }
         world
             .timers
@@ -395,20 +399,18 @@ impl WaveSpawner {
         &mut self,
         world: &mut World,
         state: &mut GameState,
-        group: usize,
+        group: &SpawnGroupRef,
         x: f32,
         y: f32,
         host: &mut H,
     ) -> std::io::Result<EntityId> {
+        let team = group.borrow().team.unwrap_or(state.rules.wave_team);
         let rotation = Angles::angle_between(
             x,
             y,
             world.width() as f32 / 2.0 * TILE_SIZE,
             world.height() as f32 / 2.0 * TILE_SIZE,
         );
-        let team = state.rules.spawns[group]
-            .team
-            .unwrap_or(state.rules.wave_team);
         let wave = state.wave - 1;
         host.spawn_wave_unit(world, state, self, group, team, x, y, rotation, wave)
     }

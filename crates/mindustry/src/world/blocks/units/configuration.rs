@@ -8,17 +8,15 @@ use crate::{
     core::World,
     ctype::ContentType,
     io::type_io::Object,
-    type_::UnitType,
     world::{Block, Building},
 };
-use std::{collections::BTreeMap, sync::Arc};
 impl UnitDefinition {
     pub fn configure(
         &self,
         base: &Block,
         state: &mut UnitState,
         value: &Object,
-        unit_types: &BTreeMap<ContentId, Arc<UnitType>>,
+        unit_types: &crate::entities::UnitTypeStore,
     ) -> bool {
         match (self, state, value) {
             (Self::Factory(config), UnitState::Factory(state), Object::Integer(plan)) => {
@@ -27,8 +25,8 @@ impl UnitDefinition {
             (
                 Self::Factory(config),
                 UnitState::Factory(state),
-                Object::Content(ContentType::Unit, unit),
-            ) => state.configure_unit(config, base, unit_types, *unit),
+                Object::UnitType(unit),
+            ) => state.configure_unit(config, base, unit_types, unit),
             (Self::Factory(_), UnitState::Factory(state), Object::UnitCommand(command)) => {
                 state.command = Some(*command as ContentId)
             }

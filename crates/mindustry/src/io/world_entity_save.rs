@@ -91,7 +91,7 @@ pub fn world_entities(world: &World) -> Vec<(u8, EntityHandle)> {
             AllEntity::Weather(reference) => Some((WEATHER_CLASS, reference)),
             AllEntity::LaunchPayload(reference) => Some((LAUNCH_PAYLOAD_CLASS, reference)),
             // Both definitions explicitly set serialize=false.
-            AllEntity::Decal(_) | AllEntity::WorldLabel(_) => None,
+            AllEntity::Decal(_) | AllEntity::WorldLabel(_) | AllEntity::LaunchCore(_) => None,
         })
         .collect()
 }
@@ -126,13 +126,13 @@ pub fn write_entity<W: Write>(
             output.write_f32(entity.y)
         }
         WEATHER_CLASS => {
-            let entity = weather.resolve(reference);
+            let entity = world.weather_entities.resolve(reference);
             output.write_i16(2)?;
             output.write_f32(entity.effect_timer)?;
             output.write_f32(entity.intensity)?;
             output.write_f32(entity.life)?;
             output.write_f32(entity.opacity)?;
-            output.write_i16(entity.weather)?;
+            output.write_i16(entity.weather.as_ref().map_or(-1, |weather| weather.id()))?;
             output.write_f32(entity.wind_vector.x)?;
             output.write_f32(entity.wind_vector.y)?;
             output.write_f32(entity.x)?;
@@ -247,7 +247,7 @@ pub fn read_entity_with_id<R: Read>(
             entity.intensity = input.read_f32()?;
             entity.life = input.read_f32()?;
             entity.opacity = input.read_f32()?;
-            entity.weather = read_content(input, ContentType::Weather, mapper)?;
+            entity.weather = weather.current_reference(read_content(input, ContentType::Weather, mapper)?);
             if revision >= 2 {
                 entity.wind_vector.set(input.read_f32()?, input.read_f32()?);
             }

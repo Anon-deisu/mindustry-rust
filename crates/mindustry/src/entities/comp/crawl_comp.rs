@@ -57,7 +57,6 @@ impl CrawlComp {
 
     pub fn update(
         unit: &mut Unit,
-        def: &UnitType,
         world: &mut World,
         units: &mut UnitWorld,
         combat: &mut CombatWorld,
@@ -65,6 +64,7 @@ impl CrawlComp {
         delta: f32,
     ) -> io::Result<()> {
         if unit.moving() {
+            let def = units.resolve_unit_type(unit.type_ref());
             unit.crawl.as_mut().unwrap().segment_rot = Angles::move_toward(
                 unit.crawl.as_ref().unwrap().segment_rot,
                 unit.rotation,
@@ -106,8 +106,8 @@ impl CrawlComp {
                             (building.team != unit.team).then(|| reference.clone())
                         });
                         if let Some(target) = target {
-                            let damage =
-                                def.crush_damage * delta * frame.state.rules.unit_damage(unit.team);
+                            let damage = units.resolve_unit_type(unit.type_ref()).crush_damage
+                                * delta * frame.state.rules.unit_damage(unit.team);
                             damage_building_ref(
                                 world,
                                 combat,
@@ -139,6 +139,7 @@ impl CrawlComp {
             if (deeps as f32 / count as f32) < 0.75 {
                 unit.crawl.as_mut().unwrap().last_deep_floor = None;
             }
+            let def = units.resolve_unit_type(unit.type_ref());
             unit.crawl.as_mut().unwrap().last_crawl_slowdown = Mathf::lerp_delta(
                 1.0,
                 def.crawl_slowdown,
@@ -146,6 +147,7 @@ impl CrawlComp {
                 delta,
             );
         }
+        let def = units.resolve_unit_type(unit.type_ref());
         let crawl = unit.crawl.as_mut().unwrap();
         crawl.segment_rot =
             Angles::clamp_range(crawl.segment_rot, unit.rotation, def.segment_max_rot);

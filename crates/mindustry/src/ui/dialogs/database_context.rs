@@ -21,7 +21,6 @@ pub struct DatabaseContext<'a> {
 impl DatabaseContext<'_> {
     /// ContentLoader order, not the iteration order of the runtime's unit map.
     /// Commands and stances are MappableContent, not UnlockableContent.
-    /// TeamEntry currently has no registered canonical content collection.
     pub fn keys(&self) -> Vec<ContentKey> {
         [
             ContentType::Item,
@@ -32,6 +31,7 @@ impl DatabaseContext<'_> {
             ContentType::Weather,
             ContentType::Sector,
             ContentType::Planet,
+            ContentType::Team,
         ]
         .into_iter()
         .flat_map(|content_type| {
@@ -54,22 +54,28 @@ impl DatabaseContext<'_> {
             ContentType::Weather => &self.logic.weather.definitions[id].unlockable,
             ContentType::Sector => &self.presets.all[id].unlockable,
             ContentType::Planet => &self.planets.all[id].unlockable,
+            ContentType::Team => &self.logic.world.team_entries.resolve(&self.registry.team_entry_reference(key.id)).unlockable,
             _ => unreachable!("Database keys refer to canonical UnlockableContent"),
         }
     }
 
     /// Current catalog entries bind once, before a row or callback retains them.
     pub fn bind(&self, key: ContentKey) -> ContentValue {
-        if key.content_type == ContentType::Block {
-            ContentValue::Block(self.logic.world.block_ref(key.id))
-        } else {
-            ContentValue::Other(key)
+        match key.content_type {
+            ContentType::Block => ContentValue::Block(self.logic.world.block_ref(key.id)),
+            ContentType::Unit => ContentValue::Unit(self.logic.units.unit_type_ref(key.id)),
+            ContentType::Weather => ContentValue::Weather(self.logic.weather.definitions[key.id as usize].reference()),
+            ContentType::Team => ContentValue::TeamEntry(self.registry.team_entry_reference(key.id)),
+            _ => ContentValue::Other(key),
         }
     }
 
     pub fn content_value(&self, value: &ContentValue) -> &UnlockableContent {
         match value {
             ContentValue::Block(reference) => &self.logic.world.resolve_block(reference).content,
+            ContentValue::Unit(reference) => &self.logic.units.resolve_unit_type(reference).unlockable,
+            ContentValue::Weather(reference) => &crate::type_::Weather::resolve(&self.logic.weather.definitions, reference).unlockable,
+            ContentValue::TeamEntry(reference) => &self.logic.world.team_entries.resolve(reference).unlockable,
             ContentValue::Other(key) => self.content(*key),
         }
     }
@@ -89,6 +95,7 @@ impl DatabaseContext<'_> {
             ContentType::Weather => self.logic.weather.definitions[id].is_hidden(),
             ContentType::Sector => self.presets.all[id].is_hidden(),
             ContentType::Planet => self.planets.all[id].is_hidden(),
+            ContentType::Team => self.logic.world.team_entries.resolve(&self.registry.team_entry_reference(key.id)).is_hidden(),
             _ => unreachable!("Database keys refer to canonical UnlockableContent"),
         }
     }
@@ -99,7 +106,7 @@ impl DatabaseContext<'_> {
                 self.logic.world.blocks[key.id as usize].is_banned(&self.logic.state.rules)
             }
             // UnitType.isBanned delegates to Rules.isBanned(UnitType).
-            ContentType::Unit => self.logic.state.rules.is_unit_banned(key.id),
+            ContentType::Unit => self.logic.state.rules.is_unit_banned(&self.logic.units.unit_type_ref(key.id)),
             _ => false,
         }
     }
@@ -113,11 +120,7 @@ impl DatabaseContext<'_> {
     }
 
     pub fn patched(&self, key: ContentKey) -> bool {
-        let target = if key.content_type == ContentType::Block {
-            crate::modding::data_patcher::PatchTarget::Block(self.logic.world.block_ref(key.id))
-        } else {
-            crate::modding::data_patcher::PatchTarget::Other(key)
-        };
+        let target = self.bind(key);
         self.logic.state.is_game() && self.logic.state.data.borrow().is_patched(&target)
     }
 
@@ -128,6 +131,9 @@ impl DatabaseContext<'_> {
                 Some(self.visibility),
                 self.advanced_launch_pad_unlocked,
             ),
+            ContentValue::Weather(reference) => crate::type_::Weather::resolve(&self.logic.weather.definitions, reference).is_hidden(),
+            ContentValue::TeamEntry(reference) => self.logic.world.team_entries.resolve(reference).is_hidden(),
+            ContentValue::Unit(reference) => self.logic.units.resolve_unit_type(reference).is_hidden(),
             ContentValue::Other(key) => self.hidden(*key),
         }
     }
@@ -135,6 +141,9 @@ impl DatabaseContext<'_> {
     pub fn banned_value(&self, value: &ContentValue) -> bool {
         match value {
             ContentValue::Block(reference) => self.logic.world.resolve_block(reference).is_banned(&self.logic.state.rules),
+            ContentValue::Weather(_) => false,
+            ContentValue::TeamEntry(_) => false,
+            ContentValue::Unit(reference) => self.logic.state.rules.is_unit_banned(reference),
             ContentValue::Other(key) => self.banned(*key),
         }
     }

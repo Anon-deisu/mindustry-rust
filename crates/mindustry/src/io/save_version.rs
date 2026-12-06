@@ -4,7 +4,12 @@ use super::{
     save_file_reader::{map_fallback, write_chunk},
     type_io,
 };
-use crate::{ContentId, content::ContentRegistry, ctype::ContentType, game::BlockPlan};
+use crate::{
+    ContentId, TilePosition,
+    content::{ContentRegistry, TechNodeRef},
+    ctype::{ContentKey, ContentType},
+    game::BlockPlan,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, Read, Write},
@@ -19,7 +24,11 @@ impl ContentHeader {
     pub fn install_mapper(&mut self, registry: &ContentRegistry) {
         self.mapped = Some(self.resolve(registry));
     }
-    pub fn map_object(&self, registry: &ContentRegistry, object: &mut type_io::WireObject) {
+    pub fn map_object<N>(
+        &self,
+        registry: &ContentRegistry,
+        object: &mut type_io::Object<ContentId, TilePosition, N>,
+    ) {
         type_io::map_wire_content(object, &|kind, id| self.map_id(registry, kind, id));
     }
     /// ContentLoader.getByID with SaveVersion's temporary mapper installed.
@@ -192,14 +201,14 @@ impl<'a> IntoIterator for &'a StoredTiles {
     }
 }
 
-/// Team-plan wire fields are bound only when installed into the active world.
+/// Ordinary team-plan coordinates bind on world installation; TechNodes bind at tag-9 reads.
 #[derive(Clone, Debug)]
 pub struct WireBlockPlan {
     pub x: i16,
     pub y: i16,
     pub rotation: i16,
     pub block: ContentId,
-    pub config: type_io::WireObject,
+    pub config: type_io::BoundWireObject,
 }
 
 /// Building chunks are handed to the corresponding block's readAll implementation.
@@ -423,6 +432,7 @@ pub fn write_map<W: Write>(output: &mut Writes<W>, map: &StoredMap) -> io::Resul
 
 pub fn read_team_blocks<R: Read>(
     input: &mut Reads<R>,
+    node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
 ) -> io::Result<Vec<(i32, Vec<WireBlockPlan>)>> {
     let count = input.read_i32()?;
     let mut teams = Vec::new();
@@ -436,7 +446,7 @@ pub fn read_team_blocks<R: Read>(
             let y = input.read_i16()?;
             let rotation = input.read_i16()?;
             let block = input.read_i16()?;
-            let config = type_io::read_object(input)?;
+            let config = type_io::read_object_bound(input, node)?;
             if used.insert((x, y)) {
                 plans.push(WireBlockPlan {
                     x,

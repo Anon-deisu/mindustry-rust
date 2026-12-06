@@ -10,3 +10,6 @@ pub mod time;
 pub use time::{DelayQueue, Time};
 pub mod task_queue;
 pub use task_queue::TaskQueue;
+
+pub mod timer;
+pub use timer::{Timer, TimerSystem, TimerTask};

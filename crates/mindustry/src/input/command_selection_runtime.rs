@@ -130,12 +130,12 @@ impl DesktopInput {
         let team = frame.players.resolve_handle(player).team;
         if count >= 2 {
             if let Some(reference) = selected_command_unit(world, units, team, point.x, point.y) {
-                let type_id = units.resolve_ref(world, &reference, None).type_id;
+                let type_ref = units.resolve_ref(world, &reference, None).type_ref().clone();
                 self.handler.command_units.borrow_mut().clear();
                 let selected = selected_command_units(
                     world, units, team, view.x - view.width / 2.0,
                     view.y - view.height / 2.0, view.width, view.height,
-                    |unit| unit.type_id == type_id,
+                    |unit| unit.type_ref() == &type_ref,
                 );
                 self.handler.command_units.borrow_mut().extend(selected);
                 frame.fire_trigger(world, units, Trigger::UnitCommandChange)?;

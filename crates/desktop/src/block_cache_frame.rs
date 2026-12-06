@@ -57,7 +57,13 @@ pub(crate) struct BlockFrame<'a> {
     pub blocks: &'a mut BlockRenderer,
     pub world: &'a mut World,
     pub units: &'a mut UnitWorld,
-    pub game: &'a GameState,
+    pub combat: &'a mindustry::entities::CombatWorld,
+    pub game: &'a mut GameState,
+    pub lights: &'a mut mindustry::graphics::light_renderer::LightRenderer,
+    pub lighting: mindustry::graphics::light_renderer::Lighting,
+    pub marker_context: mindustry::graphics::objective_marker_renderer::MarkerDrawContext<'a>,
+    pub planets: &'a mindustry::content::Planets,
+    pub presets: &'a mindustry::content::SectorPresets,
     pub fog: &'a FogControl,
     pub player_team: mindustry::TeamId,
     pub view: Viewport,
@@ -66,9 +72,22 @@ pub(crate) struct BlockFrame<'a> {
     pub ui_scale: f32,
     pub screen_size: [u32; 2],
     pub delta: f32,
-    pub darkness: &'a dyn Fn(&World, i32, i32) -> f32,
 }
 impl BlockFrame<'_> {
+    pub(crate) fn prepare_marker_lights(&mut self, renderer: &mut Renderer, weathers: &[mindustry::type_::Weather]) -> Result<(), Box<dyn Error>> {
+        let world = &mut *self.world;
+        let units = &mut *self.units;
+        let state = &mut *self.game;
+        let planets = self.planets;
+        let presets = self.presets;
+        let bundle = self.bundle;
+        let context = self.marker_context;
+        renderer.prepare_marker_light_frame(self.lights, &self.lighting, self.view,
+            self.screen_size[0], self.screen_size[1], |renderer, draw| {
+                crate::native_markers::draw_channel_parts(world, units, state, weathers, renderer,
+                    planets, presets, bundle, mindustry::game::MarkerChannel::Light, context, draw)
+            })
+    }
     pub(crate) fn draw_cached_layer(
         &mut self, renderer: &mut Renderer, layer: usize, transform: &Mat, extent: [u32; 2],
     ) -> Result<(), Box<dyn Error>> {
@@ -92,11 +111,12 @@ impl BlockFrame<'_> {
                 renderer: &mut *renderer, screen_size: self.screen_size,
                 draw_displays: !self.settings.get_bool("hidedisplays"),
             };
+            let game = &*self.game;
             self.blocks.prepare_building_cache(
                 self.world, self.units, &mut graphics, self.fog,
                 self.game.is_campaign(), self.player_team, &context, true,
                 &mut |world, units, graphics, random, draw| {
-                    draw_payloads(world, units, graphics, random, draw, self.game, lod,
+                    draw_payloads(world, units, graphics, random, draw, game, lod,
                         self.settings, self.bundle, self.ui_scale, self.screen_size, self.delta)
                 },
             ).map_err(|error| -> Box<dyn Error> { error.into() })?;
@@ -110,8 +130,11 @@ impl BlockFrame<'_> {
     pub(crate) fn draw_mask(
         &mut self, renderer: &mut Renderer, kind: BlockMaskKind, view: Viewport, transform: &Mat,
     ) -> Result<(), Box<dyn Error>> {
+        let rules = &self.game.rules;
+        let planets = self.planets;
+        let darkness = |world: &World, x, y| crate::map_darkness(world, rules, planets, x, y);
         let updates = self.blocks.prepare_block_mask(
-            kind, self.world, self.units, &self.game.rules, self.darkness,
+            kind, self.world, self.units, rules, &darkness,
         );
         for update in updates { renderer.update_block_mask(&update)?; }
         renderer.draw_block_mask(kind, self.blocks.block_mask_quad(view), transform);

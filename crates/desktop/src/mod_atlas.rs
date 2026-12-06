@@ -587,6 +587,11 @@ impl Renderer {
                 }
             }
         }
+        world.team_entries.for_each_active_mut(|entry| {
+            if matches!(&entry.minfo.origin, Some(ModOrigin::Mod { .. })) {
+                entry.load_icon(&Shadow { packers: &packers, atlas: self });
+            }
+        });
         self.publish_mod_pages(
             packers
                 .into_iter()
@@ -616,7 +621,7 @@ impl Renderer {
         for path in old_paths {
             if let Some(texture) = self.textures.remove(&path) {
                 unsafe {
-                    self.gl.delete_texture(texture.id);
+                    texture.dispose();
                 }
             }
         }
@@ -631,9 +636,9 @@ impl Renderer {
                 )?
             };
             texture.fixed_linear = Some(linear);
-            self.filter(texture);
+            self.filter(&texture);
             let path = PathBuf::from(format!("mod-atlas://{page_index}"));
-            self.textures.insert(path.clone(), texture);
+            self.textures.insert(path.clone(), texture.clone());
             for rect in page.regions {
                 let image = page
                     .image

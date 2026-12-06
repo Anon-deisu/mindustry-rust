@@ -250,7 +250,6 @@ impl StartupLoader {
         assert_eq!(self.completed, self.tasks.len());
         self.render()?;
         self.gpu.take().unwrap().dispose(&self.gl);
-        eprintln!("Total time to load: {}ms", self.began.elapsed().as_millis());
         Ok(())
     }
 }
@@ -307,6 +306,7 @@ impl ClientLauncher {
         // Capture only the initial startup, not subsequent native resumes.
         if self.application.is_none() { loader.capture_loading = config.capture_loading.clone(); }
         let existing = self.application.take();
+        let first_launch = existing.is_none();
         let config = self.config.take();
         let future = Box::pin(async move {
             let mut app = match existing {
@@ -325,6 +325,12 @@ impl ClientLauncher {
             loader.application_ready = true;
             if let Err(error) = app.create_window(&mut loader).await { return Err(LoadFailure { error, application: Some(app) }); }
             if let Err(error) = loader.finish() { return Err(LoadFailure { error, application: Some(app) }); }
+            if first_launch {
+                if let Err(error) = app.fire_client_load() {
+                    return Err(LoadFailure { error: error.into(), application: Some(app) });
+                }
+            }
+            eprintln!("Total time to load: {}ms", loader.began.elapsed().as_millis());
             // Final current dimensions, after the final loading await. The same
             // surface may have resized at map-previews or launch checkpoints.
             let native = app.native.as_ref().unwrap();

@@ -13,7 +13,10 @@
 // Source: Arc/arc-core/src/arc/scene/ui/layout/Stack.java
 // Source: Arc/arc-core/src/arc/scene/ui/ButtonGroup.java
 use crate::{
-    arc::util::strings::parse_float,
+    arc::{
+        scene::ui::scroll_pane::{DrawableMetrics, PaneRect, ScrollPane, ScrollPaneStyle},
+        util::strings::parse_float,
+    },
     io::{
         data::{Reads, Writes},
         type_io,
@@ -25,6 +28,7 @@ use std::{
     fmt,
     io::{self, Read, Write},
     rc::Rc,
+    time::Instant,
 };
 
 macro_rules! keys {
@@ -1114,8 +1118,8 @@ struct TreeElement {
     image_dirty: Rc<Cell<bool>>,
     background: Option<MenuImage>,
     color: Color,
-    scroll: [f32; 2],
-    content_size: [f32; 2],
+    pane: Option<ScrollPane>,
+    pane_layout: Option<[f32; 4]>,
     checkable_style: bool,
     prepared: bool,
     style_sizes: BTreeMap<String, DrawableSize>,
@@ -1151,6 +1155,119 @@ impl TreeElement {
             })
     }
 }
+/// Native touch phases shared by the menu scene adapter, not by the UI DSL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaneTouchPhase {
+    Started,
+    Moved,
+    Ended,
+    Cancelled,
+}
+
+// Source: Arc/input/GestureDetector.java: VelocityTracker (ten event samples).
+struct PaneVelocity {
+    point: [f32; 2],
+    time: Instant,
+    samples: [([f32; 2], u128); 10],
+    count: usize,
+}
+impl PaneVelocity {
+    fn new(point: [f32; 2], time: Instant) -> Self {
+        Self { point, time, samples: [([0.0; 2], 0); 10], count: 0 }
+    }
+    fn update(&mut self, point: [f32; 2], time: Instant) -> [f32; 2] {
+        let delta = [point[0] - self.point[0], point[1] - self.point[1]];
+        self.samples[self.count % 10] = (delta, time.duration_since(self.time).as_nanos());
+        self.count += 1;
+        self.point = point;
+        self.time = time;
+        delta
+    }
+    fn velocity(&self) -> [f32; 2] {
+        let count = self.count.min(10);
+        let elapsed = self.samples[..count].iter().map(|sample| sample.1).sum::<u128>();
+        let mean_time = if count == 0 { 0 } else { elapsed / count as u128 };
+        if mean_time == 0 { return [0.0; 2]; }
+        let delta = self.samples[..count].iter().fold([0.0; 2], |sum, sample| {
+            [sum[0] + sample.0[0], sum[1] + sample.0[1]]
+        });
+        let seconds = mean_time as f32 / 1_000_000_000.0;
+        [delta[0] / count as f32 / seconds, delta[1] / count as f32 / seconds]
+    }
+}
+
+// ScrollPane does not implement pinch/zoom callbacks. Two fingers suspend pan;
+// releasing either restarts its tracker at the remaining finger, as in Arc.
+struct PaneGesture {
+    pane: usize,
+    points: [Option<[f32; 2]>; 2],
+    center: [f32; 2],
+    in_tap: bool,
+    pinching: bool,
+    cancelled: bool,
+    tracker: PaneVelocity,
+}
+impl PaneGesture {
+    fn new(pane: usize, point: [f32; 2], pointer: usize, time: Instant) -> Self {
+        let mut gesture = Self {
+            pane, points: [None; 2], center: point, in_tap: pointer == 0,
+            pinching: pointer == 1, cancelled: false, tracker: PaneVelocity::new(point, time),
+        };
+        gesture.points[pointer] = Some(point);
+        gesture
+    }
+    fn down(&mut self, point: [f32; 2], pointer: usize, time: Instant) {
+        self.points[pointer] = Some(point);
+        if pointer == 0 {
+            self.tracker = PaneVelocity::new(point, time);
+            self.center = point;
+            self.cancelled = false;
+        }
+        self.pinching = pointer == 1 || self.points[1].is_some();
+        self.in_tap = !self.pinching;
+    }
+    fn dragged(&mut self, point: [f32; 2], pointer: usize, time: Instant, half_tap_square_size: f32) -> Option<[f32; 2]> {
+        self.points[pointer]?;
+        if self.cancelled { return None; }
+        self.points[pointer] = Some(point);
+        if self.pinching { return None; }
+        let delta = self.tracker.update(point, time);
+        if (point[0] - self.center[0]).abs() >= half_tap_square_size
+            || (point[1] - self.center[1]).abs() >= half_tap_square_size {
+            self.in_tap = false;
+        }
+        (!self.in_tap).then_some(delta)
+    }
+    fn up(&mut self, point: [f32; 2], pointer: usize, time: Instant, pane: &mut ScrollPane) -> bool {
+        if self.points[pointer].take().is_none() { return false; }
+        if (point[0] - self.center[0]).abs() >= pane.half_tap_square_size
+            || (point[1] - self.center[1]).abs() >= pane.half_tap_square_size {
+            self.in_tap = false;
+        }
+        pane.panning = false;
+        if self.cancelled { return false; }
+        if self.in_tap { return false; }
+        if self.pinching {
+            self.pinching = false;
+            pane.panning = true;
+            if let Some(remaining) = self.points[1 - pointer] {
+                self.tracker = PaneVelocity::new(remaining, time);
+            }
+            return false;
+        }
+        if time.duration_since(self.tracker.time).as_secs_f32() < 0.15 {
+            self.tracker.update(point, time);
+            let velocity = self.tracker.velocity();
+            return pane.fling_gesture(velocity[0], velocity[1]);
+        }
+        false
+    }
+}
+
+fn pane_bounds(parent: Bounds, rect: PaneRect) -> Bounds {
+    Bounds::new(parent.x + rect.x, parent.y + rect.y, rect.width, rect.height)
+}
+
 #[derive(Default)]
 struct BuildContext {
     ids: BTreeMap<String, usize>,
@@ -1186,7 +1303,12 @@ pub struct UiTree {
     pointer: [f32; 2],
     pressed: Option<usize>,
     focused: Option<usize>,
-    scroll_drag: Option<(usize, usize, f32, f32)>,
+    scroll_drag: Option<(usize, i32)>,
+    scroll_focus: Option<usize>,
+    pane_gesture: Option<PaneGesture>,
+    flick_restore: Option<(usize, i32)>,
+    touch_ids: [Option<u64>; 2],
+    cancel_touch_focus: bool,
     root: usize,
 }
 impl UiTree {
@@ -1203,6 +1325,11 @@ impl UiTree {
             pressed: None,
             focused: None,
             scroll_drag: None,
+            scroll_focus: None,
+            pane_gesture: None,
+            flick_restore: None,
+            touch_ids: [None; 2],
+            cancel_touch_focus: false,
             root: 0,
         };
         tree.root = tree.make_node(UiKey::Table, &NodeBuilder::table(), 0, false);
@@ -1304,8 +1431,8 @@ impl UiTree {
             image_dirty: Rc::new(Cell::new(false)),
             background: None,
             color,
-            scroll: [0.0; 2],
-            content_size: [0.0; 2],
+            pane: (kind == UiKey::Pane).then(ScrollPane::default),
+            pane_layout: None,
             checkable_style: false,
             prepared: false,
             style_sizes: BTreeMap::new(),
@@ -1491,6 +1618,27 @@ impl UiTree {
                         }
                     })
                     .collect();
+                if let Some(pane) = &mut element.pane {
+                    element.pane_layout = None;
+                    let metric = |key: &str| {
+                        element.style_sizes.get(key).map(|size| DrawableMetrics {
+                            min_width: size.min[0] * self.scale,
+                            min_height: size.min[1] * self.scale,
+                            left: size.pad[0] * self.scale,
+                            right: size.pad[1] * self.scale,
+                            top: size.pad[2] * self.scale,
+                            bottom: size.pad[3] * self.scale,
+                        })
+                    };
+                    pane.style = ScrollPaneStyle {
+                        background: metric("background"),
+                        corner: metric("corner"),
+                        h_scroll: metric("hScroll"),
+                        h_knob: metric("hScrollKnob"),
+                        v_scroll: metric("vScroll"),
+                        v_knob: metric("vScrollKnob"),
+                    };
+                }
                 if let Some(name) = &element.image_name {
                     element.image = Some(resolve_image(
                         name,
@@ -1548,6 +1696,14 @@ impl UiTree {
                     layout.columns.iter().sum::<f32>() + margin[0] + margin[1],
                     layout.rows.iter().sum::<f32>() + margin[2] + margin[3],
                 ];
+                if let Some(pane) = &node.pane {
+                    if let Some(background) = &node.background {
+                        let minimum = background.size(s);
+                        size[0] = size[0].max(minimum[0]);
+                        size[1] = size[1].max(minimum[1]);
+                    }
+                    size = pane.pref_size(size);
+                }
                 if node.kind == UiKey::ButtonTable {
                     let minimum = node.button_minimum();
                     for axis in 0..2 {
@@ -1926,26 +2082,44 @@ impl UiTree {
             grid.columns.iter().sum::<f32>(),
             grid.rows.iter().sum::<f32>(),
         ];
-        self.nodes[index].content_size = preferred;
         let mut area = area;
         let mut child_clip = clip;
+        let mut table_bounds = bounds;
         if kind == UiKey::Pane {
-            for axis in 0..2 {
-                self.nodes[index].scroll[axis] = self.nodes[index].scroll[axis].clamp(
-                    0.0,
-                    (preferred[axis] - if axis == 0 { area.width } else { area.height }).max(0.0),
-                );
+            let mut widget_pref = [
+                preferred[0] + margin[0] + margin[1],
+                preferred[1] + margin[2] + margin[3],
+            ];
+            if let Some(background) = &self.nodes[index].background {
+                let minimum = background.size(s);
+                widget_pref[0] = widget_pref[0].max(minimum[0]);
+                widget_pref[1] = widget_pref[1].max(minimum[1]);
             }
-            let scroll = self.nodes[index].scroll;
-            child_clip = Some(match clip {
-                Some(clip) => intersection(clip, area),
-                None => area,
-            });
+            let signature = [bounds.width, bounds.height, widget_pref[0], widget_pref[1]];
+            let node = &mut self.nodes[index];
+            let pane = node.pane.as_mut().unwrap();
+            // Arc validate is invalidation-driven. Repeating layout each frame would
+            // clamp amountX and erase horizontal overscroll while the finger pans.
+            if node.pane_layout != Some(signature) {
+                pane.layout(bounds.width, bounds.height, widget_pref);
+                node.pane_layout = Some(signature);
+            }
+            pane.prepare_draw();
+            if pane.clip {
+                let viewport = pane_bounds(bounds, pane.widget_area);
+                child_clip = Some(match clip {
+                    Some(clip) => intersection(clip, viewport),
+                    None => viewport,
+                });
+            }
+            let position = pane.widget_position();
+            table_bounds = Bounds::new(bounds.x + position[0], bounds.y + position[1],
+                pane.widget_size[0], pane.widget_size[1]);
             area = Bounds::new(
-                area.x - scroll[0],
-                area.y + area.height - preferred[1].max(area.height) + scroll[1],
-                preferred[0].max(area.width),
-                preferred[1].max(area.height),
+                bounds.x + position[0] + margin[0],
+                bounds.y + position[1] + margin[3],
+                pane.widget_size[0] - margin[0] - margin[1],
+                pane.widget_size[1] - margin[2] - margin[3],
             );
         }
         weight_dimensions(&mut grid.columns, &grid.column_min, area.width);
@@ -1988,7 +2162,7 @@ impl UiTree {
                 child,
                 table_round(
                     align_bounds(inside, size, cell.align),
-                    self.nodes[index].bounds,
+                    table_bounds,
                 ),
                 child_clip,
                 bundle,
@@ -2048,11 +2222,21 @@ impl UiTree {
     }
     fn hit(&self, index: usize) -> Option<usize> {
         let node = &self.nodes[index];
+        if node.pane.is_some() && !node.bounds.contains(self.pointer[0], self.pointer[1]) {
+            return None;
+        }
         if node
             .clip
             .is_some_and(|clip| !clip.contains(self.pointer[0], self.pointer[1]))
         {
             return None;
+        }
+        if let Some(pane) = &node.pane {
+            let x = self.pointer[0] - node.bounds.x;
+            let y = self.pointer[1] - node.bounds.y;
+            if (pane.scroll[0] && pane.h_scroll_bounds.contains(x, y))
+                || (pane.scroll[1] && pane.v_scroll_bounds.contains(x, y))
+            { return None; }
         }
         for &child in node.children.iter().rev() {
             if let Some(hit) = self.hit(child) {
@@ -2073,12 +2257,28 @@ impl UiTree {
         .then_some(index)
     }
     fn pane_hit(&self, index: usize) -> Option<usize> {
-        for &child in self.nodes[index].children.iter().rev() {
+        let node = &self.nodes[index];
+        if node.pane.is_some() && !node.bounds.contains(self.pointer[0], self.pointer[1]) {
+            return None;
+        }
+        if node.clip.is_some_and(|clip| !clip.contains(self.pointer[0], self.pointer[1])) {
+            return None;
+        }
+        if let Some(pane) = &node.pane {
+            let point = [self.pointer[0] - node.bounds.x, self.pointer[1] - node.bounds.y];
+            if self.inside(index)
+                && ((pane.scroll[0] && pane.h_scroll_bounds.contains(point[0], point[1]))
+                    || (pane.scroll[1] && pane.v_scroll_bounds.contains(point[0], point[1])))
+            {
+                return Some(index);
+            }
+        }
+        for &child in node.children.iter().rev() {
             if let Some(pane) = self.pane_hit(child) {
                 return Some(pane);
             }
         }
-        (self.nodes[index].kind == UiKey::Pane && self.inside(index)).then_some(index)
+        (node.kind == UiKey::Pane && self.inside(index)).then_some(index)
     }
     fn slider_at_pointer(&mut self, index: usize) {
         let node = &mut self.nodes[index];
@@ -2096,7 +2296,190 @@ impl UiTree {
             * step)
             .clamp(min, max);
     }
+    /// Scene act drives logical/visual amounts; draw only consumes geometry.
+    pub fn act(&mut self, delta: f32) {
+        let attached = self.attached_order();
+        if self.pane_gesture.as_ref().is_some_and(|gesture| !attached.contains(&gesture.pane))
+            || self.scroll_drag.is_some_and(|(pane, _)| !attached.contains(&pane))
+        {
+            self.cancel_pointer();
+        }
+        for index in attached {
+            if let Some(pane) = &mut self.nodes[index].pane {
+                pane.act(delta);
+            }
+        }
+    }
+    /// Both axes already use Arc scene signs at the native event boundary.
+    pub fn scroll_scene(&mut self, amount_x: f32, amount_y: f32) -> bool {
+        let attached = self.attached_order();
+        let mut target = self.scroll_focus.filter(|index| attached.contains(index))
+            .or_else(|| self.pane_hit(self.root));
+        while let Some(index) = target {
+            if self.nodes[index].pane.as_mut().unwrap().wheel(amount_x, amount_y) {
+                return true;
+            }
+            // An unscrollable pane leaves the event for its containing pane.
+            let mut parent = attached.iter().copied()
+                .find(|&candidate| self.nodes[candidate].children.contains(&index));
+            target = None;
+            while let Some(index) = parent {
+                if self.nodes[index].pane.is_some() { target = Some(index); break; }
+                parent = attached.iter().copied()
+                    .find(|&candidate| self.nodes[candidate].children.contains(&index));
+            }
+        }
+        false
+    }
+    fn pane_pointer_down(&mut self, pointer: i32, left_button: bool) -> bool {
+        let Some(index) = self.pane_hit(self.root) else { return false; };
+        self.scroll_focus = Some(index);
+        let child_disables_flick = self.hit(self.root)
+            .is_some_and(|child| matches!(self.nodes[child].kind, UiKey::Slider | UiKey::Field));
+        let node = &mut self.nodes[index];
+        let pane = node.pane.as_mut().unwrap();
+        if pane.pointer_down(self.pointer[0] - node.bounds.x,
+            self.pointer[1] - node.bounds.y, pointer, left_button)
+        {
+            if pane.is_dragging() {
+                self.scroll_drag = Some((index, pointer));
+            }
+            return true;
+        }
+        // The capture listener removes only flick handling for the actual
+        // hit Slider/TextField. Its own pointer/keyboard input stays active.
+        if child_disables_flick && pane.flick_scroll {
+            pane.flick_scroll = false;
+            self.flick_restore = Some((index, pointer));
+        }
+        if pane.flick_scroll {
+            pane.gesture_touch_down();
+            let now = Instant::now();
+            match &mut self.pane_gesture {
+                Some(gesture) if gesture.pane == index => {
+                    gesture.down(self.pointer, pointer as usize, now);
+                }
+                None => {
+                    self.pane_gesture = Some(PaneGesture::new(index, self.pointer, pointer as usize, now));
+                }
+                Some(_) => {}
+            }
+        }
+        false
+    }
+    fn pane_pointer_dragged(&mut self, pointer: i32) {
+        if let Some((index, owner)) = self.scroll_drag {
+            if pointer == owner {
+                let node = &mut self.nodes[index];
+                node.pane.as_mut().unwrap().pointer_dragged(
+                    self.pointer[0] - node.bounds.x, self.pointer[1] - node.bounds.y, pointer);
+                return;
+            }
+        }
+        if let Some(gesture) = &mut self.pane_gesture {
+            let pane = self.nodes[gesture.pane].pane.as_mut().unwrap();
+            if let Some(delta) = gesture.dragged(self.pointer, pointer as usize, Instant::now(), pane.half_tap_square_size) {
+                pane.panning = true;
+                if pane.pan(delta[0], delta[1]) {
+                    // Scene.cancelTouchFocusExcept does not clear keyboard focus.
+                    self.pressed = None;
+                    self.cancel_touch_focus = true;
+                }
+            }
+        } else if let Some(index) = self.pane_hit(self.root) {
+            self.scroll_focus = Some(index);
+            self.nodes[index].pane.as_mut().unwrap().mouse_moved();
+        }
+    }
+    fn pane_pointer_up(&mut self, pointer: i32, cancelled: bool) {
+        if let Some((index, owner)) = self.flick_restore {
+            if pointer == owner {
+                self.nodes[index].pane.as_mut().unwrap().flick_scroll = true;
+                self.flick_restore = None;
+            }
+        }
+        if let Some((index, owner)) = self.scroll_drag {
+            if pointer == owner {
+                if self.nodes[index].pane.as_mut().unwrap().pointer_up(pointer) {
+                    if let Some(gesture) = &mut self.pane_gesture {
+                        if gesture.pane == index {
+                            // ScrollPane.cancel calls GestureDetector.cancel: no more
+                            // pan/fling for this touch; its eventual up clears panning.
+                            gesture.cancelled = true;
+                        }
+                    }
+                }
+                self.scroll_drag = None;
+                self.pressed = None;
+            }
+        }
+        if let Some(gesture) = &mut self.pane_gesture {
+            let pane = self.nodes[gesture.pane].pane.as_mut().unwrap();
+            if cancelled {
+                gesture.points[pointer as usize] = None;
+                pane.cancel();
+                pane.panning = false;
+                self.pressed = None;
+                self.pane_gesture = None;
+            } else {
+                if gesture.up(self.pointer, pointer as usize, Instant::now(), pane) {
+                    self.pressed = None;
+                    self.cancel_touch_focus = true;
+                }
+                if gesture.points.iter().all(Option::is_none) {
+                    self.pane_gesture = None;
+                }
+            }
+        }
+    }
+    pub fn take_cancel_touch_focus(&mut self) -> bool {
+        std::mem::take(&mut self.cancel_touch_focus)
+    }
+    pub fn cancel_pointer(&mut self) {
+        if let Some((index, _)) = self.flick_restore.take() {
+            self.nodes[index].pane.as_mut().unwrap().flick_scroll = true;
+        }
+        for node in &mut self.nodes {
+            if let Some(pane) = &mut node.pane {
+                pane.cancel();
+                pane.panning = false;
+                pane.fling_timer = 0.0;
+                pane.velocity = [0.0; 2];
+            }
+        }
+        self.scroll_drag = None;
+        self.pane_gesture = None;
+        self.touch_ids = [None; 2];
+        self.pressed = None;
+        self.cancel_touch_focus = false;
+    }
+    pub fn input_touch(&mut self, id: u64, point: [f32; 2], phase: PaneTouchPhase) -> Option<MenuResult> {
+        let pointer = if phase == PaneTouchPhase::Started {
+            let pointer = self.touch_ids.iter().position(Option::is_none)?;
+            self.touch_ids[pointer] = Some(id);
+            pointer
+        } else {
+            self.touch_ids.iter().position(|&touch| touch == Some(id))?
+        };
+        self.pointer = point;
+        let result = match (phase, pointer) {
+            (PaneTouchPhase::Started, 0) => self.input_pointer(UiInput::PointerDown, 0),
+            (PaneTouchPhase::Moved, 0) => self.input_pointer(UiInput::PointerMoved { x: point[0], y: point[1] }, 0),
+            (PaneTouchPhase::Ended, 0) => self.input_pointer(UiInput::PointerUp, 0),
+            (PaneTouchPhase::Started, _) => { self.pane_pointer_down(pointer as i32, true); None }
+            (PaneTouchPhase::Moved, _) => { self.pane_pointer_dragged(pointer as i32); None }
+            (PaneTouchPhase::Ended, _) => { self.pane_pointer_up(pointer as i32, false); None }
+            (PaneTouchPhase::Cancelled, _) => { self.pane_pointer_up(pointer as i32, true); self.pressed = None; None }
+        };
+        if matches!(phase, PaneTouchPhase::Ended | PaneTouchPhase::Cancelled) {
+            self.touch_ids[pointer] = None;
+        }
+        result
+    }
     pub fn input(&mut self, event: UiInput) -> Option<MenuResult> {
+        self.input_pointer(event, 0)
+    }
+    fn input_pointer(&mut self, event: UiInput, pointer: i32) -> Option<MenuResult> {
         match event {
             UiInput::PointerMoved { x, y } => {
                 self.pointer = [x, y];
@@ -2106,45 +2489,12 @@ impl UiTree {
                 {
                     self.slider_at_pointer(index);
                 }
-                if let Some((index, axis, start, offset)) = self.scroll_drag {
-                    let node = &mut self.nodes[index];
-                    let travel = if axis == 0 {
-                        node.bounds.width
-                    } else {
-                        node.bounds.height
-                    };
-                    node.scroll[axis] = (offset
-                        + (if axis == 0 { x - start } else { start - y })
-                            * node.content_size[axis]
-                            / travel)
-                        .clamp(0.0, (node.content_size[axis] - travel).max(0.0));
-                }
+                self.pane_pointer_dragged(pointer);
             }
             UiInput::PointerDown => {
                 self.pressed = self.hit(self.root);
-                if let Some(pane) = self.pane_hit(self.root) {
-                    let b = self.nodes[pane].bounds;
-                    let s = self.scale;
-                    let axis = if self.nodes[pane].content_size[1] > b.height
-                        && self.pointer[0] > b.x + b.width - 12.0 * s
-                    {
-                        Some(1)
-                    } else if self.nodes[pane].content_size[0] > b.width
-                        && self.pointer[1] < b.y + 12.0 * s
-                    {
-                        Some(0)
-                    } else {
-                        None
-                    };
-                    if let Some(axis) = axis {
-                        self.scroll_drag = Some((
-                            pane,
-                            axis,
-                            self.pointer[axis],
-                            self.nodes[pane].scroll[axis],
-                        ));
-                        self.pressed = None;
-                    }
+                if self.pane_pointer_down(pointer, true) {
+                    self.pressed = None;
                 }
                 if let Some(index) = self.pressed {
                     match self.nodes[index].kind {
@@ -2173,7 +2523,7 @@ impl UiTree {
                 }
             }
             UiInput::PointerUp => {
-                self.scroll_drag = None;
+                self.pane_pointer_up(pointer, false);
                 let pressed = self.pressed.take();
                 if let Some(index) = self.hit(self.root).filter(|i| Some(*i) == pressed) {
                     if matches!(
@@ -2191,12 +2541,14 @@ impl UiTree {
                     }
                 }
             }
+            UiInput::PointerRightDown | UiInput::PointerMiddleDown => {
+                self.pane_pointer_down(pointer, false);
+            }
+            UiInput::PointerRightUp | UiInput::PointerMiddleUp => {
+                self.pane_pointer_up(pointer, false);
+            }
             UiInput::Scroll { amount } => {
-                if let Some(index) = self.pane_hit(self.root) {
-                    let node = &mut self.nodes[index];
-                    node.scroll[1] = (node.scroll[1] + amount * 40.0 * self.scale)
-                        .clamp(0.0, (node.content_size[1] - node.bounds.height).max(0.0));
-                }
+                self.scroll_scene(0.0, amount);
             }
             UiInput::KeyEnter => {
                 if let Some(index) = self.focused {
@@ -2283,7 +2635,22 @@ impl UiTree {
             list.push_clip(clip.rect());
         }
         list.color = color;
-        if let Some(background) = &node.background {
+        if let Some(pane) = &node.pane {
+            if let Some(background) = style.drawable("background") {
+                background.draw(list, b, s, color.a);
+            }
+            if let Some(background) = &node.background {
+                if pane.clip {
+                    list.push_clip(pane_bounds(b, pane.widget_area).rect());
+                }
+                let position = pane.widget_position();
+                background.draw(list, Bounds::new(
+                    b.x + position[0], b.y + position[1],
+                    pane.widget_size[0], pane.widget_size[1],
+                ), s, "stretch");
+                if pane.clip { list.pop_clip(); }
+            }
+        } else if let Some(background) = &node.background {
             background.draw(list, b, s, "stretch");
         }
         match node.kind {
@@ -2568,31 +2935,24 @@ impl UiTree {
         for &child in &node.children {
             self.draw_element(child, list, bundle, styles, metrics, color);
         }
-        if node.kind == UiKey::Pane {
-            for axis in 0..2 {
-                let visible = if axis == 0 { b.width } else { b.height };
-                if node.content_size[axis] <= visible {
-                    continue;
+        if let Some(pane) = &node.pane {
+            let alpha = color.a * pane.draw_alpha();
+            if pane.scroll[0] && pane.scroll[1] {
+                if let Some(corner) = style.drawable("corner") {
+                    corner.draw(list, pane_bounds(b, pane.corner_bounds()), s, alpha);
                 }
-                let key = if axis == 0 {
-                    "hScrollKnob"
-                } else {
-                    "vScrollKnob"
-                };
-                if let Some(knob) = style.drawable(key) {
-                    let length = visible * visible / node.content_size[axis];
-                    let offset = node.scroll[axis] / node.content_size[axis] * visible;
-                    let track = if axis == 0 {
-                        Bounds::new(b.x + offset, b.y, length, 8.0 * s)
-                    } else {
-                        Bounds::new(
-                            b.x + b.width - 8.0 * s,
-                            b.y + b.height - length - offset,
-                            8.0 * s,
-                            length,
-                        )
-                    };
-                    knob.draw(list, track, s, color.a);
+            }
+            for (enabled, track_key, knob_key, track, knob) in [
+                (pane.scroll[0], "hScroll", "hScrollKnob", pane.h_scroll_bounds, pane.h_knob_bounds),
+                (pane.scroll[1], "vScroll", "vScrollKnob", pane.v_scroll_bounds, pane.v_knob_bounds),
+            ] {
+                if enabled {
+                    if let Some(drawable) = style.drawable(track_key) {
+                        drawable.draw(list, pane_bounds(b, track), s, alpha);
+                    }
+                    if let Some(drawable) = style.drawable(knob_key) {
+                        drawable.draw(list, pane_bounds(b, knob), s, alpha);
+                    }
                 }
             }
         }

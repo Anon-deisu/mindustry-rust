@@ -102,10 +102,7 @@ impl super::Application {
             if let Asset::Content(asset) = asset {
                 if let Some(target) = &asset.content {
                     let key = target.key();
-                    let content = match target {
-                        mindustry::modding::data_patcher::PatchTarget::Block(reference) => &self.logic.world.resolve_block(reference).content,
-                        mindustry::modding::data_patcher::PatchTarget::Other(_) => context.content(key),
-                    };
+                    let content = context.content_value(target);
                     let renderer = &self.native.as_ref().unwrap().renderer;
                     if let Some(region) = content
                         .ui_icon

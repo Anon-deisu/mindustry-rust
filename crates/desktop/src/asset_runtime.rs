@@ -221,6 +221,8 @@ impl NativeAssetState {
 }
 
 pub struct NativeAssetRuntime<'audio, 'a> {
+    pub system_language: &'a str,
+    pub mobile: bool,
     pub owner: DataManagerHandle,
     pub renderer: &'a mut Renderer,
     pub audio: crate::native_audio_host::NativeAudioAccess<'audio>,
@@ -230,10 +232,25 @@ pub struct NativeAssetRuntime<'audio, 'a> {
 }
 
 impl DataAssetRuntime for NativeAssetRuntime<'_, '_> {
-    fn with_map_resources(&mut self, callback:&mut dyn FnMut(&dyn mindustry::graphics::draw::RegionSource,&mut mindustry::graphics::minimap_renderer::MinimapRenderer,mindustry::ui::announcements::AnnouncementText<'_>)->std::io::Result<()>) -> std::io::Result<()> {
-        let (regions,minimap)=self.renderer.runtime_region_parts();
-        callback(&regions,minimap,mindustry::ui::announcements::AnnouncementText { bundle: self.bundle, icons: regions.content_icons })
+    fn with_map_resources(
+        &mut self,
+        callback: &mut dyn FnMut(mindustry::io::save_runtime::MapRuntimeResources<'_>) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        self.renderer.with_marker_resources(|resources| {
+            callback(mindustry::io::save_runtime::MapRuntimeResources {
+                marker_textures: resources.marker_textures,
+                marker_graphics: Some(resources.marker_graphics),
+                logic_text: mindustry::logic::message_runtime::LogicText {
+                    bundle: self.bundle, icons: resources.icons,
+                    system_language: self.system_language, mobile: self.mobile,
+                },
+                graphics: Some((resources.regions, resources.minimap, mindustry::ui::announcements::AnnouncementText {
+                    bundle: self.bundle, icons: resources.icons, layout: resources.layout,
+                })),
+            })
+        })
     }
+
     fn bind_owner(&mut self, owner: DataManagerHandle) {
         self.owner = owner;
     }
@@ -276,7 +293,7 @@ impl DataAssetRuntime for NativeAssetRuntime<'_, '_> {
             Some(audio) => {
                 audio.unload_patch_audio(NativeAssetState::owner_key(&self.owner), world, headless)
             }
-            None => self.state.manager(&self.owner).outputless_audio.unload(),
+            None => self.state.manager(&self.owner).outputless_audio.unload(&world.declared_sounds),
         });
         self.state.manager(&self.owner).audio_loaded = false;
         Ok(())

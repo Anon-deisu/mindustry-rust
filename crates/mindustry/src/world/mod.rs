@@ -9,6 +9,7 @@ pub(crate) mod retained_objects;
 pub(crate) mod retained_logic;
 pub use building_ref::BuildingRef;
 pub mod building_configuration;
+pub mod plan_configuration;
 pub mod command_building;
 pub use building_configuration::BuildingConfigurationContext;
 pub mod build;
@@ -42,3 +43,5 @@ pub mod draw;
 pub mod world_params;
 pub mod color_mapper;
 pub use world_params::WorldParams;
+
+pub(crate) mod retained_weapons;

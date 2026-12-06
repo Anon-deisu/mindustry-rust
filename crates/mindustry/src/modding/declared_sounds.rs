@@ -34,6 +34,8 @@ struct SoundDeclarations {
     requests: Vec<Rc<ContentSoundRequest>>,
     by_binding: HashMap<String, Rc<ContentSoundRequest>>,
     loaded_names: HashMap<String, crate::audio::SoundId>,
+    registered_sounds: HashMap<i32, crate::audio::SoundId>,
+    sound_registry_ids: HashMap<crate::audio::SoundId, i32>,
     file_names: HashMap<String, Rc<ContentSoundRequest>>,
     next_random: usize,
     next_sound: crate::audio::SoundId,
@@ -46,6 +48,8 @@ impl Default for SoundDeclarations {
             requests: Vec::new(),
             by_binding: HashMap::new(),
             loaded_names: [("none".into(), -1), ("unset".into(), -2)].into(),
+            registered_sounds: HashMap::new(),
+            sound_registry_ids: HashMap::new(),
             file_names: HashMap::new(),
             next_random: 0,
             next_sound: -3,
@@ -58,6 +62,28 @@ impl Default for SoundDeclarations {
 pub struct DeclaredSounds(Rc<RefCell<SoundDeclarations>>);
 
 impl DeclaredSounds {
+    pub fn register_sound(&self, sound: crate::audio::SoundId, id: i32) {
+        let mut state = self.0.borrow_mut();
+        state.registered_sounds.insert(id, sound);
+        state.sound_registry_ids.insert(sound, id);
+    }
+    pub fn unregister_sound(&self, sound: crate::audio::SoundId) {
+        let mut state = self.0.borrow_mut();
+        // Generated Sounds.unregisterSound uses ObjectIntMap.get's zero
+        // default and deliberately leaves registry entry zero unchanged.
+        let id = state.sound_registry_ids.get(&sound).copied().unwrap_or(0);
+        if id != 0 {
+            state.sound_registry_ids.remove(&sound);
+            state.registered_sounds.remove(&id);
+        }
+    }
+    pub fn sound_from_registry(&self, id: i32) -> crate::audio::SoundId {
+        self.0.borrow().registered_sounds.get(&id).copied().unwrap_or(-1)
+    }
+    pub fn registered_sound_id(&self, sound: crate::audio::SoundId) -> i32 {
+        self.0.borrow().sound_registry_ids.get(&sound).copied().unwrap_or(-1)
+    }
+
     /// Capture the actual Sound object when its reference is first assigned or
     /// a SoundLoop is constructed. Device loading later fills this same ID.
     pub fn reference(&self, name: &str) -> crate::audio::SoundId {

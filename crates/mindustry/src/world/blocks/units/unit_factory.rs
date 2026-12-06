@@ -5,6 +5,7 @@ use crate::{
     ai::UnitCommand,
     arc::math::{Mathf, Vec2},
     core::World,
+    ctype::ContentRef,
     entities::unit_world::UnitWorld,
     game::Rules,
     type_::ItemStack,
@@ -14,19 +15,17 @@ use crate::{
     },
 };
 use std::{
-    collections::BTreeMap,
     io::{self, Read, Write},
-    sync::Arc,
 };
 
 #[derive(Clone, Debug)]
 pub struct UnitPlan {
-    pub unit: ContentId,
+    pub unit: ContentRef,
     pub requirements: crate::world::consumers::RequirementArray<ItemStack>,
     pub time: f32,
 }
 impl UnitPlan {
-    pub fn new(unit: ContentId, time: f32, requirements: Vec<ItemStack>) -> Self {
+    pub fn new(unit: ContentRef, time: f32, requirements: Vec<ItemStack>) -> Self {
         Self {
             unit,
             requirements: requirements.into(),
@@ -59,6 +58,7 @@ impl UnitFactory {
         block.commandable = true;
         block.ambient_sound = "loopUnitBuilding".into();
         block.ambient_sound_volume = 0.09;
+        block.add_consumer(Consumer::ItemDynamic(crate::world::consumers::ConsumeItemDynamic::building()));
         Self {
             unit,
             capacities: Vec::new(),
@@ -85,22 +85,13 @@ impl UnitFactory {
     pub fn outputs_items(&self) -> bool {
         false
     }
-    pub fn plan_configs<'a>(&'a self, rules: &'a Rules) -> impl Iterator<Item = ContentId> + 'a {
+    pub fn plan_configs<'a>(&'a self, rules: &'a Rules) -> impl Iterator<Item = ContentRef> + 'a {
         self.plans
             .iter()
-            .filter(|plan| !rules.is_unit_banned(plan.unit))
-            .map(|plan| plan.unit)
+            .filter(|plan| !rules.is_unit_banned(&plan.unit))
+            .map(|plan| plan.unit.clone())
     }
-    /// ConsumeItemDynamic reads the live plan on every efficiency/trigger call.
-    /// UnitFactory.initCapacities overrides every consumer multiplier with unitCost(team).
-    pub fn consumption_inputs(&self, state: &UnitFactoryBuild, rules: &Rules, team: TeamId) -> crate::world::consumers::ConsumptionInputs {
-        let items = if state.current_plan == -1 {
-            crate::world::consumers::empty_item_requirements()
-        } else {
-            self.plans[state.current_plan.min((self.plans.len() - 1) as i32) as usize].requirements.clone()
-        };
-        crate::world::consumers::ConsumptionInputs { items: Some(items), liquids: None, multiplier: Some(rules.unit_cost(team)) }
-    }
+
     pub fn maximum_accepted(&self, item: ContentId, team: TeamId, rules: &Rules) -> i32 {
         (self.capacities[item as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
     }
@@ -131,12 +122,12 @@ impl UnitFactoryBuild {
             self.unit.progress / factory.plans[self.current_plan as usize].time
         }
     }
-    pub fn unit_type(&self, factory: &UnitFactory) -> Option<ContentId> {
-        (self.current_plan != -1).then(|| factory.plans[self.current_plan as usize].unit)
+    pub fn unit_type(&self, factory: &UnitFactory) -> Option<ContentRef> {
+        (self.current_plan != -1).then(|| factory.plans[self.current_plan as usize].unit.clone())
     }
     pub fn can_set_command(&self, factory: &UnitFactory, units: &UnitWorld) -> bool {
         self.unit_type(factory).is_some_and(|id| {
-            let unit = units.unit_type(id);
+            let unit = units.resolve_unit_type(&id);
             unit.commands.len() > 1 && unit.allow_change_commands
         })
     }
@@ -148,7 +139,7 @@ impl UnitFactoryBuild {
                 .plans
                 .iter()
                 .position(|plan| {
-                    context.unit_types[&plan.unit]
+                    context.unit_types.resolve(&plan.unit)
                         .unlockable
                         .unlocked_now_rules(
                             context.state.is_campaign(),
@@ -163,7 +154,7 @@ impl UnitFactoryBuild {
         &mut self,
         factory: &UnitFactory,
         base: &Block,
-        unit_types: &BTreeMap<ContentId, Arc<crate::type_::UnitType>>,
+        unit_types: &crate::entities::UnitTypeStore,
         plan: i32,
     ) {
         if !base.configurable || self.current_plan == plan {
@@ -178,7 +169,7 @@ impl UnitFactoryBuild {
         if let Some(command) = self.command {
             if self
                 .unit_type(factory)
-                .is_none_or(|unit| !unit_types[&unit].commands.contains(&command))
+                .is_none_or(|unit| !unit_types.resolve(&unit).commands.contains(&command))
             {
                 self.command = None;
             }
@@ -188,8 +179,8 @@ impl UnitFactoryBuild {
         &mut self,
         factory: &UnitFactory,
         base: &Block,
-        unit_types: &BTreeMap<ContentId, Arc<crate::type_::UnitType>>,
-        unit: ContentId,
+        unit_types: &crate::entities::UnitTypeStore,
+        unit: &ContentRef,
     ) {
         if !base.configurable {
             return;
@@ -197,7 +188,7 @@ impl UnitFactoryBuild {
         let next = factory
             .plans
             .iter()
-            .position(|plan| plan.unit == unit)
+            .position(|plan| &plan.unit == unit)
             .map_or(-1, |index| index as i32);
         if self.current_plan == next {
             return;
@@ -206,7 +197,7 @@ impl UnitFactoryBuild {
         self.unit.progress = 0.0;
         if self
             .command
-            .is_some_and(|command| !unit_types[&unit].commands.contains(&command))
+            .is_some_and(|command| !unit_types.resolve(unit).commands.contains(&command))
         {
             self.command = None;
         }

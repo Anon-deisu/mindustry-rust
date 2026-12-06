@@ -45,7 +45,7 @@ impl DebugCollisionRenderer {
             let (x, y, hit_size, clip_size) = match entity {
                 DrawEntity::Unit(reference) => {
                     let unit = units.resolve_ref(world, &reference, None);
-                    let definition = &units.unit_types[&unit.type_id];
+                    let definition = units.resolve_unit_type(unit.type_ref());
                     (
                         unit.x,
                         unit.y,
@@ -119,7 +119,7 @@ impl DebugCollisionRenderer {
         world.draw_entities.each(|entity| {
             if let DrawEntity::Unit(reference) = entity {
                 let unit = units.resolve_ref(world, &reference, None);
-                let definition = &units.unit_types[&unit.type_id];
+                let definition = units.resolve_unit_type(unit.type_ref());
                 if overlaps(camera, unit.x, unit.y, unit.clip_size(definition, world, rules, editor))
                     && !unit.is_flying()
                 {
@@ -139,7 +139,7 @@ impl DebugCollisionRenderer {
         world.draw_entities.each(|entity| {
             if let DrawEntity::Unit(reference) = entity {
                 let unit = units.resolve_ref(world, &reference, None);
-                let definition = &units.unit_types[&unit.type_id];
+                let definition = units.resolve_unit_type(unit.type_ref());
                 if overlaps(camera, unit.x, unit.y, unit.clip_size(definition, world, rules, editor)) {
                     let radius = unit.hit_size * UNIT_COLLISION_RADIUS_SCALE;
                     line_poly(draw, unit.x, unit.y, 11 + (radius * 0.4) as i32, radius, 0.0);

@@ -14,11 +14,34 @@ use mindustry::{
 };
 use std::{error::Error, path::Path};
 
+pub(super) struct MinimapSubmission {
+    pub region: MinimapRegion,
+    pub bounds: [f32; 4],
+    pub frame: MinimapFrame,
+}
+
 impl Renderer {
     pub fn minimap_building_visible(
         &mut self, world: &mindustry::core::World, tile: &mindustry::world::TileRef, is_game: bool,
     ) {
         self.minimap.update_tile(world, world.resolve_tile(tile), is_game);
+    }
+
+    pub fn clear_minimap_submissions(&mut self) { self.minimap_submissions.clear(); }
+    pub fn submit_minimap(&mut self, region: MinimapRegion, bounds: [f32;4], frame: MinimapFrame, draw: &mut DrawList) {
+        let submission = MinimapSubmission { region, bounds, frame };
+        let index = self.minimap_submissions.len();
+        self.minimap_submissions.push(std::rc::Rc::new(submission));
+        draw.push(mindustry::graphics::draw::Primitive::Minimap { submission: index });
+    }
+    pub(super) fn draw_prepared_minimap(&mut self, index: usize, transform: &Mat, color: Color) -> Result<(), Box<dyn Error>> {
+        let submission = std::rc::Rc::clone(&self.minimap_submissions[index]);
+        self.draw_minimap_texture(submission.region, submission.bounds, transform, color)?;
+        let mut viewport = [0.0; 2];
+        unsafe {
+            self.gl.get_uniform_f32(self.program, &self.viewport, &mut viewport);
+        }
+        self.draw_minimap_entities(&submission.frame, [viewport[0] as u32, viewport[1] as u32], Some(transform))
     }
 
     pub fn minimap_pixmap(&self) -> Option<&RgbaImage> { self.minimap.get_pixmap() }
@@ -30,7 +53,6 @@ impl Renderer {
 
     pub fn prepare_minimap_entities(
         &mut self, context: &MinimapDrawContext<'_>,
-        draw_marker: impl FnMut(&mindustry::game::objective_markers::ObjectiveMarker, i32, &mut DrawList),
     ) -> MinimapFrame {
         let fonts = &self.fonts;
         self.minimap.draw_entities(context, |text, scale, _target_width| {
@@ -41,7 +63,7 @@ impl Renderer {
             let lines: Vec<_> = characters.split(|(ch, _)| *ch == '\n').collect();
             let width = lines.iter().map(|line| fonts.line_width(line, FontKind::Outline, size)).fold(0.0_f32, f32::max);
             [width, fonts.layout_height(FontKind::Outline, size, lines.len())]
-        }, draw_marker)
+        })
     }
 
     pub fn minimap_world_loaded(&mut self, context: &MinimapWorld<'_>) -> Result<(), Box<dyn Error>> {
@@ -63,18 +85,18 @@ impl Renderer {
         } else if updates.full {
             let image = self.minimap.get_pixmap().unwrap();
             let region = &self.regions[TEXTURE_NAME];
-            let texture = self.textures[&region.image];
+            let texture = self.textures[&region.image].clone();
             unsafe {
-                self.gl.bind_texture(glow::TEXTURE_2D, Some(texture.id));
+                self.gl.bind_texture(glow::TEXTURE_2D, texture.binding());
                 self.gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0,
                     image.width as i32, image.height as i32, glow::RGBA,
                     glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(Some(&image.pixels)));
             }
         } else if !updates.pixels.is_empty() {
             let region = &self.regions[TEXTURE_NAME];
-            let texture = self.textures[&region.image];
+            let texture = self.textures[&region.image].clone();
             unsafe {
-                self.gl.bind_texture(glow::TEXTURE_2D, Some(texture.id));
+                self.gl.bind_texture(glow::TEXTURE_2D, texture.binding());
                 for pixel in updates.pixels {
                     self.gl.tex_sub_image_2d(glow::TEXTURE_2D, 0,
                         pixel.x as i32, pixel.y as i32, 1, 1, glow::RGBA,
@@ -88,14 +110,14 @@ impl Renderer {
     /// Called within the current UI batch: it does not clear the screen, change
     /// framebuffer ownership or discard the parent's scissor rectangle.
     pub fn draw_minimap_texture(&mut self, region: MinimapRegion, bounds: [f32; 4], transform: &Mat, color: Color) -> Result<(), Box<dyn Error>> {
-        let texture = self.textures[&self.regions[TEXTURE_NAME].image];
+        let texture = self.textures[&self.regions[TEXTURE_NAME].image].clone();
         self.set_transform(Some(transform));
         unsafe {
             self.gl.uniform_4_f32(Some(&self.mix_uniform), 0.0, 0.0, 0.0, 0.0);
             self.gl.enable(glow::BLEND);
             self.gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
         }
-        self.quad(rect(bounds[0], bounds[1], bounds[2], bounds[3]), region.uv, texture, color);
+        self.quad(rect(bounds[0], bounds[1], bounds[2], bounds[3]), region.uv, texture.clone(), color);
         Ok(())
     }
 
@@ -122,7 +144,7 @@ impl Renderer {
         let region = self.save_previews.remove(asset_path).unwrap();
         let metadata = self.regions.remove(&region.name).unwrap();
         let texture = self.textures.remove(&metadata.image).unwrap();
-        unsafe { self.gl.delete_texture(texture.id); }
+        unsafe { texture.dispose(); }
     }
 
     pub fn load_save_preview(&mut self, asset_path: &Path) -> Result<(), Box<dyn Error>> {

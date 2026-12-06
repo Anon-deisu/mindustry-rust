@@ -3,23 +3,27 @@ use super::{Pattern, ShootPattern, Shot, ShotHandler, TryShotHandler};
 use crate::arc::math::Rand;
 use std::rc::Rc;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ShootMulti {
     pub base: ShootPattern,
-    pub source: Box<Pattern>,
-    pub dest: Vec<Pattern>,
+    pub source: Option<super::PatternRef>,
+    pub dest: super::PatternArray,
 }
 impl ShootMulti {
     pub fn new(source: Pattern, dest: Vec<Pattern>) -> Self {
         Self {
             base: ShootPattern::default(),
-            source: Box::new(source),
-            dest,
+            source: Some(source.into()),
+            dest: dest.into(),
         }
     }
     pub fn flip(&mut self) {
-        self.source.flip();
-        for pattern in &mut self.dest {
+        self.source = Some(self.source.as_ref().unwrap().source_copy_shallow());
+        self.source.as_ref().unwrap().flip();
+        self.dest = self.dest.source_copy_shallow();
+        for i in 0..self.dest.len() {
+            let pattern = self.dest.get(i).source_copy_shallow();
+            self.dest.set(i, pattern.clone());
             pattern.flip();
         }
     }
@@ -50,11 +54,11 @@ impl ShootMulti {
         handler: &mut TryShotHandler<'_, E>,
         increment: Option<&mut dyn FnMut()>,
     ) -> Result<(), E> {
-        self.source.try_shoot(
+        self.source.as_ref().unwrap().try_shoot(
             total_shots,
             random,
             &mut |source, random| {
-                for pattern in &self.dest {
+                for pattern in self.dest.iter() {
                     pattern.try_shoot(
                         total_shots,
                         random,

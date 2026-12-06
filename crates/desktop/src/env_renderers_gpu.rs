@@ -1,3 +1,4 @@
+// Source: core/src/mindustry/type/weather/ParticleWeather.java (noise asset lifecycle)
 // Source: core/src/mindustry/graphics/EnvRenderers.java
 // Source: core/src/mindustry/graphics/Shaders.java (SurfaceShader)
 // Source: core/assets/shaders/caustics.frag
@@ -11,13 +12,20 @@ use mindustry::{
         draw::{RegionSource, TextureRegion},
         env_renderers::{EnvRenderContext, EnvRenderers},
     },
-    type_::weather::render::WeatherView,
+    type_::weather::{particle_weather::WeatherNoiseTexture, render::WeatherView},
 };
-use std::{collections::HashMap, error::Error, path::Path};
+use std::{collections::{HashMap, hash_map::Entry}, error::Error, path::Path, rc::Rc};
+
+/// One standalone texture allocation. Weather fields retain the same resource
+/// metadata handle after ParticleWeather first binds its nullable noise field.
+struct EnvironmentTexture {
+    texture: Texture,
+    weather_ref: Option<Rc<WeatherNoiseTexture>>,
+}
 
 pub(super) struct EnvironmentGpu {
     renderers: EnvRenderers,
-    textures: HashMap<String, Texture>,
+    textures: HashMap<String, EnvironmentTexture>,
     rays_region: TextureRegion,
     distortion_region: TextureRegion,
     program: glow::Program,
@@ -30,7 +38,7 @@ pub(super) struct EnvironmentGpu {
 
 impl EnvironmentGpu {
     pub(super) fn new(
-        gl: &glow::Context,
+        gl: &Rc<glow::Context>,
         assets: &Path,
         files: &mindustry::core::FileTree,
     ) -> Result<Self, Box<dyn Error>> {
@@ -46,6 +54,7 @@ impl EnvironmentGpu {
             texture.fixed_linear = Some(true);
             unsafe {
                 if repeat {
+                    texture.allocation.set_wrap([true; 2]);
                     gl.tex_parameter_i32(
                         glow::TEXTURE_2D,
                         glow::TEXTURE_WRAP_S,
@@ -66,12 +75,12 @@ impl EnvironmentGpu {
                     );
                 }
             }
-            textures.insert(path.into(), texture);
+            textures.insert(path.into(), EnvironmentTexture { texture, weather_ref: None });
         }
-        let rays = textures["sprites/rays.png"];
+        let rays = textures["sprites/rays.png"].texture.clone();
         let rays_region =
             TextureRegion::new("sprites/rays.png", rays.width as f32, rays.height as f32);
-        let distortion = textures["sprites/distortAlpha.png"];
+        let distortion = textures["sprites/distortAlpha.png"].texture.clone();
         let distortion_region = TextureRegion::new(
             "sprites/distortAlpha.png",
             distortion.width as f32,
@@ -122,7 +131,54 @@ impl EnvironmentGpu {
     }
 
     pub(super) fn texture(&self, path: &str) -> Texture {
-        self.textures[path]
+        self.textures[path].texture.clone()
+    }
+
+    // ParticleWeather.load requests this original standalone asset. Existing
+    // environment users and multiple Weather definitions share one allocation.
+    fn preload_weather_noise(
+        &mut self,
+        gl: &Rc<glow::Context>,
+        files: &mindustry::core::FileTree,
+        path: &str,
+    ) -> Result<(), Box<dyn Error>> {
+        if let Entry::Vacant(entry) = self.textures.entry(path.into()) {
+            let image = image::open(files.get(path))?.into_rgba8();
+            let texture = unsafe {
+                super::upload(gl, image.width(), image.height(), image.as_raw())?
+            };
+            entry.insert(EnvironmentTexture { texture, weather_ref: None });
+        }
+        Ok(())
+    }
+
+    // ParticleWeather.drawOver obtains the already-loaded asset on its first
+    // noise draw, then configures that same Texture for linear repeated UVs.
+    fn ensure_weather_noise(
+        &mut self,
+        gl: &glow::Context,
+        path: &str,
+    ) -> Rc<WeatherNoiseTexture> {
+        let entry = self.textures.get_mut(path).unwrap();
+        entry.texture.fixed_linear = Some(true);
+        entry.texture.allocation.set_wrap([true; 2]);
+        unsafe {
+            gl.bind_texture(glow::TEXTURE_2D, entry.texture.binding());
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::REPEAT as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+        }
+        if let Some(reference) = &entry.weather_ref {
+            return Rc::clone(reference);
+        }
+        let reference = Rc::new(WeatherNoiseTexture {
+            path: path.into(),
+            width: entry.texture.width as f32,
+            height: entry.texture.height as f32,
+        });
+        entry.weather_ref = Some(Rc::clone(&reference));
+        reference
     }
 
     /// Draw.blit uses the currently bound framebuffer and viewport. In
@@ -141,7 +197,7 @@ impl EnvironmentGpu {
             gl.active_texture(glow::TEXTURE1);
             gl.bind_texture(
                 glow::TEXTURE_2D,
-                Some(self.textures["sprites/caustics.png"].id),
+                self.textures["sprites/caustics.png"].texture.binding(),
             );
             gl.draw_arrays(glow::TRIANGLES, 0, 6);
             gl.active_texture(glow::TEXTURE0);
@@ -151,7 +207,7 @@ impl EnvironmentGpu {
     pub(super) fn dispose(&self, gl: &glow::Context) {
         unsafe {
             for texture in self.textures.values() {
-                gl.delete_texture(texture.id);
+                texture.texture.dispose();
             }
             gl.delete_program(self.program);
             gl.delete_vertex_array(self.vao);
@@ -161,6 +217,18 @@ impl EnvironmentGpu {
 }
 
 impl Renderer {
+    pub(crate) fn preload_weather_noise(
+        &mut self,
+        path: &str,
+        files: &mindustry::core::FileTree,
+    ) -> Result<(), Box<dyn Error>> {
+        self.environment.preload_weather_noise(&self.gl, files, path)
+    }
+
+    pub(crate) fn ensure_weather_noise(&mut self, path: &str) -> Rc<WeatherNoiseTexture> {
+        self.environment.ensure_weather_noise(&self.gl, path)
+    }
+
     pub fn add_env_renderer(
         &mut self,
         mask: i32,

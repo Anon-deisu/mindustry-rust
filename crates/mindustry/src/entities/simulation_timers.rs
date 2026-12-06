@@ -5,11 +5,13 @@ use crate::{ContentId, TeamId};
 
 #[derive(Clone)]
 pub enum SimulationTask {
+    AudioWaveMusic,
     CampaignComplete(ContentId),
     TeamCleanup(crate::game::team_cleanup::TeamCleanupTask),
     ControlLanding(crate::core::control_landing::LandingTask),
     CoreLanding(crate::world::blocks::storage::core_lifecycle::CoreLandingTask),
     Effect(super::effect::EffectSpawn),
+    EffectSound(super::effect::sound_effect::SoundEffectTask),
     ShockwaveDust(super::effect::shockwave_dust::ShockwaveDustTask),
     PowerGeneratorIgnition(crate::world::blocks::power::generator_explosion::PowerGeneratorIgnition),
     MassDriverRelease(crate::world::blocks::distribution::mass_driver::DriverRelease),

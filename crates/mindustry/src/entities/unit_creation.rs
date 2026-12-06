@@ -12,6 +12,7 @@
 use super::{Unit, UnitRef, UnitWorld};
 use crate::{
     ContentId, EntityId, TeamId,
+    ctype::ContentRef,
     ai::types::{AiRuntime, ControllerState},
     arc::{
         graphics::Color,
@@ -50,7 +51,19 @@ impl UnitWorld {
         rules: &Rules,
         world: &mut World,
     ) -> io::Result<DetachedUnit> {
-        let definition = self.unit_type(type_id);
+        let reference = self.unit_type_ref(type_id);
+        self.create_detached_ref(&reference, team, rules, world)
+    }
+
+    /// Executes create on the original definition, including after loader replacement.
+    pub fn create_detached_ref(
+        &self,
+        type_ref: &ContentRef,
+        team: TeamId,
+        rules: &Rules,
+        world: &mut World,
+    ) -> io::Result<DetachedUnit> {
+        let definition = self.resolve_unit_type(type_ref);
         let mut unit = Unit::new(super::entity_group::next_id(), definition, team);
         unit.generated_class = Some(crate::io::entity_save::unit_class(definition)?);
         unit.initialize_move_components(world);
@@ -129,7 +142,7 @@ impl UnitWorld {
         unit.delta_x = unit.hitbox.delta_x;
         unit.delta_y = unit.hitbox.delta_y;
         if let Some(legs) = &mut unit.legs {
-            let definition = self.unit_type(unit.type_id);
+            let definition = self.resolve_unit_type(unit.type_ref.as_ref().unwrap());
             legs.reset(
                 unit.x,
                 unit.y,
@@ -139,11 +152,12 @@ impl UnitWorld {
                 &mut context.world.rng,
             );
         }
-        let (team, type_id) = (unit.team, unit.type_id);
+        let (team, type_ref) = (unit.team, unit.type_ref().clone());
+        let type_id = type_ref.id();
         self.store_group_unit(unit);
         self.update_count(team, type_id, 1);
         let unit = &self.units[&id];
-        if self.unit_type(type_id).use_unit_cap
+        if self.resolve_unit_type(&type_ref).use_unit_cap
             && self.count_type(team, type_id)
                 > self.unit_payload_cap(context.frame.state, team) as usize
             && !unit.spawned_by_core
@@ -152,7 +166,7 @@ impl UnitWorld {
         {
             self.call_unit_cap_death(&reference, context)?;
             let unit = self.resolve_ref(context.world, &reference, None);
-            self.update_count(unit.team, unit.type_id, -1);
+            self.update_count(unit.team, unit.type_id(), -1);
         }
         context.frame.unit_physics.add(
             reference.clone(),
@@ -253,7 +267,8 @@ impl UnitWorld {
         rotation: f32,
         context: &mut UnitCreateContext<'_, '_, '_>,
     ) -> io::Result<EntityId> {
-        self.spawn_internal(type_id, team, x, y, rotation, context, None)
+        let type_ref = self.unit_type_ref(type_id);
+        self.spawn_internal(&type_ref, team, x, y, rotation, context, None)
             .map(|(id, _)| id)
     }
 
@@ -268,7 +283,20 @@ impl UnitWorld {
         rotation: f32,
         context: &mut UnitCreateContext<'_, '_, '_>,
     ) -> io::Result<UnitRef> {
-        self.spawn_internal(type_id, team, x, y, rotation, context, None)
+        let type_ref = self.unit_type_ref(type_id);
+        self.spawn_ref_type(&type_ref, team, x, y, rotation, context)
+    }
+
+    pub fn spawn_ref_type(
+        &mut self,
+        type_ref: &ContentRef,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        context: &mut UnitCreateContext<'_, '_, '_>,
+    ) -> io::Result<UnitRef> {
+        self.spawn_internal(type_ref, team, x, y, rotation, context, None)
             .map(|(_, reference)| reference)
     }
 
@@ -282,13 +310,27 @@ impl UnitWorld {
         context: &mut UnitCreateContext<'_, '_, '_>,
         consumer: &mut SpawnConsumer<'_>,
     ) -> io::Result<EntityId> {
-        self.spawn_internal(type_id, team, x, y, rotation, context, Some(consumer))
+        let type_ref = self.unit_type_ref(type_id);
+        self.spawn_with_type_ref(&type_ref, team, x, y, rotation, context, consumer)
+    }
+
+    pub fn spawn_with_type_ref(
+        &mut self,
+        type_ref: &ContentRef,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        context: &mut UnitCreateContext<'_, '_, '_>,
+        consumer: &mut SpawnConsumer<'_>,
+    ) -> io::Result<EntityId> {
+        self.spawn_internal(type_ref, team, x, y, rotation, context, Some(consumer))
             .map(|(id, _)| id)
     }
 
     fn spawn_internal(
         &mut self,
-        type_id: ContentId,
+        type_ref: &ContentRef,
         team: TeamId,
         x: f32,
         y: f32,
@@ -296,25 +338,20 @@ impl UnitWorld {
         context: &mut UnitCreateContext<'_, '_, '_>,
         mut consumer: Option<&mut SpawnConsumer<'_>>,
     ) -> io::Result<(EntityId, UnitRef)> {
-        let definition = self.unit_type(type_id);
+        let definition = self.resolve_unit_type(type_ref);
         let segmented =
             definition.segment_units > 1 && definition.constructor == UnitEntityKind::Segment;
-        let (segments, spacing, segment_type, end_type) = (
-            definition.segment_units,
-            definition.segment_spacing,
-            definition.segment_unit,
-            definition.segment_end_unit,
-        );
+        let offset_length = definition.segment_spacing * definition.segment_units as f32 / 2.0;
         let offset = if segmented {
             Vec2::new(
-                Angles::trnsx(rotation, spacing * segments as f32 / 2.0),
-                Angles::trnsy(rotation, spacing * segments as f32 / 2.0),
+                Angles::trnsx(rotation, offset_length),
+                Angles::trnsy(rotation, offset_length),
             )
         } else {
             Vec2::ZERO
         };
         let mut detached =
-            self.create_detached(type_id, team, &context.frame.state.rules, context.world)?;
+            self.create_detached_ref(type_ref, team, &context.frame.state.rules, context.world)?;
         detached.unit.rotation = rotation;
         detached.unit.x = x + offset.x;
         detached.unit.y = y + offset.y;
@@ -323,20 +360,29 @@ impl UnitWorld {
         if let Some(consumer) = &mut consumer {
             consumer(self, &reference, context)?;
         }
-        if segmented {
+        // The method receiver is still the same UnitType after add and the consumer.
+        // Source rereads its fields here and at each loop condition.
+        if self.resolve_unit_type(type_ref).segment_units > 1
+            && self.resolve_ref(context.world, &reference, None).entity_kind == UnitEntityKind::Segment
+        {
             let mut last = id;
-            for index in 0..segments {
-                let next_type = if index == segments - 1 {
-                    end_type.unwrap_or(segment_type.unwrap_or(type_id))
+            let segment_type = self.resolve_unit_type(type_ref).segment_unit.clone()
+                .unwrap_or_else(|| type_ref.clone());
+            let mut index = 0;
+            while index < self.resolve_unit_type(type_ref).segment_units {
+                let definition = self.resolve_unit_type(type_ref);
+                let next_type = if index == definition.segment_units - 1 {
+                    definition.segment_end_unit.clone().unwrap_or_else(|| segment_type.clone())
                 } else {
-                    segment_type.unwrap_or(type_id)
+                    segment_type.clone()
                 };
-                let mut next = self.create_detached(
-                    next_type,
+                let mut next = self.create_detached_ref(
+                    &next_type,
                     team,
                     &context.frame.state.rules,
                     context.world,
                 )?;
+                let spacing = self.resolve_unit_type(type_ref).segment_spacing;
                 next.unit.x = x - Angles::trnsx(rotation, spacing * (index + 1) as f32) + offset.x;
                 next.unit.y = y - Angles::trnsy(rotation, spacing * (index + 1) as f32) + offset.y;
                 next.unit.rotation = rotation;
@@ -356,6 +402,7 @@ impl UnitWorld {
                     consumer(self, &next_reference, context)?;
                 }
                 last = next_id;
+                index += 1;
             }
         }
         Ok((id, reference))

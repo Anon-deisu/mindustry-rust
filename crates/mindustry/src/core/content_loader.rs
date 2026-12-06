@@ -12,6 +12,8 @@ use crate::{
 pub struct BaseContent {
     pub world: World,
     pub statuses: Vec<StatusEffect>,
+    pub unit_types: crate::entities::UnitTypeStore,
+    pub combat: crate::entities::CombatWorld,
     pub planets: crate::content::Planets,
     pub serpulo_items: Vec<crate::ContentId>,
     pub erekir_items: Vec<crate::ContentId>,
@@ -42,6 +44,13 @@ impl ContentLoader {
         let mut statuses = StatusEffects::load(&mut self.registry)?;
         let mut liquids = Liquids::load(&mut self.registry)?;
         crate::content::UnitTypes::register_names(&mut self.registry)?;
+        let mut combat = crate::entities::CombatWorld::default();
+        crate::content::Bullets::load(&mut combat);
+        let unit_types = crate::content::UnitTypes::load(
+            &mut self.registry,
+            &mut combat,
+            &liquids.all,
+        ).all.into_iter().collect();
         let blocks = Blocks::load(&mut self.registry, &items.all, &liquids.all)?;
         self.weather_defs = crate::content::Weathers::load(&mut self.registry)?.all;
         let planets = crate::content::Planets::load(&mut self.registry, items.all.len())?;
@@ -57,6 +66,8 @@ impl ContentLoader {
         Ok(BaseContent {
             world,
             statuses: statuses.all,
+            unit_types,
+            combat,
             planets,
             serpulo_items: items.serpulo_items,
             erekir_items: items.erekir_items,

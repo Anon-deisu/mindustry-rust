@@ -12,7 +12,7 @@ impl Renderer {
     ) -> Result<String, Box<dyn Error>> {
         let mut texture = unsafe { upload(&self.gl, image.width, image.height, &image.pixels)? };
         texture.fixed_linear = Some(true);
-        self.filter(texture);
+        self.filter(&texture);
         let path = PathBuf::from(format!("mod-catalog://{repo}"));
         let name = format!("mod-catalog-icon-{repo}");
         self.textures.insert(path.clone(), texture);

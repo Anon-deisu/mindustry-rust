@@ -34,7 +34,7 @@ pub struct BuildTurret {
     pub target_interval: i32,
     pub build_speed: f32,
     pub build_beam_offset: f32,
-    pub unit_type: Option<ContentId>,
+    pub unit_type: Option<crate::ctype::ContentRef>,
     pub elevation: f32,
     pub heat_color: Color,
 }
@@ -83,7 +83,7 @@ impl BuildTurret {
         unit.item_capacity = 0;
         unit.constructor = UnitEntityKind::Block;
         self.after_patch(&mut unit);
-        self.unit_type = Some(unit_id);
+        self.unit_type = Some(unit.unlockable.content.reference());
         unit
     }
     pub fn after_patch(&self, unit: &mut UnitType) {
@@ -137,7 +137,7 @@ impl BuildTurretBuild {
     pub fn create(block: &BuildTurret, building: &Building, base: &Block, units: &mut crate::entities::UnitWorld) -> Self {
         let id = crate::entities::entity_group::next_id();
         let mut proxy = crate::entities::comp::block_unit_comp::BlockUnitComp::new(
-            id, units.unit_type(block.unit_type.unwrap()), building.team,
+            id, units.resolve_unit_type(block.unit_type.as_ref().unwrap()), building.team,
         );
         proxy.tile(building, base);
         proxy.unit.rotation = 90.0;

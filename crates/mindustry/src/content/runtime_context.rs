@@ -23,10 +23,10 @@ use crate::{
         defense::turrets::TurretDefinition, distribution::runtime::LogisticsBlock, units::content,
     },
 };
-use std::{collections::HashSet, io, sync::Arc};
+use std::{collections::HashSet, io};
 
 /// Borrowed access to the content objects owned by the running application.
-/// Mutable unit-content access is used during content initialization, before units retain their types.
+/// Unit content retains the same body before and after initialization or patches.
 pub struct RuntimeTechContext<'a> {
     pub world: &'a mut World,
     pub units: &'a mut UnitWorld,
@@ -71,7 +71,7 @@ pub struct RuntimeUnitRequirements<'a> {
 }
 
 /// Resolves a current-loader enumeration entry. Retained values use
-/// `unlockable_content_value` so a reused Block ordinal cannot change the receiver.
+/// `unlockable_content_value` so ordinal reuse cannot change a retained receiver.
 pub fn unlockable_content<'a>(
     world: &'a World,
     units: &'a UnitWorld,
@@ -93,6 +93,7 @@ fn unlockable_content_slices<'a>(
 ) -> &'a UnlockableContent {
     match key.content_type {
         ContentType::Block => &world.blocks[key.id as usize].content,
+        ContentType::Team => &world.team_entries.resolve(&world.team_entries.current(key.id).unwrap()).unlockable,
         ContentType::Item => &world.items[key.id as usize].unlockable,
         ContentType::Liquid => &world.liquids[key.id as usize].unlockable,
         ContentType::Unit => &units.unit_type(key.id).unlockable,
@@ -104,7 +105,53 @@ fn unlockable_content_slices<'a>(
     }
 }
 
-/// Resolves a retained content value without rebinding its Block identity.
+/// TypeIO tag9 reads the current original content's actual TechNode once.
+pub fn read_tech_node(
+    world: &World,
+    units: &UnitWorld,
+    weathers: &[Weather],
+    planets: &[Planet],
+    presets: &[SectorPreset],
+    key: ContentKey,
+) -> io::Result<Option<super::TechNodeRef>> {
+    read_tech_node_parts(
+        &world.blocks, &world.team_entries, &world.items, &world.liquids,
+        units, weathers, planets, presets, key,
+    )
+}
+
+/// The same lookup with disjoint original World fields for a nested building reader.
+pub fn read_tech_node_parts(
+    blocks: &crate::world::BlockStore,
+    team_entries: &crate::type_::TeamEntryStore,
+    items: &[crate::type_::Item],
+    liquids: &[crate::type_::Liquid],
+    units: &UnitWorld,
+    weathers: &[Weather],
+    planets: &[Planet],
+    presets: &[SectorPreset],
+    key: ContentKey,
+) -> io::Result<Option<super::TechNodeRef>> {
+    let index = key.id as usize;
+    let content = match key.content_type {
+        ContentType::Block => blocks.get(index).map(|block| &block.content),
+        ContentType::Team => team_entries.current(key.id)
+            .map(|reference| &team_entries.resolve(&reference).unlockable),
+        ContentType::Item => items.get(index).map(|value| &value.unlockable),
+        ContentType::Liquid => liquids.get(index).map(|value| &value.unlockable),
+        ContentType::Unit => units.unit_types.get(&key.id).map(|value| &value.unlockable),
+        ContentType::Status => units.status_effects.get(index).map(|value| &value.unlockable),
+        ContentType::Weather => weathers.get(index).map(|value| &value.unlockable),
+        ContentType::Planet => planets.get(index).map(|value| &value.unlockable),
+        ContentType::Sector => presets.get(index).map(|value| &value.unlockable),
+        _ => None,
+    }.ok_or_else(|| io::Error::new(
+        io::ErrorKind::InvalidData, "TechNode content is not a live UnlockableContent",
+    ))?;
+    Ok(content.tech_node.clone())
+}
+
+/// Resolves a retained content value without rebinding its Block or UnitType identity.
 pub fn unlockable_content_value<'a>(
     world: &'a World,
     units: &'a UnitWorld,
@@ -126,6 +173,9 @@ pub fn unlockable_content_value_slices<'a>(
 ) -> &'a UnlockableContent {
     match content {
         ContentValue::Block(reference) => &world.resolve_block(reference).content,
+        ContentValue::Weather(reference) => &Weather::resolve(weathers, reference).unlockable,
+        ContentValue::Unit(reference) => &units.resolve_unit_type(reference).unlockable,
+        ContentValue::TeamEntry(reference) => &world.team_entries.resolve(reference).unlockable,
         ContentValue::Other(key) => {
             unlockable_content_slices(world, units, weathers, planets, presets, *key)
         }
@@ -165,8 +215,8 @@ pub fn unlocked_with_tech_node(
 }
 
 impl UnitRequirementSource for RuntimeUnitRequirements<'_> {
-    fn unit_type(&self, unit: ContentId) -> &UnitType {
-        self.units.unit_type(unit)
+    fn unit_type(&self, unit: &ContentRef) -> &UnitType {
+        self.units.resolve_unit_type(unit)
     }
     fn block_requirements(&self, block: &ContentRef) -> &[ItemStack] {
         &self.world.resolve_block(block).requirements
@@ -177,17 +227,17 @@ impl UnitRequirementSource for RuntimeUnitRequirements<'_> {
     fn item_cost(&self, item: ContentId) -> f32 {
         self.world.items[item as usize].cost
     }
-    fn production_recipe(&self, unit: ContentId) -> Option<UnitProductionRecipe> {
+    fn production_recipe(&self, unit: &ContentRef) -> Option<UnitProductionRecipe> {
         content::production_recipe(&self.world.blocks, &self.world.payloads.definitions, unit)
     }
-    fn reconstructor_dependencies(&self, unit: ContentId) -> Vec<ContentRef> {
+    fn reconstructor_dependencies(&self, unit: &ContentRef) -> Vec<ContentRef> {
         content::reconstructor_dependencies(&self.world.blocks, &self.world.payloads.definitions, unit)
     }
 }
 
 impl UnitRequirementSource for RuntimeTechContext<'_> {
-    fn unit_type(&self, unit: ContentId) -> &UnitType {
-        self.units.unit_type(unit)
+    fn unit_type(&self, unit: &ContentRef) -> &UnitType {
+        self.units.resolve_unit_type(unit)
     }
     fn block_requirements(&self, block: &ContentRef) -> &[ItemStack] {
         &self.world.resolve_block(block).requirements
@@ -198,20 +248,22 @@ impl UnitRequirementSource for RuntimeTechContext<'_> {
     fn item_cost(&self, item: ContentId) -> f32 {
         self.world.items[item as usize].cost
     }
-    fn production_recipe(&self, unit: ContentId) -> Option<UnitProductionRecipe> {
+    fn production_recipe(&self, unit: &ContentRef) -> Option<UnitProductionRecipe> {
         content::production_recipe(&self.world.blocks, &self.world.payloads.definitions, unit)
     }
-    fn reconstructor_dependencies(&self, unit: ContentId) -> Vec<ContentRef> {
+    fn reconstructor_dependencies(&self, unit: &ContentRef) -> Vec<ContentRef> {
         content::reconstructor_dependencies(&self.world.blocks, &self.world.payloads.definitions, unit)
     }
 }
 
 impl TechTreeContext for RuntimeTechContext<'_> {
     fn bind_content(&self, key: ContentKey) -> ContentValue {
-        if key.content_type == ContentType::Block {
-            ContentValue::Block(self.world.block_ref(key.id))
-        } else {
-            ContentValue::Other(key)
+        match key.content_type {
+            ContentType::Block => ContentValue::Block(self.world.block_ref(key.id)),
+            ContentType::Unit => ContentValue::Unit(self.units.unit_type_ref(key.id)),
+            ContentType::Weather => ContentValue::Weather(self.weathers[key.id as usize].reference()),
+            ContentType::Team => ContentValue::TeamEntry(self.world.team_entries.current(key.id).unwrap()),
+            _ => ContentValue::Other(key),
         }
     }
     fn content(&self, content: &ContentValue) -> &UnlockableContent {
@@ -220,12 +272,14 @@ impl TechTreeContext for RuntimeTechContext<'_> {
     fn content_mut(&mut self, content: &ContentValue) -> &mut UnlockableContent {
         let key = match content {
             ContentValue::Block(reference) => return &mut self.world.resolve_block_mut(reference).content,
+            ContentValue::Weather(reference) => return &mut Weather::resolve_mut(self.weathers, reference).unlockable,
+            ContentValue::Unit(reference) => return &mut self.units.resolve_unit_type_mut(reference).unlockable,
+            ContentValue::TeamEntry(reference) => return &mut self.world.team_entries.resolve_mut(reference).unlockable,
             ContentValue::Other(key) => key,
         };
         match key.content_type {
             ContentType::Item => &mut self.world.items[key.id as usize].unlockable,
             ContentType::Liquid => &mut self.world.liquids[key.id as usize].unlockable,
-            ContentType::Unit => &mut Arc::get_mut(self.units.unit_types.get_mut(&key.id).unwrap()).unwrap().unlockable,
             ContentType::Status => &mut self.units.status_effects[key.id as usize].unlockable,
             ContentType::Weather => &mut self.weathers[key.id as usize].unlockable,
             ContentType::Planet => &mut self.planets.all[key.id as usize].unlockable,
@@ -236,10 +290,11 @@ impl TechTreeContext for RuntimeTechContext<'_> {
     fn research_requirements(&mut self, content: &ContentValue) -> Vec<ItemStack> {
         let key = match content {
             ContentValue::Block(reference) => return self.world.resolve_block(reference).research_requirements(),
+            ContentValue::Weather(_) | ContentValue::TeamEntry(_) => return Vec::new(),
+            ContentValue::Unit(reference) => return self.units.resolve_unit_type(reference).research_requirements(self).to_vec(),
             ContentValue::Other(key) => key,
         };
         match key.content_type {
-            ContentType::Unit => self.units.unit_type(key.id).research_requirements(self).to_vec(),
             ContentType::Item | ContentType::Liquid | ContentType::Planet | ContentType::Sector
                 | ContentType::Status | ContentType::Weather => Vec::new(),
             kind => panic!("{kind} is not technology-tree content"),
@@ -252,10 +307,11 @@ impl TechTreeContext for RuntimeTechContext<'_> {
                 self.world.resolve_block(reference).get_dependencies(|dependency| result.push(ContentValue::Other(dependency)));
                 return result;
             }
+            ContentValue::Weather(_) | ContentValue::TeamEntry(_) => return Vec::new(),
+            ContentValue::Unit(reference) => return self.units.resolve_unit_type(reference).get_dependencies(self),
             ContentValue::Other(key) => key,
         };
         match key.content_type {
-            ContentType::Unit => self.units.unit_type(key.id).get_dependencies(self),
             ContentType::Item | ContentType::Liquid | ContentType::Planet | ContentType::Sector
                 | ContentType::Status | ContentType::Weather => Vec::new(),
             kind => panic!("{kind} is not technology-tree content"),
@@ -280,7 +336,7 @@ fn rebalance(logic: &mut Logic, serpulo_items: &[ContentId]) {
     let mut balanced = HashSet::new();
     for unit in logic.units.unit_types.values() {
         if unit.type_class().is_erekir() {
-            balanced.extend(unit.weapons.iter().map(|weapon| weapon.bullet));
+            balanced.extend(unit.weapons.iter().map(|weapon| weapon.borrow().bullet));
         }
     }
     for block in logic.world.blocks.active() {
@@ -311,7 +367,7 @@ fn rebalance(logic: &mut Logic, serpulo_items: &[ContentId]) {
     }
 }
 
-/// Runs after unit/factory/turret registration and before any live unit retains an Arc<UnitType>.
+/// Runs after unit/factory/turret registration against the original content bodies.
 pub fn initialize(
     logic: &mut Logic,
     registry: &ContentRegistry,
@@ -355,9 +411,9 @@ pub fn load_tech_tree(
     for status in &mut logic.units.status_effects {
         load_services(&mut status.unlockable);
     }
-    for unit in logic.units.unit_types.values_mut() {
-        load_services(&mut Arc::get_mut(unit).unwrap().unlockable);
-    }
+    logic.units.unit_types.for_each_active_mut(|unit| {
+        load_services(&mut unit.unlockable);
+    });
     for weather in &mut logic.weather.definitions {
         load_services(&mut weather.unlockable);
     }
@@ -367,6 +423,7 @@ pub fn load_tech_tree(
     for preset in &mut presets.all {
         load_services(&mut preset.unlockable);
     }
+    logic.world.team_entries.for_each_active_mut(|entry| load_services(&mut entry.unlockable));
     {
         let mut context = RuntimeTechContext {
             world: &mut logic.world,
@@ -408,15 +465,14 @@ pub fn initialize_progression(
     bundle: Option<&Bundle>,
     tree: &TechTree,
 ) -> io::Result<()> {
-    logic.combat.initialize_definitions(|id| {
-        let unit = logic.units.unit_type(id);
+    logic.combat.initialize_definitions(|reference| {
+        let unit = logic.units.resolve_unit_type(reference);
         unit.lifetime * unit.speed
     });
-    let unit_ids: Vec<_> = logic.units.unit_types.keys().copied().collect();
-    for id in unit_ids {
-        let unit = Arc::get_mut(logic.units.unit_types.get_mut(&id).unwrap()).unwrap();
-        unit.init_gameplay(&mut logic.combat);
-        logic.units.estimate_dps(id, &logic.combat.bullet_types);
+    let unit_refs = logic.units.unit_types.snapshot_membership();
+    for reference in unit_refs.values() {
+        logic.units.resolve_unit_type_mut(reference).init_gameplay(&mut logic.combat, &mut logic.effects);
+        logic.units.estimate_dps_ref(reference, &logic.combat.bullet_types);
     }
     presets.init(&mut planets.all);
     {
@@ -458,9 +514,7 @@ pub fn initialize_progression(
     for status in &mut logic.units.status_effects {
         status.unlockable.post_init();
     }
-    for unit in logic.units.unit_types.values_mut() {
-        Arc::get_mut(unit).unwrap().post_init();
-    }
+    logic.units.unit_types.for_each_active_mut(|unit| unit.post_init());
     for weather in &mut logic.weather.definitions {
         weather.unlockable.post_init();
     }
@@ -470,13 +524,14 @@ pub fn initialize_progression(
     for planet in &mut planets.all {
         planet.unlockable.post_init();
     }
+    logic.world.team_entries.for_each_active_mut(|entry| entry.post_init());
     Ok(())
 }
 
 /// SaveVersion.writeMeta saves every live TechTree node before writing the metadata tags.
 pub fn flush_tech_nodes<C: TechNodeSaveContext + ?Sized>(tree: &TechTree, context: &mut C) {
     for &id in &tree.all {
-        tree.get(id).save(context);
+        tree.original_ref(id).save(context);
     }
 }
 

@@ -46,7 +46,7 @@ impl Clone for AbilityData {
 pub trait AbilityUnit {
     fn id(&self) -> EntityId;
     fn unit_ref(&self) -> UnitRef;
-    fn unit_type(&self) -> ContentId;
+    fn unit_type(&self) -> crate::ctype::ContentRef;
     fn team(&self) -> TeamId;
     fn health(&self) -> f32;
     fn max_health(&self) -> f32;
@@ -64,7 +64,7 @@ pub trait AbilityUnit {
 pub struct AbilityTarget {
     pub reference: UnitRef,
     pub id: EntityId,
-    pub unit_type: ContentId,
+    pub unit_type: crate::ctype::ContentRef,
     pub x: f32,
     pub y: f32,
     pub health: f32,
@@ -242,7 +242,7 @@ impl Ability {
             Self::ShieldRegenField(a) => a.update(unit, world, delta),
             Self::ForceField(a) => a.update(unit, world, delta)?,
             Self::MoveEffect(a) => a.update(unit, world, delta),
-            Self::StatusField(a) => a.update(unit, world, delta),
+            Self::StatusField(a) => a.update(unit, world, delta)?,
             Self::EnergyField(a) => a.update(unit, world, delta)?,
             Self::SuppressionField(a) => a.update(unit, world, delta),
             Self::ShieldArc(a) => a.update(unit, world, delta)?,

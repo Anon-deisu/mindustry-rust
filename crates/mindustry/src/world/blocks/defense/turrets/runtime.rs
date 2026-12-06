@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/Turret.java
+use crate::ai::block_indexer::BuildingIndexContext;
 // Source: core/src/mindustry/world/blocks/defense/turrets/ItemTurret.java
 // Source: core/src/mindustry/world/blocks/defense/turrets/LiquidTurret.java
 // Source: core/src/mindustry/world/blocks/defense/turrets/PowerTurret.java
@@ -53,7 +54,7 @@ pub fn payload_content(
     use crate::world::blocks::payloads::{Payload, PayloadContent};
     match payload {
         Payload::Build(payload) => PayloadContent::Block(payload.build.block.clone()),
-        Payload::Unit(payload) => PayloadContent::Unit(payload.unit.type_id),
+        Payload::Unit(payload) => PayloadContent::Unit(payload.unit.type_ref().clone()),
     }
 }
 pub fn run_turret_shot(
@@ -225,7 +226,7 @@ impl TurretRuntime {
         building: &Building,
         combat: &CombatWorld,
         cheating: bool,
-        unit_dps: &dyn Fn(ContentId) -> f32,
+        unit_dps: &dyn Fn(&crate::ctype::ContentRef) -> f32,
     ) -> Option<f32> {
         let config = &*self.blocks.get(&building.block.object_id())?.borrow();
         let state = self.states.get_mut(&building.id).unwrap();
@@ -564,7 +565,7 @@ impl TurretRuntime {
                 let TurretSpecialState::PayloadAmmo(state) = &state.special else { unreachable!() };
                 state.current_ammo(config).map(|content| match content {
                     PayloadContent::Block(reference) => LogicObject::Block(reference),
-                    PayloadContent::Unit(id) => LogicObject::Content { kind: ContentType::Unit as u8, id },
+                    PayloadContent::Unit(reference) => LogicObject::UnitType(reference),
                     PayloadContent::Other(key) => LogicObject::Content { kind: key.content_type as u8, id: key.id },
                 })
             }
@@ -1016,11 +1017,16 @@ impl TurretRuntime {
             items: &world.items,
             liquids: &world.liquids,
         };
-        building.update_consumption_with_extra(
+        let payload_inventory = match &state.special {
+            TurretSpecialState::PayloadAmmo(state) => Some(state.payloads.clone()),
+            _ => None,
+        };
+        building.update_consumption_with_extra_inputs(
             world.resolve_block(&building.block),
             delta,
             consumption,
             content,
+            crate::world::consumers::ConsumptionInputs { inventory: payload_inventory.as_ref(), ..Default::default() },
             |building| match config {
                 TurretDefinition::Item(_) => {
                     if state
@@ -1167,7 +1173,7 @@ fn entity_target_snapshot(
                 hit_size: unit.hit_size,
                 team: unit.team,
                 valid: valid && viewer.is_none_or(|viewer| {
-                    unit.targetable(units.unit_type(unit.type_id), viewer)
+                    unit.targetable(units.resolve_unit_type(unit.type_ref()), viewer)
                 }),
             }
         }
@@ -1245,7 +1251,7 @@ impl TurretContext<'_, '_, '_> {
             None,
         ) {
             let unit = self.units.resolve_ref(self.world, &reference, None);
-            let def = self.units.unit_type(unit.type_id);
+            let def = self.units.resolve_unit_type(unit.type_ref());
             if unit.dead
                 || unit.team == building.team
                 || unit.team == 0
@@ -1297,6 +1303,7 @@ impl TurretContext<'_, '_, '_> {
             .block_indexer
             .find_enemy_tile(
                 self.world,
+                &BuildingIndexContext::new(self.world, self.units).with_detached(&[building], &[], &[]),
                 building.team,
                 building.x,
                 building.y,
@@ -1407,8 +1414,9 @@ impl TurretBuild {
         world: &World,
         units: &mut crate::entities::UnitCombatAccess<'_>,
     ) -> EntityId {
-        let definition = units.unit_types[&crate::content::unit_types::UnitTypes::BLOCK].clone();
-        let proxy = units
+        let type_ref = units.builtin_unit_type_ref(crate::content::unit_types::UnitTypes::BLOCK);
+        let definition = units.world.unit_types.resolve(&type_ref);
+        let proxy = units.world
             .block_units
             .entry(self.control_unit_id)
             .or_insert_with(|| {
@@ -1450,10 +1458,10 @@ impl TurretBuild {
             &mut crate::entities::UnitCombatAccess::new(context.units),
         );
         let proxy = &context.units.block_units[&id].unit;
-        self.player_control = match proxy.controller {
+        self.player_control = match &proxy.controller {
             crate::entities::units::unit_controller::UnitControllerKind::Player(player) => {
                 Some(super::turret::TurretPlayerControl {
-                    player,
+                    player: player.id(),
                     aim: Vec2::new(proxy.aim_x, proxy.aim_y),
                     shooting: proxy.is_shooting,
                 })
@@ -1591,6 +1599,7 @@ impl TurretBuild {
                 .block_indexer
                 .find_tile_with(
                     context.world,
+                    &BuildingIndexContext::new(context.world, context.units).with_detached(&[building], &[], &[]),
                     building.team,
                     building.x,
                     building.y,
@@ -1598,7 +1607,6 @@ impl TurretBuild {
                     |other| other.damaged() && other.reference != building.reference,
                     false,
                     None,
-                    Some(building),
                 )
                 .map(|id| TurretTargetId::Entity(WeaponTargetRef::Building(context.world.buildings[&id].object_ref())));
         }
@@ -1978,12 +1986,12 @@ impl TurretBuild {
         // that nested value, never the canonical turret configuration or Block.
         let pattern = definition.shoot_pattern.as_ref().unwrap_or(&config_guard.shoot).clone();
         drop(config_guard);
-        let mut random = context.world.rng.clone();
+        let mut random = context.world.rng.share();
         let barrel = Cell::new(self.barrel_counter);
         let result = pattern.try_shoot(
             self.barrel_counter,
             &mut random,
-            &mut |shot, random| {
+            &mut |shot, _random| {
                 self.queued_bullets += 1;
                 self.barrel_counter = barrel.get();
                 if shot.delay > 0.0 {
@@ -2000,7 +2008,6 @@ impl TurretBuild {
                     );
                     Ok(())
                 } else {
-                    std::mem::swap(&mut context.world.rng, random);
                     let result = self.fire_bullet(
                         config_handle,
                         building,
@@ -2012,14 +2019,12 @@ impl TurretBuild {
                         context.frame,
                         context.cheating,
                     );
-                    std::mem::swap(&mut context.world.rng, random);
                     result
                 }
             },
             Some(&mut || barrel.set(barrel.get().wrapping_add(1))),
         );
         self.barrel_counter = barrel.get();
-        context.world.rng = random;
         result?;
         let config_guard = config_handle.borrow();
         let config = &*config_guard;

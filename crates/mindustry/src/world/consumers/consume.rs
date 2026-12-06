@@ -3,7 +3,8 @@ use super::{
     ConsumeCoolant, ConsumeItemCharged, ConsumeItemEfficiency, ConsumeItemExplode, ConsumeItemExplosive,
     ConsumeItemFilter, ConsumeItemFlammable, ConsumeItemList, ConsumeItemRadioactive, ConsumeItems,
     ConsumeLiquid, ConsumeLiquidFilter, ConsumeLiquidFlammable, ConsumeLiquids, ConsumePower,
-    LandingPadLiquid,
+    LandingPadLiquid, ConsumeItemDynamic, ConsumeLiquidsDynamic, ConsumePayloadDynamic,
+    ConsumePayloadFilter, ConsumePayloads, ConsumePowerCondition,
 };
 use crate::world::{Block, Building};
 use crate::{
@@ -85,6 +86,12 @@ impl ConsumptionState {
 
 #[derive(Debug)]
 pub enum Consumer {
+    ItemDynamic(ConsumeItemDynamic),
+    LiquidsDynamic(ConsumeLiquidsDynamic),
+    PayloadDynamic(ConsumePayloadDynamic),
+    PayloadFilter(ConsumePayloadFilter),
+    Payloads(ConsumePayloads),
+    PowerCondition(ConsumePowerCondition),
     LandingPadLiquid(LandingPadLiquid),
     Power(ConsumePower),
     Items(ConsumeItems),
@@ -147,6 +154,13 @@ impl Consumer {
         };
         match self {
             Self::LandingPadLiquid(c) => c.display(stats),
+            Self::ItemDynamic(_) | Self::LiquidsDynamic(_) | Self::PayloadDynamic(_) => {},
+            Self::Payloads(c) => c.display(stats),
+            Self::PayloadFilter(c) => c.display(stats),
+            Self::PowerCondition(c) => {
+                if c.power.buffered { stats.add_value(Stat::POWER_CAPACITY, c.power.capacity); }
+                else if c.power.usage > 0.0 { stats.add_number(Stat::POWER_USE, c.power.usage * 60.0, StatUnit::POWER_SECOND); }
+            }
             Self::Power(c) => {
                 if c.buffered {
                     stats.add_value(Stat::POWER_CAPACITY, c.capacity);
@@ -263,6 +277,12 @@ impl Consumer {
     pub fn base(&self) -> &Consume {
         match self {
             Self::LandingPadLiquid(c) => &c.liquid.base,
+            Self::PowerCondition(c) => &c.power.base,
+            Self::ItemDynamic(c) => &c.base,
+            Self::LiquidsDynamic(c) => &c.base,
+            Self::PayloadDynamic(c) => &c.base,
+            Self::PayloadFilter(c) => &c.base,
+            Self::Payloads(c) => &c.base,
             Self::Power(c) => &c.base,
             Self::Items(c) => &c.base,
             Self::Liquid(c) => &c.base,
@@ -281,11 +301,17 @@ impl Consumer {
         }
     }
     pub fn ignore(&self) -> bool {
-        matches!(self, Self::Power(c) if c.buffered)
+        match self { Self::Power(c) => c.buffered, Self::PowerCondition(c) => c.power.buffered, _ => false }
     }
     pub fn base_mut(&mut self) -> &mut Consume {
         match self {
             Self::LandingPadLiquid(c) => &mut c.liquid.base,
+            Self::PowerCondition(c) => &mut c.power.base,
+            Self::ItemDynamic(c) => &mut c.base,
+            Self::LiquidsDynamic(c) => &mut c.base,
+            Self::PayloadDynamic(c) => &mut c.base,
+            Self::PayloadFilter(c) => &mut c.base,
+            Self::Payloads(c) => &mut c.base,
             Self::Power(c) => &mut c.base,
             Self::Items(c) => &mut c.base,
             Self::Liquid(c) => &mut c.base,
@@ -304,11 +330,15 @@ impl Consumer {
         }
     }
     pub fn is_power(&self) -> bool {
-        matches!(self, Self::Power(_))
+        matches!(self, Self::Power(_) | Self::PowerCondition(_))
     }
     pub fn apply(&self, block: &mut Block, content: ConsumerContext<'_>) {
         match self {
             Self::LandingPadLiquid(c) => c.liquid.apply(block),
+            Self::PowerCondition(c) => c.power.apply(block),
+            Self::ItemDynamic(c) => c.apply(block),
+            Self::LiquidsDynamic(c) => c.apply(block),
+            Self::PayloadDynamic(_) | Self::PayloadFilter(_) | Self::Payloads(_) => {},
             Self::Power(c) => c.apply(block),
             Self::Items(c) => c.apply(block),
             Self::Liquid(c) => c.apply(block),
@@ -335,6 +365,9 @@ impl Consumer {
     ) -> f32 {
         match self {
             Self::LandingPadLiquid(c) => c.efficiency(build),
+            Self::PowerCondition(c) => c.power.efficiency(build),
+            Self::ItemDynamic(_) | Self::LiquidsDynamic(_) | Self::PayloadDynamic(_)
+                | Self::PayloadFilter(_) | Self::Payloads(_) => unreachable!("contextual consumer dispatch uses ConsumerRef"),
             Self::Power(c) => c.efficiency(build),
             Self::ItemExplode(c) => c.efficiency(build),
             Self::Items(c) => c.efficiency(build, state.trigger_valid),
@@ -366,7 +399,10 @@ impl Consumer {
             Self::LiquidFilter(c) => c.update(build, delta, content.liquids),
             Self::LiquidFlammable(c) => c.update(build, delta, content.liquids),
             Self::Coolant(c) => c.update(build, delta, content.liquids),
-            Self::Power(_)
+            Self::LiquidsDynamic(_) => unreachable!("dynamic update uses ConsumerRef and its original building context"),
+            Self::PowerCondition(_) | Self::ItemDynamic(_) | Self::PayloadDynamic(_)
+            | Self::PayloadFilter(_) | Self::Payloads(_)
+            | Self::Power(_)
             | Self::Items(_)
             | Self::ItemFilter(_)
             | Self::ItemEfficiency(_)
@@ -379,6 +415,9 @@ impl Consumer {
     }
     pub fn trigger(&self, build: &mut Building, content: ConsumerContext<'_>) {
         match self {
+            Self::ItemDynamic(_) | Self::PayloadDynamic(_) | Self::Payloads(_) | Self::PayloadFilter(_) => {
+                unreachable!("contextual trigger dispatch uses ConsumerRef and its original building receiver")
+            }
             Self::Items(c) => c.trigger(build),
             Self::ItemFilter(c) => c.trigger(build, content.items),
             Self::ItemEfficiency(c) => c.filter.trigger(build, content.items),

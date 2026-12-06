@@ -20,6 +20,7 @@ use crate::{
 };
 use std::{
     cell::RefCell,
+    collections::BTreeMap,
     io,
     panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
@@ -89,6 +90,7 @@ impl EffectsDialog {
         effects: &mut EffectSystem,
         world: &World,
         units: &UnitWorld,
+        combat: &crate::entities::CombatWorld,
         assets: &dyn EffectRenderAssets,
         geometry: &dyn effect_bounds::EffectPreviewGeometry,
         lights: &mut LightRenderer,
@@ -100,7 +102,7 @@ impl EffectsDialog {
         self.frame.pressed = None;
         self.scroll = 0.0;
         self.rebuild_pending = true;
-        self.rebuild(effects, world, units, assets, geometry, lights, lighting);
+        self.rebuild(effects, world, units, combat, assets, geometry, lights, lighting);
         Ok(())
     }
     pub fn hide(&mut self) {
@@ -124,6 +126,7 @@ impl EffectsDialog {
         effects: &mut EffectSystem,
         world: &World,
         units: &UnitWorld,
+        combat: &crate::entities::CombatWorld,
         assets: &dyn EffectRenderAssets,
         geometry: &dyn effect_bounds::EffectPreviewGeometry,
         lights: &mut LightRenderer,
@@ -141,17 +144,19 @@ impl EffectsDialog {
         // Java explicitly catches invalid effect-preview data in calculateSize.
         // The renderer API is infallible; this is its corresponding local boundary.
         let measured = catch_unwind(AssertUnwindSafe(|| -> io::Result<f32> {
-            effects.definitions.get_mut(&id).unwrap().init();
-            let effect = &effects.definitions[&id];
-            let lifetime = effect.lifetime;
+            effects.init(id);
+            let lifetime = effects.definitions[&id].lifetime;
             let mut max = 0.0_f32;
 
             for _ in 0..4 {
                 for step in 0..=60 {
                     let mut draw = DrawList::default();
+                    let effect = &effects.definitions[&id];
+                    let clip_updates = RefCell::new(BTreeMap::new());
                     let mut e = EffectContainer {
                         world,
                         units,
+                        combat,
                         assets,
                         id: 1,
                         x: 0.0,
@@ -163,11 +168,14 @@ impl EffectsDialog {
                         data: data.clone(),
                         definition_data: effect.definition_data.clone(),
                         definition: effect,
+                        definitions: &effects.definitions,
+                        clip_updates: &clip_updates,
                         delta,
                         paused,
                         animate_shields,
                     };
                     effect.render(&mut e, &mut draw, lights, lighting);
+                    effects.apply_clip_updates(clip_updates.into_inner());
                     max = max.max(effect_bounds::max_extent(&draw, geometry)?);
                 }
             }
@@ -186,6 +194,7 @@ impl EffectsDialog {
         effects: &mut EffectSystem,
         world: &World,
         units: &UnitWorld,
+        combat: &crate::entities::CombatWorld,
         assets: &dyn EffectRenderAssets,
         geometry: &dyn effect_bounds::EffectPreviewGeometry,
         lights: &mut LightRenderer,
@@ -199,6 +208,7 @@ impl EffectsDialog {
                 effects,
                 world,
                 units,
+                combat,
                 assets,
                 geometry,
                 lights,
@@ -310,6 +320,7 @@ impl EffectsDialog {
         effects: &mut EffectSystem,
         world: &World,
         units: &UnitWorld,
+        combat: &crate::entities::CombatWorld,
         assets: &dyn EffectRenderAssets,
         geometry: &dyn effect_bounds::EffectPreviewGeometry,
         lights: &mut LightRenderer,
@@ -319,7 +330,7 @@ impl EffectsDialog {
         global_time: f32,
     ) {
         if self.rebuild_pending {
-            self.rebuild(effects, world, units, assets, geometry, lights, lighting);
+            self.rebuild(effects, world, units, combat, assets, geometry, lights, lighting);
         }
         self.frame.background(list, bundle, styles, "Effects");
         let pane = self.pane();
@@ -336,6 +347,7 @@ impl EffectsDialog {
                     effects,
                     world,
                     units,
+                    combat,
                     assets,
                     geometry,
                     lights,
@@ -369,9 +381,11 @@ impl EffectsDialog {
                 let z = list.z;
                 list.push_transform(matrix);
                 let effect = &effects.definitions[&cell.entry.borrow().effect];
+                let clip_updates = RefCell::new(BTreeMap::new());
                 let mut e = EffectContainer {
                     world,
                     units,
+                    combat,
                     assets,
                     id: cell.id,
                     x: 0.0,
@@ -383,12 +397,15 @@ impl EffectsDialog {
                     data: cell.data.clone(),
                     definition_data: effect.definition_data.clone(),
                     definition: effect,
+                    definitions: &effects.definitions,
+                    clip_updates: &clip_updates,
                     delta: self.delta,
                     paused: self.paused,
                     animate_shields: self.animate_shields,
                 };
                 let first = list.commands.len();
                 cell.lifetime = effect.render(&mut e, list, lights, lighting);
+                effects.apply_clip_updates(clip_updates.into_inner());
                 // Arc scene Batch is unsorted: effect Draw.z cannot reorder this actor.
                 for command in &mut list.commands[first..] {
                     command.z = z;

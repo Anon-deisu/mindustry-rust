@@ -50,7 +50,7 @@ pub(super) fn vela(registry: &ContentRegistry, combat: &mut CombatWorld) -> Unit
     weapon.shoot = Pattern::Single(ShootPattern {
         first_shot_delay: 39.0,
         ..ShootPattern::default()
-    });
+    }).into();
     let mut bullet = ContinuousLaserBulletType::default();
     bullet.damage = 35.0;
     bullet.length = 180.0;
@@ -140,7 +140,7 @@ pub(super) fn corvus(registry: &ContentRegistry, combat: &mut CombatWorld) -> Un
     weapon.shoot = Pattern::Single(ShootPattern {
         first_shot_delay: 80.0,
         ..ShootPattern::default()
-    });
+    }).into();
     let mut bullet = LaserBulletType::default();
     bullet.length = 460.0;
     bullet.damage = 560.0;

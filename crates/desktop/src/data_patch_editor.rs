@@ -98,7 +98,7 @@ impl super::Application {
         let native = self.native.as_mut().unwrap();
         let size = native.window.inner_size();
         let viewport = self.camera.view(size.width, size.height);
-        let (regions, minimap) = native.renderer.runtime_region_parts();
+        native.renderer.with_marker_resources(|resources| {
         let data = self.logic.state.data.clone();
         let content_array_fix = data.borrow().content_array_fix.clone();
         let planet = self
@@ -119,9 +119,9 @@ impl super::Application {
         let fog = &mut self.logic.fog;
         let players = &mut self.logic.players;
         let effects = std::cell::RefCell::new(&mut self.logic.effects);
-        let effect_reader = |value: &mindustry::io::json_reader::Jval, warnings: &mut Vec<String>| {
+        let effect_reader = |value: &mindustry::io::json_reader::Jval, sounds: &mindustry::modding::declared_assets::EffectSoundContext<'_>, warnings: &mut Vec<String>| {
             mindustry::modding::content_parser::ContentParser::read_effect(
-                value, &mut **effects.borrow_mut(), warnings, false,
+                value, &mut **effects.borrow_mut(), sounds, warnings, false,
             )
         };
         let spawner = &mut self.logic.spawner;
@@ -142,10 +142,15 @@ impl super::Application {
         let announcements = &self.ui.announcements;
         let placement = self.ui.placement.categories_handle();
         let bundle = &self.ui.bundle;
+        let logic_text = mindustry::logic::message_runtime::LogicText {
+            bundle, icons: resources.icons,
+            system_language: self.ui.system_locale.split('_').next().unwrap(),
+            mobile: self.ui.menu.platform.mobile,
+        };
 
         let declared_sounds = self.logic.declared_sounds.clone();
         let mut sound = crate::native_audio_host::NativeSoundHost::new(
-            &mut self.audio, &mut self.sound, &declared_sounds,
+            &mut self.audio, &mut self.sound, &declared_sounds, &self.disabled_music,
         );
         let mut lifecycle = NativePatchWorldLifecycle(
             |world: &mut World,
@@ -157,11 +162,13 @@ impl super::Application {
                 let mut planets = planets.borrow_mut();
                 let mut services = RuntimeServices {
                     sound: Some(&mut sound),
+                    marker_textures: resources.marker_textures,
+                    logic_text,
                     announcements: Some(announcements.clone()),
                     placement: Some(placement.clone()),
                     announcement_text: Some(mindustry::ui::announcements::AnnouncementText {
                         bundle,
-                        icons: regions.content_icons,
+                        layout: resources.layout, icons: resources.icons,
                     }),
                     events: events.clone(),
                     net: &mut *net,
@@ -177,10 +184,11 @@ impl super::Application {
                         console_shown: false,
                         username,
                     },
-                    regions: Some(&regions),
+                    regions: Some(resources.regions),
                     blocks: Some(&mut *blocks),
                     fog_renderer: Some(&mut *fog_renderer),
-                    minimap: Some(&mut *minimap),
+                    minimap: Some(&mut *resources.minimap),
+                    marker_graphics: Some(&mut *resources.marker_graphics),
                     player_units: &mut *player_units,
                     local_player_id: Some(local_player_id),
                     command_selection: Some(command_selection.clone()),
@@ -257,5 +265,6 @@ impl super::Application {
         };
         let result = action(&mut data.borrow_mut(), &mut context);
         result.map_err(io::Error::other)
+        })
     }
 }

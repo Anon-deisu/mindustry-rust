@@ -48,6 +48,12 @@ impl PlayerGroup {
             })
             .collect()
     }
+    pub fn get_by_id(&self, id: EntityId) -> Option<EntityHandle> {
+        self.group.get_by_id(id).map(|entity| match entity {
+            SyncEntity::Player(handle) => handle,
+            _ => unreachable!(),
+        })
+    }
     pub fn contains(&self, id: EntityId) -> bool {
         self.group.get_by_id(id).is_some()
     }
@@ -160,9 +166,12 @@ impl PlayerWorld {
             .unwrap();
         self.retired.push(self.pending.remove(index));
     }
-    pub fn collect_retired(&mut self) {
-        self.retired
-            .retain(|player| player.reference.reference_count() > 1);
+    pub(crate) fn visit_retained(&self, visit: &mut dyn FnMut(&Player, bool)) {
+        for player in self.players.values().chain(self.pending.iter()) { visit(player, true); }
+        for player in &self.retired { visit(player, false); }
+    }
+    pub(crate) fn retain_reachable(&mut self, mut live: impl FnMut(&EntityHandle) -> bool) {
+        self.retired.retain(|player| live(&player.reference));
     }
 
     pub fn player(&self, id: EntityId) -> &Player {

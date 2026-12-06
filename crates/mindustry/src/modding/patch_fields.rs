@@ -10,11 +10,13 @@ use crate::{
     io::json_reader::Jval,
     type_::{
         ControllerFactory, ControllerSelection, ItemStack, LiquidStack, UnitEngine, UnitEntityKind,
-        Weapon,
+        Weapon, weapon_array::WeaponArray, weapon_ref::{WeaponRef, WeaponColorRef},
     },
     world::{blocks::{Attributes, payloads::PayloadContent}, consumers::{RequirementArray, RequirementRef}},
 };
 use std::collections::{BTreeMap, HashSet};
+use crate::entities::pattern::{PatternRef, PatternArray, BarrelArray};
+use super::patch_weapons::{SharedField, SharedFieldIdentity};
 
 pub(crate) trait PatchObject {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String>;
@@ -27,6 +29,7 @@ pub(crate) enum Field<'a> {
     F32Cell(&'a std::cell::Cell<f32>),
     F64(&'a mut f64),
     I32(&'a mut i32),
+    Team(&'a mut crate::TeamId),
     Usize(&'a mut usize),
     AttributeId(&'a mut usize),
     OptionalAttributeId(&'a mut Option<usize>),
@@ -46,6 +49,8 @@ pub(crate) enum Field<'a> {
     OptionalColor(&'a mut Option<Color>),
     Block(&'a mut ContentRef),
     OptionalBlock(&'a mut Option<ContentRef>),
+    Unit(&'a mut ContentRef),
+    OptionalUnit(&'a mut Option<ContentRef>),
     Content(&'a mut ContentId, ContentType),
     MassDriverBoltRef(&'a mut ContentId),
     OptionalContent(&'a mut Option<ContentId>, ContentType),
@@ -78,7 +83,14 @@ pub(crate) enum Field<'a> {
     RequiredLiquidField(RequirementRef<LiquidStack>, RequirementMember),
     Patterns(&'a mut Vec<crate::entities::pattern::Pattern>),
     Pattern(&'a mut crate::entities::pattern::Pattern),
-    Weapons(&'a mut Vec<Weapon>),
+    Weapons(&'a mut WeaponArray),
+    WeaponRef(&'a mut WeaponRef),
+    PatternRef(&'a mut PatternRef),
+    OptionalPatternRef(&'a mut Option<PatternRef>),
+    PatternArray(&'a mut PatternArray),
+    BarrelArray(&'a mut BarrelArray),
+    WeaponColor(&'a mut WeaponColorRef),
+    Shared(SharedField),
     Engines(&'a mut Vec<UnitEngine>),
     Attributes(&'a mut Attributes),
     Attribute(&'a mut Attributes, usize),
@@ -93,6 +105,7 @@ pub(crate) enum Stored {
     InterpValue(crate::arc::math::Interp),
     F64(f64),
     I32(i32),
+    Team(crate::TeamId),
     Usize(usize),
     OptionalUsize(Option<usize>),
     Bool(bool),
@@ -108,6 +121,8 @@ pub(crate) enum Stored {
     OptionalColor(Option<Color>),
     Block(ContentRef),
     OptionalBlock(Option<ContentRef>),
+    Unit(ContentRef),
+    OptionalUnit(Option<ContentRef>),
     Content(ContentId),
     OptionalContent(Option<ContentId>),
     ContentSet(HashSet<ContentId>),
@@ -135,7 +150,14 @@ pub(crate) enum Stored {
     RequiredLiquidAmount(RequirementRef<LiquidStack>, f32),
     Patterns(Vec<crate::entities::pattern::Pattern>),
     Pattern(crate::entities::pattern::Pattern),
-    Weapons(Vec<Weapon>),
+    Weapons(WeaponArray),
+    WeaponRef(WeaponRef),
+    PatternRef(PatternRef),
+    OptionalPatternRef(Option<PatternRef>),
+    PatternArray(PatternArray),
+    BarrelArray(BarrelArray),
+    WeaponColor(WeaponColorRef),
+    Shared(SharedField, Box<Stored>),
     Engines(Vec<UnitEngine>),
     Attributes(Attributes),
     Consumers(super::patch_consumers::Snapshot),
@@ -156,6 +178,14 @@ pub(crate) struct RequirementFieldIdentity {
 }
 
 impl Stored {
+    pub(crate) fn restore_shared_receiver(&self, registry: &ContentRegistry) -> Result<bool, String> {
+        if let Self::Shared(receiver, previous) = self {
+            receiver.with_field(|field| field.restore((**previous).clone(), registry))?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     /// Array entries and stack fields retain their original receiver. They
     /// remain resettable after a later assignment replaces the parent array.
     pub(crate) fn restore_requirement_receiver(&self) -> bool {
@@ -173,6 +203,10 @@ impl Stored {
 }
 
 impl<'a> Field<'a> {
+    pub(crate) fn shared_field_identity(&self) -> Option<SharedFieldIdentity> {
+        if let Self::Shared(field) = self { field.identity() } else { None }
+    }
+
     pub(crate) fn requirement_field_identity(&self) -> Option<RequirementFieldIdentity> {
         match self {
             Self::RequiredItemField(stack, member) => Some(RequirementFieldIdentity { allocation: stack.allocation_id(), liquid: false, member: *member }),
@@ -182,11 +216,18 @@ impl<'a> Field<'a> {
     }
     pub(crate) fn requirement_entry(&self) -> bool {
         matches!(self, Self::RequiredItemEntry(..) | Self::RequiredLiquidEntry(..))
+            || matches!(self, Self::Shared(field) if field.is_entry())
     }
     /// DataPatcher.modifiedField(parent, field, copyArray(array)): a new array
     /// identity containing the same stack references, never copied stack bodies.
     pub(crate) fn requirement_parent_snapshot(&self) -> Option<Stored> {
         match self {
+            Self::Weapons(array) => Some(Stored::Weapons(array.source_copy_shallow())),
+            Self::PatternArray(array) => Some(Stored::PatternArray(array.source_copy_shallow())),
+            Self::BarrelArray(array) => Some(Stored::BarrelArray(array.source_copy_shallow())),
+            Self::Shared(field) => field.with_field(|member| Ok(member.requirement_parent_snapshot()
+                .map(|previous| Stored::Shared(field.clone(), Box::new(previous)))))
+                .expect("Resolved reflected member retains its class"),
             Self::RequiredItems(array) => Some(Stored::RequiredItems(RequirementArray::from_refs(array.borrow().iter().cloned().collect()))),
             Self::RequiredLiquids(array) => Some(Stored::RequiredLiquids(RequirementArray::from_refs(array.borrow().iter().cloned().collect()))),
             _ => None,
@@ -203,6 +244,7 @@ impl<'a> Field<'a> {
         headless: bool,
     ) -> Result<Option<String>, String> {
         match self {
+            Self::Shared(field) => return field.with_field(|field| field.assign_with_assets(value, registry, bullets, sound_assets, headless)),
             Self::SoundName(target) => {
                 if headless {
                     *target = "none".into();
@@ -302,6 +344,9 @@ impl<'a> Field<'a> {
         registry: &ContentRegistry,
         bullets: Option<crate::content::bullets::Bullets>,
     ) -> Result<(), String> {
+        if let Self::Shared(field) = self {
+            return field.with_field(|field| field.append_with_bullets(value, registry, bullets));
+        }
         if let Self::ContentVec(target, ContentType::Bullet) = self {
             let values = match value {
                 Jval::Array(values) => values.as_slice(),
@@ -320,11 +365,20 @@ impl<'a> Field<'a> {
     }
     pub fn content_target(&self) -> Option<super::data_patcher::PatchTarget> {
         use super::data_patcher::PatchTarget;
+        if let Self::Shared(field) = self {
+            return field.with_field(|field| Ok(field.content_target())).expect("Resolved reflected member retains its class");
+        }
         if let Self::Block(reference) = self {
             return Some(PatchTarget::Block((**reference).clone()));
         }
         if let Self::OptionalBlock(Some(reference)) = self {
             return Some(PatchTarget::Block(reference.clone()));
+        }
+        if let Self::Unit(reference) = self {
+            return Some(PatchTarget::Unit((**reference).clone()));
+        }
+        if let Self::OptionalUnit(Some(reference)) = self {
+            return Some(PatchTarget::Unit(reference.clone()));
         }
         let key = match self {
             Self::RequiredItemField(stack, RequirementMember::Content) => Some(ContentKey { content_type: ContentType::Item, id: stack.borrow().item }),
@@ -373,8 +427,15 @@ impl<'a> Field<'a> {
                 .field(name),
             Self::Weapons(values) => {
                 let index = index(name, values.len())?;
-                Ok(Self::Object(&mut values[index]))
+                Ok(Self::Shared(SharedField::WeaponEntry(values.clone(), index)))
             }
+            field @ (Self::WeaponRef(_) | Self::PatternRef(_) | Self::OptionalPatternRef(_)
+                | Self::PatternArray(_) | Self::BarrelArray(_) | Self::WeaponColor(_)) => {
+                let member = super::patch_weapons::capture_child(field, name, registry)?;
+                member.with_field(|_| Ok(()))?;
+                Ok(Self::Shared(member))
+            }
+            Self::Shared(field) => Ok(Self::Shared(field.child(name, registry)?)),
             Self::Patterns(values) => {
                 let index = index(name, values.len())?;
                 Ok(Self::Pattern(&mut values[index]))
@@ -482,6 +543,9 @@ impl<'a> Field<'a> {
         }
     }
     pub fn nested(&self) -> bool {
+        if let Self::Shared(field) = self {
+            return field.with_field(|field| Ok(field.nested())).expect("Resolved reflected member retains its class");
+        }
         matches!(
             self,
             Self::Object(_)
@@ -489,6 +553,12 @@ impl<'a> Field<'a> {
                 | Self::Colors(_)
                 | Self::OptionalColor(Some(_))
                 | Self::Weapons(_)
+                | Self::WeaponRef(_)
+                | Self::PatternRef(_)
+                | Self::OptionalPatternRef(Some(_))
+                | Self::PatternArray(_)
+                | Self::BarrelArray(_)
+                | Self::WeaponColor(_)
                 | Self::Patterns(_)
                 | Self::Pattern(_)
                 | Self::Engines(_)
@@ -520,6 +590,7 @@ impl<'a> Field<'a> {
             Self::F32Cell(v) => Stored::F32(v.get()),
             Self::F64(v) => Stored::F64(**v),
             Self::I32(v) => Stored::I32(**v),
+            Self::Team(v) => Stored::Team(**v),
             Self::Usize(v) | Self::AttributeId(v) => Stored::Usize(**v),
             Self::OptionalAttributeId(v) => Stored::OptionalUsize(**v),
             Self::Bool(v) => Stored::Bool(**v),
@@ -538,6 +609,8 @@ impl<'a> Field<'a> {
             Self::OptionalColor(v) => Stored::OptionalColor(**v),
             Self::Block(v) => Stored::Block((**v).clone()),
             Self::OptionalBlock(v) => Stored::OptionalBlock((**v).clone()),
+            Self::Unit(v) => Stored::Unit((**v).clone()),
+            Self::OptionalUnit(v) => Stored::OptionalUnit((**v).clone()),
             Self::Content(v, _) => Stored::Content(**v),
             Self::MassDriverBoltRef(v) => Stored::Content(**v),
             Self::OptionalContent(v, _) => Stored::OptionalContent(**v),
@@ -569,6 +642,13 @@ impl<'a> Field<'a> {
             Self::RequiredLiquidField(stack, RequirementMember::Content) => Stored::RequiredLiquidContent(stack.clone(), stack.borrow().liquid),
             Self::RequiredLiquidField(stack, RequirementMember::Amount) => Stored::RequiredLiquidAmount(stack.clone(), stack.borrow().amount),
             Self::Weapons(v) => Stored::Weapons((**v).clone()),
+            Self::WeaponRef(v) => Stored::WeaponRef((**v).clone()),
+            Self::PatternRef(v) => Stored::PatternRef((**v).clone()),
+            Self::OptionalPatternRef(v) => Stored::OptionalPatternRef((**v).clone()),
+            Self::PatternArray(v) => Stored::PatternArray((**v).clone()),
+            Self::BarrelArray(v) => Stored::BarrelArray((**v).clone()),
+            Self::WeaponColor(v) => Stored::WeaponColor((**v).clone()),
+            Self::Shared(field) => Stored::Shared(field.clone(), Box::new(field.with_field(|field| field.snapshot())?)),
             Self::Patterns(v) => Stored::Patterns((**v).clone()),
             Self::Pattern(v) => Stored::Pattern((**v).clone()),
             Self::Engines(v) => Stored::Engines((**v).clone()),
@@ -586,7 +666,7 @@ impl<'a> Field<'a> {
         })
     }
     pub fn restore(self, previous: Stored, registry: &ContentRegistry) -> Result<(), String> {
-        if previous.restore_requirement_receiver() { return Ok(()); }
+        if previous.restore_shared_receiver(registry)? || previous.restore_requirement_receiver() { return Ok(()); }
         match (self, previous) {
             (Self::F32(v), Stored::F32(p)) => *v = p,
             (Self::Interp(v), Stored::Interp(p)) => *v = p,
@@ -594,6 +674,7 @@ impl<'a> Field<'a> {
             (Self::F32Cell(v), Stored::F32(p)) => v.set(p),
             (Self::F64(v), Stored::F64(p)) => *v = p,
             (Self::I32(v), Stored::I32(p)) => *v = p,
+            (Self::Team(v), Stored::Team(p)) => *v = p,
             (Self::Usize(v) | Self::AttributeId(v), Stored::Usize(p)) => *v = p,
             (Self::OptionalAttributeId(v), Stored::OptionalUsize(p)) => *v = p,
             (Self::Bool(v), Stored::Bool(p)) => *v = p,
@@ -615,6 +696,8 @@ impl<'a> Field<'a> {
             (Self::OptionalColor(v), Stored::OptionalColor(p)) => *v = p,
             (Self::Block(v), Stored::Block(p)) => *v = p,
             (Self::OptionalBlock(v), Stored::OptionalBlock(p)) => *v = p,
+            (Self::Unit(v), Stored::Unit(p)) => *v = p,
+            (Self::OptionalUnit(v), Stored::OptionalUnit(p)) => *v = p,
             (Self::Content(v, _), Stored::Content(p)) => *v = p,
             (Self::MassDriverBoltRef(v), Stored::Content(p)) => *v = p,
             (Self::OptionalContent(v, _), Stored::OptionalContent(p)) => *v = p,
@@ -647,6 +730,12 @@ impl<'a> Field<'a> {
             (Self::RequiredItems(v), Stored::RequiredItems(p)) => *v = p,
             (Self::RequiredLiquids(v), Stored::RequiredLiquids(p)) => *v = p,
             (Self::Weapons(v), Stored::Weapons(p)) => *v = p,
+            (Self::WeaponRef(v), Stored::WeaponRef(p)) => *v = p,
+            (Self::PatternRef(v), Stored::PatternRef(p)) => *v = p,
+            (Self::OptionalPatternRef(v), Stored::OptionalPatternRef(p)) => *v = p,
+            (Self::PatternArray(v), Stored::PatternArray(p)) => *v = p,
+            (Self::BarrelArray(v), Stored::BarrelArray(p)) => *v = p,
+            (Self::WeaponColor(v), Stored::WeaponColor(p)) => *v = p,
             (Self::Patterns(v), Stored::Patterns(p)) => *v = p,
             (Self::Pattern(v), Stored::Pattern(p)) => *v = p,
             (Self::Engines(v), Stored::Engines(p)) => *v = p,
@@ -661,12 +750,26 @@ impl<'a> Field<'a> {
     }
     pub fn assign(self, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
         match self {
+            Self::Shared(field) => return field.with_field(|field| field.assign(value, registry)),
+            Self::WeaponRef(target) => *target = weapon(value, registry)?,
+            Self::PatternRef(target) => *target = super::patch_patterns::construct(value, registry)?.into(),
+            Self::OptionalPatternRef(target) => *target = match value {
+                Jval::Null => None,
+                value => Some(super::patch_patterns::construct(value, registry)?.into()),
+            },
+            Self::PatternArray(target) => *target = PatternArray::from_refs(array(value)?.iter()
+                .map(|value| super::patch_patterns::construct(value, registry).map(PatternRef::from))
+                .collect::<Result<_, _>>()?),
+            Self::BarrelArray(target) => *target = array(value)?.iter().map(|value| number(value).map(|n| n as f32))
+                .collect::<Result<Vec<_>, _>>()?.into(),
+            Self::WeaponColor(target) => *target = color(value)?.into(),
             Self::F32(v) => *v = number(value)? as f32,
             Self::Interp(v) => *v = interpolation(value)?,
             Self::InterpValue(v) => *v = interpolation_value(value)?,
             Self::F32Cell(v) => v.set(number(value)? as f32),
             Self::F64(v) => *v = number(value)?,
             Self::I32(v) => *v = integer(value)?,
+            Self::Team(v) => *v = parse_team(value)?,
             Self::Usize(v) => {
                 *v = usize::try_from(integer(value)?)
                     .map_err(|_| "Negative integer cannot be represented by this typed capacity")?;
@@ -740,6 +843,16 @@ impl<'a> Field<'a> {
                     None
                 } else {
                     Some(registry.block_reference(content(value, ContentType::Block, registry)?))
+                };
+            }
+            Self::Unit(v) => {
+                *v = registry.unit_reference(content(value, ContentType::Unit, registry)?);
+            }
+            Self::OptionalUnit(v) => {
+                *v = if matches!(value, Jval::Null) {
+                    None
+                } else {
+                    Some(registry.unit_reference(content(value, ContentType::Unit, registry)?))
                 };
             }
             Self::Content(v, kind) => *v = content(value, kind, registry)?,
@@ -905,6 +1018,7 @@ impl<'a> Field<'a> {
         Ok(())
     }
     pub fn append(self, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
+        if let Self::Shared(field) = self { return field.with_field(|field| field.append(value, registry)); }
         let values = match value {
             Jval::Array(values) => values.as_slice(),
             value => std::slice::from_ref(value),
@@ -988,6 +1102,16 @@ impl<'a> Field<'a> {
                 entries.extend(added);
                 *target = RequirementArray::from_refs(entries);
             }
+            Self::PatternArray(target) => {
+                let mut entries = target.borrow().to_vec();
+                entries.extend(values.iter().map(|value| super::patch_patterns::construct(value, registry).map(PatternRef::from)).collect::<Result<Vec<_>, _>>()?);
+                *target = PatternArray::from_refs(entries);
+            }
+            Self::BarrelArray(target) => {
+                let mut entries = target.borrow().to_vec();
+                entries.extend(values.iter().map(|value| number(value).map(|n| n as f32)).collect::<Result<Vec<_>, _>>()?);
+                *target = entries.into();
+            }
             Self::Weapons(target) => target.extend(
                 values
                     .iter()
@@ -1012,7 +1136,7 @@ impl<'a> Field<'a> {
     }
 }
 
-fn index(name: &str, length: usize) -> Result<usize, String> {
+pub(super) fn index(name: &str, length: usize) -> Result<usize, String> {
     let index = name
         .parse::<i32>()
         .map_err(|_| format!("Invalid number for array access: '{name}'"))?;
@@ -1170,7 +1294,7 @@ pub(super) fn payload_content(name: &str, registry: &ContentRegistry) -> Result<
     let key = unlockable(name, registry)?;
     match key.content_type {
         ContentType::Block => Ok(PayloadContent::Block(registry.block_reference(key.id))),
-        ContentType::Unit => Ok(PayloadContent::Unit(key.id)),
+        ContentType::Unit => Ok(PayloadContent::Unit(registry.unit_reference(key.id))),
         _ => Ok(PayloadContent::Other(key)),
     }
 }
@@ -1234,19 +1358,19 @@ fn liquid_stack(value: &Jval, registry: &ContentRegistry) -> Result<LiquidStack,
     assign_inline(&mut stack, value, registry)?;
     Ok(stack)
 }
-fn weapon(value: &Jval, registry: &ContentRegistry) -> Result<Weapon, String> {
+fn weapon(value: &Jval, registry: &ContentRegistry) -> Result<WeaponRef, String> {
     weapon_with(value, registry, &mut |field, value| field.assign(value, registry))
 }
 pub(crate) fn weapon_with_assets(
     value: &Jval, registry: &ContentRegistry,
     assets: &mut super::declared_assets::DeclaredReadAssets<'_>, warnings: &mut Vec<String>,
-) -> Result<Weapon, String> {
+) -> Result<WeaponRef, String> {
     weapon_with(value, registry, &mut |field, value| assets.assign(field, value, registry, warnings))
 }
 fn weapon_with(
     value: &Jval, registry: &ContentRegistry,
     assign: &mut impl for<'field> FnMut(Field<'field>, &Jval) -> Result<(), String>,
-) -> Result<Weapon, String> {
+) -> Result<WeaponRef, String> {
     use crate::type_::weapons::{RepairBeamWeapon, PointDefenseWeapon, PointDefenseBulletWeapon};
     let Jval::Object(fields) = value else {
         return Err("Weapon constructor requires an object".into());
@@ -1288,7 +1412,7 @@ fn weapon_with(
     }
     // ContentParser constructs and reads fields only. UnitType.init/load own
     // weapon initialization and region-part loading after all fields are read.
-    Ok(weapon)
+    Ok(weapon.into())
 }
 pub(crate) fn weapon_subtype_field<'a>(
     behavior: &'a mut crate::type_::weapon::WeaponBehavior,
@@ -1307,14 +1431,14 @@ pub(crate) fn weapon_subtype_field<'a>(
             "widthSinMag" => Field::F32(&mut value.width_sin_mag),
             "widthSinScl" => Field::F32(&mut value.width_sin_scl),
             "recentDamageMultiplier" => Field::F32(&mut value.recent_damage_multiplier),
-            "laserColor" => Field::Color(&mut value.laser_color),
-            "laserTopColor" => Field::Color(&mut value.laser_top_color),
-            "healColor" => Field::Color(&mut value.heal_color),
+            "laserColor" => Field::WeaponColor(&mut value.laser_color),
+            "laserTopColor" => Field::WeaponColor(&mut value.laser_top_color),
+            "healColor" => Field::WeaponColor(&mut value.heal_color),
             "healEffect" => Field::EffectName(&mut value.heal_effect),
             _ => return Err(format!("Unknown or not-yet-mapped RepairBeamWeapon field '{name}'")),
         },
         WeaponBehavior::PointDefense(value) => match name {
-            "color" => Field::Color(&mut value.color),
+            "color" => Field::WeaponColor(&mut value.color),
             "beamEffect" => Field::EffectName(&mut value.beam_effect),
             _ => return Err(format!("Unknown or not-yet-mapped PointDefenseWeapon field '{name}'")),
         },
@@ -1532,5 +1656,27 @@ fn read_sound_choice(
         crate::audio::SoundChoice::Random(children.into())
     } else {
         crate::audio::SoundChoice::Named(scalar(value)?)
+    })
+}
+
+impl PatchObject for crate::type_::TeamEntry {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        if name == "team" { return Ok(Field::Team(&mut self.team)); }
+        unlockable_field(&mut self.unlockable, name)
+    }
+}
+
+// ContentParser.classParsers.get(Team.class); shared with reflected DataPatcher fields.
+pub(crate) fn parse_team(value: &Jval) -> Result<crate::TeamId, String> {
+    Ok(match value {
+        Jval::String(name) => crate::game::Team::base_teams().iter()
+            .find(|team| team.name == *name).map(|team| team.id)
+            .ok_or_else(|| format!("Unknown team: {name}"))?,
+        Jval::Number(value) => {
+            let id = value.as_f64().unwrap() as i32;
+            if !(0..256).contains(&id) { return Err(format!("Unknown team: {value}")); }
+            crate::game::Team::get(id).id
+        }
+        value => return Err(format!("Unknown team: {}. Team must either be a string or a number.", value.to_plain())),
     })
 }

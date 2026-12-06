@@ -65,7 +65,7 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
     fn actively_building(&self, reference: &UnitRef) -> bool {
         let unit = self.unit(reference);
         unit.actively_building(
-            self.core.units.unit_type(unit.type_id),
+            self.core.units.resolve_unit_type(unit.type_ref()),
             self.core.world,
             &self.core.frame.state.rules,
             self.core.frame.state.is_editor(),
@@ -73,7 +73,7 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
     }
     fn can_build(&self, reference: &UnitRef) -> bool {
         let unit = self.unit(reference);
-        unit.can_build(self.core.units.unit_type(unit.type_id))
+        unit.can_build(self.core.units.resolve_unit_type(unit.type_ref()))
     }
     fn valid_unit(&self, reference: &UnitRef) -> bool {
         self.unit(reference).is_valid()
@@ -85,9 +85,11 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
             plan.draw_x(self.core.world) - unit.x,
             plan.draw_y(self.core.world) - unit.y,
         );
-        let definition = self.core.units.unit_type_ref(unit.type_id);
         let delta = self.delta;
-        self.unit_mut(reference).look_at(angle, &definition, delta);
+        self.core.units.with_unit_type_mut(
+            self.core.world, reference, self.detached_unit.as_deref_mut(),
+            |unit, definition| unit.look_at(angle, definition, delta),
+        );
     }
     fn check_suppression(&mut self, reference: &BuildingRef) -> bool {
         let building = self.building(reference);
@@ -178,7 +180,6 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
             )
     }
     fn add_team_plan(&mut self, reference: &UnitRef, plan: &BlockPlanRef) {
-        let definition = self.core.units.unit_type_ref(self.unit(reference).type_id);
         let plan = plan.borrow();
         let request = BuildPlan::configured(
             plan.x as i32,
@@ -188,11 +189,17 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
             plan.config.clone(),
         );
         drop(plan);
-        self.core
-            .units
-            .with_unit_ref_mut(self.core.world, reference, |unit, world| {
-                unit.add_build(request, true, &definition, world)
+        if let Some(unit) = self.detached_unit.as_deref_mut()
+            .and_then(|unit| crate::entities::unit_ref::find_in_unit_mut(unit, reference))
+        {
+            let definition = self.core.units.resolve_unit_type(unit.type_ref());
+            unit.add_build(request, true, definition, self.core.world);
+        } else {
+            self.core.units.with_unit_ref_mut_access(self.core.world, reference, |unit, world, units| {
+                let definition = units.resolve_unit_type(unit.type_ref());
+                unit.add_build(request, true, definition, world)
             });
+        }
     }
     fn nearby_units(&self, team: TeamId, x: f32, y: f32, range: f32) -> Vec<UnitRef> {
         self.core
@@ -237,9 +244,9 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
                 let player = self.core.frame.players.player(id);
                 let Some(reference) = player.unit.as_ref() else { return false; };
                 let unit = self.unit(reference);
-                if !unit.can_build(self.core.units.unit_type(unit.type_id)) { return false; }
+                if !unit.can_build(self.core.units.resolve_unit_type(unit.type_ref())) { return false; }
                 if !unit.actively_building(
-                    self.core.units.unit_type(unit.type_id),
+                    self.core.units.resolve_unit_type(unit.type_ref()),
                     self.core.world,
                     &self.core.frame.state.rules,
                     self.core.frame.state.is_editor(),
@@ -268,11 +275,9 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
     }
     fn update_build_logic(&mut self, reference: &UnitRef) -> std::io::Result<()> {
         let mut proxy = self.core.units.block_units.remove(&reference.id()).unwrap();
-        let definition = self.core.units.unit_type_ref(proxy.unit.type_id);
         let headless = self.core.frame.services.headless;
         let client = self.core.frame.services.net.client();
         let result = proxy.unit.update_build_logic(
-            &definition,
             self.core.world,
             self.core.units,
             self.core.combat,

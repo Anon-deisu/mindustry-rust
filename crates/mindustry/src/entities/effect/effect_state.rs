@@ -13,6 +13,7 @@ use crate::{
         light_renderer::{LightRenderer, Lighting},
     },
 };
+use std::{cell::RefCell, collections::BTreeMap};
 
 pub struct EffectState {
     pub id: EntityId,
@@ -57,9 +58,10 @@ impl EffectState {
     }
     pub fn draw(
         &mut self,
-        effect: &Effect,
+        definitions: &mut BTreeMap<i32, Effect>,
         world: &crate::core::World,
         units: &crate::entities::UnitWorld,
+        combat: &crate::entities::CombatWorld,
         assets: &dyn super::EffectRenderAssets,
         draw: &mut DrawList,
         lights: &mut LightRenderer,
@@ -68,9 +70,12 @@ impl EffectState {
         paused: bool,
         animate_shields: bool,
     ) {
+        let effect = &definitions[&self.effect];
+        let clip_updates = RefCell::new(BTreeMap::new());
         let mut container = EffectContainer {
             world,
             units,
+            combat,
             assets,
             id: self.id,
             x: self.position.x,
@@ -82,11 +87,16 @@ impl EffectState {
             data: self.data.clone(),
             definition_data: effect.definition_data.clone(),
             definition: effect,
+            definitions,
+            clip_updates: &clip_updates,
             delta,
             paused,
             animate_shields,
         };
         self.timed.lifetime = effect.render(&mut container, draw, lights, lighting);
+        for (id, clip) in clip_updates.into_inner() {
+            definitions.get_mut(&id).unwrap().clip = clip;
+        }
     }
     pub fn clip_size(&self, effect: &Effect) -> f32 {
         effect.clip

@@ -140,7 +140,7 @@ impl UnitDefinition {
                     Drawf::construct_building(
                         draw,
                         building,
-                        &payload_draw.unit_full_icon(plan.unit),
+                        &payload_draw.unit_full_icon(&plan.unit),
                         Pal::ACCENT,
                         rotation - 90.0,
                         state.unit.progress / plan.time,
@@ -181,7 +181,7 @@ impl UnitDefinition {
                     draw.color.a = 1.0 - state.unit.progress / config.construct_time;
                     sprite(
                         draw,
-                        &payload_draw.unit_full_icon(payload.unit.type_id),
+                        &payload_draw.unit_full_icon(payload.unit.type_ref()),
                         x,
                         y,
                         payload.unit.rotation - 90.0,
@@ -190,7 +190,7 @@ impl UnitDefinition {
                     Drawf::construct_building(
                         draw,
                         building,
-                        &payload_draw.unit_full_icon(config.upgrade(payload.unit.type_id).unwrap()),
+                        &payload_draw.unit_full_icon(&config.upgrade(payload.unit.type_ref()).unwrap()),
                         Pal::ACCENT,
                         payload.unit.rotation - 90.0,
                         state.unit.progress / config.construct_time,
@@ -297,7 +297,7 @@ fn draw_assembler(
         Drawf::construct_building(
             draw,
             building,
-            &payload_draw.unit_full_icon(config.drone_type),
+            &payload_draw.unit_full_icon(&config.drone_type),
             Pal::ACCENT,
             0.0,
             state.drone_progress,
@@ -308,8 +308,8 @@ fn draw_assembler(
     }
     let spawn = config.spawn_position(block, building);
     let plan = state.plan(config);
-    let unit_type = units.unit_type(plan.unit);
-    let icon = payload_draw.unit_full_icon(plan.unit);
+    let unit_type = units.resolve_unit_type(&plan.unit);
+    let icon = payload_draw.unit_full_icon(&plan.unit);
 
     draw.z = Layer::BLOCK_BUILDING;
     draw.color = Pal::ACCENT;
@@ -343,7 +343,7 @@ fn draw_assembler(
         if !ai.in_position(unit) {
             continue;
         }
-        let beam_offset = units.unit_type(unit.type_id).build_beam_offset;
+        let beam_offset = units.resolve_unit_type(unit.type_ref()).build_beam_offset;
         Drawf::build_beam(
             draw,
             unit.x + Mathf::cos_deg(unit.rotation) * beam_offset,

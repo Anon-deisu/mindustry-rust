@@ -59,6 +59,10 @@ pub(super) fn position(e: &EffectContainer) -> Option<Vec2> {
                 let unit = e.units.resolve_ref(e.world, reference, None);
                 Some(Vec2::new(unit.x, unit.y))
             }
+            crate::logic::LogicObject::Bullet(reference) => {
+                let bullet = e.combat.captured_bullet_ref(reference);
+                Some(Vec2::new(bullet.x, bullet.y))
+            }
             crate::logic::LogicObject::Building(reference) => {
                 let build = e.world.resolve_building_ref(e.units, reference, None);
                 Some(Vec2::new(build.x, build.y))

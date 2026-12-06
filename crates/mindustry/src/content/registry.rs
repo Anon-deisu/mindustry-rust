@@ -4,7 +4,7 @@ use crate::{
     ContentId,
     ctype::{ContentKey, ContentRef, ContentType, ContentValue},
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DuplicateContentName(pub String);
@@ -27,6 +27,10 @@ pub struct ContentRegistry {
     current_mod: Option<String>,
     last_added: Option<ContentKey>,
     block_membership: Vec<ContentRef>,
+    unit_membership: BTreeMap<ContentId, ContentRef>,
+    unit_builtins: BTreeMap<ContentId, ContentRef>,
+    weather_membership: Vec<ContentRef>,
+    team_entry_membership: Vec<ContentRef>,
 }
 impl Default for ContentRegistry {
     fn default() -> Self {
@@ -42,6 +46,10 @@ impl ContentRegistry {
             current_mod: None,
             last_added: None,
             block_membership: Vec::new(),
+            unit_membership: BTreeMap::new(),
+            unit_builtins: BTreeMap::new(),
+            weather_membership: Vec::new(),
+            team_entry_membership: Vec::new(),
         }
     }
     pub fn set_current_mod(&mut self, name: Option<String>) {
@@ -70,9 +78,9 @@ impl ContentRegistry {
         };
         self.names[index].push(name.to_owned());
         self.ids[index].insert(name.to_owned(), id);
-        // A Block's body has not been constructed at this ordinal reservation
-        // boundary. bind_block publishes that actual object's global-name value.
-        if kind != ContentType::Block {
+        // Block and UnitType bodies are not constructed at ordinal reservation.
+        // Their bind methods publish the actual original object's name entry.
+        if !matches!(kind, ContentType::Block | ContentType::Unit | ContentType::Weather | ContentType::Team) {
             self.all_names.insert(name.to_owned(), ContentValue::Other(key));
         }
         self.last_added = Some(key);
@@ -88,8 +96,51 @@ impl ContentRegistry {
         self.all_names.insert(name, ContentValue::Block(reference.clone()));
         self.block_membership.push(reference);
     }
+    pub fn bind_team_entry(&mut self, reference: ContentRef) {
+        let name = self.names[ContentType::Team as usize][reference.id() as usize].clone();
+        self.all_names.insert(name, ContentValue::TeamEntry(reference.clone()));
+        self.team_entry_membership.push(reference);
+    }
+    pub fn team_entry_reference(&self, id: ContentId) -> ContentRef {
+        self.team_entry_membership[id as usize].clone()
+    }
     pub fn block_reference(&self, id: ContentId) -> ContentRef {
         self.block_membership[id as usize].clone()
+    }
+    /// Publishes an original UnitType after construction, including definitions
+    /// whose reserved ordinal precedes other declarations that were bound first.
+    pub fn bind_unit(&mut self, reference: ContentRef) {
+        let name = self.names[ContentType::Unit as usize][reference.id() as usize].clone();
+        self.all_names.insert(name, ContentValue::Unit(reference.clone()));
+        self.unit_membership.insert(reference.id(), reference);
+    }
+    /// Called only for the actual assigned UnitTypes static fields during base load.
+    pub fn bind_builtin_unit(&mut self, reference: ContentRef) {
+        self.unit_builtins.insert(reference.id(), reference.clone());
+        self.bind_unit(reference);
+    }
+    pub fn unit_builtin_reference(&self, id: ContentId) -> ContentRef {
+        self.unit_builtins[&id].clone()
+    }
+    /// Source static fields are null before their declaration is initialized.
+    pub fn try_unit_builtin_reference(&self, id: ContentId) -> Option<ContentRef> {
+        self.unit_builtins.get(&id).cloned()
+    }
+    pub fn unit_reference(&self, id: ContentId) -> ContentRef {
+        self.unit_membership[&id].clone()
+    }
+    /// Reads the original final name even after this registry has been rolled back.
+    pub fn unit_name<'a>(&self, reference: &'a ContentRef) -> &'a str {
+        reference.declared_name()
+    }
+    /// Publishes the one declared Weather object, retaining that identity in nameMap.
+    pub fn bind_weather(&mut self, reference: ContentRef) {
+        let name = self.names[ContentType::Weather as usize][reference.id() as usize].clone();
+        self.all_names.insert(name, ContentValue::Weather(reference.clone()));
+        self.weather_membership.push(reference);
+    }
+    pub fn weather_reference(&self, id: ContentId) -> ContentRef {
+        self.weather_membership[id as usize].clone()
     }
     pub fn name(&self, kind: ContentType, id: ContentId) -> Option<&str> {
         self.names[kind as usize]
@@ -101,7 +152,7 @@ impl ContentRegistry {
         self.all_names.get(name).map(ContentValue::key)
     }
     /// The actual global-name entry survives removeLast exactly as in Java.
-    /// A retired Block remains the same object even if its ordinal is reused.
+    /// A retired Block or UnitType remains the same object after ordinal reuse.
     pub fn by_name_value(&self, name: &str) -> Option<ContentValue> {
         self.all_names.get(name).cloned()
     }
@@ -124,6 +175,19 @@ impl ContentRegistry {
                     && self.block_membership.len() == key.id as usize + 1
                 {
                     self.block_membership.pop();
+                }
+                if key.content_type == ContentType::Unit {
+                    self.unit_membership.remove(&key.id);
+                }
+                if key.content_type == ContentType::Weather
+                    && self.weather_membership.len() == key.id as usize + 1
+                {
+                    self.weather_membership.pop();
+                }
+                if key.content_type == ContentType::Team
+                    && self.team_entry_membership.len() == key.id as usize + 1
+                {
+                    self.team_entry_membership.pop();
                 }
                 // The Java nameMap intentionally retains the last global-name entry.
             }

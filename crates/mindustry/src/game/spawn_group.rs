@@ -1,12 +1,15 @@
 // Source: core/src/mindustry/game/SpawnGroup.java
 use crate::{
-    ContentId, TeamId, TilePosition, content::ContentRegistry, ctype::ContentType, type_::ItemStack,
+    ContentId, TeamId, TilePosition, content::{ContentRegistry, UnitTypes}, ctype::{ContentRef, ContentType}, type_::ItemStack,
 };
 use serde_json::{Map, Value};
+use std::{cell::RefCell, rc::Rc};
+use crate::world::consumers::RequirementRef;
 
 #[derive(Clone, Debug)]
 pub struct SpawnGroup {
-    pub unit_type: ContentId,
+    /// The original nullable UnitType field. A copied group owns a new field slot.
+    pub unit_type: RefCell<Option<ContentRef>>,
     pub end: i32,
     pub begin: i32,
     pub spacing: i32,
@@ -16,16 +19,18 @@ pub struct SpawnGroup {
     pub shield_scaling: f32,
     pub unit_amount: i32,
     pub spawn: TilePosition,
-    pub payloads: Option<Vec<ContentId>>,
+    /// SpawnGroup.copy is shallow: the optional original Seq remains shared.
+    pub payloads: Option<Rc<RefCell<Vec<Option<ContentRef>>>>>,
     pub effect: Option<ContentId>,
-    pub items: Option<ItemStack>,
+    pub items: Option<RequirementRef<ItemStack>>,
     pub team: Option<TeamId>,
 }
 
-impl Default for SpawnGroup {
-    fn default() -> Self {
+impl SpawnGroup {
+    pub const NEVER: i32 = i32::MAX;
+    pub fn new(unit_type: Option<ContentRef>) -> Self {
         Self {
-            unit_type: 0,
+            unit_type: RefCell::new(unit_type),
             end: Self::NEVER,
             begin: 0,
             spacing: 1,
@@ -41,15 +46,11 @@ impl Default for SpawnGroup {
             team: None,
         }
     }
-}
-
-impl SpawnGroup {
-    pub const NEVER: i32 = i32::MAX;
-    pub fn new(unit_type: ContentId) -> Self {
-        Self {
-            unit_type,
-            ..Self::default()
-        }
+    pub fn unit_type_ref(&self) -> Option<ContentRef> {
+        self.unit_type.borrow().clone()
+    }
+    pub fn set_unit_type(&self, unit_type: Option<ContentRef>) {
+        self.unit_type.replace(unit_type);
     }
     pub fn can_spawn(&self, position: TilePosition) -> bool {
         self.spawn == -1 || self.spawn == position
@@ -74,67 +75,14 @@ impl SpawnGroup {
             value.max(0.0)
         }
     }
-    pub fn create_unit(
-        &self,
-        units: &mut crate::entities::unit_world::UnitWorld,
-        team: TeamId,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        wave: i32,
-        context: &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
-        customize: &mut dyn FnMut(
-            &mut crate::entities::unit_world::UnitWorld,
-            &crate::entities::UnitRef,
-            &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
-        ) -> std::io::Result<()>,
-    ) -> std::io::Result<crate::EntityId> {
-        create_from(
-            GroupSource::Independent(self),
-            units,
-            team,
-            x,
-            y,
-            rotation,
-            wave,
-            context,
-            customize,
-        )
-    }
-    /// Wave callbacks may modify canonical Rules; fields after spawn are read after those callbacks.
-    pub fn create_registered_unit(
-        index: usize,
-        units: &mut crate::entities::UnitWorld,
-        team: TeamId,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        wave: i32,
-        context: &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
-        customize: &mut dyn FnMut(
-            &mut crate::entities::UnitWorld,
-            &crate::entities::UnitRef,
-            &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
-        ) -> std::io::Result<()>,
-    ) -> std::io::Result<crate::EntityId> {
-        create_from(
-            GroupSource::Registered(index),
-            units,
-            team,
-            x,
-            y,
-            rotation,
-            wave,
-            context,
-            customize,
-        )
-    }
     pub fn to_json(&self, registry: &ContentRegistry) -> Result<Value, String> {
+        // SpawnGroup.write mutates the original field, not only the serialized value.
+        if self.unit_type.borrow().is_none() {
+            self.set_unit_type(Some(registry.unit_builtin_reference(UnitTypes::DAGGER)));
+        }
+        let unit_type = self.unit_type_ref().unwrap();
         let mut out = Map::new();
-        out.insert(
-            "type".into(),
-            content_name(registry, ContentType::Unit, self.unit_type)?.into(),
-        );
+        out.insert("type".into(), registry.unit_name(&unit_type).into());
         for (name, value, default) in [
             ("begin", self.begin, 0),
             ("end", self.end, Self::NEVER),
@@ -166,21 +114,21 @@ impl SpawnGroup {
             );
         }
         if let Some(payloads) = &self.payloads {
+            let payloads = payloads.borrow();
             if !payloads.is_empty() {
                 out.insert(
                     "payloads".into(),
                     Value::Array(
                         payloads
                             .iter()
-                            .map(|&id| {
-                                content_name(registry, ContentType::Unit, id).map(Value::from)
-                            })
-                            .collect::<Result<_, _>>()?,
+                            .map(|reference| Value::from(registry.unit_name(reference.as_ref().unwrap())))
+                            .collect(),
                     ),
                 );
             }
         }
-        if let Some(items) = self.items {
+        if let Some(items) = &self.items {
+            let items = items.borrow();
             if items.amount > 0 {
                 out.insert("items".into(), items.to_json(registry)?);
             }
@@ -195,14 +143,20 @@ impl SpawnGroup {
     pub fn from_json_with_units(
         value: &Value,
         registry: &ContentRegistry,
-        mut resolve_unit: impl FnMut(&str) -> Option<ContentId>,
+        mut resolve_unit: impl FnMut(&str) -> Option<ContentRef>,
     ) -> Result<Self, String> {
         let object = value.as_object().ok_or("SpawnGroup must be an object")?;
-        let mut out = Self::default();
-        let unit_name = read::<String>(object, "type", "dagger".into())?;
-        out.unit_type = resolve_unit(&unit_name)
-            .or_else(|| registry.id(ContentType::Unit, "dagger"))
-            .ok_or("Unit registry has no dagger")?;
+        // JsonValue.getString(name, default) uses its default for null/non-values.
+        let unit_name = match object.get("type") {
+            Some(Value::String(name)) => name.clone(),
+            Some(Value::Number(number)) => number.to_string(),
+            Some(Value::Bool(value)) => value.to_string(),
+            None | Some(Value::Null | Value::Array(_) | Value::Object(_)) => "dagger".into(),
+        };
+        let unit_type = resolve_unit(&unit_name).unwrap_or_else(|| {
+            registry.unit_builtin_reference(UnitTypes::DAGGER)
+        });
+        let mut out = Self::new(Some(unit_type));
         out.begin = read(object, "begin", 0)?;
         out.end = read(object, "end", Self::NEVER)?;
         out.spacing = read(object, "spacing", 1)?;
@@ -213,17 +167,25 @@ impl SpawnGroup {
         out.unit_amount = read(object, "amount", 1)?;
         out.spawn = read(object, "spawn", -1)?;
         if let Some(payloads) = object.get("payloads") {
-            let names: Vec<String> =
-                serde_json::from_value(payloads.clone()).map_err(|e| e.to_string())?;
-            out.payloads = Some(
+            let names = payloads.as_array().ok_or("SpawnGroup payloads must be an array")?
+                .iter().map(|value| match value {
+                    Value::Null => Ok(None),
+                    Value::String(name) => Ok(Some(name.clone())),
+                    Value::Number(number) => Ok(Some(number.to_string())),
+                    Value::Bool(value) => Ok(Some(value.to_string())),
+                    Value::Array(_) | Value::Object(_) => Err("SpawnGroup payload entry is not a String"),
+                }).collect::<Result<Vec<_>, _>>()?;
+            out.payloads = Some(Rc::new(RefCell::new(
                 names
                     .iter()
+                    .filter_map(|name| name.as_deref())
                     .filter_map(|name| registry.id(ContentType::Unit, name))
+                    .map(|id| Some(registry.unit_reference(id)))
                     .collect(),
-            );
+            )));
         }
         if let Some(items) = object.get("items") {
-            out.items = Some(ItemStack::from_json(items, registry)?);
+            out.items = Some(RequirementRef::new(ItemStack::from_json(items, registry)?));
         }
         if let Some(team) = object.get("team") {
             let id: i32 = serde_json::from_value(team.clone()).map_err(|e| e.to_string())?;
@@ -240,6 +202,13 @@ impl SpawnGroup {
     }
     /// Source: io/versions/LegacyIO.java unitMap and SpawnGroup.read internal-unit filter.
     pub fn from_json_runtime(value: &Value, registry: &ContentRegistry, units: &crate::entities::UnitWorld) -> Result<Self, String> {
+        Self::from_json(value, registry, &|reference| units.resolve_unit_type(reference).internal)
+    }
+    pub fn from_json(
+        value: &Value,
+        registry: &ContentRegistry,
+        unit_internal: &dyn Fn(&ContentRef) -> bool,
+    ) -> Result<Self, String> {
         Self::from_json_with_units(value, registry, |name| {
             let name = match name {
                 "titan" => "mace", "chaos-array" => "scepter", "eradicator" => "reign",
@@ -247,29 +216,73 @@ impl SpawnGroup {
                 "revenant" => "zenith", "lich" => "antumbra", "reaper" => "eclipse",
                 "draug" => "mono", "phantom" | "spirit" => "poly", name => name,
             };
-            registry.id(ContentType::Unit, name).filter(|&id| !units.unit_type(id).internal)
+            registry.id(ContentType::Unit, name)
+                .map(|id| registry.unit_reference(id))
+                .filter(|reference| !unit_internal(reference))
         })
-    }
-    pub fn from_json(value: &Value, registry: &ContentRegistry) -> Result<Self, String> {
-        Self::from_json_with_units(value, registry, |name| registry.id(ContentType::Unit, name))
     }
 }
 
-enum GroupSource<'a> {
-    Independent(&'a SpawnGroup),
-    Registered(usize),
-}
-impl GroupSource<'_> {
-    fn get<'a>(&'a self, state: &'a super::GameState) -> &'a SpawnGroup {
-        match self {
-            Self::Independent(group) => group,
-            Self::Registered(index) => &state.rules.spawns[*index],
-        }
+/// One original SpawnGroup allocation. Cloning a reference does not copy its fields.
+#[derive(Clone, Debug)]
+pub struct SpawnGroupRef(Rc<RefCell<SpawnGroup>>);
+impl SpawnGroupRef {
+    pub fn new(group: SpawnGroup) -> Self { Self(Rc::new(RefCell::new(group))) }
+    pub fn borrow(&self) -> std::cell::Ref<'_, SpawnGroup> { self.0.borrow() }
+    pub fn borrow_mut(&self) -> std::cell::RefMut<'_, SpawnGroup> { self.0.borrow_mut() }
+    /// SpawnGroup.copy creates a new receiver and shallow-copies object-valued fields.
+    pub fn copy(&self) -> Self { Self::new(self.borrow().clone()) }
+    pub fn ptr_eq(&self, other: &Self) -> bool { Rc::ptr_eq(&self.0, &other.0) }
+    pub fn allocation_id(&self) -> usize { Rc::as_ptr(&self.0) as usize }
+    pub fn reference_count(&self) -> usize { Rc::strong_count(&self.0) }
+    pub fn unit_type_ref(&self) -> Option<ContentRef> { self.borrow().unit_type_ref() }
+    pub fn set_unit_type(&self, value: Option<ContentRef>) { self.borrow().set_unit_type(value); }
+    pub fn get_spawned(&self, wave: i32) -> i32 { self.borrow_mut().get_spawned(wave) }
+    pub fn get_shield(&self, wave: i32) -> f32 { self.borrow().get_shield(wave) }
+    pub fn can_spawn(&self, position: TilePosition) -> bool { self.borrow().can_spawn(position) }
+    pub fn to_json(&self, registry: &ContentRegistry) -> Result<Value, String> {
+        self.borrow().to_json(registry)
+    }
+    pub fn create_unit(
+        &self,
+        units: &mut crate::entities::unit_world::UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        wave: i32,
+        context: &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
+        customize: &mut dyn FnMut(
+            &mut crate::entities::unit_world::UnitWorld,
+            &mut crate::entities::CombatWorld,
+            &crate::entities::UnitRef,
+            &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
+        ) -> std::io::Result<()>,
+    ) -> std::io::Result<crate::EntityId> {
+        create_from(
+            self,
+            units,
+            combat,
+            team,
+            x,
+            y,
+            rotation,
+            wave,
+            context,
+            customize,
+        )
     }
 }
+impl PartialEq for SpawnGroupRef {
+    fn eq(&self, other: &Self) -> bool { self.ptr_eq(other) }
+}
+impl Eq for SpawnGroupRef {}
+
 fn create_from(
-    source: GroupSource<'_>,
+    source: &SpawnGroupRef,
     units: &mut crate::entities::UnitWorld,
+    combat: &mut crate::entities::CombatWorld,
     team: TeamId,
     x: f32,
     y: f32,
@@ -278,6 +291,7 @@ fn create_from(
     context: &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
     customize: &mut dyn FnMut(
         &mut crate::entities::UnitWorld,
+        &mut crate::entities::CombatWorld,
         &crate::entities::UnitRef,
         &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
     ) -> std::io::Result<()>,
@@ -288,10 +302,10 @@ fn create_from(
         type_::UnitEntityKind,
         world::blocks::payloads::{Payload, UnitPayload},
     };
-    let unit_type = source.get(context.frame.state).unit_type;
+    let unit_type = source.unit_type_ref().unwrap();
     let mut reference = None;
-    units.spawn_with(
-        unit_type,
+    units.spawn_with_type_ref(
+        &unit_type,
         team,
         x,
         y,
@@ -301,24 +315,30 @@ fn create_from(
             if reference.is_none() {
                 reference = Some(unit.clone());
             }
-            customize(units, unit, context)
+            customize(units, combat, unit, context)
         },
     )?;
     let reference = reference.unwrap();
-    if let Some(effect) = source.get(context.frame.state).effect {
+    let effect = source.borrow().effect;
+    if let Some(effect) = effect {
         let wave_team = context.frame.state.rules.wave_team;
-        units.apply_status_ref(context.world, &reference, effect, 999999.0, wave_team, None, context.frame);
+        units.apply_status_ref(context.world, combat, &reference, effect, 999999.0, wave_team, None, context.frame)?;
     }
-    if let Some(items) = source.get(context.frame.state).items {
-        let def = units.unit_type_ref(units.resolve_ref(context.world, &reference, None).type_id);
-        units
-            .resolve_ref_mut(context.world, &reference, None)
-            .add_item(items.item, items.amount, &def);
+    let items = source.borrow().items.clone();
+    if let Some(items) = items {
+        let (item, amount) = {
+            let items = items.borrow();
+            (items.item, items.amount)
+        };
+        units.with_unit_ref_mut_access(context.world, &reference, |unit, _, units| {
+            let def = units.resolve_unit_type(unit.type_ref());
+            unit.add_item(item, amount, def);
+        });
     }
     units
         .resolve_ref_mut(context.world, &reference, None)
         .shield_comp
-        .shield = source.get(context.frame.state).get_shield(wave);
+        .shield = source.get_shield(wave);
     let is_payload = matches!(
         units
             .resolve_ref(context.world, &reference, None)
@@ -326,20 +346,22 @@ fn create_from(
         UnitEntityKind::Payload | UnitEntityKind::BuildingTetherPayload
     );
     if is_payload {
+        // Java's enhanced for captures this Seq once; callbacks may mutate that
+        // same Seq, but replacing the group's field does not replace the iterator.
+        let payloads = source.borrow().payloads.clone();
         let mut index = 0;
-        loop {
-            let payload = source
-                .get(context.frame.state)
-                .payloads
-                .as_ref()
-                .and_then(|payloads| payloads.get(index))
-                .copied();
+        while let Some(payloads) = &payloads {
+            let payload = payloads.borrow().get(index).cloned();
             let Some(payload) = payload else {
                 break;
             };
+            index += 1;
+            let Some(payload) = payload else {
+                continue;
+            };
             let team = units.resolve_ref(context.world, &reference, None).team;
             let DetachedUnit { unit, controller } =
-                units.create_detached(payload, team, &context.frame.state.rules, context.world)?;
+                units.create_detached_ref(&payload, team, &context.frame.state.rules, context.world)?;
             let child = unit.unit_ref();
             let (id, x, y) = (unit.id, unit.x, unit.y);
             let mut payload = UnitPayload::new(unit);
@@ -378,7 +400,6 @@ fn create_from(
                 None,
                 None,
             )?;
-            index += 1;
         }
     }
     Ok(reference.id())
@@ -416,9 +437,13 @@ impl PartialEq for SpawnGroup {
             && float_equal(self.shields, other.shields)
             && float_equal(self.shield_scaling, other.shield_scaling)
             && self.unit_amount == other.unit_amount
-            && self.unit_type == other.unit_type
+            && *self.unit_type.borrow() == *other.unit_type.borrow()
             && self.effect == other.effect
-            && self.items == other.items
+            && match (&self.items, &other.items) {
+                (None, None) => true,
+                (Some(a), Some(b)) => *a.borrow() == *b.borrow(),
+                _ => false,
+            }
     }
 }
 impl Eq for SpawnGroup {}

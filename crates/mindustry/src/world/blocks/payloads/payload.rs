@@ -36,7 +36,7 @@ impl Payload {
             }
             Self::Unit(payload) => PayloadRequirements::Unit(
                 source
-                    .unit_type(payload.unit.type_id)
+                    .unit_type(payload.unit.type_ref())
                     .get_total_requirements(source),
             ),
         }
@@ -49,7 +49,7 @@ impl Payload {
         match self {
             Self::Build(payload) => world.resolve_block(&payload.build.block).build_time,
             Self::Unit(payload) => source
-                .unit_type(payload.unit.type_id)
+                .unit_type(payload.unit.type_ref())
                 .get_build_time(source),
         }
     }
@@ -344,12 +344,12 @@ impl Payload {
     }
     pub fn content_id(&self) -> ContentId {
         match self {
-            Self::Unit(p) => p.unit.type_id,
+            Self::Unit(p) => p.unit.type_id(),
             Self::Build(p) => p.build.block.id(),
         }
     }
     pub fn content_equals(&self, other: &Self) -> bool {
-        matches!((self,other),(Self::Unit(a),Self::Unit(b))if a.unit.type_id==b.unit.type_id)
+        matches!((self,other),(Self::Unit(a),Self::Unit(b))if a.unit.type_ref()==b.unit.type_ref())
             || matches!((self,other),(Self::Build(a),Self::Build(b))if a.build.block==b.build.block)
     }
 }

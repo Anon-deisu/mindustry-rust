@@ -85,7 +85,7 @@ pub(crate) enum PayloadAcceptance {
     },
     CannotUpgrade {
         receiver: crate::world::BuildingRef,
-        upgrade: ContentId,
+        upgrade: ContentRef,
     },
 }
 impl PayloadSlot {
@@ -256,7 +256,6 @@ impl PayloadRuntime {
         units: &UnitWorld,
         receiver: &crate::world::BuildingRef,
         unit: &mut Unit,
-        unit_type: &UnitType,
     ) {
         let building = super::update::resolve_payload_build(world, units, receiver, Some(unit));
         let Some(definition) = world.payloads.definitions.get(&building.block.object_id()) else {
@@ -274,6 +273,7 @@ impl PayloadRuntime {
                 .unit_movement(block, building, world.resolve_block(&building.block), unit.mass())
         };
         if let Some(movement) = movement {
+            let unit_type = units.resolve_unit_type(unit.type_ref());
             unit.move_by(unit_type, world, movement.x, movement.y);
         }
     }
@@ -398,13 +398,15 @@ impl PayloadRuntime {
             }
             PayloadState::Loader(state) => state.should_consume(),
             PayloadState::Unloader(state) => state.loader.should_consume(),
-            PayloadState::Units(state) => {
-                let PayloadDefinition::Units(config) =
-                    &*self.definitions[&building.block.object_id()].borrow()
-                else {
-                    unreachable!()
-                };
-                config.should_consume(state, world, building, units, game)
+            PayloadState::Units(unit_state) => {
+                use crate::world::blocks::units::UnitState;
+                match unit_state {
+                    UnitState::Factory(state) => state.should_consume(building, &game.rules, game.tick),
+                    UnitState::Reconstructor(state) => state.should_consume(building, &game.rules, game.tick),
+                    UnitState::Assembler(assembler) => assembler.should_consume(
+                        &self.definitions[&building.block.object_id()], world, state, building, units, game),
+                    UnitState::AssemblerModule(_) => building.should_consume(),
+                }
             }
             PayloadState::Extra(state) => {
                 let PayloadDefinition::Extra(config) =
@@ -713,7 +715,7 @@ impl World {
                 };
                 return Ok(PayloadAcceptance::Complete(state.accept_payload(
                     config,
-                    &super::PayloadContent::Unit(unit.type_id),
+                    &super::PayloadContent::Unit(unit.type_ref().clone()),
                 )));
             }
         }
@@ -789,7 +791,7 @@ impl World {
             };
             Ok(PayloadAcceptance::CannotUpgrade {
                 receiver: receiver.clone(),
-                upgrade: config.upgrade(unit.type_id).unwrap(),
+                upgrade: config.upgrade(unit.type_ref()).unwrap(),
             })
         } else {
             Ok(PayloadAcceptance::Complete(accepted))
@@ -1228,7 +1230,7 @@ impl World {
             return Ok((
                 PayloadAcceptance::CannotUpgrade {
                     receiver: receiver.clone(),
-                    upgrade: config.upgrade(payload.unit.type_id).unwrap(),
+                    upgrade: config.upgrade(payload.unit.type_ref()).unwrap(),
                 },
                 overlay,
             ));
@@ -1273,12 +1275,12 @@ impl World {
                 );
                 (
                     crate::world::blocks::units::Reconstructor::can_accept_target(
-                        *upgrade,
+                        upgrade,
                         building.team,
                         units,
                         game,
                     ),
-                    game.rules.is_unit_banned(*upgrade),
+                    game.rules.is_unit_banned(upgrade),
                 )
             }
         }
@@ -1415,6 +1417,70 @@ impl World {
             _ => unreachable!("payload state matches its registered block"),
         }
         Ok(())
+    }
+    /// BuildingComp.handleUnitPayload's grabber and the concrete
+    /// onControlSelect continuation, separated by Fx.unitDrop on the same unit.
+    pub fn control_select_unit_payload_ref(
+        &mut self,
+        receiver: &crate::world::BuildingRef,
+        payload: Payload,
+        source_position: (f32, f32),
+        units: &mut UnitWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) -> Result<(), PayloadRuntimeError> {
+        use crate::world::building_ref::{BuildingRefTarget, with_building_ref};
+        let unit = match &payload {
+            Payload::Unit(payload) => payload.unit.unit_ref(),
+            _ => unreachable!("BuildingComp.handleUnitPayload creates a UnitPayload"),
+        };
+        with_building_ref(self, units, receiver, |target, world, _| {
+            match target {
+                BuildingRefTarget::Live(id) => {
+                    world.payloads.states.get_mut(&id).unwrap().put(payload);
+                }
+                BuildingRefTarget::Payload(receiver) => {
+                    receiver.payloads.as_mut().unwrap().put(payload);
+                }
+            }
+        });
+        let (x, y) = {
+            let unit = units.resolve_ref(self, &unit, None);
+            (unit.x, unit.y)
+        };
+        frame.emit_plain_effect(
+            &self.timers, "unitDrop", x, y, 0.0,
+            crate::arc::graphics::Color::WHITE,
+        );
+        let rotation = units.resolve_ref(self, &unit, None).rotation;
+        with_building_ref(self, units, receiver, |target, world, _| {
+            match target {
+                BuildingRefTarget::Live(id) => {
+                    let building = &world.buildings[&id];
+                    let definition = world.payloads.definitions
+                        .get(&building.block.object_id())
+                        .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))?;
+                    finish_control_select_unit_payload_state(
+                        &definition.borrow(), building,
+                        world.blocks.resolve(&building.block),
+                        world.payloads.states.get_mut(&id).unwrap(),
+                        source_position, rotation,
+                    );
+                }
+                BuildingRefTarget::Payload(receiver) => {
+                    let building = &receiver.build;
+                    let definition = world.payloads.definitions
+                        .get(&building.block.object_id())
+                        .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))?;
+                    finish_control_select_unit_payload_state(
+                        &definition.borrow(), building,
+                        world.blocks.resolve(&building.block),
+                        receiver.payloads.as_mut().unwrap(),
+                        source_position, rotation,
+                    );
+                }
+            }
+            Ok(())
+        })
     }
     pub fn handle_unit_payload_ref(
         &mut self,
@@ -1671,6 +1737,33 @@ fn handle_payload_state(
             state.check_match(block);
         }
         _ => unreachable!("payload state matches its registered block"),
+    }
+}
+fn finish_control_select_unit_payload_state(
+    definition: &PayloadDefinition,
+    building: &Building,
+    base: &Block,
+    state: &mut PayloadState,
+    source_position: (f32, f32),
+    rotation: f32,
+) {
+    let finish = |state: &mut PayloadBlockState| {
+        state.finish_unit_payload(building, base, source_position, rotation);
+    };
+    match (definition, state) {
+        (PayloadDefinition::Extra(_), PayloadState::Extra(state)) => finish(state.base_mut()),
+        (PayloadDefinition::Units(_), PayloadState::Units(state)) => finish(state.base_mut()),
+        (PayloadDefinition::Block(_), PayloadState::Block(state)) => finish(state),
+        (PayloadDefinition::Void(_), PayloadState::Void(state)) => finish(state),
+        (PayloadDefinition::Constructor(_) | PayloadDefinition::SingleBlockProducer(_), PayloadState::Producer(state)) => finish(&mut state.payload),
+        (PayloadDefinition::Loader(_), PayloadState::Loader(state)) => finish(&mut state.base),
+        (PayloadDefinition::Unloader(_), PayloadState::Unloader(state)) => finish(&mut state.loader.base),
+        (PayloadDefinition::Conveyor(_), PayloadState::Conveyor(_)) => {}
+        (PayloadDefinition::Router(block), PayloadState::Router(state)) => {
+            state.rec_dir = building.rotation;
+            state.check_match(block);
+        }
+        _ => unreachable!("payload state matches its registered control-select block"),
     }
 }
 fn handle_unit_payload_state(

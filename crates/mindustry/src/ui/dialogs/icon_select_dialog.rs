@@ -2,7 +2,7 @@
 // Source: core/src/mindustry/Vars.java (accessibleIcons/defaultContentIcons)
 use super::{database_context::DatabaseContext, network_widgets::DialogFrame};
 use crate::{
-    ctype::{ContentKey, ContentType},
+    ctype::{ContentKey, ContentType, ContentValue},
     graphics::{
         Pal,
         draw::{DrawList, FontKind, align},
@@ -24,11 +24,11 @@ pub const DEFAULT_CONTENT_ICONS: &[ContentType] = &[
     ContentType::Status,
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Icon {
     Empty,
     Regular(&'static str),
-    Content(ContentKey),
+    Content(ContentValue),
 }
 struct Cell {
     icon: Icon,
@@ -124,15 +124,16 @@ impl IconSelectDialog {
                     content_type,
                     id: id as crate::ContentId,
                 };
-                if !context.hidden(key)
+                let value = context.bind(key);
+                if !context.hidden_value(&value)
                     && (self.allow_locked
-                        || context.content(key).unlocked_rules(
+                        || context.content_value(&value).unlocked_rules(
                             context.logic.network_client,
                             &context.logic.state.rules.researched,
                         ))
                 {
                     self.cells.push(Cell {
-                        icon: Icon::Content(key),
+                        icon: Icon::Content(value),
                         column,
                         top,
                     });
@@ -215,12 +216,12 @@ impl IconSelectDialog {
                         if index == self.cells.len() {
                             self.hide();
                         } else {
-                            let value = match self.cells[index].icon {
+                            let value = match &self.cells[index].icon {
                                 Icon::Empty => 0,
                                 Icon::Regular(name) => icon_code(name).unwrap() as i32,
                                 // Fonts.getUnicode explicitly returns 0 for an unmapped content name.
-                                Icon::Content(key) => icons
-                                    .unicode(&context.content(key).name)
+                                Icon::Content(value) => icons
+                                    .unicode(&context.content_value(value).name)
                                     .map_or(0, |c| c as i32),
                             };
                             self.hide();
@@ -288,21 +289,23 @@ impl IconSelectDialog {
                 background.draw(list, b, self.frame.scale, 1.0);
             }
             list.color = WHITE;
-            match cell.icon {
-                Icon::Empty | Icon::Regular(_) => {
-                    let name = match cell.icon {
-                        Icon::Empty => "none",
-                        Icon::Regular(name) => name,
-                        _ => unreachable!(),
-                    };
+            match &cell.icon {
+                Icon::Empty => {
+                    crate::ui::icon_draw::centered(
+                        list,
+                        icon_code("none").unwrap(),
+                        [b.x + b.width / 2.0, b.y + b.height / 2.0],
+                    );
+                }
+                Icon::Regular(name) => {
                     crate::ui::icon_draw::centered(
                         list,
                         icon_code(name).unwrap(),
                         [b.x + b.width / 2.0, b.y + b.height / 2.0],
                     );
                 }
-                Icon::Content(key) => {
-                    let region = context.content(key).ui_icon.as_ref().unwrap();
+                Icon::Content(value) => {
+                    let region = context.content_value(value).ui_icon.as_ref().unwrap();
                     let fit = (32.0 * self.frame.scale / region.width)
                         .min(32.0 * self.frame.scale / region.height);
                     list.sprite(

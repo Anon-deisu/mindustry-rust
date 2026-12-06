@@ -51,7 +51,7 @@ pattern_fields!(ShootAlternate,
     "barrelOffset" => I32(barrel_offset), "mirror" => Bool(mirror),
 );
 pattern_fields!(ShootBarrel,
-    "barrels" => F32Vec(barrels), "barrelOffset" => I32(barrel_offset),
+    "barrels" => BarrelArray(barrels), "barrelOffset" => I32(barrel_offset),
 );
 pattern_fields!(ShootHelix,
     "scl" => F32(scl), "mag" => F32(mag), "offset" => F32(offset),
@@ -64,8 +64,8 @@ pattern_fields!(ShootSummon,
 impl PatchObject for ShootMulti {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
-            "source" => Field::Pattern(self.source.as_mut()),
-            "dest" => Field::Patterns(&mut self.dest),
+            "source" => Field::OptionalPatternRef(&mut self.source),
+            "dest" => Field::PatternArray(&mut self.dest),
             _ => return self.base.field(name),
         })
     }
@@ -94,14 +94,14 @@ pub(crate) fn construct(
         "ShootSpread" | "shootSpread" => Pattern::Spread(ShootSpread::default()),
         "ShootSummon" | "shootSummon" => Pattern::Summon(ShootSummon::default()),
         "ShootMulti" | "shootMulti" => {
-            let value = fields
-                .iter()
-                .find(|(name, _)| name == "source")
-                .map(|(_, value)| value)
-                .ok_or(
-                    "ShootMulti with a null source is not implemented by the typed source owner",
-                )?;
-            Pattern::Multi(ShootMulti::new(construct(value, registry)?, Vec::new()))
+            let source = fields.iter().find(|(name, _)| name == "source")
+                .map(|(_, value)| value);
+            let mut multi = ShootMulti::default();
+            multi.source = match source {
+                None | Some(Jval::Null) => None,
+                Some(value) => Some(construct(value, registry)?.into()),
+            };
+            Pattern::Multi(multi)
         }
         name => {
             return Err(format!(

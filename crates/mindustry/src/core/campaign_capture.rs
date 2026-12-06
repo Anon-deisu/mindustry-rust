@@ -46,6 +46,7 @@ where
 
 pub struct CaptureEventScope<'a> {
     pub render: Option<crate::core::simulation_events::TileRenderContext<'a>>,
+    pub sound: Option<&'a mut dyn crate::audio::playback::SoundPlayback>,
     pub events: &'a SimulationEventBus,
     pub world: &'a mut World,
     pub units: &'a mut crate::entities::UnitWorld,
@@ -70,6 +71,7 @@ pub fn register(events: &SimulationEventBus) {
         |events, context, event| {
             context.capture.as_deref_mut().unwrap().handle(CaptureEventScope {
                 render: context.render.as_mut().map(crate::core::simulation_events::TileRenderContext::reborrow),
+                sound: context.sound.as_mut().map(|host| &mut **host as &mut dyn crate::audio::playback::SoundPlayback),
                 events,
                 world: context.world,
                 units: context.units.world,
@@ -108,6 +110,7 @@ pub fn fire(
         effects, spawner, physics, ..
     } = logic;
     let RuntimeServices {
+        logic_text, marker_textures, marker_graphics,
         announcements, placement, announcement_text, events, net, net_server, net_client,
         planets, presets, universe, registry, settings, service, achievement,
         regions, blocks, fog_renderer, minimap, player_units, local_player_id,
@@ -122,6 +125,9 @@ pub fn fire(
             None => (None, None, None, None),
         };
         let mut services = RuntimeServices {
+            logic_text: *logic_text,
+            marker_textures: *marker_textures,
+            marker_graphics: match &mut *marker_graphics { Some(graphics) => Some(&mut **graphics), None => None },
             announcements: announcements.clone(),
             placement: placement.clone(),
             announcement_text: *announcement_text,
@@ -146,7 +152,7 @@ pub fn fire(
             cutscene: cutscene.clone(),
             headless: *headless,
             effect_viewport: render_viewport,
-            sound: sound.as_mut().map(|host| &mut **host as &mut dyn crate::audio::playback::SoundPlayback),
+            sound: scope.sound.as_mut().map(|host| &mut **host as &mut (dyn crate::audio::playback::SoundPlayback + '_)),
         };
         let mut frame = UnitFrameContext {
             detached_turrets: scope.detached_turrets.clone(),
@@ -176,6 +182,7 @@ pub fn fire(
                 viewport: effect_viewport.unwrap(),
             })
         },
+        sound: sound.as_mut().map(|host| &mut **host as &mut dyn crate::audio::playback::SoundPlayback),
         control: None,
         capture: Some(&mut listener),
         world,

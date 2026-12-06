@@ -108,7 +108,7 @@ impl CommandTarget {
                 let target = context.units.resolve_ref(context.world, reference, Some(unit));
                 target.team == unit.team
                     || !self.view(context, Some(unit)).valid
-                    || !target.targetable(context.units.unit_type(target.type_id), unit.team)
+                    || !target.targetable(context.units.resolve_unit_type(target.type_ref()), unit.team)
             }
             Self::Building(reference) => {
                 let building = context.world.resolve_building_ref_with_detached(

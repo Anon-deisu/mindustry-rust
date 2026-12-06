@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/game/Rules.java
-use super::{Gamemode, MapObjectives, SpawnGroup};
+use super::{Gamemode, MapObjectives, SpawnGroups};
 use crate::arc::graphics::Color;
 use crate::graphics::g3d::PlanetParams;
 use crate::type_::{ItemStack, SectorId, WeatherEntry};
@@ -99,12 +99,12 @@ rules! {
     always_play_music: bool = false,
     disable_music: bool = false,
     music_volume: f32 = 1.0,
-    spawns: Vec<SpawnGroup> = Vec::new(),
+    spawns: SpawnGroups = SpawnGroups::new(),
     loadout: Vec<ItemStack> = vec![ItemStack::new(0, 100)],
     weather: Vec<WeatherEntry> = Vec::new(),
     block_limits: HashMap<ContentRef, i32> = HashMap::new(),
     banned_blocks: HashSet<ContentRef> = HashSet::new(),
-    banned_units: HashSet<ContentId> = HashSet::new(),
+    banned_units: HashSet<crate::ctype::ContentRef> = HashSet::new(),
     revealed_blocks: HashSet<ContentRef> = HashSet::new(),
     researched: HashSet<ContentValue> = HashSet::new(),
     objectives: MapObjectives = MapObjectives::default(),
@@ -146,8 +146,9 @@ impl Rules {
         &self,
         registry: &crate::content::ContentRegistry,
         blocks: &crate::world::BlockStore,
+        position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition, read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<Self, String> {
-        Self::from_json(&self.to_json(registry, blocks)?, registry)
+        Self::from_json(&self.to_json(registry, blocks, position)?, registry, read)
     }
     /// Transfers map-only content fields after patched content is loaded.
     pub fn retain_content_fields(
@@ -164,11 +165,8 @@ impl Rules {
         }) {
             self.banned_blocks = source.banned_blocks;
         }
-        if source.banned_units.iter().any(|&id| {
-            is_patch(&ContentValue::Other(ContentKey {
-                content_type: ContentType::Unit,
-                id,
-            }))
+        if source.banned_units.iter().any(|reference| {
+            is_patch(&ContentValue::Unit(reference.clone()))
         }) {
             self.banned_units = source.banned_units;
         }
@@ -242,8 +240,8 @@ impl Rules {
     pub fn is_block_banned(&self, block: &ContentRef) -> bool {
         self.block_whitelist != self.banned_blocks.contains(block)
     }
-    pub fn is_unit_banned(&self, unit: ContentId) -> bool {
-        self.unit_whitelist != self.banned_units.contains(&unit)
+    pub fn is_unit_banned(&self, unit: &crate::ctype::ContentRef) -> bool {
+        self.unit_whitelist != self.banned_units.contains(unit)
     }
     pub fn unit_activation_delay(&self, team: TeamId) -> f32 {
         self.unit_factory_activation_delay + self.teams.get(team).unit_factory_activation_delay

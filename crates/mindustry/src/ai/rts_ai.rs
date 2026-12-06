@@ -141,8 +141,8 @@ impl RtsAI {
                 && data.has_core()
             {
                 let unit_type = core_unit_type(world, units, &data.cores[0]);
-                if data.count_type(unit_type) < data.cores.len() as i32 {
-                    spawn_core_unit(world, units, frame, self.team, unit_type)?;
+                if data.count_type(unit_type.id()) < data.cores.len() as i32 {
+                    spawn_core_unit(world, units, frame, self.team, &unit_type)?;
                 }
             }
         }
@@ -171,7 +171,7 @@ impl RtsAI {
                 continue;
             };
             if controller.has_command()
-                || controller.is_attacking(unit, units.unit_type(unit.type_id), &context)
+                || controller.is_attacking(unit, units.resolve_unit_type(unit.type_ref()), &context)
             {
                 continue;
             }
@@ -221,7 +221,7 @@ impl RtsAI {
         }
         let first = units.resolve_ref(world, &squad[0], None);
         let naval = matches!(
-            units.unit_type(first.type_id).constructor,
+            units.resolve_unit_type(first.type_ref()).constructor,
             UnitEntityKind::WaterMove | UnitEntityKind::WaterCrawl
         );
         let (unflagged, air) = (first.flag == 0.0, first.is_flying());
@@ -229,7 +229,7 @@ impl RtsAI {
         let (mut target_air, mut target_ground) = (true, true);
         for reference in squad {
             let unit = units.resolve_ref(world, reference, None);
-            let definition = units.unit_type(unit.type_id);
+            let definition = units.resolve_unit_type(unit.type_ref());
             target_air &= definition.target_air;
             target_ground &= definition.target_ground;
             x += unit.x;
@@ -353,7 +353,7 @@ impl RtsAI {
                     unreachable!()
                 };
                 let unit = units.resolve_ref(world, reference, None);
-                let definition = units.unit_type(unit.type_id);
+                let definition = units.resolve_unit_type(unit.type_ref());
                 if let Some(position) = defend_position.filter(|position| {
                     let (tx, ty) = (World::to_tile(position.x), World::to_tile(position.y));
                     definition.flying
@@ -541,7 +541,7 @@ impl RtsAI {
         area.normalize().grow(280.0);
         for reference in units.enemy_units_in_rect(world, self.team, area, None) {
             let unit = units.resolve_ref(world, &reference, None);
-            let definition = units.unit_type(unit.type_id);
+            let definition = units.resolve_unit_type(unit.type_ref());
             if Intersector::distance_segment_point(from, to, Vec2::new(unit.x, unit.y))
                 <= definition.max_range + 50.0
             {
@@ -569,9 +569,9 @@ impl RtsAI {
     }
 }
 
-fn unit_dps(units: &UnitWorld, combat: &CombatWorld, id: ContentId) -> f32 {
+fn unit_dps(units: &UnitWorld, combat: &CombatWorld, reference: &crate::ctype::ContentRef) -> f32 {
     units
-        .unit_type(id)
+        .resolve_unit_type(reference)
         .estimate_dps(&combat.bullet_types, &|id| unit_dps(units, combat, id))
 }
 fn resolve_building<'a>(

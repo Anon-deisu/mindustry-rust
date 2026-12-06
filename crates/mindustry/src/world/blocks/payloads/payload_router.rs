@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadRouter.java
 use super::{Payload, PayloadContent, PayloadConveyor, PayloadConveyorState};
+use crate::{game::Rules, type_::UnitType, world::Block};
 #[derive(Clone, Debug)]
 pub struct PayloadRouter {
     pub conveyor: PayloadConveyor,
@@ -16,6 +17,27 @@ impl PayloadRouter {
             conveyor,
             invert: false,
         }
+    }
+
+    pub fn can_sort_block(
+        &self,
+        base: &Block,
+        block: &Block,
+        visible: bool,
+        banned: bool,
+        environment_buildable: bool,
+    ) -> bool {
+        visible
+            && block.size <= base.size
+            && block.subclass.as_deref() != Some("CoreBlock")
+            && !banned
+            && environment_buildable
+    }
+
+    pub fn can_sort_unit(&self, unit: &UnitType, rules: &Rules) -> bool {
+        !unit.is_hidden()
+            && !rules.is_unit_banned(&unit.unlockable.content.reference())
+            && unit.supports_env(rules.env)
     }
 }
 pub struct PayloadRouterState {
@@ -43,7 +65,7 @@ impl PayloadRouterState {
                 &payload.build.block == reference
             }
             (Some(Payload::Unit(payload)), Some(PayloadContent::Unit(id))) => {
-                payload.unit.type_id == *id
+                payload.unit.type_ref() == id
             }
             _ => false,
         };

@@ -150,7 +150,7 @@ impl ImpactReactorBuild {
             let previous_output = block.cons_power.as_ref().is_some_and(|power| {
                 self.generator
                     .power_production(&config.generator, building.enabled)
-                    <= power.power().requested_power(building, building.enabled)
+                    <= power.requested_power(building, building.enabled)
             });
             self.warmup = Mathf::lerp_delta(
                 self.warmup,
@@ -166,7 +166,7 @@ impl ImpactReactorBuild {
                     if self
                         .generator
                         .power_production(&config.generator, building.enabled)
-                        > power.power().requested_power(building, building.enabled)
+                        > power.requested_power(building, building.enabled)
                     {
                         impact_power = true;
                     }

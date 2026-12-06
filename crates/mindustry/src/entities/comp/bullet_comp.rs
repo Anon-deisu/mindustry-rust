@@ -62,6 +62,11 @@ pub trait BulletContext {
     fn capture_target(&self, id: EntityId) -> BulletPositionData;
     fn resolve_target(&self, reference: &BulletPositionData) -> BulletTarget;
     fn building_at(&self, x: i32, y: i32) -> Option<BulletBuilding>;
+    fn building_ref_at(&self, x: i32, y: i32) -> Option<crate::world::BuildingRef>;
+    fn resolve_building(&self, reference: &crate::world::BuildingRef) -> &crate::world::Building;
+    fn building_under_bullets(&self, reference: &crate::world::BuildingRef) -> bool;
+    fn building_absorb_lasers(&self, reference: &crate::world::BuildingRef) -> bool;
+    fn aim_building_ref(&self, tile: TilePosition) -> Option<crate::world::BuildingRef>;
     fn tile_at(&self, x: i32, y: i32) -> Option<BulletTile>;
     fn aim_building(&self, tile: TilePosition) -> Option<EntityId>;
     fn building_collides(&mut self, bullet: &Bullet, building: EntityId) -> bool;
@@ -141,6 +146,8 @@ pub struct Bullet {
     pub shooter_unit: Option<crate::entities::unit_ref::UnitRef>,
     pub owner_building: Option<crate::world::BuildingRef>,
     pub shooter_building: Option<crate::world::BuildingRef>,
+    pub owner_bullet: Option<crate::entities::entity_pool::EntityHandle>,
+    pub shooter_bullet: Option<crate::entities::entity_pool::EntityHandle>,
     pub x: f32,
     pub y: f32,
     pub last_x: f32,
@@ -195,6 +202,8 @@ impl Bullet {
             shooter_unit: None,
             owner_building: None,
             shooter_building: None,
+            owner_bullet: None,
+            shooter_bullet: None,
             x: 0.0,
             y: 0.0,
             last_x: 0.0,
@@ -231,6 +240,10 @@ impl Bullet {
             timers: [0.0; 6],
             trail: None,
         }
+    }
+    /// TimerComp.timer; direct Interval.get callers retain their separate semantics.
+    pub fn timer(&mut self, index: usize, interval: f32, time: f32) -> bool {
+        super::timer_comp::timer(&mut self.timers, index, interval, time)
     }
     pub fn add(
         &mut self,
@@ -307,10 +320,12 @@ impl Bullet {
         self.owner = None;
         self.owner_unit = None;
         self.owner_building = None;
+        self.owner_bullet = None;
         self.rotation = 0.0;
         self.shooter = None;
         self.shooter_unit = None;
         self.shooter_building = None;
+        self.shooter_bullet = None;
         self.sticky_target = None;
         self.time = 0.0;
         self.trail = None;
@@ -474,6 +489,27 @@ impl Bullet {
         self.vel.y += offset.y;
         self.vel.limit(definition.speed);
     }
+    fn check_under_build_ref(
+        &self,
+        definition: &BulletType,
+        context: &impl BulletContext,
+        build: &crate::world::BuildingRef,
+        x: f32,
+        y: f32,
+    ) -> bool {
+        !context.building_under_bullets(build)
+            || self.aim_tile.and_then(|tile| context.aim_building_ref(tile)).as_ref() == Some(build)
+            || definition.hit_under
+            || context.resolve_building(build).team == self.team
+            || (definition.pierce
+                && self.aim_tile.is_some_and(|tile| {
+                    let aim_x = (tile >> 16) as i16 as f32 * 8.0;
+                    let aim_y = tile as i16 as f32 * 8.0;
+                    Mathf::dst(x, y, self.origin_x, self.origin_y)
+                        > Mathf::dst(aim_x, aim_y, self.origin_x, self.origin_y) + 2.0
+                }))
+            || (self.aim_x == -1.0 && self.aim_y == -1.0)
+    }
     pub fn check_under_build(
         &self,
         definition: &BulletType,
@@ -528,7 +564,7 @@ impl Bullet {
         let mut error = dx - dy;
         let (width, height) = context.world_size();
         while x >= 0 && y >= 0 && x < width && y < height {
-            let build = context.building_at(x, y);
+            let build = context.building_ref_at(x, y);
             if definition.collide_floor || definition.collide_terrain {
                 let tile = context.tile_at(x, y);
                 if (definition.collide_floor
@@ -542,21 +578,22 @@ impl Bullet {
             }
             if let Some(build) = build {
                 if self.added
-                    && self.check_under_build(
+                    && self.check_under_build_ref(
                         definition,
                         context,
-                        build,
+                        &build,
                         x as f32 * 8.0,
                         y as f32 * 8.0,
                     )
-                    && context.building_collides(self, build.target.id)
-                    && context.type_test_collision(self, build.target.id)
-                    && !build.dead
-                    && (definition.collides_team || build.target.team != Some(self.team))
-                    && !(definition.pierce_building && self.has_collided(build.target.id))
+                    && context.building_collides_ref(self, &build)
+                    && context.type_test_collision_ref(self, &build)
+                    && !context.resolve_building(&build).dead
+                    && (definition.collides_team || context.resolve_building(&build).team != self.team)
+                    && !(definition.pierce_building
+                        && self.has_collided(context.resolve_building(&build).id))
                 {
                     if definition.sticky {
-                        if build.target.team != Some(self.team) {
+                        if context.resolve_building(&build).team != self.team {
                             // The Java endpoint is intentionally tile coordinates, not world coordinates.
                             if let Some(hit) = Geometry::raycast_rect(
                                 self.last_x,
@@ -568,15 +605,17 @@ impl Bullet {
                                 self.x = hit.x;
                                 self.y = hit.y;
                             }
-                            self.stick_to(definition, context, build.target);
+                            self.stick_to_ref(
+                                definition, context, BulletPositionData::Building(build.clone()),
+                            );
                             return Ok(());
                         }
                     } else {
                         let mut remove = false;
                         let mut do_remove = false;
-                        let health = build.target.health.unwrap_or(0.0);
-                        if build.target.team != Some(self.team) {
-                            remove = context.building_collision(self, build.target.id)?;
+                        let health = context.resolve_building(&build).health;
+                        if context.resolve_building(&build).team != self.team {
+                            remove = context.building_collision_ref(self, &build)?;
                         }
                         if remove || definition.collides_team {
                             if Mathf::dst2(self.last_x, self.last_y, x as f32 * 8.0, y as f32 * 8.0)
@@ -589,13 +628,13 @@ impl Bullet {
                                 self.hit = true;
                                 do_remove = true;
                             } else {
-                                self.collided.push(build.target.id);
+                                self.collided.push(context.resolve_building(&build).id);
                             }
                         }
-                        context.hit_tile(
+                        context.hit_tile_ref(
                             self,
                             definition,
-                            build.target.id,
+                            &build,
                             x as f32 * 8.0,
                             y as f32 * 8.0,
                             health,
@@ -604,7 +643,7 @@ impl Bullet {
                         if do_remove {
                             self.remove(definition, context)?;
                         }
-                        if definition.laser_bullet && build.absorb_lasers {
+                        if definition.laser_bullet && context.building_absorb_lasers(&build) {
                             self.hit = true;
                             self.remove(definition, context)?;
                             return Ok(());

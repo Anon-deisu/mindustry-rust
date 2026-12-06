@@ -176,15 +176,15 @@ impl Building {
             return;
         }
         if intensity >= self.time_scale - 0.001 {
-            self.time_scale_duration = self.time_scale_duration.max(duration);
+            self.time_scale_duration = crate::arc::math::Mathf::max(self.time_scale_duration, duration);
         }
-        self.time_scale = self.time_scale.max(intensity);
+        self.time_scale = crate::arc::math::Mathf::max(self.time_scale, intensity);
     }
     pub fn apply_slowdown(&mut self, intensity: f32, duration: f32) {
         if intensity <= self.time_scale + 0.001 {
-            self.time_scale_duration = self.time_scale_duration.max(duration);
+            self.time_scale_duration = crate::arc::math::Mathf::max(self.time_scale_duration, duration);
         }
-        self.time_scale = self.time_scale.min(intensity);
+        self.time_scale = crate::arc::math::Mathf::min(self.time_scale, intensity);
     }
     pub fn update_time_scale(&mut self, delta: f32) {
         self.time_scale_duration -= delta;
@@ -201,7 +201,7 @@ impl Building {
         time: f32,
         color: crate::arc::graphics::Color,
     ) {
-        self.heal_suppression_time = self.heal_suppression_time.max(time + amount);
+        self.heal_suppression_time = crate::arc::math::Mathf::max(self.heal_suppression_time, time + amount);
         self.suppress_color = color;
     }
     pub fn is_heal_suppressed(&self, suppressable: bool, time: f32) -> bool {
@@ -240,11 +240,7 @@ impl Building {
         }
     }
     pub fn timer(&mut self, index: usize, interval: f32, time: f32) -> bool {
-        let triggered = time - self.timers[index] >= interval || time < self.timers[index];
-        if triggered {
-            self.timers[index] = time;
-        }
-        triggered
+        crate::entities::comp::timer_comp::timer(&mut self.timers, index, interval, time)
     }
     pub fn handle_item(&mut self, item: ContentId) {
         self.items.as_mut().unwrap().add(item, 1);
@@ -275,8 +271,7 @@ impl Building {
         self.consume_inputs(block, content, ConsumptionInputs::default());
     }
     pub fn consume_inputs(&mut self, block: &Block, content: ConsumerContext<'_>, inputs: ConsumptionInputs) {
-        for consumer in &block.consumers { consumer.trigger_with_multiplier(self, content, inputs.multiplier); }
-        inputs.trigger(self);
+        for consumer in &block.consumers { consumer.trigger_with_inputs(self, content, &inputs); }
     }
     pub fn can_consume(&self) -> bool {
         self.potential_efficiency > 0.0
@@ -336,6 +331,16 @@ impl Building {
             building.optional_efficiency *= state.efficiency_scale;
         });
     }
+    pub fn update_consumption_with_extra_inputs(
+        &mut self, block: &Block, delta: f32, state: ConsumptionState,
+        content: ConsumerContext<'_>, inputs: ConsumptionInputs<'_>,
+        extra: impl FnOnce(&Building) -> f32,
+    ) {
+        self.update_consumption_internal(block, delta, state, content, inputs, Some(extra), |building| {
+            building.efficiency *= state.efficiency_scale;
+            building.optional_efficiency *= state.efficiency_scale;
+        });
+    }
     /// The original updateEfficiencyMultiplier virtual call, after consumer
     /// efficiencies are known and before the consumer update pass.
     pub fn update_consumption_with_multiplier(
@@ -373,9 +378,8 @@ impl Building {
     ) {
         if self.prepare_consumption_internal(block, delta, state, content, &inputs, extra, multiplier) {
             for consumer in &block.update_consumers {
-                consumer.update_with_multiplier(self, delta, content, inputs.multiplier);
+                consumer.update_with_inputs(self, delta, content, &inputs);
             }
-            inputs.update(self, delta);
         }
     }
     /// The updateConsumption efficiency phase, before invoking any consumer.
@@ -400,7 +404,7 @@ impl Building {
         extra: Option<impl FnOnce(&Building) -> f32>,
         multiplier: impl FnOnce(&mut Building),
     ) -> bool {
-        if (!block.has_consumers && !inputs.has_consumers() && extra.is_none()) || state.cheating {
+        if (!block.has_consumers && extra.is_none()) || state.cheating {
             self.potential_efficiency = if self.enabled && state.production_valid {
                 1.0
             } else {
@@ -436,8 +440,8 @@ impl Building {
             min_efficiency = crate::arc::math::Mathf::min(min_efficiency, result);
         }
         for consumer in &block.non_optional_consumers {
-            let result = consumer.efficiency_with_multiplier(self, delta, state, content, inputs.multiplier);
-            if !consumer.is_power() && result <= 0.0000001 {
+            let result = consumer.efficiency_with_inputs(self, delta, state, content, inputs);
+            if block.cons_power.as_ref() != Some(consumer) && result <= 0.0000001 {
                 self.should_consume_power = false;
             }
             min_efficiency = crate::arc::math::Mathf::min(min_efficiency, result);
@@ -445,13 +449,8 @@ impl Building {
         for consumer in &block.optional_consumers {
             self.optional_efficiency = crate::arc::math::Mathf::min(
                 self.optional_efficiency,
-                consumer.efficiency_with_multiplier(self, delta, state, content, inputs.multiplier),
+                consumer.efficiency_with_inputs(self, delta, state, content, inputs),
             );
-        }
-        if inputs.has_consumers() {
-            let result = inputs.efficiency(self, delta, state.trigger_valid, state.efficiency_scale);
-            if result <= 0.0000001 { self.should_consume_power = false; }
-            min_efficiency = crate::arc::math::Mathf::min(min_efficiency, result);
         }
         self.efficiency = min_efficiency;
         self.optional_efficiency = crate::arc::math::Mathf::min(self.optional_efficiency, min_efficiency);

@@ -147,7 +147,7 @@ impl AsteroidGenerator {
         key: SectorId,
         params: &WorldParams,
         registry: &ContentRegistry,
-        unit_flags: impl Fn(ContentId, &UnitCombatAccess<'_>) -> (bool, bool),
+        unit_flags: impl Fn(&crate::ctype::ContentRef, &UnitCombatAccess<'_>) -> (bool, bool),
         mut place_launch_loadout: impl FnMut(
             i32,
             i32,

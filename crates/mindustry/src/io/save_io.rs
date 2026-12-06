@@ -72,8 +72,9 @@ pub fn get_meta<R: Read>(
     input: &mut Reads<R>,
     registry: &crate::content::ContentRegistry,
     maps: Option<&[crate::maps::Map]>,
+    read: &crate::io::json_io::JsonReadContext<'_>,
 ) -> io::Result<super::SaveMeta> {
-    meta_from_tags(read_meta_tags(input)?, registry, maps)
+    meta_from_tags(read_meta_tags(input)?, registry, maps, read)
 }
 
 /// The IO-only part of SaveVersion.getMeta. Its StringMap can cross the loading
@@ -91,8 +92,9 @@ pub(crate) fn meta_from_tags(
     tags: BTreeMap<String, String>,
     registry: &crate::content::ContentRegistry,
     maps: Option<&[crate::maps::Map]>,
+    read: &crate::io::json_io::JsonReadContext<'_>,
 ) -> io::Result<super::SaveMeta> {
-    let rules = super::json_io::read(tags.get("rules").map_or("{}", String::as_str), registry)
+    let rules = super::json_io::read(tags.get("rules").map_or("{}", String::as_str), registry, read)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let integer =
         |key| crate::arc::util::strings::parse_int(tags.get(key).map_or("", String::as_str), 0);
@@ -114,18 +116,20 @@ pub fn get_meta_file(
     file: &Path,
     registry: &crate::content::ContentRegistry,
     maps: Option<&[crate::maps::Map]>,
+    read: &crate::io::json_io::JsonReadContext<'_>,
 ) -> io::Result<super::SaveMeta> {
     get_stream(file)
-        .and_then(|mut input| get_meta(&mut input, registry, maps))
-        .or_else(|_| get_meta(&mut get_backup_stream(file)?, registry, maps))
+        .and_then(|mut input| get_meta(&mut input, registry, maps, read))
+        .or_else(|_| get_meta(&mut get_backup_stream(file)?, registry, maps, read))
 }
 
 pub fn is_save_valid(
     file: &Path,
     registry: &crate::content::ContentRegistry,
     maps: Option<&[crate::maps::Map]>,
+    read: &crate::io::json_io::JsonReadContext<'_>,
 ) -> bool {
-    get_meta_file(file, registry, maps).is_ok()
+    get_meta_file(file, registry, maps, read).is_ok()
 }
 
 /// Serialized regions are retained intact until their domain loaders run.

@@ -304,7 +304,8 @@ impl PlanetGeneratorRuntime {
         registry: &ContentRegistry,
         waves: &mut Waves,
         sun_id: ContentId,
-    ) -> Result<Option<ItemSeq>, String> {
+    read: &crate::io::json_io::JsonReadContext<'_>,
+) -> Result<Option<ItemSeq>, String> {
         if destination.allow_launch_loadout(planet, preset) || preset.is_none() {
             return Ok(None);
         }
@@ -316,7 +317,7 @@ impl PlanetGeneratorRuntime {
             .map
             .as_ref()
             .ok_or("Generator has null map, cannot be used.")?;
-        let rules = map.rules(registry, waves)?;
+        let rules = map.rules(registry, waves, read)?;
         let mut required = ItemSeq::new(world.item_count);
         for stack in &rules.loadout {
             if world.items[stack.item as usize].is_on_planet(Some(planet.id), sun_id) {
@@ -339,7 +340,7 @@ impl PlanetGeneratorRuntime {
         bases: &mut BaseRegistry,
         params: &WorldParams,
         registry: &ContentRegistry,
-        unit_flags: impl Fn(ContentId, &UnitCombatAccess<'_>) -> (bool, bool),
+        unit_flags: impl Fn(&crate::ctype::ContentRef, &UnitCombatAccess<'_>) -> (bool, bool),
         darkness: &impl Fn(&World, i32, i32) -> f32,
         callbacks: &mut BaseGeneratorCallbacks<'_, io::Error>,
         place_launch_loadout: impl FnMut(
@@ -411,7 +412,7 @@ impl PlanetGeneratorRuntime {
         frame: &mut UnitFrameContext<'_, '_>,
         key: SectorId,
         registry: &ContentRegistry,
-        unit_flags: impl Fn(ContentId, &UnitCombatAccess<'_>) -> (bool, bool),
+        unit_flags: impl Fn(&crate::ctype::ContentRef, &UnitCombatAccess<'_>) -> (bool, bool),
         count_ground_spawns: impl Fn(&World, &UnitCombatAccess<'_>, &UnitFrameContext<'_, '_>) -> usize,
     ) -> io::Result<()> {
         if let Self::Serpulo(generator) = self {

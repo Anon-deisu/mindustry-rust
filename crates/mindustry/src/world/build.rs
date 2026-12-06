@@ -127,7 +127,7 @@ impl Build {
             .into_iter()
             .any(|reference| {
                 let unit = units.resolve_ref(world, &reference, detached);
-                if !unit.is_grounded() || units.unit_type(unit.type_id).allow_leg_step {
+                if !unit.is_grounded() || units.resolve_unit_type(unit.type_ref()).allow_leg_step {
                     return false;
                 }
                 let size = (unit.hit_size * 0.66).min(7.8);

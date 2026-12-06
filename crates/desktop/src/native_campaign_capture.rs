@@ -37,7 +37,7 @@ impl crate::Application {
 /// Runs in the original application-task slot. Each unlock publishes before
 /// visiting the next node, with all owners available to synchronous listeners.
 pub(super) fn check_auto_unlocks(
-    tree: &TechTree,
+    tree: &std::cell::RefCell<&mut TechTree>,
     logic: &mut Logic,
     services: &mut RuntimeServices<'_>,
 ) -> io::Result<()> {
@@ -45,20 +45,38 @@ pub(super) fn check_auto_unlocks(
         return Ok(());
     }
     let mut index = 0;
-    while index < tree.all.len() {
+    while index < tree.borrow().all.len() {
         let content = {
-            let node = tree.get(tree.all[index]);
-            let view = AutoUnlockView { logic, services, tree };
-            let unlocked = |content| {
+            let tree = tree.borrow();
+            let node_id = tree.all[index];
+            let content = tree.get(node_id).content.clone();
+            let view = AutoUnlockView { logic, services, tree: &tree };
+            let unlocked = |content: &ContentValue| {
                 view.content(content).unlocked_rules(
                     services.net.client(), &logic.state.rules.researched,
                 )
             };
-            (!unlocked(&node.content)
-                && node.parent.is_none_or(|parent| unlocked(&tree.get(parent).content))
-                && node.requirements.is_empty()
-                && node.objectives.iter().all(|objective| objective.complete(&view)))
-                .then(|| node.content.clone())
+            (!unlocked(&content)
+                && {
+                    let parent = tree.get(node_id).parent;
+                    parent.is_none_or(|parent| {
+                        let content = tree.get(parent).content.clone();
+                        unlocked(&content)
+                    })
+                }
+                && tree.get(node_id).requirements.is_empty()
+                && {
+                    let mut objective_index = 0;
+                    loop {
+                        let objective = tree.get(node_id).objectives.get(objective_index).cloned();
+                        let Some(objective) = objective else { break true };
+                        if !objective.complete(&view) {
+                            break false;
+                        }
+                        objective_index += 1;
+                    }
+                })
+                .then(|| tree.get(node_id).content.clone())
         };
         if let Some(content) = content {
             let mut unlocked = None;
@@ -129,8 +147,8 @@ impl ObjectiveContext for AutoUnlockView<'_, '_> {
         )
     }
     fn research_parent(&self, content: &ContentValue) -> Option<ContentValue> {
-        self.content(content).tech_node
-            .and_then(|node| self.tree.get(node).parent)
+        self.content(content).tech_node.as_ref()
+            .and_then(|node| node.borrow().parent)
             .map(|parent| self.tree.get(parent).content.clone())
     }
     fn content_display(&self, content: &ContentValue) -> String {

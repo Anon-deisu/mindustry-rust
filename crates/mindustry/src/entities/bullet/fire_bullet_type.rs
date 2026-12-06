@@ -9,7 +9,7 @@ use crate::{
 /// Each random draw and Fire/effect creation completes before the next call.
 pub trait FireBulletContext {
     fn fire_chance_delta(&mut self, chance: f32, delta: f32) -> bool;
-    fn fire_create(&mut self, x: f32, y: f32);
+    fn fire_create(&mut self, x: f32, y: f32) -> std::io::Result<()>;
     fn fire_effect(&mut self, name: &str, x: f32, y: f32, rotation: f32, color: Color);
 }
 
@@ -84,9 +84,9 @@ impl FireBulletType {
         bullet: &Bullet,
         delta: f32,
         context: &mut impl FireBulletContext,
-    ) {
+    ) -> std::io::Result<()> {
         if context.fire_chance_delta(self.fire_trail_chance, delta) {
-            context.fire_create(bullet.x, bullet.y);
+            context.fire_create(bullet.x, bullet.y)?;
         }
         if context.fire_chance_delta(self.fire_effect_chance, delta) {
             context.fire_effect(
@@ -100,6 +100,7 @@ impl FireBulletType {
         if context.fire_chance_delta(self.fire_effect_chance2, delta) {
             context.fire_effect(&self.trail_effect2, bullet.x, bullet.y, 0.0, Color::WHITE);
         }
+        Ok(())
     }
 }
 impl std::ops::Deref for FireBulletType {

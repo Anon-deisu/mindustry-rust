@@ -5,7 +5,7 @@ use crate::io::{
     data::{Reads, Writes},
     ubjson,
 };
-use crate::{content::ContentRegistry, logic::LMarkerControl, world::BlockStore};
+use crate::{TilePosition, content::ContentRegistry, logic::LMarkerControl, world::{BlockStore, BuildingRef}};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 use serde_json::{Map, Value};
 use std::io::{self, Read, Write};
@@ -138,20 +138,20 @@ impl MapMarkers {
             channel.set(self.map.get_mut(&moved).unwrap(), index as i32);
         }
     }
-    pub fn to_json(&self, registry: &ContentRegistry, blocks: &BlockStore) -> Result<Value, String> {
+    pub fn to_json(&self, registry: &ContentRegistry, blocks: &BlockStore, position: &dyn Fn(&BuildingRef) -> TilePosition) -> Result<Value, String> {
         let mut object = Map::new();
         for (&id, marker) in &self.map {
-            object.insert(id.to_string(), marker.to_json(registry, blocks)?);
+            object.insert(id.to_string(), marker.to_json(registry, blocks, position)?);
         }
         Ok(Value::Object(object))
     }
-    pub fn from_json(value: &Value, registry: &ContentRegistry) -> Result<Self, String> {
+    pub fn from_json(value: &Value, registry: &ContentRegistry, binding: &dyn Fn(TilePosition) -> Option<BuildingRef>, textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>) -> Result<Self, String> {
         let object = value.as_object().ok_or("MapMarkers must be an object")?;
         let mut markers = Self::default();
         for (id, value) in object {
             markers.map.insert(
                 id.parse::<i32>().map_err(|e| e.to_string())?,
-                ObjectiveMarker::from_json(value, registry)?,
+                ObjectiveMarker::from_json(value, registry, binding, textures)?,
             );
         }
         markers.rebuild_channels();
@@ -162,6 +162,7 @@ impl MapMarkers {
         output: &mut Writes<W>,
         registry: &ContentRegistry,
         blocks: &BlockStore,
+        position: &dyn Fn(&BuildingRef) -> TilePosition,
     ) -> io::Result<()> {
         ubjson::write_serialized(
             output,
@@ -169,10 +170,11 @@ impl MapMarkers {
                 markers: self,
                 registry,
                 blocks,
+                position,
             },
         )
     }
-    pub fn read<R: Read>(input: &mut Reads<R>, registry: &ContentRegistry) -> io::Result<Self> {
+    pub fn read<R: Read>(input: &mut Reads<R>, registry: &ContentRegistry, binding: &dyn Fn(TilePosition) -> Option<BuildingRef>, textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>) -> io::Result<Self> {
         let ubjson::UbjsonValue::Object(values) = ubjson::read_value(input)? else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -184,7 +186,7 @@ impl MapMarkers {
             let id = id
                 .parse::<i32>()
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-            let marker = ObjectiveMarker::from_ubjson(value, registry)
+            let marker = ObjectiveMarker::from_ubjson(value, registry, binding, textures)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
             markers.map.insert(id, marker);
         }
@@ -216,13 +218,14 @@ struct SerializedMarkers<'a> {
     markers: &'a MapMarkers,
     registry: &'a ContentRegistry,
     blocks: &'a BlockStore,
+    position: &'a dyn Fn(&BuildingRef) -> TilePosition,
 }
 impl Serialize for SerializedMarkers<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(self.markers.map.len()))?;
         for (id, marker) in &self.markers.map {
             let marker = marker
-                .serialized(self.registry, self.blocks)
+                .serialized(self.registry, self.blocks, self.position)
                 .map_err(serde::ser::Error::custom)?;
             map.serialize_entry(&id.to_string(), &marker)?;
         }

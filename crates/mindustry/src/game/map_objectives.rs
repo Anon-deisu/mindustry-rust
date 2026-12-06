@@ -34,7 +34,7 @@ pub enum MapObjectiveKind {
         count: i32,
     },
     UnitCount {
-        unit: ContentId,
+        unit: ContentRef,
         count: i32,
     },
     DestroyUnits {
@@ -95,7 +95,7 @@ impl MapObjectiveKind {
                     >= *amount
             }
             Self::BuildCount { block, count } => context.stats().get_placed(block) >= *count,
-            Self::UnitCount { unit, count } => context.unit_count(*unit) >= *count,
+            Self::UnitCount { unit, count } => context.unit_count(unit.id()) >= *count,
             Self::DestroyUnits { count } => context.stats().enemy_units_destroyed >= *count,
             Self::Timer {
                 duration, countup, ..
@@ -169,11 +169,8 @@ impl MapObjectiveKind {
             ),
             Self::UnitCount { unit, count } => format_content(
                 "objective.buildunit",
-                &ContentValue::Other(ContentKey {
-                    content_type: ContentType::Unit,
-                    id: *unit,
-                }),
-                vec![count.wrapping_sub(context.unit_count(*unit)).to_string()],
+                &ContentValue::Unit(unit.clone()),
+                vec![count.wrapping_sub(context.unit_count(unit.id())).to_string()],
             ),
             Self::DestroyUnits { count } => context.format(
                 "objective.destroyunits",
@@ -430,42 +427,11 @@ impl ObjectiveMembership {
     }
 }
 
-#[derive(Debug, Default)]
+/// Ordinary references share the executor's original Seq and objective bodies.
+/// Rules::copy crosses the separate JSON serialization/new-object boundary.
+#[derive(Clone, Debug, Default)]
 pub struct MapObjectives {
     membership: ObjectiveMembership,
-}
-// Rules.copy uses the JSON object-copy boundary. Keep that existing deep-copy
-// meaning for Rules' derived Clone; an editor copies membership explicitly with
-// all().to_vec(), which clones ObjectiveRef handles rather than these bodies.
-impl Clone for MapObjectives {
-    fn clone(&self) -> Self {
-        let original = self.all();
-        let all = original.iter().map(|reference| {
-            let source = reference.borrow();
-            ObjectiveRef::new(MapObjective {
-                kind: source.kind.clone(),
-                hidden: source.hidden,
-                details: source.details.clone(),
-                completion_logic_code: source.completion_logic_code.clone(),
-                flags_added: source.flags_added.clone(),
-                flags_removed: source.flags_removed.clone(),
-                markers: source.markers.clone(),
-                parents: Vec::new(),
-                editor_x: source.editor_x,
-                editor_y: source.editor_y,
-                completed: source.completed,
-                dep_finished: false,
-            })
-        }).collect::<Vec<_>>();
-        for (index, source) in original.iter().enumerate() {
-            let parents = source.borrow().parents.iter().filter_map(|parent| {
-                original.iter().position(|entry| entry == parent)
-                    .map(|parent_index| all[parent_index].clone())
-            }).collect();
-            all[index].borrow_mut().parents = parents;
-        }
-        Self::from_refs(all)
-    }
 }
 
 impl MapObjectives {

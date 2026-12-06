@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/logic/
 pub mod condition_op;
+pub mod bullet_sense;
 pub mod execution_error;
 pub use execution_error::{LogicError,LogicExecutionError};
 mod payload_control;
@@ -7,6 +8,8 @@ pub mod cutscene_action;
 pub mod fetch_type;
 pub mod global_vars;
 pub mod l_access;
+pub mod marker_control;
+pub mod message_runtime;
 pub mod l_assembler;
 pub mod l_category;
 pub use l_category::{LCategories, LCategory};
@@ -67,6 +70,7 @@ pub mod ranged;
 pub use ranged::Ranged;
 pub mod senseable;
 pub use senseable::Senseable;
+pub mod set_prop;
 pub mod settable;
 pub use settable::Settable;
 pub mod radar_target;

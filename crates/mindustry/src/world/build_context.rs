@@ -1,12 +1,9 @@
 // Source: core/src/mindustry/entities/comp/BuildingComp.java (create/init)
 // Source: core/src/mindustry/world/blocks/units/UnitFactory.java
 // Source: core/src/mindustry/world/blocks/units/Reconstructor.java
-use std::{collections::BTreeMap, sync::Arc};
-
 use crate::{
-    ContentId,
+    entities::unit_type_store::UnitTypeStore,
     game::{GameState, Rules},
-    type_::UnitType,
 };
 
 /// Read-only collaborators needed synchronously by Building.init/created.
@@ -14,7 +11,7 @@ use crate::{
 #[derive(Clone, Copy)]
 pub struct BuildingCreateContext<'a> {
     pub state: &'a GameState,
-    pub unit_types: &'a BTreeMap<ContentId, Arc<UnitType>>,
+    pub unit_types: &'a UnitTypeStore,
     pub network_client: bool,
 }
 

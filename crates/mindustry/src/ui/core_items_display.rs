@@ -11,18 +11,48 @@ use crate::{
     world::modules::ItemModule,
 };
 use std::collections::BTreeSet;
+use crate::arc::scene::ui::tooltip::{Tooltip, TooltipStyle, TooltipTarget};
+use super::styles::Drawable;
+
+struct ItemActors { name: Tooltip, amount: Tooltip }
+impl ItemActors {
+    fn new(item: &Item) -> Self {
+        let style = TooltipStyle { background: Drawable::Tinted("whiteui", crate::arc::graphics::Color::new(0.0, 0.0, 0.0, 0.6)), font: FontKind::Outline, margin: 4.0 };
+        Self { name: Tooltip::styled(&item.localized_name, style.clone()), amount: Tooltip::styled("0", style) }
+    }
+    fn detach(&self) { self.name.set_attached(false); self.amount.set_attached(false); }
+}
 
 #[derive(Default)]
 pub struct CoreItemsDisplay {
     used_items: BTreeSet<ContentId>,
     visible_items: Vec<ContentId>,
     pub background: bool,
+    actors: Vec<ItemActors>,
+    margin: f32,
 }
 
 impl CoreItemsDisplay {
     pub fn reset_used(&mut self) {
         self.used_items.clear();
         self.background = false;
+    }
+
+    pub fn clear(&mut self) {
+        for actor in &self.actors { actor.detach(); }
+        self.actors.clear();
+        self.visible_items.clear();
+    }
+
+    /// Original Table.act: update the one core first, then the current label actors.
+    pub fn act(&mut self, items: &[Item], core: Option<&ItemModule>) {
+        if self.update(items, core) {
+            for actor in &self.actors { actor.detach(); }
+            self.actors = self.visible_items.iter().map(|id| ItemActors::new(items.iter().find(|item| item.id == *id).unwrap())).collect();
+        }
+        for (id, actor) in self.visible_items.iter().zip(&self.actors) {
+            actor.amount.set_text(core.map_or(0, |module| module.get(*id)).to_string());
+        }
     }
 
     /// `Seq.contains` in the source stops after the first newly seen item each update.
@@ -36,6 +66,7 @@ impl CoreItemsDisplay {
                         .map(|item| item.id)
                         .collect();
                     self.background = !self.used_items.is_empty();
+                    self.margin = 4.0;
                     return true;
                 }
             }
@@ -67,6 +98,10 @@ impl CoreItemsDisplay {
         columns
     }
 
+    pub fn empty_preferred_size(&self, scale: f32) -> [f32; 2] {
+        [2.0 * self.margin * scale; 2]
+    }
+
     pub fn preferred_size(
         &self,
         core: Option<&ItemModule>,
@@ -75,7 +110,7 @@ impl CoreItemsDisplay {
         scale: f32,
     ) -> [f32; 2] {
         if self.visible_items.is_empty() {
-            return [0.0, 0.0];
+            return self.empty_preferred_size(scale);
         }
         let columns = self.columns(core, bundle, metrics, scale);
         let count = self.visible_items.len().min(4);
@@ -113,12 +148,13 @@ impl CoreItemsDisplay {
         }
         let columns = self.columns(core, bundle, metrics, scale);
         let row_height = (24.0 * scale).max(metrics.line_height(FontKind::Default, scale));
+        let preferred_width = self.preferred_size(core, bundle, metrics, scale)[0];
         for (index, id) in self.visible_items.iter().enumerate() {
             let view = items
                 .iter()
                 .find(|view| view.id == *id)
                 .expect("Visible core items belong to the content registry");
-            let x = bounds.x
+            let x = bounds.x + ((bounds.width - preferred_width) / 2.0).round()
                 + 4.0 * scale
                 + columns[..index % 4]
                     .iter()
@@ -153,42 +189,33 @@ impl CoreItemsDisplay {
         list.reset();
     }
 
-    pub fn tooltip(
-        &self,
-        point: [f32; 2],
-        bounds: Bounds,
-        items: &[Item],
-        core: Option<&ItemModule>,
-        bundle: &Bundle,
-        metrics: &impl TextMetrics,
-        scale: f32,
-    ) -> Option<String> {
+    pub fn tooltip_targets(
+        &self, bounds: Bounds, core: Option<&ItemModule>, bundle: &Bundle,
+        metrics: &impl TextMetrics, scale: f32,
+    ) -> Vec<TooltipTarget> {
         let columns = self.columns(core, bundle, metrics, scale);
-        let row_height = (24.0 * scale).max(metrics.line_height(FontKind::Default, scale));
-        for (index, id) in self.visible_items.iter().enumerate() {
-            let x = bounds.x
-                + 4.0 * scale
-                + columns[..index % 4]
-                    .iter()
-                    .map(|width| width + 30.0 * scale)
-                    .sum::<f32>();
-            let y = bounds.y + bounds.height - 4.0 * scale - row_height * ((index / 4 + 1) as f32);
-            if Bounds::new(x, y, 24.0 * scale, row_height).contains(point[0], point[1]) {
-                return Some(
-                    items
-                        .iter()
-                        .find(|view| view.id == *id)
-                        .unwrap()
-                        .localized_name
-                        .clone(),
-                );
-            }
-            if Bounds::new(x + 27.0 * scale, y, columns[index % 4], row_height)
-                .contains(point[0], point[1])
-            {
-                return Some(core.map_or(0, |items| items.get(*id)).to_string());
-            }
+        let label_height = metrics.line_height(FontKind::Default, scale);
+        let row_height = (24.0 * scale).max(label_height);
+        let width = self.preferred_size(core, bundle, metrics, scale)[0];
+        let left = bounds.x + ((bounds.width - width) / 2.0).round() + 4.0 * scale;
+        let mut targets = Vec::with_capacity(self.actors.len() * 2);
+        for (index, actor) in self.actors.iter().enumerate() {
+            let x = left + columns[..index % 4].iter().map(|width| width + 30.0 * scale).sum::<f32>();
+            let center_y = bounds.y + bounds.height - 4.0 * scale - row_height * (index / 4) as f32 - row_height / 2.0;
+            targets.push(TooltipTarget { tooltip: actor.name.clone(),
+                bounds: Bounds::new(x, center_y - 12.0 * scale, 24.0 * scale, 24.0 * scale) });
+            targets.push(TooltipTarget { tooltip: actor.amount.clone(),
+                bounds: Bounds::new(x + 27.0 * scale, center_y - label_height / 2.0, columns[index % 4], label_height) });
         }
-        None
+        targets
+    }
+
+    pub fn tooltip(
+        &self, point: [f32; 2], bounds: Bounds, _items: &[Item],
+        core: Option<&ItemModule>, bundle: &Bundle, metrics: &impl TextMetrics, scale: f32,
+    ) -> Option<String> {
+        self.tooltip_targets(bounds, core, bundle, metrics, scale).into_iter()
+            .find(|target| target.bounds.contains(point[0], point[1]))
+            .map(|target| target.tooltip.text().to_string())
     }
 }

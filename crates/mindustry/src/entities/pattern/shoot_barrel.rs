@@ -5,23 +5,26 @@ use crate::arc::math::Rand;
 #[derive(Clone, Debug)]
 pub struct ShootBarrel {
     pub base: ShootPattern,
-    pub barrels: Vec<f32>,
+    pub barrels: super::BarrelArray,
     pub barrel_offset: i32,
 }
 impl Default for ShootBarrel {
     fn default() -> Self {
         Self {
             base: ShootPattern::default(),
-            barrels: vec![0.0, 0.0, 0.0],
+            barrels: vec![0.0, 0.0, 0.0].into(),
             barrel_offset: 0,
         }
     }
 }
 impl ShootBarrel {
     pub fn flip(&mut self) {
-        for barrel in self.barrels.chunks_exact_mut(3) {
-            barrel[0] *= -1.0;
-            barrel[2] *= -1.0;
+        self.barrels = self.barrels.source_copy_shallow();
+        let mut i = 0;
+        while i < self.barrels.len() {
+            self.barrels.set(i, -self.barrels.get(i));
+            self.barrels.set(i + 2, -self.barrels.get(i + 2));
+            i += 3;
         }
     }
     pub fn shoot(
@@ -57,9 +60,9 @@ impl ShootBarrel {
                 * 3) as usize;
             handler(
                 Shot::new(
-                    self.barrels[index],
-                    self.barrels[index + 1],
-                    self.barrels[index + 2],
+                    self.barrels.get(index),
+                    self.barrels.get(index + 1),
+                    self.barrels.get(index + 2),
                     self.base.first_shot_delay + self.base.shot_delay * i as f32,
                 ),
                 random,

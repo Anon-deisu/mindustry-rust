@@ -1,10 +1,10 @@
 // Source: core/src/mindustry/graphics/FloorRenderer.java
 // Source: core/src/mindustry/world/blocks/environment/Floor.java
-//! Floor draw and chunk invalidation port. Cached CPU commands currently feed
-//! the desktop batch; packed GPU mesh upload and surface shader passes remain.
+//! Floor cache, visibility and liquid-layer draw scheduling. The desktop floor
+//! request executes these layer batches with the original surface shader passes.
 use super::{
     Layer,
-    cache_layer::CacheLayer,
+    cache_layer::{CacheLayer, CacheLayers},
     draw::{DrawList, RegionSource},
 };
 use crate::{
@@ -38,12 +38,23 @@ pub struct Viewport {
     pub height: f32,
 }
 
-#[derive(Default)]
 pub struct FloorRenderer {
     cache: BTreeMap<(i32, i32), BTreeMap<i32, DrawList>>,
     dirty: BTreeSet<(i32, i32)>,
     chunks_x: i32,
     chunks_y: i32,
+    cache_loaded: bool,
+    pub cache_layers: CacheLayers,
+}
+
+impl Default for FloorRenderer {
+    fn default() -> Self {
+        Self {
+            cache: BTreeMap::new(), dirty: BTreeSet::new(),
+            chunks_x: 0, chunks_y: 0, cache_loaded: false,
+            cache_layers: CacheLayers::init(),
+        }
+    }
 }
 
 impl FloorRenderer {
@@ -76,7 +87,11 @@ impl FloorRenderer {
     pub fn new() -> Self {
         Self::default()
     }
+    pub fn is_loaded(&self) -> bool {
+        self.cache_loaded
+    }
     pub fn reload(&mut self, world: &World, regions: &impl RegionSource, ignore_walls: bool) {
+        self.cache_loaded = true;
         self.cache.clear();
         self.dirty.clear();
         self.chunks_x = (world.width() as f32 / 30.0).ceil() as i32;
@@ -94,41 +109,78 @@ impl FloorRenderer {
             self.dirty.insert((cx, cy));
         }
     }
+    /// Renderer.draw registers this at Layer.floor before Groups.draw runs.
+    /// Bodies submitted by later entities are therefore present at execution.
     pub fn draw_floor(
         &mut self,
-        world: &World,
-        regions: &impl RegionSource,
+        _world: &World,
+        _regions: &impl RegionSource,
         view: Viewport,
         draw: &mut DrawList,
         process_changes: bool,
         ignore_walls: bool,
     ) {
+        let z = draw.z;
+        draw.z = Layer::FLOOR;
+        draw.defer_world(super::draw::WorldDrawKind::Floor {
+            view: [view.x, view.y, view.width, view.height],
+            process_changes,
+            ignore_walls,
+        });
+        draw.z = z;
+    }
+    /// FloorRenderer.drawFloor's preliminary layer check, at the deferred floor
+    /// request rather than during entity submission.
+    pub fn prepare_layers(
+        &mut self,
+        world: &World,
+        regions: &impl RegionSource,
+        view: Viewport,
+        process_changes: bool,
+        ignore_walls: bool,
+    ) -> Vec<CacheLayer> {
         let visible = self.visible_chunks(view);
         let mut layers = BTreeSet::new();
         for &(x, y) in &visible {
             if process_changes && self.dirty.remove(&(x, y)) {
                 self.cache_chunk(x, y, world, regions, ignore_walls);
             }
-            for &layer in self.cache[&(x, y)].keys() {
-                if layer != CacheLayer::WALLS {
-                    layers.insert(layer);
+            if Self::chunk_overlaps(x, y, view) {
+                for &layer in self.cache[&(x, y)].keys() {
+                    if layer != CacheLayer::WALLS {
+                        layers.insert(layer);
+                    }
                 }
             }
         }
-        for layer in layers {
-            for key in &visible {
-                if let Some(batch) = self.cache[key].get(&layer) {
+        layers.into_iter().map(|layer| self.cache_layers.all[layer as usize].clone()).collect()
+    }
+    /// FloorRenderer.drawLayer's cache geometry only; the native caller brackets
+    /// this with layer.begin/end and replays the underwater queue between them.
+    pub fn draw_layer(&self, layer: i32, view: Viewport, draw: &mut DrawList) {
+        for key in self.visible_chunks(view) {
+            if Self::chunk_overlaps(key.0, key.1, view) {
+                if let Some(batch) = self.cache[&key].get(&layer) {
                     draw.commands.extend(batch.commands.iter().cloned());
                 }
             }
         }
     }
     pub fn draw_walls(&self, view: Viewport, draw: &mut DrawList) {
-        for key in self.visible_chunks(view) {
-            if let Some(batch) = self.cache[&key].get(&CacheLayer::WALLS) {
-                draw.commands.extend(batch.commands.iter().cloned());
-            }
-        }
+        let z = draw.z;
+        draw.z = Layer::BLOCK - 0.09;
+        draw.defer_world(super::draw::WorldDrawKind::FloorWalls {
+            view: [view.x, view.y, view.width, view.height],
+        });
+        draw.z = z;
+    }
+    fn chunk_overlaps(x: i32, y: i32, view: Viewport) -> bool {
+        let min_x = x as f32 * Self::CHUNK_UNITS - 4.0;
+        let min_y = y as f32 * Self::CHUNK_UNITS - 4.0;
+        let max_x = (x + 1) as f32 * Self::CHUNK_UNITS + 4.0;
+        let max_y = (y + 1) as f32 * Self::CHUNK_UNITS + 4.0;
+        min_x < view.x + view.width / 2.0 && max_x > view.x - view.width / 2.0
+            && min_y < view.y + view.height / 2.0 && max_y > view.y - view.height / 2.0
     }
     fn visible_chunks(&self, view: Viewport) -> Vec<(i32, i32)> {
         let minx = ((view.x - view.width / 2.0 - 4.0) / 240.0) as i32;

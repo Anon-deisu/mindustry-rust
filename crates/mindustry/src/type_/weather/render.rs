@@ -53,23 +53,44 @@ pub struct NoiseLayerSpec {
     pub layer: f32,
 }
 
-/// WeatherStateComp's two source draw layers. Noise remains a distinct actual
-/// repeating-texture request, not a translucent colored screen replacement.
+#[derive(Clone, Copy, Debug)]
+pub enum WeatherDrawLayer {
+    Over,
+    Under,
+}
+
+/// WeatherStateComp.draw retains the original entity in two sorted callbacks.
+/// State and definition values are read when each callback actually executes.
 pub fn draw_weather(
-    weather: &Weather,
-    state: &WeatherState,
-    world: &World,
-    view: WeatherView,
+    reference: &crate::entities::entity_pool::EntityHandle,
     weather_alpha: f32,
     draw_weather: bool,
     show_weather: bool,
-    noise_texture_size: [f32; 2],
+    draw: &mut DrawList,
+) {
+    if weather_alpha > 0.0001 && draw_weather && show_weather {
+        let z = draw.z;
+        draw.z = Layer::WEATHER;
+        draw.defer_world(crate::graphics::draw::WorldDrawKind::WeatherLayer {
+            state: reference.clone(), layer: WeatherDrawLayer::Over,
+        });
+        draw.z = Layer::DEBRIS;
+        draw.defer_world(crate::graphics::draw::WorldDrawKind::WeatherLayer {
+            state: reference.clone(), layer: WeatherDrawLayer::Under,
+        });
+        draw.z = z;
+    }
+}
+
+/// Called at the original Layer.weather Draw.draw callback position.
+pub fn draw_weather_over(
+    weather: &Weather,
+    state: &WeatherState,
+    view: WeatherView,
+    weather_alpha: f32,
     draw: &mut DrawList,
     noise: &mut Vec<NoiseLayerSpec>,
 ) {
-    if weather_alpha <= 0.0001 || !draw_weather || !show_weather {
-        return;
-    }
     let alpha = weather_alpha * state.opacity * weather.opacity_multiplier;
     draw.z = Layer::WEATHER;
     draw.color.a = alpha;
@@ -86,8 +107,8 @@ pub fn draw_weather(
                 // passes noiseColor unchanged. Keep that observable behavior.
                 for _ in 0..particles.noise_layers {
                     noise.push(noise_layer(
-                        &format!("sprites/{}.png", particles.noise_path),
-                        noise_texture_size,
+                        &particles.noise.as_ref().unwrap().path,
+                        [particles.noise.as_ref().unwrap().width, particles.noise.as_ref().unwrap().height],
                         particles.noise_color,
                         particles.noise_scale * scale,
                         state.opacity * opacity * weather.opacity_multiplier,
@@ -125,6 +146,18 @@ pub fn draw_weather(
         WeatherKind::Rain(rain) => draw_rain(rain, state.intensity, view, draw),
     }
     draw.reset();
+}
+
+/// Called separately at the original Layer.debris callback position.
+pub fn draw_weather_under(
+    weather: &Weather,
+    state: &WeatherState,
+    world: &World,
+    view: WeatherView,
+    weather_alpha: f32,
+    draw: &mut DrawList,
+) {
+    let alpha = weather_alpha * state.opacity * weather.opacity_multiplier;
     draw.z = Layer::DEBRIS;
     draw.color.a = alpha;
     if let WeatherKind::Rain(rain) = &weather.kind {
@@ -379,11 +412,5 @@ fn centered(x: f32, y: f32, size: f32) -> Rect {
     Rect::new(x - size / 2.0, y - size / 2.0, size, size)
 }
 fn line_angle(draw: &mut DrawList, x: f32, y: f32, angle: f32, length: f32) {
-    draw.line(
-        [x, y],
-        [
-            x + Mathf::cos_deg(angle) * length,
-            y + Mathf::sin_deg(angle) * length,
-        ],
-    );
+    crate::entities::effect::lines::line_angle(draw, x, y, angle, length, true);
 }

@@ -12,10 +12,10 @@ use mindustry::{
 use std::io;
 
 pub(super) struct NativeControlHost<'a> {
+    logic_text: mindustry::logic::message_runtime::LogicText<'a>,
+    marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures<'a>,
+    marker_graphics: &'a mut dyn mindustry::graphics::objective_marker_renderer::MarkerGraphics,
     camera: &'a mut crate::camera::Camera,
-    audio: &'a mut Option<crate::audio_backend::NativeAudio>,
-    sound: &'a mut mindustry::audio::SoundControl,
-    declared_sounds: mindustry::modding::declared_sounds::DeclaredSounds,
     launch: &'a mut crate::launch_render::NativeLaunchState,
     ui_scale: f32,
     landing: &'a mindustry::core::control_landing::LandingBuildings,
@@ -38,11 +38,11 @@ pub(super) struct NativeControlHost<'a> {
 }
 impl ControlEventHandler for NativeControlHost<'_> {
     fn handle(&mut self, scope: ControlEventScope<'_>, hosting: bool) -> io::Result<()> {
-        let mut sound = crate::native_audio_host::NativeSoundHost::new(
-            self.audio, self.sound, &self.declared_sounds,
-        );
         let mut services = RuntimeServices {
-            sound: Some(&mut sound),
+            sound: scope.sound.map(|host| &mut *host as &mut (dyn mindustry::audio::playback::SoundPlayback + '_)),
+            logic_text: self.logic_text,
+            marker_textures: self.marker_textures,
+            marker_graphics: Some(&mut *self.marker_graphics),
             announcements: Some(self.announcements.clone()),
             placement: Some(self.placement.clone()),
             announcement_text: Some(self.announcement_text),
@@ -152,17 +152,20 @@ impl crate::Application {
     pub(super) fn fire_native_control(&mut self, hosting: bool) -> io::Result<()> {
         let size = self.native.as_ref().unwrap().window.inner_size();
         let viewport = self.camera.view(size.width, size.height);
-        let (regions, minimap) = self
-            .native
-            .as_mut()
-            .unwrap()
-            .renderer
-            .runtime_region_parts();
+        self.native.as_mut().unwrap().renderer.with_marker_resources(|resources| {
+        let declared_sounds = self.logic.declared_sounds.clone();
+        let mut sound = crate::native_audio_host::NativeSoundHost::new(
+            &mut self.audio, &mut self.sound, &declared_sounds, &self.disabled_music,
+        );
         let mut control = NativeControlHost {
+            marker_textures: resources.marker_textures,
+            marker_graphics: resources.marker_graphics,
+            logic_text: mindustry::logic::message_runtime::LogicText {
+                bundle: &self.ui.bundle, icons: resources.icons,
+                system_language: self.ui.system_locale.split('_').next().unwrap(),
+                mobile: self.ui.menu.platform.mobile,
+            },
             camera: &mut self.camera,
-            audio: &mut self.audio,
-            sound: &mut self.sound,
-            declared_sounds: self.logic.declared_sounds.clone(),
             launch: &mut self.native_launch,
             ui_scale: self.ui_scale,
             landing: &self.landing_buildings,
@@ -173,7 +176,7 @@ impl crate::Application {
             presets: &self.sector_presets.all,
             universe: &mut self.universe,
             registry: &self.content,
-            regions: &regions,
+            regions: resources.regions,
             fog_renderer: &mut self.fog_renderer,
             player_units: &mut self.player_units,
             command_selection: self.desktop_input.handler.command_units.clone(),
@@ -182,7 +185,7 @@ impl crate::Application {
             placement: self.ui.placement.categories_handle(),
             announcement_text: mindustry::ui::announcements::AnnouncementText {
                 bundle: &self.ui.bundle,
-                icons: regions.content_icons,
+                layout: resources.layout, icons: resources.icons,
             },
             viewport,
         };
@@ -191,8 +194,9 @@ impl crate::Application {
             detached_turrets: Vec::new(),
             universe_draw: None,
             render: Some(TileRenderContext {
-                blocks: &mut self.blocks, minimap, regions: &regions, viewport,
+                blocks: &mut self.blocks, minimap: resources.minimap, regions: resources.regions, viewport,
             }),
+            sound: Some(&mut sound),
             control: Some(&mut control),
             capture: None,
             world: &mut self.logic.world,
@@ -224,5 +228,6 @@ impl crate::Application {
         } else {
             events.fire_trigger(&mut context, Trigger::NewGame)
         }
+        })
     }
 }

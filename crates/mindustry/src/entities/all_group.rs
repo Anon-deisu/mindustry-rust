@@ -17,6 +17,7 @@ pub enum AllEntity {
     Weather(EntityHandle),
     Decal(EntityHandle),
     LaunchPayload(EntityHandle),
+    LaunchCore(EntityHandle),
     WorldLabel(EntityHandle),
 }
 
@@ -28,6 +29,7 @@ impl AllEntity {
             | Self::Weather(reference)
             | Self::Decal(reference)
             | Self::LaunchPayload(reference)
+            | Self::LaunchCore(reference)
             | Self::WorldLabel(reference) => reference.id(),
         }
     }

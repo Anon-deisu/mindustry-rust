@@ -37,8 +37,8 @@ impl AbilityUnit for Unit {
     fn unit_ref(&self) -> super::unit_ref::UnitRef {
         Unit::unit_ref(self)
     }
-    fn unit_type(&self) -> ContentId {
-        self.type_id
+    fn unit_type(&self) -> crate::ctype::ContentRef {
+        self.type_ref().clone()
     }
     fn team(&self) -> TeamId {
         self.team
@@ -92,7 +92,7 @@ fn target(unit: &Unit, definition: &crate::type_::UnitType) -> AbilityTarget {
     AbilityTarget {
         reference: unit.unit_ref(),
         id: unit.id,
-        unit_type: unit.type_id,
+        unit_type: unit.type_ref().clone(),
         x: unit.x,
         y: unit.y,
         health: unit.health,
@@ -209,7 +209,7 @@ impl AbilityWorld for UnitAbilityContext<'_, '_, '_> {
                 } else {
                     let unit = self.units.resolve_ref(self.world, &reference, None);
                     unit.within(x, y, range + unit.hit_size / 2.0)
-                        .then(|| target(unit, self.units.unit_type(unit.type_id)))
+                        .then(|| target(unit, self.units.resolve_unit_type(unit.type_ref())))
                 }
             })
             .collect()
@@ -234,7 +234,7 @@ impl AbilityWorld for UnitAbilityContext<'_, '_, '_> {
     }
     fn unit_shield_color(&self, owner: &impl AbilityUnit) -> Color {
         self.units
-            .unit_type(owner.unit_type())
+            .resolve_unit_type(&owner.unit_type())
             .shield_color
             .unwrap_or(crate::game::Team::get(owner.team().into()).color)
     }
@@ -432,12 +432,12 @@ impl crate::entities::abilities::spawn_death_ability::SpawnDeathWorld
     }
     fn spawn_unit(
         &mut self,
-        unit_type: ContentId,
+        unit_type: &crate::ctype::ContentRef,
         team: TeamId,
         x: f32,
         y: f32,
-    ) -> std::io::Result<EntityId> {
-        self.units.spawn(
+    ) -> std::io::Result<super::UnitRef> {
+        self.units.spawn_ref_type(
             unit_type,
             team,
             x,
@@ -449,8 +449,8 @@ impl crate::entities::abilities::spawn_death_ability::SpawnDeathWorld
             },
         )
     }
-    fn set_unit_rotation(&mut self, id: EntityId, rotation: f32) {
-        self.units.units.get_mut(&id).unwrap().rotation = rotation;
+    fn set_unit_rotation(&mut self, reference: &super::UnitRef, rotation: f32) {
+        self.units.resolve_ref_mut(self.world, reference, None).rotation = rotation;
     }
 }
 
@@ -478,28 +478,20 @@ impl crate::entities::abilities::status_field_ability::StatusFieldWorld
         target: &super::unit_ref::UnitRef,
         effect: ContentId,
         duration: f32,
-    ) {
-        if &owner.unit_ref() == target {
-            owner.apply_status(
-                effect,
-                duration,
-                self.units.unit_type(owner.type_id),
-                &self.units.status_effects,
-                self.frame.state.rules.wave_team,
-                &mut self.world.rng,
-                &self.world.timers,
-                self.frame,
-            );
-        } else {
-            self.units.apply_status_ref(
-                self.world,
-                target,
-                effect,
-                duration,
-                self.frame.state.rules.wave_team,
-                None,
-                self.frame,
-            );
-        }
+    ) -> std::io::Result<()> {
+        self.units.apply_status_ref(
+            self.world,
+            self.combat,
+            target,
+            effect,
+            duration,
+            self.frame.state.rules.wave_team,
+            Some(owner),
+            self.frame,
+        )
+    }
+    fn status_position(&self, owner: &Unit, target: &super::unit_ref::UnitRef) -> (f32, f32) {
+        let unit = self.units.resolve_ref(self.world, target, Some(owner));
+        (unit.x, unit.y)
     }
 }

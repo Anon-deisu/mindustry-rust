@@ -230,6 +230,7 @@ impl MapEditorDialog {
         &mut self,
         world: &mut World,
         registry: &ContentRegistry,
+        weathers: &[crate::type_::Weather],
         map: &Map,
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
@@ -237,7 +238,7 @@ impl MapEditorDialog {
     ) -> std::io::Result<()> {
         let stone = world.block_ref(Blocks::STONE);
         self.editor
-            .begin_edit_map(world, registry, map, stone, combat, access, frame)?;
+            .begin_edit_map(world, registry, weathers, map, stone, combat, access, frame)?;
         self.show();
         Ok(())
     }

@@ -148,7 +148,7 @@ impl FlyingFollowAI {
                     unit,
                     definition.range.max(400.0),
                     |other| {
-                        other.type_id != unit.type_id
+                        other.type_ref.as_ref() != unit.type_ref.as_ref()
                             && !matches!(
                                 other.controller,
                                 UnitControllerKind::Factory(ControllerFactory::FlyingFollow)

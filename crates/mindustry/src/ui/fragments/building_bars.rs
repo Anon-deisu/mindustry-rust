@@ -95,7 +95,7 @@ impl BarKind {
                 let requested = if let Some(crate::world::blocks::defense::runtime::DefenseState::BuildTurret(state)) = world.defense.states.get(&building.id) {
                     let should_consume = !units.resolve_ref(world, &state.unit, None).plans.is_empty()
                         && !building.is_heal_suppressed(block.suppressable, world.time);
-                    block.cons_power.as_ref().unwrap().power().requested_power(building, should_consume)
+                    block.cons_power.as_ref().unwrap().requested_power(building, should_consume)
                 } else {
                     requested_power_of(world, building)
                 };

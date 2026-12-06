@@ -1,66 +1,72 @@
 // Source: core/src/mindustry/game/Waves.java
-use super::SpawnGroup;
+use super::{SpawnGroup, SpawnGroupRef, SpawnGroups};
 use crate::{
     ContentId,
     arc::math::{Mathf, Rand},
-    content::ContentRegistry,
-    ctype::ContentType,
+    content::{ContentRegistry, UnitTypes},
+    ctype::{ContentRef, ContentType},
     type_::ItemStack,
+    world::consumers::RequirementRef,
 };
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Waves {
-    spawns: Option<Vec<SpawnGroup>>,
+    spawns: SpawnGroups,
+}
+impl Default for Waves {
+    fn default() -> Self {
+        Self { spawns: SpawnGroups::null() }
+    }
 }
 impl Waves {
     pub const WAVE_VERSION: i32 = 7;
-    pub fn get(&mut self, registry: &ContentRegistry) -> Result<&[SpawnGroup], String> {
-        if self.spawns.is_none() && registry.id(ContentType::Unit, "dagger").is_some() {
+    pub fn get(&mut self, registry: &ContentRegistry) -> Result<SpawnGroups, String> {
+        if self.spawns.is_null() && registry.try_unit_builtin_reference(UnitTypes::DAGGER).is_some() {
             macro_rules! group {
-                ($name:literal, $($field:ident : $value:expr),* $(,)?) => {
-                    SpawnGroup { $($field: $value,)* ..SpawnGroup::new(required(registry, ContentType::Unit, $name)?) }
+                ($unit:ident, $($field:ident : $value:expr),* $(,)?) => {
+                    SpawnGroupRef::new(SpawnGroup { $($field: $value,)* ..SpawnGroup::new(Some(registry.unit_builtin_reference(UnitTypes::$unit))) })
                 }
             }
-            self.spawns = Some(vec![
-                group!("dagger", end: 10, unit_scaling: 2.0, max: 30),
-                group!("crawler", begin: 4, end: 13, unit_amount: 2, unit_scaling: 1.5),
-                group!("flare", begin: 12, end: 16, unit_scaling: 1.0),
-                group!("dagger", begin: 11, unit_scaling: 1.7, spacing: 2, max: 4, shield_scaling: 25.0),
-                group!("pulsar", begin: 13, spacing: 3, unit_scaling: 0.5, max: 25),
-                group!("mace", begin: 7, spacing: 3, unit_scaling: 2.0, end: 30),
-                group!("dagger", begin: 12, unit_scaling: 1.0, unit_amount: 4, spacing: 2, shield_scaling: 20.0, max: 14),
-                group!("mace", begin: 28, spacing: 3, unit_scaling: 1.0, end: 40, shield_scaling: 20.0),
-                group!("spiroct", begin: 45, spacing: 3, unit_scaling: 1.0, max: 10, shield_scaling: 30.0, shields: 100.0, effect: Some(required(registry, ContentType::Status, "overdrive")?)),
-                group!("pulsar", begin: 120, spacing: 2, unit_scaling: 3.0, unit_amount: 5, effect: Some(required(registry, ContentType::Status, "overdrive")?)),
-                group!("flare", begin: 16, unit_scaling: 1.0, spacing: 2, shield_scaling: 20.0, max: 20),
-                group!("quasar", begin: 82, spacing: 3, unit_amount: 4, unit_scaling: 3.0, shield_scaling: 30.0, effect: Some(required(registry, ContentType::Status, "overdrive")?)),
-                group!("pulsar", begin: 41, spacing: 5, unit_amount: 1, unit_scaling: 3.0, shields: 640.0, max: 25),
-                group!("fortress", begin: 40, spacing: 5, unit_amount: 2, unit_scaling: 2.0, max: 20, shield_scaling: 30.0),
-                group!("nova", begin: 35, spacing: 3, unit_amount: 4, effect: Some(required(registry, ContentType::Status, "overdrive")?), items: Some(ItemStack::new(required(registry, ContentType::Item, "blast-compound")?, 60)), end: 60),
-                group!("dagger", begin: 42, spacing: 3, unit_amount: 4, effect: Some(required(registry, ContentType::Status, "overdrive")?), items: Some(ItemStack::new(required(registry, ContentType::Item, "pyratite")?, 100)), end: 130, max: 30),
-                group!("horizon", begin: 40, unit_amount: 2, spacing: 2, unit_scaling: 2.0, shield_scaling: 20.0),
-                group!("flare", begin: 50, unit_amount: 4, unit_scaling: 3.0, spacing: 5, shields: 100.0, shield_scaling: 10.0, effect: Some(required(registry, ContentType::Status, "overdrive")?), max: 20),
-                group!("zenith", begin: 50, unit_amount: 2, unit_scaling: 3.0, spacing: 5, max: 16, shield_scaling: 30.0),
-                group!("nova", begin: 53, unit_amount: 2, unit_scaling: 3.0, spacing: 4, shield_scaling: 30.0),
-                group!("atrax", begin: 31, unit_amount: 4, unit_scaling: 1.0, spacing: 3, shield_scaling: 10.0),
-                group!("scepter", begin: 41, unit_amount: 1, unit_scaling: 1.0, spacing: 30, shield_scaling: 30.0),
-                group!("reign", begin: 81, unit_amount: 1, unit_scaling: 1.0, spacing: 40, shield_scaling: 30.0),
-                group!("antumbra", begin: 120, unit_amount: 1, unit_scaling: 1.0, spacing: 40, shield_scaling: 30.0),
-                group!("vela", begin: 100, unit_amount: 1, unit_scaling: 1.0, spacing: 30, shield_scaling: 30.0),
-                group!("corvus", begin: 145, unit_amount: 1, unit_scaling: 1.0, spacing: 35, shield_scaling: 30.0, shields: 100.0),
-                group!("horizon", begin: 90, unit_amount: 2, unit_scaling: 3.0, spacing: 4, shields: 40.0, shield_scaling: 30.0),
-                group!("toxopid", begin: 210, unit_amount: 1, unit_scaling: 1.0, spacing: 35, shields: 1000.0, shield_scaling: 35.0),
+            self.spawns = SpawnGroups::from(vec![
+                group!(DAGGER, end: 10, unit_scaling: 2.0, max: 30),
+                group!(CRAWLER, begin: 4, end: 13, unit_amount: 2, unit_scaling: 1.5),
+                group!(FLARE, begin: 12, end: 16, unit_scaling: 1.0),
+                group!(DAGGER, begin: 11, unit_scaling: 1.7, spacing: 2, max: 4, shield_scaling: 25.0),
+                group!(PULSAR, begin: 13, spacing: 3, unit_scaling: 0.5, max: 25),
+                group!(MACE, begin: 7, spacing: 3, unit_scaling: 2.0, end: 30),
+                group!(DAGGER, begin: 12, unit_scaling: 1.0, unit_amount: 4, spacing: 2, shield_scaling: 20.0, max: 14),
+                group!(MACE, begin: 28, spacing: 3, unit_scaling: 1.0, end: 40, shield_scaling: 20.0),
+                group!(SPIROCT, begin: 45, spacing: 3, unit_scaling: 1.0, max: 10, shield_scaling: 30.0, shields: 100.0, effect: Some(required(registry, ContentType::Status, "overdrive")?)),
+                group!(PULSAR, begin: 120, spacing: 2, unit_scaling: 3.0, unit_amount: 5, effect: Some(required(registry, ContentType::Status, "overdrive")?)),
+                group!(FLARE, begin: 16, unit_scaling: 1.0, spacing: 2, shield_scaling: 20.0, max: 20),
+                group!(QUASAR, begin: 82, spacing: 3, unit_amount: 4, unit_scaling: 3.0, shield_scaling: 30.0, effect: Some(required(registry, ContentType::Status, "overdrive")?)),
+                group!(PULSAR, begin: 41, spacing: 5, unit_amount: 1, unit_scaling: 3.0, shields: 640.0, max: 25),
+                group!(FORTRESS, begin: 40, spacing: 5, unit_amount: 2, unit_scaling: 2.0, max: 20, shield_scaling: 30.0),
+                group!(NOVA, begin: 35, spacing: 3, unit_amount: 4, effect: Some(required(registry, ContentType::Status, "overdrive")?), items: Some(RequirementRef::new(ItemStack::new(required(registry, ContentType::Item, "blast-compound")?, 60))), end: 60),
+                group!(DAGGER, begin: 42, spacing: 3, unit_amount: 4, effect: Some(required(registry, ContentType::Status, "overdrive")?), items: Some(RequirementRef::new(ItemStack::new(required(registry, ContentType::Item, "pyratite")?, 100))), end: 130, max: 30),
+                group!(HORIZON, begin: 40, unit_amount: 2, spacing: 2, unit_scaling: 2.0, shield_scaling: 20.0),
+                group!(FLARE, begin: 50, unit_amount: 4, unit_scaling: 3.0, spacing: 5, shields: 100.0, shield_scaling: 10.0, effect: Some(required(registry, ContentType::Status, "overdrive")?), max: 20),
+                group!(ZENITH, begin: 50, unit_amount: 2, unit_scaling: 3.0, spacing: 5, max: 16, shield_scaling: 30.0),
+                group!(NOVA, begin: 53, unit_amount: 2, unit_scaling: 3.0, spacing: 4, shield_scaling: 30.0),
+                group!(ATRAX, begin: 31, unit_amount: 4, unit_scaling: 1.0, spacing: 3, shield_scaling: 10.0),
+                group!(SCEPTER, begin: 41, unit_amount: 1, unit_scaling: 1.0, spacing: 30, shield_scaling: 30.0),
+                group!(REIGN, begin: 81, unit_amount: 1, unit_scaling: 1.0, spacing: 40, shield_scaling: 30.0),
+                group!(ANTUMBRA, begin: 120, unit_amount: 1, unit_scaling: 1.0, spacing: 40, shield_scaling: 30.0),
+                group!(VELA, begin: 100, unit_amount: 1, unit_scaling: 1.0, spacing: 30, shield_scaling: 30.0),
+                group!(CORVUS, begin: 145, unit_amount: 1, unit_scaling: 1.0, spacing: 35, shield_scaling: 30.0, shields: 100.0),
+                group!(HORIZON, begin: 90, unit_amount: 2, unit_scaling: 3.0, spacing: 4, shields: 40.0, shield_scaling: 30.0),
+                group!(TOXOPID, begin: 210, unit_amount: 1, unit_scaling: 1.0, spacing: 35, shields: 1000.0, shield_scaling: 35.0),
             ]);
         }
-        Ok(self.spawns.as_deref().unwrap_or(&[]))
+        Ok(self.spawns.clone())
     }
 
     pub fn generate_for_sector(
         difficulty: f32,
         random: &mut Rand,
         registry: &ContentRegistry,
-        flags: impl Fn(ContentId) -> (bool, bool),
-    ) -> Result<Vec<SpawnGroup>, String> {
+        flags: impl Fn(&ContentRef) -> (bool, bool),
+    ) -> Result<SpawnGroups, String> {
         Self::generate(
             (difficulty as f64).powf(1.12f32 as f64) as f32,
             random,
@@ -80,74 +86,74 @@ impl Waves {
         air_only: bool,
         naval: bool,
         registry: &ContentRegistry,
-        flags: impl Fn(ContentId) -> (bool, bool),
-    ) -> Result<Vec<SpawnGroup>, String> {
-        let unit = |name| required(registry, ContentType::Unit, name);
+        flags: impl Fn(&ContentRef) -> (bool, bool),
+    ) -> Result<SpawnGroups, String> {
+        let unit = |id| registry.unit_builtin_reference(id);
         let mut species = vec![
             [
-                unit("dagger")?,
-                unit("mace")?,
-                unit("fortress")?,
-                unit("scepter")?,
-                unit("reign")?,
+                unit(UnitTypes::DAGGER),
+                unit(UnitTypes::MACE),
+                unit(UnitTypes::FORTRESS),
+                unit(UnitTypes::SCEPTER),
+                unit(UnitTypes::REIGN),
             ],
             [
-                unit("nova")?,
-                unit("pulsar")?,
-                unit("quasar")?,
-                unit("vela")?,
-                unit("corvus")?,
+                unit(UnitTypes::NOVA),
+                unit(UnitTypes::PULSAR),
+                unit(UnitTypes::QUASAR),
+                unit(UnitTypes::VELA),
+                unit(UnitTypes::CORVUS),
             ],
             [
-                unit("crawler")?,
-                unit("atrax")?,
-                unit("spiroct")?,
-                unit("arkyid")?,
-                unit("toxopid")?,
+                unit(UnitTypes::CRAWLER),
+                unit(UnitTypes::ATRAX),
+                unit(UnitTypes::SPIROCT),
+                unit(UnitTypes::ARKYID),
+                unit(UnitTypes::TOXOPID),
             ],
             [
-                unit("risso")?,
-                unit("minke")?,
-                unit("bryde")?,
-                unit("sei")?,
-                unit("omura")?,
+                unit(UnitTypes::RISSO),
+                unit(UnitTypes::MINKE),
+                unit(UnitTypes::BRYDE),
+                unit(UnitTypes::SEI),
+                unit(UnitTypes::OMURA),
             ],
             [
-                unit("retusa")?,
-                unit("oxynoe")?,
-                unit("cyerce")?,
-                unit("aegires")?,
-                unit("navanax")?,
+                unit(UnitTypes::RETUSA),
+                unit(UnitTypes::OXYNOE),
+                unit(UnitTypes::CYERCE),
+                unit(UnitTypes::AEGIRES),
+                unit(UnitTypes::NAVANAX),
             ],
             [
-                unit("flare")?,
-                unit("horizon")?,
-                unit("zenith")?,
+                unit(UnitTypes::FLARE),
+                unit(UnitTypes::HORIZON),
+                unit(UnitTypes::ZENITH),
                 unit(if random.chance(0.5) {
-                    "quad"
+                    UnitTypes::QUAD
                 } else {
-                    "antumbra"
-                })?,
+                    UnitTypes::ANTUMBRA
+                }),
                 unit(if random.chance(0.1) {
-                    "quad"
+                    UnitTypes::QUAD
                 } else {
-                    "eclipse"
-                })?,
+                    UnitTypes::ECLIPSE
+                }),
             ],
         ];
         if air_only {
-            species.retain(|row| flags(row[0]).0);
+            species.retain(|row| flags(&row[0]).0);
         }
         if naval {
             species.retain(|row| {
-                let (flying, naval) = flags(row[0]);
+                let (flying, naval) = flags(&row[0]);
                 flying || naval
             });
         } else {
-            species.retain(|row| !flags(row[0]).1);
+            species.retain(|row| !flags(&row[0]).1);
         }
 
-        let mut out = Vec::new();
+        let mut out = SpawnGroups::new();
         let shields_per_wave = 20.0 + difficulty * 30.0;
         progression(0, difficulty, random, &species, shields_per_wave, &mut out);
         let mut step = 5 + random.random_int_max(5);
@@ -168,7 +174,7 @@ impl Waves {
             (random.random_int(25, 40) as f32 * Mathf::lerp(1.0, 0.5, difficulty)) as i32;
         let boss_tier = if difficulty < 0.6 { 3 } else { 4 };
         let boss_effect = Some(required(registry, ContentType::Status, "boss")?);
-        out.push(SpawnGroup {
+        out.push(SpawnGroupRef::new(SpawnGroup {
             unit_amount: 1,
             begin: boss_wave,
             spacing: boss_spacing,
@@ -177,14 +183,14 @@ impl Waves {
             unit_scaling: boss_spacing as f32,
             shield_scaling: shields_per_wave,
             effect: boss_effect,
-            ..SpawnGroup::new(
-                species[random.random_int_max(species.len() as i32 - 1) as usize][boss_tier],
-            )
-        });
+            ..SpawnGroup::new(Some(
+                species[random.random_int_max(species.len() as i32 - 1) as usize][boss_tier].clone(),
+            ))
+        }));
         // The species draw precedes the alternate wave offset in the Java initializer.
         let alternate =
-            species[random.random_int_max(species.len() as i32 - 1) as usize][boss_tier];
-        out.push(SpawnGroup {
+            species[random.random_int_max(species.len() as i32 - 1) as usize][boss_tier].clone();
+        out.push(SpawnGroupRef::new(SpawnGroup {
             unit_amount: 1,
             begin: boss_wave + random.random_int(3, 5) * boss_spacing,
             spacing: boss_spacing,
@@ -193,11 +199,11 @@ impl Waves {
             unit_scaling: boss_spacing as f32,
             shield_scaling: shields_per_wave,
             effect: boss_effect,
-            ..SpawnGroup::new(alternate)
-        });
+            ..SpawnGroup::new(Some(alternate))
+        }));
         let final_boss_start = 120 + random.random_int_max(30);
         for begin in [final_boss_start, final_boss_start + 15] {
-            out.push(SpawnGroup {
+            out.push(SpawnGroupRef::new(SpawnGroup {
                 unit_amount: 1,
                 begin,
                 spacing: boss_spacing / 2,
@@ -206,28 +212,29 @@ impl Waves {
                 shields: 500.0,
                 shield_scaling: shields_per_wave * 4.0,
                 effect: boss_effect,
-                ..SpawnGroup::new(
-                    species[random.random_int_max(species.len() as i32 - 1) as usize][boss_tier],
-                )
-            });
+                ..SpawnGroup::new(Some(
+                    species[random.random_int_max(species.len() as i32 - 1) as usize][boss_tier].clone(),
+                ))
+            }));
         }
         if attack && difficulty >= 0.5 {
             let amount = random.random_int(1, 3 + (difficulty * 2.0) as i32);
-            let mega = unit("mega")?;
+            let mega = unit(UnitTypes::MEGA);
             for _ in 0..amount {
                 let wave = random.random_int(3, 20);
-                out.push(SpawnGroup {
+                out.push(SpawnGroupRef::new(SpawnGroup {
                     unit_amount: 1,
                     begin: wave,
                     end: wave,
                     max: 16,
-                    ..SpawnGroup::new(mega)
-                });
+                    ..SpawnGroup::new(Some(mega.clone()))
+                }));
             }
         }
         let shift = (difficulty * 14.0 - 5.0) as i32;
         let shift = shift.max(0);
-        for group in &mut out {
+        for group in out.iter() {
+            let mut group = group.borrow_mut();
             group.begin = group.begin.wrapping_sub(shift);
             group.end = group.end.wrapping_sub(shift);
         }
@@ -239,12 +246,12 @@ fn progression(
     start: i32,
     difficulty: f32,
     random: &mut Rand,
-    species: &[[ContentId; 5]],
+    species: &[[ContentRef; 5]],
     shields_per_wave: f32,
-    out: &mut Vec<SpawnGroup>,
+    out: &mut SpawnGroups,
 ) {
     let scaling = [1.0, 2.0, 3.0, 4.0, 5.0];
-    let mut current_species = species[random.random_int_max(species.len() as i32 - 1) as usize];
+    let mut current_species = &species[random.random_int_max(species.len() as i32 - 1) as usize];
     let mut current_tier = 0usize;
     let mut wave = start;
     while wave < 150 {
@@ -257,8 +264,8 @@ fn progression(
         } else {
             random.random_int(1, 2)
         };
-        let unit_type = current_species[current_tier.min(current_species.len() - 1)];
-        out.push(SpawnGroup {
+        let unit_type = current_species[current_tier.min(current_species.len() - 1)].clone();
+        out.push(SpawnGroupRef::new(SpawnGroup {
             unit_amount: if wave == start {
                 1
             } else {
@@ -279,9 +286,9 @@ fn progression(
             shields: shield_amount,
             shield_scaling: shields_per_wave,
             spacing: space,
-            ..SpawnGroup::new(unit_type)
-        });
-        out.push(SpawnGroup {
+            ..SpawnGroup::new(Some(unit_type.clone()))
+        }));
+        out.push(SpawnGroupRef::new(SpawnGroup {
             unit_amount: 3 / scaling[current_tier] as i32,
             begin: wave + next - 1,
             end: wave + next + random.random_int(6, 10),
@@ -290,15 +297,15 @@ fn progression(
             spacing: random.random_int(2, 4),
             shields: shield_amount / 2.0,
             shield_scaling: shields_per_wave,
-            ..SpawnGroup::new(unit_type)
-        });
+            ..SpawnGroup::new(Some(unit_type.clone()))
+        }));
         wave += next + 1;
         if current_tier < 3 || (random.chance(0.05) && difficulty > 0.8) {
             current_tier += 1;
         }
         current_tier = current_tier.min(3);
         if random.chance(0.3) {
-            current_species = species[random.random_int_max(species.len() as i32 - 1) as usize];
+            current_species = &species[random.random_int_max(species.len() as i32 - 1) as usize];
         }
     }
 }

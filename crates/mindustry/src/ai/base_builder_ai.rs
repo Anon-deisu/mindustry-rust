@@ -100,8 +100,8 @@ impl BaseBuilderAI {
             && data.has_core()
         {
             let unit_type = core_unit_type(world, units, &data.cores[0]);
-            if !state.is_editor() && data.count_type(unit_type) < data.cores.len() as i32 * 2 {
-                spawn_core_unit(world, units, frame, self.team, unit_type)?;
+            if !state.is_editor() && data.count_type(unit_type.id()) < data.cores.len() as i32 * 2 {
+                spawn_core_unit(world, units, frame, self.team, &unit_type)?;
             }
         }
         let state = &*frame.state;
@@ -392,7 +392,7 @@ impl BaseBuilderAI {
     }
 }
 
-pub(crate) fn core_unit_type(world: &World, units: &UnitWorld, core: &BuildingRef) -> ContentId {
+pub(crate) fn core_unit_type(world: &World, units: &UnitWorld, core: &BuildingRef) -> ContentRef {
     let building = world.resolve_building_ref(units, core, None);
     let definition = world.logistics.definitions[&building.block.object_id()].borrow();
     let crate::world::blocks::distribution::runtime::LogisticsBlock::Core(config) =
@@ -400,16 +400,16 @@ pub(crate) fn core_unit_type(world: &World, units: &UnitWorld, core: &BuildingRe
     else {
         unreachable!()
     };
-    config.unit_type
+    config.unit_type.clone()
 }
 pub(crate) fn spawn_core_unit(
     world: &mut World,
     units: &mut UnitWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     team: TeamId,
-    unit_type: ContentId,
+    unit_type: &ContentRef,
 ) -> std::io::Result<()> {
-    let mut detached = units.create_detached(unit_type, team, &frame.state.rules, world)?;
+    let mut detached = units.create_detached_ref(unit_type, team, &frame.state.rules, world)?;
     let cores = &frame.state.teams.get(team).unwrap().cores;
     let index = world.rng.random_int_max(cores.len() as i32 - 1) as usize;
     let core = world.resolve_building_ref(units, &cores[index], None);

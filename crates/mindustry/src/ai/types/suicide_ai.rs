@@ -79,7 +79,7 @@ impl SuicideAI {
             shoot = unit.within(
                 target.position.x,
                 target.position.y,
-                context.combat.bullet_types[definition.weapons[0].bullet as usize].range
+                context.combat.bullet_types[definition.weapons.get(0).read(|weapon| weapon.bullet) as usize].range
                     + target.hit_size / 2.0,
             );
             let obstacle = if let WeaponTargetRef::Building(reference) = &target.reference {

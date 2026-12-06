@@ -45,6 +45,7 @@ impl ChatContext<'_> {
                 detached_turrets: Vec::new(),
                 universe_draw: None,
                 render: None,
+                sound: None,
                 control: None,
             capture: None,
                 world: &mut logic.world,

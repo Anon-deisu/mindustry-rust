@@ -241,12 +241,12 @@ impl Puddles {
         }
     }
 
-    pub fn remove(world: &mut World, id: EntityId) {
+    pub fn remove(world: &mut World, id: EntityId, services: &mut crate::core::runtime_context::RuntimeServices<'_>) {
         let identity = world.puddles.by_id[&id].identity.clone();
-        Self::remove_ref(world, &identity);
+        Self::remove_ref(world, &identity, services);
     }
 
-    pub fn remove_ref(world: &mut World, identity: &EntityHandle) {
+    pub fn remove_ref(world: &mut World, identity: &EntityHandle, services: &mut crate::core::runtime_context::RuntimeServices<'_>) {
         if !world.puddles.resolve(identity).added {
             return;
         } // EntityProcess-generated remove guard.
@@ -260,15 +260,18 @@ impl Puddles {
         let mut puddle = world.puddles.take_live(identity);
         puddle.added = false;
         Self::remove_tile(world, puddle.tile);
+        if services.net.client() {
+            services.net_client.as_deref_mut().unwrap().add_removed_entity(puddle.id);
+        }
         world
             .entity_free_queue
             .queue_free(EntityPoolTask::Puddle(puddle.identity.clone()));
         world.puddles.retired.insert(identity.clone(), puddle);
     }
 
-    pub fn remove_at(world: &mut World, tile: TilePosition) {
+    pub fn remove_at(world: &mut World, tile: TilePosition, services: &mut crate::core::runtime_context::RuntimeServices<'_>) {
         if let Some(identity) = Self::get(world, tile).map(|puddle| puddle.identity.clone()) {
-            Self::remove_ref(world, &identity);
+            Self::remove_ref(world, &identity, services);
         }
     }
 
@@ -482,8 +485,8 @@ impl Puddles {
         x: f32,
         y: f32,
         context: PuddleContext,
-        owner: Option<&mut Unit>,
-        owner_building: Option<&mut Building>,
+        mut owner: Option<&mut Unit>,
+        mut owner_building: Option<&mut Building>,
     ) -> io::Result<f32> {
         // The Java reactPuddle entry returns zero for a null destination liquid.
         if destination < 0 {
@@ -494,13 +497,18 @@ impl Puddles {
         if (dest.flammability > 0.3 && incoming.temperature > 0.7)
             || (incoming.flammability > 0.3 && dest.temperature > 0.7)
         {
-            Fires::create_for_environment(
+            if Fires::create_for_environment(
                 world,
                 Some(tile),
                 context.network_client,
                 context.fire_enabled,
                 context.env,
-            );
+            ) {
+                frame.fire_combat_trigger(
+                    world, access, combat, Trigger::FireCreate,
+                    owner.as_deref_mut(), owner_building.as_deref_mut(),
+                )?;
+            }
             if chance(&mut world.rng, 0.006 * amount as f64) {
                 let rotation = world.rng.random_max(360.0);
                 // Arguments consume randomness before the generated Call's
@@ -672,7 +680,7 @@ impl CellLiquidWorld for CellPuddleWorld<'_, '_, '_, '_> {
         Puddles::get_mut(self.world, tile).unwrap().amount += amount;
     }
     fn remove_puddle(&mut self, tile: TilePosition) {
-        Puddles::remove_at(self.world, tile);
+        Puddles::remove_at(self.world, tile, self.frame.services);
     }
     fn neoplasm_reacted(&mut self) -> io::Result<()> {
         self.frame

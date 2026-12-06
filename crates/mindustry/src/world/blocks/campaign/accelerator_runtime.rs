@@ -104,10 +104,12 @@ pub fn prepare_transition(
         {
             let content = match &target {
                 ContentValue::Block(reference) => &world.resolve_block(reference).content,
+                ContentValue::Unit(reference) => &access.resolve_unit_type(reference).unlockable,
+                ContentValue::Weather(reference) => &Weather::resolve(weathers, reference).unlockable,
+                ContentValue::TeamEntry(reference) => &world.team_entries.resolve(reference).unlockable,
                 ContentValue::Other(key) => match key.content_type {
                     ContentType::Item => &world.items[key.id as usize].unlockable,
                     ContentType::Liquid => &world.liquids[key.id as usize].unlockable,
-                    ContentType::Unit => &access.unit_type(key.id).unlockable,
                     ContentType::Status => &access.status_effects[key.id as usize].unlockable,
                     ContentType::Weather => &weathers[key.id as usize].unlockable,
                     ContentType::Planet => &frame.services.planets[key.id as usize].unlockable,

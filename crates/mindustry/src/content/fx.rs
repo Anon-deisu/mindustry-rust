@@ -125,9 +125,11 @@ impl Fx {
 
 fn none(_: &mut EffectContainer, _: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {}
 fn unit_spawn(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
-    let Some(unit) = e.data::<std::sync::Arc<crate::type_::UnitType>>() else {
+    let Some(reference) = e.data::<crate::ctype::ContentRef>()
+        .filter(|reference| reference.key().content_type == crate::ctype::ContentType::Unit) else {
         return;
     };
+    let unit = e.units.resolve_unit_type(reference);
     let region = unit
         .full_icon
         .as_ref()

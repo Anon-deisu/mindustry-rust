@@ -67,11 +67,7 @@ pub trait NetworkReadHooks {
         &mut self,
         logic: &mut Logic,
         registry: &ContentRegistry,
-        resources: Option<(
-            &dyn crate::graphics::draw::RegionSource,
-            &mut crate::graphics::minimap_renderer::MinimapRenderer,
-            crate::ui::announcements::AnnouncementText<'_>,
-        )>,
+        resources: super::save_runtime::MapRuntimeResources<'_>,
         player_units: &mut dyn PlayerUnitResolver,
         local_player: EntityId,
         action: &mut dyn FnMut(&mut Logic, &mut RuntimeServices<'_>) -> io::Result<()>,
@@ -84,11 +80,7 @@ pub trait NetworkReadHooks {
         logic: &mut Logic,
         registry: &ContentRegistry,
         local_player: EntityId,
-        resources: Option<(
-            &dyn crate::graphics::draw::RegionSource,
-            &mut crate::graphics::minimap_renderer::MinimapRenderer,
-            crate::ui::announcements::AnnouncementText<'_>,
-        )>,
+        resources: super::save_runtime::MapRuntimeResources<'_>,
         player_units: &mut dyn PlayerUnitResolver,
     ) -> io::Result<()>;
 }
@@ -96,7 +88,7 @@ pub trait NetworkReadHooks {
 pub struct NetworkReadContext<'a> {
     pub registry: &'a mut ContentRegistry,
     pub asset_cache: &'a mut DataAssetCache,
-    pub asset_runtime: Option<&'a mut dyn DataAssetRuntime>,
+    pub asset_runtime: super::save_runtime::MapRuntimeAssets<'a>,
     pub custom_chunks: &'a mut CustomChunks,
     pub custom_map_directory: &'a Path,
     /// The same local Player survives Groups.clear and changes its network ID.
@@ -124,6 +116,8 @@ pub fn write_world(
                 if (context.unlocked_with_tech_node)(logic, key) {
                     let content = if kind == ContentType::Block {
                         ContentValue::Block(context.registry.block_reference(key.id))
+                    } else if kind == ContentType::Team {
+                        ContentValue::TeamEntry(context.registry.team_entry_reference(key.id))
                     } else {
                         ContentValue::Other(key)
                     };
@@ -140,7 +134,7 @@ pub fn write_world(
         false,
         context.asset_cache,
     )?;
-    output.write_utf(&json_io::write(&logic.state.rules, context.registry, &logic.world.blocks).map_err(invalid)?)?;
+    output.write_utf(&json_io::write(&logic.state.rules, context.registry, &logic.world.blocks, &|reference| logic.world.resolve_building_ref(&logic.units, reference, None).tile).map_err(invalid)?)?;
     output.write_utf(&serde_json::to_string(&logic.state.map_locales).map_err(invalid)?)?;
     let tags = logic
         .state
@@ -155,8 +149,8 @@ pub fn write_world(
     output.write_f64(logic.state.tick)?;
     {
         let random = logic.world.processors.globals.random.borrow();
-        output.write_i64(random.seed0)?;
-        output.write_i64(random.seed1)?;
+        output.write_i64(random.get_state(0))?;
+        output.write_i64(random.get_state(1))?;
     }
 
     let player = logic.players.player(player_id);
@@ -193,7 +187,8 @@ pub fn write_world(
         context.entity_mapping,
         unit_filter,
     )?;
-    logic.state.markers.write(&mut output, context.registry, &logic.world.blocks)?;
+    logic.state.markers.write(&mut output, context.registry, &logic.world.blocks,
+        &|reference| logic.world.resolve_building_ref(&logic.units, reference, None).pos())?;
     context.custom_chunks.write(&mut output, logic, true)
 }
 
@@ -210,7 +205,11 @@ pub fn read_world(
     logic.world.timers.clear();
     read_patches(logic, &mut input, context)?;
 
-    logic.state.rules = json_io::read(&input.read_utf()?, context.registry).map_err(invalid)?;
+    let rules_json = input.read_utf()?;
+    context.asset_runtime.with_map_resources(&mut |resources| {
+        logic.state.rules = json_io::read(&rules_json, context.registry, &crate::io::json_io::JsonReadContext { building: &|position| logic.world.current_build_ref(position), marker_textures: resources.marker_textures, unit_internal: &|reference| logic.units.resolve_unit_type(reference).internal }).map_err(invalid)?;
+        Ok(())
+    })?;
     let locales =
         json_reader::parse(&input.read_utf()?.replace("io.anuke.", "")).map_err(invalid)?;
     logic.state.map_locales = serde_json::from_value(locales).map_err(invalid)?;
@@ -222,34 +221,23 @@ pub fn read_world(
     {
         // GlobalVars.rand is shared by all LExecutor instances, unlike World.rng.
         let mut random = logic.world.processors.globals.random.borrow_mut();
-        random.seed0 = input.read_i64()?;
-        random.seed1 = input.read_i64()?;
+        let seed0 = input.read_i64()?;
+        let seed1 = input.read_i64()?;
+        random.set_state(seed0, seed1);
     }
 
     let mut clear_groups =
         |logic: &mut Logic, services: &mut RuntimeServices<'_>| logic.clear_groups(services);
-    match context.asset_runtime.as_mut() {
-        Some(runtime) => {
-            runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
+    context.asset_runtime.with_map_resources(&mut |resources| {
                 context.hooks.with_runtime_services(
                     logic,
                     context.registry,
-                    Some((regions, minimap, announcement_text)),
+                    resources,
                     context.player_units,
                     *context.local_player,
                     &mut clear_groups,
                 )
-            })?
-        }
-        None => context.hooks.with_runtime_services(
-            logic,
-            context.registry,
-            None,
-            context.player_units,
-            *context.local_player,
-            &mut clear_groups,
-        )?,
-    }
+            })?;
     let id = input.read_i32()?;
     let previous_id = *context.local_player;
     let mut player = logic.players.player_mut(previous_id);
@@ -296,6 +284,7 @@ pub fn read_world(
         map_io::install_stored_map(
             &mut logic.world,
             registry,
+            &logic.weather.definitions,
             &header,
             &stored,
             13,
@@ -311,89 +300,70 @@ pub fn read_world(
             &mut frame,
         )
     };
-    let map_result = match context.asset_runtime.as_mut() {
-        Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
+    let map_result = context.asset_runtime.with_map_resources(&mut |resources| {
             context.hooks.with_runtime_services(
                 logic,
                 registry,
-                Some((regions, minimap, announcement_text)),
+                resources,
                 context.player_units,
                 *context.local_player,
                 &mut install,
             )
-        }),
-        None => context.hooks.with_runtime_services(
-            logic,
-            registry,
-            None,
-            context.player_units,
-            *context.local_player,
-            &mut install,
-        ),
-    };
+        });
     if !was_generating {
         logic.on_world_load();
-        match context.asset_runtime.as_mut() {
-            Some(runtime) => {
-                runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
+        context.asset_runtime.with_map_resources(&mut |resources| {
                     context.hooks.world_load_event(
                         logic,
                         registry,
                         *context.local_player,
-                        Some((regions, minimap, announcement_text)),
+                        resources,
                         context.player_units,
                     )
-                })?
-            }
-            None => context.hooks.world_load_event(
-                logic,
-                registry,
-                *context.local_player,
-                None,
-                context.player_units,
-            )?,
-        }
+                })?;
     }
     map_result?;
 
-    let entities = save_legacy::read_entities(&mut input, 13)?;
-    let mut entities = Some(entities);
     let mut install_entities = |logic: &mut Logic, services: &mut RuntimeServices<'_>| {
+        let entities = save_legacy::read_entities(&mut input, 13, &|key| {
+            let Some(id) = header.map_id(registry, key.content_type, key.id) else {
+                return Ok(None);
+            };
+            crate::content::runtime_context::read_tech_node(
+                &logic.world,
+                &logic.units,
+                &logic.weather.definitions,
+                services.planets,
+                services.presets,
+                crate::ctype::ContentKey { content_type: key.content_type, id },
+            )
+        })?;
         world_entity_io::install_entities(
             logic,
             registry,
             &header,
-            entities
-                .take()
-                .expect("Runtime services execute the entity installation phase once"),
+            entities,
             &read_buildings,
             services,
         )
     };
-    match context.asset_runtime.as_mut() {
-        Some(runtime) => {
-            runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
+    context.asset_runtime.with_map_resources(&mut |resources| {
                 context.hooks.with_runtime_services(
                     logic,
                     registry,
-                    Some((regions, minimap, announcement_text)),
+                    resources,
                     context.player_units,
                     *context.local_player,
                     &mut install_entities,
                 )
-            })?
-        }
-        None => context.hooks.with_runtime_services(
-            logic,
-            registry,
-            None,
-            context.player_units,
-            *context.local_player,
-            &mut install_entities,
-        )?,
-    }
+            })?;
     logic.refresh_team_stats();
-    logic.state.markers = MapMarkers::read(&mut input, context.registry)?;
+    context.asset_runtime.with_map_resources(&mut |resources| {
+        logic.state.markers = MapMarkers::read(
+            &mut input, context.registry, &|position| logic.world.current_build_ref(position), resources.marker_textures,
+        )?;
+        Ok(())
+    })?;
     context.custom_chunks.read(&mut input, logic)
 }
 
@@ -411,13 +381,13 @@ fn read_patches(
         .name(ContentType::Planet, logic.state.rules.planet)
         .map(str::to_owned);
     let data = logic.state.data.clone();
-    if let Some(runtime) = context.asset_runtime.as_mut() {
+    if let Some(runtime) = context.asset_runtime.as_native() {
         runtime.bind_owner(data.clone());
     }
     let effects = std::cell::RefCell::new(&mut logic.effects);
-    let effect_reader = |value: &crate::io::json_reader::Jval, warnings: &mut Vec<String>| {
+    let effect_reader = |value: &crate::io::json_reader::Jval, sounds: &crate::modding::declared_assets::EffectSoundContext<'_>, warnings: &mut Vec<String>| {
         crate::modding::content_parser::ContentParser::read_effect(
-            value, &mut **effects.borrow_mut(), warnings, false,
+            value, &mut **effects.borrow_mut(), sounds, warnings, false,
         )
     };
     let mut patch_context = PatchContext {
@@ -434,12 +404,12 @@ fn read_patches(
         world_lifecycle: None,
         content_array_fix: data.borrow().content_array_fix.clone(),
     };
-    let report = match context.asset_runtime.as_mut() {
+    let report = match context.asset_runtime.as_native() {
         Some(runtime) => data.borrow_mut().load(
             assets,
             &mut patch_context,
             context.asset_cache,
-            Some(&mut **runtime),
+            Some(&mut *runtime),
         ),
         None => data
             .borrow_mut()
@@ -447,10 +417,10 @@ fn read_patches(
     }
     .map_err(invalid)?;
     if !report.unimplemented.is_empty() {
-        match context.asset_runtime.as_mut() {
+        match context.asset_runtime.as_native() {
             Some(runtime) => data
                 .borrow_mut()
-                .unload(&mut patch_context, Some(&mut **runtime)),
+                .unload(&mut patch_context, Some(&mut *runtime)),
             None => data.borrow_mut().unload(&mut patch_context, None),
         }
         .map_err(invalid)?;

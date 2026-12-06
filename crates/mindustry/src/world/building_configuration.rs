@@ -32,8 +32,7 @@ use std::io;
 /// Live context used by content-dependent handlers such as Constructor.canProduce.
 pub struct BuildingConfigurationContext<'a> {
     pub rules: &'a Rules,
-    pub unit_types:
-        &'a std::collections::BTreeMap<ContentId, std::sync::Arc<crate::type_::UnitType>>,
+    pub unit_types: &'a crate::entities::unit_type_store::UnitTypeStore,
     pub visibility: &'a VisibilityContext,
     pub advanced_launch_pad_unlocked: bool,
     pub planet: Option<ContentId>,
@@ -143,7 +142,7 @@ impl World {
             let sorted = match value {
                 Object::Null => Some(None),
                 Object::Block(block) => Some(Some(PayloadContent::Block(block.clone()))),
-                Object::Content(ContentType::Unit, unit) => Some(Some(PayloadContent::Unit(*unit))),
+                Object::UnitType(unit) => Some(Some(PayloadContent::Unit(unit.clone()))),
                 _ => None,
             };
             if let Some(sorted) = sorted {
@@ -295,7 +294,7 @@ fn unavailable(world: &World, block: &ContentRef, operation: &str) -> String {
 fn payload_content_object(content: &PayloadContent) -> Object {
     match content {
         PayloadContent::Block(block) => Object::Block(block.clone()),
-        PayloadContent::Unit(unit) => Object::Content(ContentType::Unit, *unit),
+        PayloadContent::Unit(unit) => Object::UnitType(unit.clone()),
         PayloadContent::Other(content) => Object::Content(content.content_type, content.id),
     }
 }
@@ -518,12 +517,14 @@ fn configured_base_parts_detached(
     mut detached: Option<&mut crate::entities::Unit>,
 ) -> io::Result<()> {
     if let Some(builder) = builder {
-        if let crate::entities::units::unit_controller::UnitControllerKind::Player(player) =
-            units.resolve_ref(world, builder, detached.as_deref()).controller
-        {
+        let player = match &units.resolve_ref(world, builder, detached.as_deref()).controller {
+            crate::entities::units::unit_controller::UnitControllerKind::Player(player) => Some(player.clone()),
+            _ => None,
+        };
+        if let Some(player) = player {
             world
                 .resolve_building_ref_mut_with_detached(units, reference, None, detached.as_deref_mut(), None)
-                .update_last_access(frame.players.player(player));
+                .update_last_access(frame.players.resolve_handle(&player));
         }
     }
     let block = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_deref().as_slice(), &[]).block.clone();
@@ -759,8 +760,8 @@ fn configure_payload_reference(
                 (PayloadExtraDefinition::Source(_), Object::Block(block)) => {
                     Some(PayloadExtraConfig::Content(Some(PayloadContent::Block(block.clone()))))
                 }
-                (PayloadExtraDefinition::Source(_), Object::Content(ContentType::Unit, unit)) => {
-                    Some(PayloadExtraConfig::Content(Some(PayloadContent::Unit(*unit))))
+                (PayloadExtraDefinition::Source(_), Object::UnitType(unit)) => {
+                    Some(PayloadExtraConfig::Content(Some(PayloadContent::Unit(unit.clone()))))
                 }
                 (PayloadExtraDefinition::MassDriver(_), Object::Integer(link)) => {
                     Some(PayloadExtraConfig::Packed(*link))
@@ -831,8 +832,8 @@ fn configure_payload_reference(
                     Object::Block(block) => {
                         state.sorted = Some(PayloadContent::Block(block.clone()))
                     }
-                    Object::Content(ContentType::Unit, unit) => {
-                        state.sorted = Some(PayloadContent::Unit(*unit))
+                    Object::UnitType(unit) => {
+                        state.sorted = Some(PayloadContent::Unit(unit.clone()))
                     }
                     _ => return false,
                 }
@@ -911,14 +912,14 @@ fn registered_configuration(class: Option<&str>, value: &Object) -> bool {
         }
         Some("PayloadRouter" | "PayloadSource") => matches!(
             value,
-            Object::Null | Object::Block(_) | Object::Content(ContentType::Unit, _)
+            Object::Null | Object::Block(_) | Object::UnitType(_)
         ),
         Some("Reconstructor") => matches!(value, Object::Null | Object::UnitCommand(_)),
         Some("UnitFactory") => matches!(
             value,
             Object::Null
                 | Object::Integer(_)
-                | Object::Content(ContentType::Unit, _)
+                | Object::UnitType(_)
                 | Object::UnitCommand(_)
         ),
         _ => false,

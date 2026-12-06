@@ -21,3 +21,5 @@ pub use perf_counter::{Counter, PerfCounter, PerfCounters};
 pub use version::Version;
 pub use world::{World, WorldEvent};
 pub use crate::game::{GameState, State};
+
+pub mod system_locale;

@@ -2,8 +2,10 @@
 use super::{
     data::{ContentAsset, PatchAsset},
     patch_fields::{Field, Stored, RequirementFieldIdentity, string},
+    patch_weapons::SharedFieldIdentity,
 };
 use crate::{
+    ContentId,
     content::ContentRegistry,
     core::World,
     ctype::{ContentKey, ContentRef, ContentType},
@@ -11,7 +13,7 @@ use crate::{
     io::json_reader::{Jval, parse_hjson_document},
     world::blocks::distribution::runtime::LogisticsBlock,
 };
-use std::{cell::Cell, collections::HashSet, rc::Rc, sync::Arc};
+use std::{cell::Cell, collections::{BTreeMap, HashSet}, rc::Rc};
 
 pub const MAX_IMAGE_SIZE: i32 = 2000;
 pub const PATCH_FORMAT_VERSION: i32 = 2;
@@ -86,16 +88,6 @@ impl PatchContext<'_> {
                     .get_mut(index)
                     .ok_or("Liquid exists in registry but has no live definition")?,
             ),
-            ContentType::Unit => {
-                let units = self
-                    .units
-                    .as_deref_mut()
-                    .ok_or("Unit patches require the live UnitWorld owner")?;
-                let unit = units.unit_types.get_mut(&key.id).ok_or(
-                    "Unit exists in registry but its concrete definition has not been ported",
-                )?;
-                Field::Object(Arc::<crate::type_::UnitType>::make_mut(unit))
-            }
             ContentType::Status => Field::Object(
                 self.units
                     .as_deref_mut()
@@ -141,8 +133,21 @@ impl PatchContext<'_> {
                     operation(Field::Object(self.world.resolve_block_mut(reference)))
                 }
             }
-            PatchTarget::Other(key) => {
-                let mut field = self.root_other(*key)?;
+            PatchTarget::Unit(reference) => {
+                let units = self.units.as_deref_mut().ok_or("Unit patches require the live UnitWorld owner")?;
+                let mut field = Field::Object(units.resolve_unit_type_mut(reference));
+                for part in path {
+                    field = field.child(part, &registry)?;
+                }
+                operation(field)
+            }
+            PatchTarget::TeamEntry(reference) => {
+                let mut field = Field::Object(self.world.team_entries.resolve_mut(reference));
+                for part in path { field = field.child(part, &registry)?; }
+                operation(field)
+            }
+            target => {
+                let mut field = self.root_other(target.key())?;
                 for part in path {
                     field = field.child(part, &registry)?;
                 }
@@ -201,13 +206,22 @@ impl PatchContext<'_> {
             if let Some(definition) = self.world.defense.blocks.get(&reference.object_id()) {
                 if let crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(config) = &*definition.borrow() {
                     let units = self.units.as_deref_mut().unwrap();
-                    let unit = Arc::get_mut(units.unit_types.get_mut(&config.unit_type.unwrap()).unwrap()).unwrap();
+                    let unit = units.resolve_unit_type_mut(config.unit_type.as_ref().unwrap());
                     config.after_patch(unit);
                 }
             }
             return Ok(());
         }
-        let PatchTarget::Other(key) = target else { unreachable!() };
+        if let PatchTarget::Unit(reference) = target {
+            self.units.as_deref_mut().ok_or("Missing unit owner while applying afterPatch")?
+                .resolve_unit_type_mut(reference).after_patch();
+            return Ok(());
+        }
+        if let PatchTarget::TeamEntry(reference) = target {
+            self.world.team_entries.resolve_mut(reference).after_patch();
+            return Ok(());
+        }
+        let key = target.key();
         match key.content_type {
             ContentType::Item => self.world.items[key.id as usize].after_patch(),
             ContentType::Liquid => self.world.liquids[key.id as usize].after_patch(),
@@ -217,15 +231,6 @@ impl PatchContext<'_> {
                 .ok_or("Missing status owner while applying afterPatch")?
                 .status_effects[key.id as usize]
                 .after_patch(),
-            ContentType::Unit => Arc::make_mut(
-                self.units
-                    .as_deref_mut()
-                    .ok_or("Missing unit owner while applying afterPatch")?
-                    .unit_types
-                    .get_mut(&key.id)
-                    .ok_or("Missing patched UnitType")?,
-            )
-            .after_patch(),
             ContentType::Bullet => {}
             kind => return Err(format!("afterPatch for {} is not implemented", kind.name())),
         }
@@ -282,12 +287,15 @@ pub struct DataPatcher {
     records: Vec<PatchRecord>,
     recorded: HashSet<(PatchTarget, Vec<String>)>,
     recorded_requirement_fields: HashSet<RequirementFieldIdentity>,
+    recorded_shared_fields: HashSet<SharedFieldIdentity>,
     used_patches: HashSet<PatchTarget>,
     after_callbacks: Vec<PatchTarget>,
     original_registry: Option<ContentRegistry>,
     original_item_count: usize,
     original_liquid_count: usize,
     original_blocks: Vec<ContentRef>,
+    original_team_entries: Vec<ContentRef>,
+    original_units: Option<BTreeMap<ContentId, ContentRef>>,
     original_status_count: Option<usize>,
     added_content: Vec<PatchTarget>,
     added_vars: Vec<String>,
@@ -334,6 +342,8 @@ impl DataPatcher {
         self.original_item_count = context.world.items.len();
         self.original_liquid_count = context.world.liquids.len();
         self.original_blocks = context.world.blocks.snapshot_membership();
+        self.original_team_entries = context.world.team_entries.snapshot_membership();
+        self.original_units = context.units.as_deref().map(|units| units.unit_types.snapshot_membership());
         self.original_status_count = context
             .units
             .as_deref()
@@ -437,6 +447,9 @@ impl DataPatcher {
                     &variable,
                     Some(match &value.target {
                         PatchTarget::Block(reference) => crate::logic::LogicObject::Block(reference.clone()),
+                        PatchTarget::Weather(reference) => crate::logic::LogicObject::Weather(reference.clone()),
+                        PatchTarget::TeamEntry(reference) => crate::logic::LogicObject::TeamEntry(reference.clone()),
+                        PatchTarget::Unit(reference) => crate::logic::LogicObject::UnitType(reference.clone()),
                         PatchTarget::Other(key) => crate::logic::LogicObject::Content {
                             kind: key.content_type as u8,
                             id: key.id,
@@ -556,10 +569,12 @@ impl DataPatcher {
             content_type: kind,
             id,
         };
-        let target = if kind == ContentType::Block {
-            PatchTarget::Block(registry.block_reference(id))
-        } else {
-            PatchTarget::Other(key)
+        let target = match kind {
+            ContentType::Block => PatchTarget::Block(registry.block_reference(id)),
+            ContentType::Unit => PatchTarget::Unit(registry.unit_reference(id)),
+            ContentType::Weather => PatchTarget::Weather(registry.weather_reference(id)),
+            ContentType::Team => PatchTarget::TeamEntry(registry.team_entry_reference(id)),
+            _ => PatchTarget::Other(key),
         };
         if self.used_patches.insert(target.clone()) {
             self.after_callbacks.push(target.clone());
@@ -625,10 +640,19 @@ impl DataPatcher {
         // This record precedes recursive mutation of an existing entry object.
         if requirement_entry {
             let parent_path = path[..path.len() - 1].to_vec();
-            if !self.recorded.contains(&(target.clone(), parent_path.clone())) {
+            let shared_parent = context.with_field(&target, &parent_path, |field| Ok(field.shared_field_identity()))?;
+            let record = match shared_parent.as_ref() {
+                Some(identity) => !self.recorded_shared_fields.contains(identity),
+                None => !self.recorded.contains(&(target.clone(), parent_path.clone())),
+            };
+            if record {
                 let previous = context.with_field(&target, &parent_path,
                     |field| Ok(field.requirement_parent_snapshot().unwrap()))?;
-                self.recorded.insert((target.clone(), parent_path.clone()));
+                if let Some(identity) = shared_parent {
+                    self.recorded_shared_fields.insert(identity);
+                } else {
+                    self.recorded.insert((target.clone(), parent_path.clone()));
+                }
                 self.records.push(PatchRecord { content: target.clone(), path: parent_path, previous });
             }
         }
@@ -668,7 +692,10 @@ impl DataPatcher {
         let mut asset_warnings = Vec::new();
         let result = context.with_field(&target, &path, |field| {
             let requirement_field = field.requirement_field_identity();
-            let record = if let Some(identity) = requirement_field {
+            let shared_field = field.shared_field_identity();
+            let record = if let Some(identity) = shared_field.as_ref() {
+                !self.recorded_shared_fields.contains(identity)
+            } else if let Some(identity) = requirement_field {
                 !self.recorded_requirement_fields.contains(&identity)
             } else if field.requirement_entry() {
                 // Array-slot resetters retain each original receiver/setter;
@@ -690,7 +717,9 @@ impl DataPatcher {
                 } else {
                     field.snapshot().inspect_err(|error| report.unimplemented.push(error.clone()))?
                 };
-                if let Some(identity) = requirement_field {
+                if let Some(identity) = shared_field {
+                    self.recorded_shared_fields.insert(identity);
+                } else if let Some(identity) = requirement_field {
                     self.recorded_requirement_fields.insert(identity);
                 } else if !field.requirement_entry() {
                     self.recorded.insert((target.clone(), path.clone()));
@@ -703,7 +732,7 @@ impl DataPatcher {
                 match field {
                     field @ (Field::EffectName(_) | Field::OptionalEffectName(_)
                         | Field::SoundName(_) | Field::SoundChoice(_) | Field::BlockDestroySound(_, _) | Field::Weapons(_)
-                        | Field::Consumers(_, _)) => {
+                        | Field::Consumers(_, _) | Field::Shared(_)) => {
                         assets.assign(field, value, registry, &mut asset_warnings).map(|()| None)
                     }
                     field => field.assign_with_assets(value, registry, bullets, &sound_assets, headless),
@@ -746,23 +775,40 @@ impl DataPatcher {
         for target in &self.added_content {
             match target {
                 PatchTarget::Block(_) => {}
-                PatchTarget::Other(key) => match key.content_type {
-                    ContentType::Item => context.world.items[key.id as usize].removed = true,
-                    ContentType::Liquid => context.world.liquids[key.id as usize].removed = true,
+                PatchTarget::Unit(reference) => {
+                    context.units.as_deref_mut().ok_or("Missing added unit owner during unapply")?
+                        .resolve_unit_type_mut(reference).removed = true;
+                }
+                PatchTarget::TeamEntry(reference) => context.world.team_entries.resolve_mut(reference).removed = true,
+                target => match target.key().content_type {
+                    ContentType::Item => context.world.items[target.key().id as usize].removed = true,
+                    ContentType::Liquid => context.world.liquids[target.key().id as usize].removed = true,
                     ContentType::Status => context.units.as_deref_mut()
                         .ok_or("Missing added status owner during unapply")?
-                        .status_effects[key.id as usize].removed = true,
+                        .status_effects[target.key().id as usize].removed = true,
                     _ => {}
                 },
             }
         }
-        // Restoring loader membership never destroys original Block bodies/configurations.
+        // Restoring loader membership never destroys original Block or UnitType bodies.
         *context.registry = self.original_registry.take().unwrap();
         context.world.blocks.restore_membership(std::mem::take(&mut self.original_blocks));
+        context.world.team_entries.restore_membership(std::mem::take(&mut self.original_team_entries));
+        if let Some(original) = self.original_units.take() {
+            context.units.as_deref_mut().unwrap().unit_types.restore_membership(original);
+        }
         context.world.processors.registry = context.registry.clone();
         self.applied = false;
         let reset_registry = context.registry.clone();
         for record in self.records.drain(..).rev() {
+            match record.previous.restore_shared_receiver(&reset_registry) {
+                Ok(true) => continue,
+                Ok(false) => {},
+                Err(error) => {
+                    eprintln!("Failed to un-apply patch: {error}");
+                    continue;
+                }
+            }
             if record.previous.restore_requirement_receiver() { continue; }
             if let Err(error) = context.with_field(&record.content, &record.path, |field| field.restore(record.previous, &reset_registry)) {
                 eprintln!("Failed to un-apply patch: {error}");
@@ -776,9 +822,10 @@ impl DataPatcher {
         self.used_patches.clear();
         self.recorded.clear();
         self.recorded_requirement_fields.clear();
+        self.recorded_shared_fields.clear();
         self.added_content.clear();
         if reload_content_world { fix_content_arrays(context)?; }
-        // Non-Block content retains its pre-existing representation in this migration.
+        // Item, liquid and status content retains its existing representation.
         context.world.items.truncate(self.original_item_count);
         context.world.liquids.truncate(self.original_liquid_count);
         if let (Some(units), Some(original_status_count)) = (context.units.as_deref_mut(), self.original_status_count) {

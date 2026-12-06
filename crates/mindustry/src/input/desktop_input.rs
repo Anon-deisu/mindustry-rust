@@ -1,30 +1,35 @@
 // Source: reference/Mindustry/core/src/mindustry/input/DesktopInput.java
 // Source: reference/Mindustry/core/src/mindustry/input/InputHandler.java
 use super::{
-    Binding, BindingValue, InputState, KeyBindings, PlaceMode, input_handler::InputHandler,
+    Binding, BindingValue, InputState, Key, KeyBindings, PlaceMode, input_handler::InputHandler,
 };
 use crate::{
     ContentId, EntityId, TilePosition,
     arc::math::{Angles, Vec2},
     core::{World, runtime_context::UnitFrameContext},
     ctype::{ContentValue, RuntimeUnlockContext, UnlockContext},
-    entities::{CombatWorld, UnitWorld, comp::Player, entity_pool::EntityHandle, units::BuildPlanRef},
+    entities::{CombatWorld, UnitWorld, comp::Player, entity_pool::EntityHandle, units::{BuildPlan, BuildPlanRef}},
     game::{Schematic, Teams},
+    io::type_io::Object,
+    net::input_calls::{InputCall, call_input},
     ui::fragments::block_config_fragment::{BlockConfigFragment, BuildingConfigContext},
-    world::{TILE_SIZE, build::BuildEnvironment, meta::VisibilityContext},
+    world::{TILE_SIZE, build::{Build, BuildEnvironment}, meta::VisibilityContext},
 };
-use std::io;
+use std::{io, rc::Rc};
 
 #[derive(Clone, Debug)]
 pub enum DesktopInputEvent {
     TappedBuilding(crate::world::BuildingRef),
     ShowInventory(EntityId),
     HideInventory,
+    ShowPlanConfig(BuildPlanRef),
+    HidePlanConfig,
     LineConfirmed,
     BuildingPaused(bool),
 }
 pub struct DesktopInput {
     pub handler: InputHandler,
+    pub(crate) payload_input: super::payload_input::PayloadInput,
     pub mode: PlaceMode,
     pub cursor_x: i32,
     pub cursor_y: i32,
@@ -60,6 +65,7 @@ impl Default for DesktopInput {
     fn default() -> Self {
         Self {
             handler: InputHandler::default(),
+            payload_input: super::payload_input::PayloadInput::default(),
             mode: PlaceMode::None,
             cursor_x: 0,
             cursor_y: 0,
@@ -202,13 +208,29 @@ impl DesktopInput {
             BindingValue::Key(key) => Some(key), BindingValue::Axis(_, _) => None,
         };
         let boost_conflict = !player.dead(world, units)
-            && units.unit_type(player.unit(world, units).unwrap().type_id).can_boost
+            && units.resolve_unit_type(player.unit(world, units).unwrap().type_ref()).can_boost
             && binding_key(Binding::CommandMode) == binding_key(Binding::Boost);
         if !locked && self.handler.block.is_none() && !scene_has_field && !scene_has_dialog && !boost_conflict {
             if settings.get_bool("commandmodehold") {
                 self.handler.command_mode = input.down(bindings, Binding::CommandMode);
             } else if input.tap(bindings, Binding::CommandMode) { self.handler.command_mode = !self.handler.command_mode; }
         } else { self.handler.command_mode = false; }
+        if state.is_game() && !scene_has_dialog && !scene_has_field {
+            if input.tap(bindings, Binding::ToggleBlockStatus) {
+                settings.toggle("blockstatus");
+            }
+            if input.tap(bindings, Binding::TogglePowerLines) {
+                use crate::arc::settings::SettingValue;
+                let opacity = settings.get_int("lasersopacity");
+                if opacity == 0 {
+                    let preferred = settings.get_int_or("preferredlaseropacity", 100);
+                    settings.put("lasersopacity", SettingValue::Int(preferred));
+                } else {
+                    settings.put("preferredlaseropacity", SettingValue::Int(opacity));
+                    settings.put("lasersopacity", SettingValue::Int(0));
+                }
+            }
+        }
         locked
     }
 
@@ -266,6 +288,8 @@ impl DesktopInput {
         cursor_world: Vec2,
         mouse_captured: bool,
         scene_has_field: bool,
+        scene_has_keyboard: bool,
+        minimap_shown: bool,
         scene_has_dialog: bool,
         locked: bool,
         delta: f32,
@@ -280,13 +304,6 @@ impl DesktopInput {
         config: &mut BlockConfigFragment,
         unlocked_event: impl FnMut(ContentValue),
     ) -> io::Result<Vec<DesktopInputEvent>> {
-        // Gesture callbacks have already marked tappedOne before the original
-        // key-release rectangle phase. They retain the original selection.
-        if !scene_has_dialog && Self::release(input, bindings, Binding::Select)
-            && self.handler.command_rect
-        {
-            self.select_units_rect(cursor_world, world, units, frame, player_handle)?;
-        }
         if !mouse_captured && !locked && frame.state.rules.possession_allowed
             && input.down(bindings, Binding::Control) && input.tap(bindings, Binding::Select)
         {
@@ -295,8 +312,8 @@ impl DesktopInput {
                 cursor_world.x, cursor_world.y, player, world, units, &frame.state.rules,
             )?;
             let building = self.handler.selected_control_build(
-                cursor_world.x, cursor_world.y, player, world, units,
-            );
+                cursor_world.x, cursor_world.y, player, world, units, frame.state,
+            )?;
             if let Some(unit) = selected {
                 super::remote_control::call_unit_control(
                     frame, world, units, combat, Some(player_handle.id()), Some(&unit),
@@ -310,6 +327,93 @@ impl DesktopInput {
                 self.handler.recent_respawn_timer = 1.0;
             }
         }
+        // Keep DesktopInput.updateMovement before tile taps and placement;
+        // payload input and respawn then observe this same movement phase.
+        let paused = frame.state.is_paused();
+        {
+            let player = frame.players.resolve_handle_mut(player_handle);
+            if !player.dead(world, units) {
+                let reference = player.unit.clone().unwrap();
+                units.with_unit_ref_mut_access(world, &reference, |unit, world, units| {
+                    let definition = units.resolve_unit_type(unit.type_ref());
+                    if !scene_has_field && !locked && !paused {
+                        let speed =
+                            unit.speed(definition, unit.floor_speed_multiplier(definition, world));
+                        let mut movement = Vec2::new(
+                            input.axis(bindings, Binding::MoveX),
+                            input.axis(bindings, Binding::MoveY),
+                        );
+                        movement.nor().scl(speed);
+                        if self.detached_camera {
+                            movement
+                                .set(
+                                    self.camera_target.x - player.x,
+                                    self.camera_target.y - player.y,
+                                )
+                                .limit(speed);
+                            if (player.x - self.camera_target.x).powi(2)
+                                + (player.y - self.camera_target.y).powi(2)
+                                <= 225.0
+                            {
+                                movement.set(0.0, 0.0);
+                                unit.vel.approach(
+                                    Vec2::new(0.0, 0.0),
+                                    speed * definition.accel / 2.0 * delta,
+                                );
+                            }
+                        } else if input.down(bindings, Binding::MouseMove) {
+                            movement
+                                .add_xy(
+                                    (cursor_world.x - player.x) / 25.0 * speed,
+                                    (cursor_world.y - player.y) / 25.0 * speed,
+                                )
+                                .limit(speed);
+                        }
+                        let boosted = definition.constructor
+                            == crate::type_::unit_type::UnitEntityKind::Mech
+                            && unit.is_flying();
+                        let angle = if definition.omni_movement
+                            && player.shooting
+                            && !definition.weapons.is_empty()
+                            && definition.face_target
+                            && !boosted
+                        {
+                            Angles::angle(cursor_world.x - unit.x, cursor_world.y - unit.y)
+                        } else {
+                            unit.pref_rotation(definition, world)
+                        };
+                        unit.look_at(angle, definition, delta);
+                        unit.move_pref(movement, definition, delta);
+                        unit.aim(cursor_world.x, cursor_world.y, definition, true);
+                        unit.control_weapons(true, player.shooting && !boosted, definition);
+                        player.boosting = input.down(bindings, Binding::Boost);
+                        player.mouse_x = unit.aim_x;
+                        player.mouse_y = unit.aim_y;
+                    }
+                });
+            }
+        }
+        if !scene_has_field && !locked && !paused
+            && !frame.players.resolve_handle(player_handle).dead(world, units)
+        {
+            self.update_payload_input(input, bindings, player_handle, world, units, combat, frame)?;
+        }
+        // The source dispatches tileTap before polling player/rectangle input,
+        // including taps while dead or cutscene-locked. This is the actual RPC
+        // path and TapEvent, not the building configuration click below.
+        if !scene_has_dialog && !mouse_captured && input.tap(bindings, Binding::Select) {
+            if let Some(tile) = world.tile_world(cursor_world.x, cursor_world.y).map(|tile| tile.pos()) {
+                call_input(frame, world, units, combat, Some(player_handle.id()),
+                    InputCall::TileTap { tile: Some(tile) })?;
+            }
+        }
+        // Gesture callbacks have already marked tappedOne before the original
+        // key-release rectangle phase. They retain the original selection.
+        if !scene_has_dialog && Self::release(input, bindings, Binding::Select)
+            && self.handler.command_rect
+        {
+            self.select_units_rect(cursor_world, world, units, frame, player_handle)?;
+        }
         let player = frame.players.resolve_handle_mut(player_handle);
         // Placement and unlock queries borrow the canonical Frame only until
         // the synchronous inventory-transfer phase below.
@@ -322,6 +426,7 @@ impl DesktopInput {
         };
         let environment = &build_environment;
         let block_replace = frame.services.settings.get_bool("blockreplace");
+        let build_auto_pause = frame.services.settings.get_bool("buildautopause");
         let unlock_context = RuntimeUnlockContext {
             state: frame.state,
             network_client: units.network_client,
@@ -364,10 +469,16 @@ impl DesktopInput {
                 }
             }
         } else if !scene_has_field {
-
+            if build_auto_pause && self.handler.is_building
+                && !player.unit(world, units).unwrap().is_building()
+            {
+                self.handler.is_building = false;
+                self.handler.build_was_auto_paused = true;
+            }
             self.move_schematic(cursor_world);
             if (input.tap(bindings, Binding::SchematicSelect)
                 || input.tap(bindings, Binding::RebuildSelect))
+                && !scene_has_keyboard
                 && self.mode != PlaceMode::Breaking
             {
                 self.schem_x = World::to_tile(cursor_world.x);
@@ -376,7 +487,8 @@ impl DesktopInput {
             if input.tap(bindings, Binding::ClearBuilding) || self.handler.is_placing() {
                 self.clear_schematic();
             }
-            if self.select_x == -1
+            if !scene_has_keyboard
+                && self.select_x == -1
                 && self.select_y == -1
                 && self.schem_x != -1
                 && self.schem_y != -1
@@ -451,6 +563,7 @@ impl DesktopInput {
                 deselected = true;
             }
             if input.tap(bindings, Binding::Deselect)
+                && !minimap_shown
                 && !deselected
                 && !self.handler.command_mode
                 && !player.dead(world, units)
@@ -512,36 +625,35 @@ impl DesktopInput {
                 self.handler.command_rect = true;
                 self.handler.command_rect_x = cursor_world.x;
                 self.handler.command_rect_y = cursor_world.y;
-            } else if !self.handler.try_tap_player(
-                    cursor_world.x,
-                    cursor_world.y,
-                    player,
-                    world,
-                    units,
-                )
+            } else if selected.is_some()
+                && !self.try_repair_derelict(selected, player, world, units, environment, unlocks)?
             {
-                let building = world
-                    .build_world(cursor_world.x, cursor_world.y)
-                    .map(|build| build.id);
-                if !self.tile_tapped(
-                    building,
-                    player,
-                    world,
-                    config,
-                    unlocks,
-                    &BuildingConfigContext {
-                        units,
-                        game: environment.state,
-                        visibility: environment.visibility,
-                        advanced_launch_pad_unlocked: environment.advanced_launch_pad_unlocked,
-                        planet: environment.state.get_planet(),
-                        sun: environment.sun_id,
-                    },
-                    input.pointer,
-                    &mut events,
+                if !self.handler.try_tap_player(
+                    cursor_world.x, cursor_world.y, player, world, units,
                 ) {
-                    self.shoot_or_mine(selected, now_millis, player, world, units, environment);
+                    let building = world.build_world(cursor_world.x, cursor_world.y).map(|build| build.id);
+                    if !self.tile_tapped(
+                        building,
+                        player,
+                        world,
+                        config,
+                        unlocks,
+                        &BuildingConfigContext {
+                            units,
+                            game: environment.state,
+                            visibility: environment.visibility,
+                            advanced_launch_pad_unlocked: environment.advanced_launch_pad_unlocked,
+                            planet: environment.state.get_planet(),
+                            sun: environment.sun_id,
+                        },
+                        input.pointer,
+                        &mut events,
+                    ) {
+                        self.shoot_or_mine(selected, now_millis, scene_has_keyboard, player, world, units, environment);
+                    }
                 }
+            } else if !scene_has_keyboard {
+                player.shooting = self.should_shoot;
             }
             self.select_millis = now_millis;
             self.previous_selected = selected;
@@ -732,6 +844,16 @@ impl DesktopInput {
                         .plans
                         .retain(|other| !other.ptr_eq(&plan));
                 }
+                let ctrl = if cfg!(target_os = "macos") {
+                    input.pressed(Key::Sym)
+                } else {
+                    input.pressed(Key::ControlLeft) || input.pressed(Key::ControlRight)
+                };
+                if ctrl {
+                    events.push(DesktopInputEvent::ShowPlanConfig(plan));
+                } else {
+                    events.push(DesktopInputEvent::HidePlanConfig);
+                }
             }
         }
         }
@@ -764,6 +886,24 @@ impl DesktopInput {
                 }
             }
         }
+        if !locked && !scene_has_dialog && !scene_has_field
+            && !frame.players.resolve_handle(player_handle).dead(world, units)
+            && !self.handler.is_placing() && input.down(bindings, Binding::RotatePlaced)
+            && Self::axis_tap(input, bindings, Binding::Rotate) != 0.0
+        {
+            let player = frame.players.resolve_handle(player_handle);
+            let building = world.build_world(cursor_world.x, cursor_world.y).filter(|building| {
+                let block = world.resolve_block(&building.block);
+                Teams::can_interact(player.team, building.team) && block.rotate && block.quick_rotate
+            }).map(|building| building.reference.clone());
+            if let Some(building) = building {
+                call_input(frame, world, units, combat, Some(player_handle.id()),
+                    InputCall::RotateBlock {
+                        build: Some(building),
+                        direction: Self::axis_tap(input, bindings, Binding::Rotate) > 0.0,
+                    })?;
+            }
+        }
         if !locked && !scene_has_dialog && !scene_has_field && !mouse_captured
             && !frame.players.resolve_handle(player_handle).dead(world, units) && self.handler.command_mode
             && world.tile_world(cursor_world.x, cursor_world.y).is_some()
@@ -773,8 +913,22 @@ impl DesktopInput {
         {
             self.command_tap_position(cursor_world, true, world, units, combat, frame, player_handle)?;
         }
-        let paused = frame.state.is_paused();
         let player = frame.players.resolve_handle_mut(player_handle);
+        if !locked && !scene_has_dialog && !scene_has_field && !player.dead(world, units) {
+            if !self.handler.is_placing() && self.mode == PlaceMode::Placing {
+                self.mode = PlaceMode::None;
+            }
+            if player.shooting {
+                let unit = player.unit(world, units).unwrap();
+                let definition = units.resolve_unit_type(unit.type_ref());
+                let can_shoot = self.handler.block.is_none() && !self.handler.dropping_item
+                    && !unit.actively_building(definition, world, &frame.state.rules, frame.state.is_editor())
+                    && !(unit.entity_kind == crate::type_::UnitEntityKind::Mech && unit.is_flying())
+                    && !unit.mining(definition, world, &frame.state.rules, frame.state.is_editor())
+                    && !self.handler.command_mode;
+                if !can_shoot { player.shooting = false; }
+            }
+        }
         if self.handler.block.is_none() {
             self.handler.line_plans.clear();
         }
@@ -787,65 +941,7 @@ impl DesktopInput {
         player.selected_block = self.handler.block.clone();
         player.selected_rotation = self.handler.rotation;
         if !player.dead(world, units) {
-            let reference = player.unit.clone().unwrap();
-            let definition = units.unit_type_ref(player.unit(world, units).unwrap().type_id);
-            units.with_unit_ref_mut(world, &reference, |unit, world| {
-                unit.update_building = self.handler.is_building;
-                if !scene_has_field && !locked && !paused {
-                    let speed =
-                        unit.speed(&definition, unit.floor_speed_multiplier(&definition, world));
-                    let mut movement = Vec2::new(
-                        input.axis(bindings, Binding::MoveX),
-                        input.axis(bindings, Binding::MoveY),
-                    );
-                    movement.nor().scl(speed);
-                    if self.detached_camera {
-                        movement
-                            .set(
-                                self.camera_target.x - player.x,
-                                self.camera_target.y - player.y,
-                            )
-                            .limit(speed);
-                        if (player.x - self.camera_target.x).powi(2)
-                            + (player.y - self.camera_target.y).powi(2)
-                            <= 225.0
-                        {
-                            movement.set(0.0, 0.0);
-                            unit.vel.approach(
-                                Vec2::new(0.0, 0.0),
-                                speed * definition.accel / 2.0 * delta,
-                            );
-                        }
-                    } else if input.down(bindings, Binding::MouseMove) {
-                        movement
-                            .add_xy(
-                                (cursor_world.x - player.x) / 25.0 * speed,
-                                (cursor_world.y - player.y) / 25.0 * speed,
-                            )
-                            .limit(speed);
-                    }
-                    let boosted = definition.constructor
-                        == crate::type_::unit_type::UnitEntityKind::Mech
-                        && unit.is_flying();
-                    let angle = if definition.omni_movement
-                        && player.shooting
-                        && !definition.weapons.is_empty()
-                        && definition.face_target
-                        && !boosted
-                    {
-                        Angles::angle(cursor_world.x - unit.x, cursor_world.y - unit.y)
-                    } else {
-                        unit.pref_rotation(&definition, world)
-                    };
-                    unit.look_at(angle, &definition, delta);
-                    unit.move_pref(movement, &definition, delta);
-                    unit.aim(cursor_world.x, cursor_world.y, &definition, true);
-                    unit.control_weapons(true, player.shooting && !boosted, &definition);
-                    player.boosting = input.down(bindings, Binding::Boost);
-                    player.mouse_x = unit.aim_x;
-                    player.mouse_y = unit.aim_y;
-                }
-            });
+            player.unit_mut(world, units).unwrap().update_building = self.handler.is_building;
         }
         self.handler
             .update_controlled_type(player, world, units, delta);
@@ -864,6 +960,7 @@ impl DesktopInput {
         pointer: [f32; 2],
         events: &mut Vec<DesktopInputEvent>,
     ) -> bool {
+        self.handler.plan_config.borrow_mut().hide();
         let Some(id) = building else {
             events.push(DesktopInputEvent::HideInventory);
             config.hide_config();
@@ -916,6 +1013,7 @@ impl DesktopInput {
         &mut self,
         selected: Option<TilePosition>,
         now_millis: i64,
+        scene_has_keyboard: bool,
         player: &mut Player,
         world: &mut World,
         units: &mut UnitWorld,
@@ -927,7 +1025,7 @@ impl DesktopInput {
         }
         let building = player.unit(world, units).is_some_and(|unit| {
             unit.actively_building(
-                units.unit_type(unit.type_id),
+                units.resolve_unit_type(unit.type_ref()),
                 world,
                 &environment.state.rules,
                 environment.state.is_editor(),
@@ -949,9 +1047,45 @@ impl DesktopInput {
                         false,
                         self.double_tap_mine,
                     ))
+            && !scene_has_keyboard
         {
             player.shooting = self.should_shoot;
         }
+    }
+    /// InputHandler.tryRepairDerelict uses the clicked building's canonical
+    /// block/configuration and the same player build queue as normal placement.
+    fn try_repair_derelict(
+        &self,
+        selected: Option<TilePosition>,
+        player: &Player,
+        world: &mut World,
+        units: &mut UnitWorld,
+        environment: &BuildEnvironment<'_>,
+        unlocks: &impl UnlockContext,
+    ) -> io::Result<bool> {
+        let Some(building) = selected.and_then(|position| world.build_at(position)) else {
+            return Ok(false);
+        };
+        let block = world.resolve_block(&building.block);
+        if environment.state.rules.editor || player.team == crate::game::team::DERELICT
+            || building.team != crate::game::team::DERELICT
+            || !block.unlocked_now_host(unlocks)
+            || !Build::valid_place(&environment.context(world, units), &building.block,
+                player.team, building.tile_x(), building.tile_y(), building.rotation, true, true)
+        {
+            return Ok(false);
+        }
+        let config = world.building_configuration(building.id).map_err(io::Error::other)?;
+        let plan = BuildPlan::configured(
+            building.tile_x(), building.tile_y(), building.rotation, block,
+            if matches!(config, Object::Null) { None } else { Some(Rc::new(config)) },
+        );
+        let reference = player.unit.as_ref().unwrap();
+        units.with_unit_ref_mut_access(world, reference, |unit, world, units| {
+            let definition = units.resolve_unit_type(unit.type_ref());
+            unit.add_build(plan, true, definition, world);
+        });
+        Ok(true)
     }
     fn update_line(&mut self, world: &World, units: &UnitWorld, environment: &BuildEnvironment<'_>, team: crate::TeamId, input: &InputState, bindings: &KeyBindings, block_replace: bool) {
         self.handler.update_line(

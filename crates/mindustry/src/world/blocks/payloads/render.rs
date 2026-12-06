@@ -20,7 +20,6 @@ use crate::{
         pal::Pal,
     },
     world::{draw::sprite, Block, Building, TILE_SIZE},
-    ContentId,
 };
 
 /// The payload model owns the real carried Building/Unit. A draw transform
@@ -48,7 +47,7 @@ pub trait PayloadDraw {
         draw: &mut DrawList,
     );
     fn generated_icons(&mut self, block: &ContentRef) -> Vec<TextureRegion>;
-    fn unit_full_icon(&mut self, unit: ContentId) -> TextureRegion;
+    fn unit_full_icon(&mut self, unit: &ContentRef) -> TextureRegion;
     fn animate_shields(&self) -> bool;
 }
 

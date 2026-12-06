@@ -1,0 +1,49 @@
+{
+  "status": "ACCEPTED_FOR_INCREMENTAL_PLAYABLE_DELIVERY",
+  "accepted_utc": "2026-12-06T05:10:35.500462+00:00",
+  "source_snapshot": "target/verification/diagnostic117e-src",
+  "source_manifest_sha256": "3b0471bac877fa490286a75aea76a39d0efba1ec64eca60170e2c3e88e6251d2",
+  "source_files_verified": 1856,
+  "desktop_sha256": "bcccec9ffa7df5751bc7d962f600cd5832dc8e147e2f5e424ee6964865ed0bcb",
+  "native_pid": 40816,
+  "native_exit_code": 0,
+  "acceptance_method": "Root independently read build records, actual native input script, live building trace, settings readback and viewed framebuffer images. No repeated execution.",
+  "verified": [
+    "Workspace check and desktop/server builds exited 0 with no compiler errors.",
+    "Real main-menu route loaded official Maze in sandbox and spawned core/player.",
+    "Real placement constructed ItemSource (114,84) and Conveyor (115,84); copper configuration produced three copper items at frames 525 and 740.",
+    "Framebuffer images show rendered copper items, full minimap, wheel-up enlargement of terrain, and return to world.",
+    "Actual developer setting enabled original phase performance display; framebuffer shows phase labels and values; settings file persisted showperformance=true.",
+    "760-frame process exited normally; original user settings hash was unchanged by the native run."
+  ],
+  "scope_limits": [
+    "Save readback contains initial core-only autosave; source/conveyor save-load persistence is not accepted by this run.",
+    "Core inventory relative-motion visual acceptance remains pending.",
+    "General turret fidelity remains unresolved; this candidate includes only the known heat-origin correction.",
+    "Conveyor item pixel-size measurement is a separate in-progress acceptance.",
+    "Join and graphics-wheel regression evidence is from delivered 115t/115u; the fixes are retained in source117e.",
+    "This is an incremental playable build, not whole-game completion."
+  ],
+  "evidence": {
+    "check117e-evidence.json": "2a46d59d967b42301a80e7b7e114a7541fb940f6b8319403b77e34e6147f758c",
+    "build117e-evidence.json": "f1f6aed1f50564b7d3f82ec2804c55f26a99da93380a3cda7e7183ef6374d33e",
+    "build117e-server-evidence.json": "ca26daf8316db765e2c411d43090bd1ef69168474dfa2d420c0a7c2a5c7c3cbf",
+    "native117e-delivery/run.json": "928a15211538c568fd38039ecd47bb7a98ce8251ac66b8076299180d9cde07e0",
+    "native117e-delivery/stderr.log": "9c2da9f4277f73be5bb6ea6ad3fbbc5d3ab35c227ac15ef62af4e1825e67293f",
+    "native117e-delivery/settings-readback.json": "2e8aef34291abd9a893fc7585a302248569622c1346d79f4d066ed70a25ae6ee",
+    "native117e-delivery/save-readback.json": "0b95fb1da6dbe93e310b776d66e84aa367d0da44fe865c6e3710ff5beb89f552"
+  },
+  "capture_hashes": {
+    "copper-conveyor-later.png": "d644fe9955aebdda73c3a249eb9929dfa270181216b5ca8d22b59b29e39a5216",
+    "copper-conveyor.png": "8867be7a8bbc527fdebe67e5e39d39f359b95dfef61b72c618375eac0c04ce03",
+    "developer-settings.png": "ff6087be9413d111acc64aae0c3e4a884e742610b7353369fae6d84071b0d7df",
+    "full-minimap.png": "f133026fbcd064584efe4aca171424318a8f5079c2daeae74eba7133f9a9ad57",
+    "minimap-zoom.png": "8f041011cd8aaf456acb99af67c8182345409d67ad9c78239ba1fb9cc83bb0e2",
+    "performance-enabled-settings.png": "f6b2d69f1f39999c41507efa6470c2c5e25c77c68d64873b6524b6c0ea5b07fb",
+    "performance-final.png": "f80dc470e70e25a1ef9c790b53834bd588c097923fbf20b4353017aa6d8c7ad9",
+    "sandbox-selected.png": "5a4f9f89a4955114637759b0128ce923fe5689065716248b0cf1244730204d6f",
+    "search.png": "8885dce0aab741a8891e432a6de9f0c24189497d7e209c112f557b82d098fc5a",
+    "source-config.png": "4861212ce1764e656b44173cf064fee81afdb592eaa74bcd635d74f4c777d9ad",
+    "world-return.png": "aec017a32c76fc6de61aaa68e8d290bf16bbc5d70d98f083c74359a08c372a97"
+  }
+}

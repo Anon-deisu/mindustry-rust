@@ -1,12 +1,53 @@
 //! Rendering submission shared by the source-level graphics and scene ports.
 //! Positions use Arc's bottom-left coordinate system; angles are degrees.
 use crate::arc::{graphics::Color, math::Mat};
+use std::{cell::Cell, rc::Rc};
+
+/// One original native GL texture allocation. Disposing any owner clears the
+/// same handle observed by retained regions and already submitted vertices.
+struct TextureAllocationState {
+    handle: Cell<u32>,
+    wrap: Cell<[bool; 2]>,
+    release: Box<dyn Fn(u32)>,
+}
+#[derive(Clone)]
+pub struct TextureAllocation(Rc<TextureAllocationState>);
+impl TextureAllocation {
+    pub fn new(handle: u32, release: impl Fn(u32) + 'static) -> Self {
+        Self(Rc::new(TextureAllocationState {
+            handle: Cell::new(handle), wrap: Cell::new([false; 2]), release: Box::new(release),
+        }))
+    }
+    pub fn handle(&self) -> u32 { self.0.handle.get() }
+    pub fn dispose(&self) {
+        let handle = self.handle();
+        if handle == 0 { return; }
+        (self.0.release)(handle);
+        self.0.handle.set(0);
+    }
+    pub fn disposed(&self) -> bool { self.handle() == 0 }
+    pub fn wrap(&self) -> [bool; 2] { self.0.wrap.get() }
+    pub fn set_wrap(&self, repeat: [bool; 2]) { self.0.wrap.set(repeat); }
+}
+impl std::fmt::Debug for TextureAllocation {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("TextureAllocation").field("handle", &self.handle())
+            .field("wrap", &self.wrap()).finish()
+    }
+}
+impl PartialEq for TextureAllocation {
+    fn eq(&self, other: &Self) -> bool { Rc::ptr_eq(&self.0, &other.0) }
+}
+impl Eq for TextureAllocation {}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BlendMode {
     #[default]
     Normal,
     Additive,
+    /// FloorRenderer.underwaterBlend: RGB srcAlpha/oneMinusSrcAlpha,
+    /// alpha dstAlpha/oneMinusSrcAlpha, preserving the liquid surface mask.
+    Underwater,
     Disabled,
 }
 
@@ -32,6 +73,8 @@ pub mod align {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Primitive {
+    /// Original six-float SpriteBatch vertices, retaining one native allocation.
+    RawTextureVertices { texture: TextureAllocation, vertices: Vec<f32> },
     /// A standalone Texture drawn by Draw.wrap, including repeating UVs.
     /// Unlike Sprite, this is not resolved through the sprite atlas.
     TextureSprite {
@@ -139,6 +182,8 @@ pub enum Primitive {
         bounds: [f32; 4],
         fit: bool,
     },
+    /// Prepared Minimap actor: texture, entities, fog, then mutable marker continuation.
+    Minimap { submission: usize },
     PushClip([f32; 4]),
     PopClip,
 }
@@ -189,6 +234,12 @@ pub struct DrawCommand {
 /// not ordinary batch primitives, and retain their original submission boundary.
 #[derive(Clone, Debug)]
 pub enum WorldDrawKind {
+    Floor { view: [f32; 4], process_changes: bool, ignore_walls: bool },
+    FloorWalls { view: [f32; 4] },
+    WeatherLayer {
+        state: crate::entities::entity_pool::EntityHandle,
+        layer: crate::type_::weather::render::WeatherDrawLayer,
+    },
     BuildingCacheLayer { layer: usize },
     BlockMask { kind: super::block_shadow::BlockMaskKind, view: [f32; 4] },
 }
@@ -201,6 +252,13 @@ pub struct WorldDrawRequest {
     pub blend: BlendMode,
     pub transform: Mat,
     pub kind: WorldDrawKind,
+}
+
+/// Deferred Drawf.underwater bodies retain the original allocation, not a draw
+/// snapshot. FloorRenderer replays every body once for each visible liquid layer.
+#[derive(Clone, Debug)]
+pub enum UnderwaterDraw {
+    Bullet(crate::entities::entity_pool::EntityHandle),
 }
 
 /// Draw.zTransform source mapping, applied when a draw is submitted, while
@@ -303,6 +361,7 @@ impl BuilderPlanDraw {
 pub struct DrawList {
     pub commands: Vec<DrawCommand>,
     pub world_requests: Vec<WorldDrawRequest>,
+    pub underwater_draw: Vec<UnderwaterDraw>,
     pub lights: Vec<super::light_renderer::LightRequest>,
     pub builder_plans: Vec<BuilderPlanDraw>,
     pub payload_transfers: Vec<PayloadTransferDraw>,
@@ -326,6 +385,7 @@ impl Default for DrawList {
         Self {
             commands: Vec::new(),
             world_requests: Vec::new(),
+            underwater_draw: Vec::new(),
             lights: Vec::new(),
             builder_plans: Vec::new(),
             payload_transfers: Vec::new(),
@@ -428,6 +488,7 @@ impl DrawList {
         self.builder_plans.append(&mut submission.builder_plans);
         self.builder_plans.sort_by_key(|request| request.command_index);
         self.lights.append(&mut submission.lights);
+        self.underwater_draw.append(&mut submission.underwater_draw);
         for request in &mut submission.world_requests { request.command_index += index; }
         self.insert_commands(index, submission.commands);
         self.world_requests.append(&mut submission.world_requests);
@@ -637,9 +698,17 @@ impl RegionIdentity {
     }
 }
 
+/// Native data of this exact TextureRegion, not a later lookup of its name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NativeRegion {
+    pub texture: TextureAllocation,
+    pub uv: [f32; 4],
+}
+
 /// Texture metadata passed to Drawf helpers. Atlas lookup owns the UVs/page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextureRegion {
+    pub native: Option<NativeRegion>,
     pub identity: RegionIdentity,
     pub name: String,
     pub width: f32,
@@ -659,6 +728,7 @@ impl TextureRegion {
         identity: RegionIdentity,
     ) -> Self {
         Self {
+            native: None,
             identity,
             name: name.into(),
             width,

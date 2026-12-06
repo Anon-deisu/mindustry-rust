@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/comp/BlockUnitComp.java
+use crate::ai::block_indexer::BuildingIndexContext;
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
 // Source: core/src/mindustry/entities/comp/HealthComp.java
 // Source: core/src/mindustry/world/Tile.java
@@ -334,6 +335,24 @@ pub fn damage_building_ref(
     }
     Ok(())
 }
+/// HealthComp.damage(float, boolean) for Building objects. BuildingComp and
+/// every fixed-source override of damage(float) leave hitTime unchanged; the
+/// wrapper's optional hitTime restoration therefore leaves this body unchanged.
+pub fn damage_building_with_effect_ref(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    units: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    reference: &BuildingRef,
+    amount: f32,
+    _with_effect: bool,
+    detached_unit: Option<&mut Unit>,
+    detached_building: Option<&mut Building>,
+) -> io::Result<()> {
+    damage_building_direct_ref(
+        world, combat, units, frame, reference, amount, detached_unit, detached_building,
+    )
+}
 /// Virtual damage(float), including ShieldWall, but not Core's Team overload.
 pub fn damage_building_direct_ref(
     world: &mut World,
@@ -345,6 +364,18 @@ pub fn damage_building_direct_ref(
     mut detached_unit: Option<&mut Unit>,
     mut detached_building: Option<&mut Building>,
 ) -> io::Result<()> {
+    // CoreBuild.damage(float) notifies Control before the inherited damage body.
+    let local_core = {
+        let building = resolve_building(world, units, reference, detached_unit.as_deref(), detached_building.as_deref());
+        is_core(world, building) && frame.services.local_player_id
+            .is_some_and(|player| frame.players.player(player).team == building.team)
+            && frame.services.announcements.is_some()
+    };
+    if local_core {
+        frame.services.announcements.as_ref().unwrap().set_last_damaged_core(reference.clone());
+        frame.fire_combat_trigger(world, units, combat, crate::game::event_type::Trigger::TeamCoreDamage,
+            detached_unit.as_deref_mut(), detached_building.as_deref_mut())?;
+    }
     if world.defense.accepts_damage(resolve_building(
         world,
         units,
@@ -1094,15 +1125,16 @@ impl BlockUnitContext for BlockUnitWorldContext<'_, '_, '_> {
         &mut self,
         reference: &BuildingRef,
         amount: f32,
-        _with_effect: bool,
+        with_effect: bool,
     ) -> io::Result<()> {
-        damage_building_direct_ref(
+        damage_building_with_effect_ref(
             self.world,
             self.combat,
             &mut UnitCombatAccess::new(self.units),
             self.frame,
             reference,
             amount,
+            with_effect,
             None,
             None,
         )
@@ -1232,6 +1264,17 @@ impl World {
             matches!(&*definition.borrow(), crate::world::blocks::distribution::runtime::LogisticsBlock::Unloader(_))
         }) {
             self.unloader_proximity_updated_with_context(reference, access, frame);
+        } else if self.production.blocks.get(&building.block.object_id()).is_some_and(|definition| {
+            matches!(&*definition.borrow(),
+                crate::world::blocks::production::runtime::ProductionBlock::SolidPump(_)
+                    | crate::world::blocks::production::runtime::ProductionBlock::Fracker(_))
+        }) {
+            // SolidPumpBuild.onProximityUpdate deliberately calls the inherited
+            // onProximityAdded (power graph update), not onProximityUpdate (noSleep).
+            self.power_proximity_added_ref(reference, access, frame);
+            crate::world::blocks::production::ProductionRuntime::proximity_updated_ref(
+                self, reference, access, frame,
+            );
         } else {
             self.building_proximity_updated_ref_dispatch(reference, access, frame);
         }
@@ -1373,10 +1416,10 @@ pub fn change_team_base(
         let mut indexer = std::mem::take(&mut world.block_indexer);
         indexer.remove_index_with(
             world,
-            access.world,
+            &BuildingIndexContext::new(world, access.world).with_detached(
+                detached_building.as_deref().as_slice(), detached_unit.as_deref().as_slice(), &[],
+            ),
             world.resolve_tile(&source_tile),
-            detached_building.as_deref(),
-            detached_unit.as_deref(),
             &combat.bullet_types,
             &frame.detached_turrets,
         );
@@ -1395,15 +1438,9 @@ pub fn change_team_base(
     }
     if valid {
         let mut indexer = std::mem::take(&mut world.block_indexer);
-        indexer.add_index_with(
-            world,
-            access.world,
-            world.resolve_tile(&source_tile),
-            detached_building.as_deref(),
-            detached_unit.as_deref(),
-            &combat.bullet_types,
-            &frame.detached_turrets,
-        );
+        indexer.add_index(world, &BuildingIndexContext::new(world, access.world).with_detached(
+            detached_building.as_deref().as_slice(), detached_unit.as_deref().as_slice(), &[],
+        ), world.resolve_tile(&source_tile), &combat.bullet_types, &frame.detached_turrets);
         world.block_indexer = indexer;
         let mut event = BuildTeamChangeEvent::default();
         event.set(previous, reference.clone());

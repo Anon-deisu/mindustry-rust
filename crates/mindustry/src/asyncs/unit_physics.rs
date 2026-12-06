@@ -40,7 +40,7 @@ impl UnitPhysicsContext<'_> {
                 );
                 unit.added
                     && !unit.physics.has_physics_ref
-                    && self.units.unit_type(unit.type_id).physics
+                    && self.units.resolve_unit_type(unit.type_ref()).physics
             })
             .collect();
         for reference in added {
@@ -55,7 +55,7 @@ impl PhysicsContext for UnitPhysicsContext<'_> {
         let unit = self
             .units
             .resolve_ref(self.world, reference, self.detached.as_deref());
-        let definition = self.units.unit_type(unit.type_id);
+        let definition = self.units.resolve_unit_type(unit.type_ref());
         PhysicsEntitySnapshot {
             x: unit.x,
             y: unit.y,
@@ -75,23 +75,19 @@ impl PhysicsContext for UnitPhysicsContext<'_> {
             .has_physics_ref = value;
     }
     fn move_entity(&mut self, reference: &UnitRef, x: f32, y: f32) {
-        let definition = self.units.unit_type_ref(
-            self.units
-                .resolve_ref(self.world, reference, self.detached.as_deref())
-                .type_id,
-        );
         if self
             .detached
             .as_deref()
             .is_some_and(|unit| find_in_unit(unit, reference).is_some())
         {
-            find_in_unit_mut(self.detached.as_deref_mut().unwrap(), reference)
-                .unwrap()
-                .move_by(&definition, self.world, x, y);
+            let unit = find_in_unit_mut(self.detached.as_deref_mut().unwrap(), reference).unwrap();
+            let definition = self.units.resolve_unit_type(unit.type_ref());
+            unit.move_by(definition, self.world, x, y);
         } else {
             self.units
-                .with_unit_ref_mut(self.world, reference, |unit, world| {
-                    unit.move_by(&definition, world, x, y);
+                .with_unit_ref_mut_access(self.world, reference, |unit, world, units| {
+                    let definition = units.resolve_unit_type(unit.type_ref());
+                    unit.move_by(definition, world, x, y);
                 });
         }
     }

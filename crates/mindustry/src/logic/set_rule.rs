@@ -2,7 +2,6 @@
 use super::{LogicObject, LogicRule, VarRef};
 use crate::{
     arc::{graphics::Color, math::Mathf},
-    ctype::ContentType,
     game::{GameState, rules::TeamRule},
 };
 
@@ -62,8 +61,8 @@ pub fn run(
                         return SetRuleAction::RebuildPlacement;
                     }
                 }
-                Some(LogicObject::Content { kind, id }) if kind == ContentType::Unit as u8 => {
-                    state.rules.banned_units.insert(id);
+                Some(LogicObject::UnitType(reference)) => {
+                    state.rules.banned_units.insert(reference);
                 }
                 _ => {}
             }
@@ -76,8 +75,8 @@ pub fn run(
                         return SetRuleAction::RebuildPlacement;
                     }
                 }
-                Some(LogicObject::Content { kind, id }) if kind == ContentType::Unit as u8 => {
-                    state.rules.banned_units.remove(&id);
+                Some(LogicObject::UnitType(reference)) => {
+                    state.rules.banned_units.remove(&reference);
                 }
                 _ => {}
             }

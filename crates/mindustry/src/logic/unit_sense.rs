@@ -15,7 +15,6 @@ pub fn sense(
     _globals: &GlobalVars,
 ) {
     let unit = units.resolve_ref(world, reference, None);
-    let def = &units.unit_type(unit.type_id);
     if let LogicObject::Block(reference) = property {
         output.setnum(
             unit.payloads
@@ -25,19 +24,20 @@ pub fn sense(
         );
         return;
     }
+    if let LogicObject::UnitType(reference) = property {
+        output.setnum(unit.payloads.iter().filter(|payload| {
+            matches!(payload, Payload::Unit(payload) if payload.unit.type_ref.as_ref() == Some(reference))
+        }).count() as f64);
+        return;
+    }
     if let LogicObject::Content { kind, id } = property {
         let value = match kind {
             0 if unit.stack.item == *id => unit.stack.amount as f64,
-            6 => unit
-                .payloads
-                .iter()
-                .filter(|p| matches!(p,Payload::Unit(p)if p.unit.type_id==*id))
-                .count() as f64,
             5 => unit
                 .statuses
                 .iter()
-                .find(|entry| entry.effect == *id)
-                .map_or(0.0, |entry| (entry.time / 60.0) as f64),
+                .find(|entry| entry.borrow().effect == *id)
+                .map_or(0.0, |entry| (entry.borrow().time / 60.0) as f64),
             _ => f64::NAN,
         };
         output.setnum(value);
@@ -49,10 +49,7 @@ pub fn sense(
     };
     match access {
         LAccess::Type => {
-            output.setobj(Some(LogicObject::Content {
-                kind: 6,
-                id: unit.type_id,
-            }));
+            output.setobj(unit.type_ref.clone().map(LogicObject::UnitType));
             return;
         }
         LAccess::FirstItem => {
@@ -63,12 +60,9 @@ pub fn sense(
             return;
         }
         LAccess::PayloadType => {
-            output.setobj(unit.payloads.last().map(|p| match p {
-                Payload::Unit(p) => LogicObject::Content {
-                    kind: 6,
-                    id: p.unit.type_id,
-                },
-                Payload::Build(p) => LogicObject::Block(p.build.block.clone()),
+            output.setobj(unit.payloads.last().and_then(|p| match p {
+                Payload::Unit(p) => p.unit.type_ref.clone().map(LogicObject::UnitType),
+                Payload::Build(p) => Some(LogicObject::Block(p.build.block.clone())),
             }));
             return;
         }
@@ -95,6 +89,7 @@ pub fn sense(
         }
         _ => {}
     }
+    let def = units.resolve_unit_type(unit.type_ref());
     let value = match access {
         LAccess::TotalItems => unit.stack.amount as f64,
         LAccess::ItemCapacity => def.item_capacity as f64,

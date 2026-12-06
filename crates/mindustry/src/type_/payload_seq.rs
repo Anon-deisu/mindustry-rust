@@ -83,6 +83,11 @@ impl PayloadSeq {
             if let PayloadContent::Block(reference) = content { visitor(reference); }
         }
     }
+    pub fn visit_unit_refs(&self, visitor: &mut dyn FnMut(&crate::ctype::ContentRef)) {
+        for content in self.data.borrow().payloads.keys() {
+            if let PayloadContent::Unit(reference) = content { visitor(reference); }
+        }
+    }
     pub fn clear(&mut self) {
         let mut data = self.data.borrow_mut();
         data.payloads.clear();
@@ -134,8 +139,9 @@ impl PayloadSeq {
                 })?
             };
             let id = input.read_i16()?;
+            let content = resolve(kind, id);
             let amount = input.read_i32()?;
-            if let Some(content) = resolve(kind, id) {
+            if let Some(content) = content {
                 self.add(content, amount);
             }
         }

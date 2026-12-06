@@ -35,9 +35,10 @@ pub enum InputEvent {
 
 pub struct InputHandler {
     pub block: Option<ContentRef>,
-    pub controlled_type: Option<ContentId>,
+    pub controlled_type: Option<ContentRef>,
     pub control_groups: Vec<Option<Vec<i32>>>,
     pub cutscene: super::LogicCutscene,
+    pub plan_config: std::rc::Rc<std::cell::RefCell<crate::ui::fragments::plan_config_fragment::PlanConfigFragment>>,
     input_locks: Vec<Box<dyn Fn() -> bool>>,
     pub recent_respawn_timer: f32,
     pub last_unit: Option<crate::entities::unit_ref::UnitRef>,
@@ -70,6 +71,7 @@ impl Default for InputHandler {
             controlled_type: None,
             control_groups: vec![None; 10],
             cutscene: super::LogicCutscene::default(),
+            plan_config: Default::default(),
             input_locks: Vec::new(),
             recent_respawn_timer: 0.0,
             last_unit: None,
@@ -97,6 +99,17 @@ impl Default for InputHandler {
     }
 }
 impl InputHandler {
+    /// PlanConfigFragment.build registers ResetEvent on this same input-owned actor.
+    pub fn plan_config_reset_listener(&self) -> crate::arc::events::EventListener<
+        crate::core::simulation_events::SimulationEvents, crate::game::event_type::ResetEvent,
+    > {
+        let fragment = self.plan_config.clone();
+        crate::arc::events::EventListener::new(move |_, _, _| {
+            fragment.borrow_mut().force_hide();
+            Ok(())
+        })
+    }
+
     pub const MAX_LENGTH: i32 = 100;
     pub const ITEM_TRANSFER_RANGE: f32 = 220.0;
     pub const PLAYER_SELECT_RANGE: f32 = 11.0;
@@ -135,7 +148,7 @@ impl InputHandler {
         if !player.dead(world, units) {
             self.recent_respawn_timer -= delta / 70.0;
             if self.recent_respawn_timer <= 0.0 && !player.just_switched_from_current_unit() {
-                self.controlled_type = Some(player.unit(world, units).unwrap().type_id);
+                self.controlled_type = Some(player.unit(world, units).unwrap().type_ref().clone());
             }
         }
     }
@@ -206,23 +219,26 @@ impl InputHandler {
         player: &Player,
         world: &World,
         units: &UnitWorld,
-    ) -> Option<crate::world::BuildingRef> {
-        let building = world.build_world(x, y)?;
+        state: &crate::game::GameState,
+    ) -> std::io::Result<Option<crate::world::BuildingRef>> {
+        let Some(building) = world.build_world(x, y) else {
+            return Ok(None);
+        };
         if !player.dead(world, units)
             && super::remote_control::can_control_select(
-                world, units, &building.reference, player.unit.as_ref().unwrap(),
-            )
+                world, units, &building.reference, player.unit.as_ref().unwrap(), state,
+            )?
             && building.team == player.team
         {
-            Some(building.reference.clone())
+            Ok(Some(building.reference.clone()))
         } else {
-            None
+            Ok(None)
         }
     }
 
     /// SaveLoadEvent checks the loaded controlled type against canonical groups.
     pub fn check_unit(
-        controlled_type: Option<ContentId>,
+        controlled_type: Option<ContentRef>,
         world: &mut World,
         units: &mut UnitWorld,
         combat: &mut crate::entities::CombatWorld,
@@ -232,7 +248,7 @@ impl InputHandler {
         let Some(controlled_type) = controlled_type else {
             return Ok(());
         };
-        if !units.unit_type(controlled_type).player_controllable {
+        if !units.resolve_unit_type(&controlled_type).player_controllable {
             return Ok(());
         }
         let current = frame.players.resolve_handle(player);
@@ -245,7 +261,7 @@ impl InputHandler {
             let reference = group.index(index);
             index += 1;
             let unit = units.resolve_ref(world, &reference, None);
-            if unit.is_player() || unit.type_id != controlled_type || unit.dead || unit.team != team
+            if unit.is_player() || unit.type_ref() != &controlled_type || unit.dead || unit.team != team
             {
                 continue;
             }
@@ -255,7 +271,7 @@ impl InputHandler {
                 closest_distance = distance;
             }
         }
-        if closest.is_none() && controlled_type == crate::content::UnitTypes::BLOCK {
+        if closest.is_none() && &controlled_type == units.unit_types.builtin_ref(crate::content::UnitTypes::BLOCK) {
             if let Some(id) = world.build_world(x, y).map(|building| building.id) {
                 closest = crate::core::runtime_context::RuntimePlayerUnitResolver
                     .controllable_block_unit(world, units, id, &frame.state.rules)?;
@@ -275,7 +291,7 @@ impl InputHandler {
                 drop(units.take_controller_ref(world, &reference));
                 units.resolve_ref_mut(world, &reference, None).controller =
                     crate::entities::units::unit_controller::UnitControllerKind::Player(
-                        player.id(),
+                        player.clone(),
                     );
                 frame.set_player_unit(world, units, player, Some(reference))?;
             }
@@ -296,7 +312,7 @@ impl InputHandler {
             return false;
         }
         let unit = player.unit(world, units).unwrap();
-        let definition = units.unit_type(unit.type_id);
+        let definition = units.resolve_unit_type(unit.type_ref());
         let tile = tile.and_then(|position| world.tile_at(position));
         if !unit.valid_mine(tile, true, definition, world) {
             return false;
@@ -337,7 +353,7 @@ impl InputHandler {
         if !player.dead(world, units) {
             let unit = player.unit(world, units).unwrap();
             if unit.mining(
-                units.unit_type(unit.type_id),
+                units.resolve_unit_type(unit.type_ref()),
                 world,
                 &state.rules,
                 state.is_editor(),
@@ -405,11 +421,11 @@ impl InputHandler {
         }
         let reference = building.clone();
         let target_unit = player.unit(world, units).unwrap().unit_ref();
-        let definition = units.unit_type_ref(player.unit(world, units).unwrap().type_id);
+        let definition = units.resolve_unit_type(player.unit(world, units).unwrap().type_ref());
         let accepted = player
             .unit(world, units)
             .unwrap()
-            .max_accepted(item, &definition)
+            .max_accepted(item, definition)
             .min(amount);
         let removed = crate::world::blocks::distribution::stack_refs::remove_stack_ref(
             world,
@@ -422,9 +438,10 @@ impl InputHandler {
             None,
         );
         if removed > 0 {
-            units
-                .resolve_ref_mut(world, &target_unit, None)
-                .add_item(item, removed, &definition);
+            units.with_unit_ref_mut_access(world, &target_unit, |unit, _world, units| {
+                let definition = units.resolve_unit_type(unit.type_ref());
+                unit.add_item(item, removed, definition);
+            });
             use crate::entities::{
                 comp::miner_comp::MiningTask,
                 simulation_timers::SimulationTask,
@@ -724,6 +741,9 @@ impl InputHandler {
             width,
         );
         let overlaps = |plan: &&BuildPlanRef| {
+            if plan.is_null() {
+                return false;
+            }
             let plan = plan.borrow();
             let Some(tile) = plan.tile(world) else {
                 return false;
@@ -773,9 +793,9 @@ impl InputHandler {
                 plan.rotation,
                 true,
             ) {
-                let unit_type = units.unit_type_ref(player.unit(world, units).unwrap().type_id);
-                units.with_unit_ref_mut(world, reference, |unit, world| {
-                    unit.add_build(plan.copy(), !reverse, &unit_type, world);
+                units.with_unit_ref_mut_access(world, reference, |unit, world, units| {
+                    let unit_type = units.resolve_unit_type(unit.type_ref());
+                    unit.add_build(plan.copy(), !reverse, unit_type, world);
                 });
                 inserted += 1;
             }
@@ -799,9 +819,9 @@ impl InputHandler {
         let tile = world.tile_building(x, y).unwrap();
         let plan = BuildPlan::breaking(tile.x as i32, tile.y as i32, world);
         let reference = player.unit.as_ref().unwrap();
-        let definition = units.unit_type_ref(player.unit(world, units).unwrap().type_id);
-        units.with_unit_ref_mut(world, reference, |unit, world| {
-            unit.add_build(plan, true, &definition, world);
+        units.with_unit_ref_mut_access(world, reference, |unit, world, units| {
+            let definition = units.resolve_unit_type(unit.type_ref());
+            unit.add_build(plan, true, definition, world);
         });
         true
     }

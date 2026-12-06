@@ -291,6 +291,7 @@ impl Saves {
         planets: &mut [Planet],
         presets: &[SectorPreset],
         blocks: &crate::world::BlockStore,
+        read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> io::Result<SaveLoadReport> {
         for slot in self.saves.drain(..) {
             self.detached_slots.insert(slot.id, slot);
@@ -306,7 +307,7 @@ impl Saves {
                     .unwrap()
                     .to_string_lossy()
                     .contains("backup")
-                    && save_io::is_save_valid(file, registry, maps)
+                    && save_io::is_save_valid(file, registry, maps, read)
             })
             .collect();
         // Original loading uses the shared executor. Workers perform file IO;
@@ -314,7 +315,7 @@ impl Saves {
         let workers = std::thread::available_parallelism()?.get();
         let mut results = read_slot_meta_tags(&files, workers, false)
             .into_iter()
-            .map(|tags| tags.and_then(|tags| save_io::meta_from_tags(tags, registry, maps)))
+            .map(|tags| tags.and_then(|tags| save_io::meta_from_tags(tags, registry, maps, read)))
             .collect::<Vec<_>>();
         // SaveIO.getMeta(Fi) selects the backup after any primary getMeta
         // failure, including Rules/mods conversion after a successful raw read.
@@ -337,7 +338,7 @@ impl Saves {
             .into_iter()
             .zip(read_slot_meta_tags(&backup_files, workers, true))
         {
-            results[index] = tags.and_then(|tags| save_io::meta_from_tags(tags, registry, maps));
+            results[index] = tags.and_then(|tags| save_io::meta_from_tags(tags, registry, maps, read));
         }
         // Preserve walk/submission order even when worker completion differs.
         for (file, result) in files.into_iter().zip(results) {
@@ -609,6 +610,7 @@ impl Saves {
         settings: &mut Settings,
         registry: &ContentRegistry,
         maps: Option<&[Map]>,
+        read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> io::Result<i32> {
         let target = self.get_next_slot_file();
         let mut slot = SaveSlot::new(self.next_id, target.clone());
@@ -626,7 +628,7 @@ impl Saves {
         let id = slot.id;
         self.next_id = self.next_id.wrapping_add(1);
         self.saves.push(slot);
-        self.slot_mut(id).meta = Some(read_meta(&target, registry, maps)?);
+        self.slot_mut(id).meta = Some(read_meta(&target, registry, maps, read)?);
         self.current = Some(id);
         Ok(id)
     }
@@ -866,6 +868,7 @@ fn read_meta(
     path: &Path,
     registry: &ContentRegistry,
     maps: Option<&[Map]>,
+    read: &crate::io::json_io::JsonReadContext<'_>,
 ) -> io::Result<SaveMeta> {
-    save_io::get_meta_file(path, registry, maps)
+    save_io::get_meta_file(path, registry, maps, read)
 }

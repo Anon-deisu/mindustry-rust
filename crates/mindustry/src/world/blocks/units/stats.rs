@@ -21,7 +21,7 @@ impl UnitDefinition {
                         plans: config
                             .plans
                             .iter()
-                            .map(|plan| (plan.unit, plan.time, plan.requirements.clone()))
+                            .map(|plan| (plan.unit.clone(), plan.time, plan.requirements.clone()))
                             .collect(),
                     },
                 );
@@ -47,7 +47,7 @@ impl UnitDefinition {
                         .iter()
                         .map(|plan| {
                             (
-                                plan.unit,
+                                plan.unit.clone(),
                                 plan.time,
                                 plan.requirements.clone(),
                                 plan.item_req.clone(),

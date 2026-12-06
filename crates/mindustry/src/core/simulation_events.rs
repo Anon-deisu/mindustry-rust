@@ -51,6 +51,7 @@ pub trait ControlEventHandler {
     fn handle(&mut self, scope: ControlEventScope<'_>, hosting: bool) -> io::Result<()>;
 }
 pub struct ControlEventScope<'a> {
+    pub sound: Option<&'a mut dyn crate::audio::playback::SoundPlayback>,
     pub render: TileRenderContext<'a>,
     pub events: &'a SimulationEventBus,
     pub world: &'a mut World,
@@ -76,6 +77,7 @@ pub fn register_native_control(events: &SimulationEventBus) {
 }
 fn dispatch_control(events:&SimulationEventBus,context:&mut SimulationEventContext<'_>,hosting:bool)->io::Result<()> {
     context.control.as_deref_mut().unwrap().handle(ControlEventScope {
+        sound: context.sound.as_mut().map(|sound| &mut **sound as &mut dyn crate::audio::playback::SoundPlayback),
         render:context.render.as_mut().unwrap().reborrow(),
         events, world:context.world, units:context.units.world,
         combat:context.combat.as_mut().unwrap().combat,state:context.state,paths:context.paths,spawner:context.spawner,
@@ -89,6 +91,7 @@ fn dispatch_control(events:&SimulationEventBus,context:&mut SimulationEventConte
 /// All objects here remain in their canonical owning slots or are the actual
 /// detached objects being updated/created. The vectors contain only borrowed owners.
 pub struct SimulationEventContext<'a> {
+    pub sound: Option<&'a mut dyn crate::audio::playback::SoundPlayback>,
     pub universe_draw: Option<&'a mut dyn crate::graphics::g3d::UniverseDrawHost>,
     pub render: Option<TileRenderContext<'a>>,
     pub control: Option<&'a mut dyn ControlEventHandler>,
@@ -268,6 +271,22 @@ impl UnitFrameContext<'_, '_> {
         )
     }
 
+    pub fn fire_combat_trigger<U: SimulationUnitStore + ?Sized>(
+        &mut self,
+        world: &mut World,
+        units: &mut U,
+        combat: &mut CombatWorld,
+        trigger: Trigger,
+        detached_unit: Option<&mut Unit>,
+        detached_building: Option<&mut Building>,
+    ) -> io::Result<()> {
+        self.with_event_context(
+            world, units, Some(CombatEventScope { combat, detached_bullet: None }),
+            detached_unit.into_iter().collect(), detached_building.into_iter().collect(),
+            |events, context| events.fire_trigger(context, trigger),
+        )
+    }
+
     pub fn fire_trigger<U: SimulationUnitStore + ?Sized>(
         &mut self,
         world: &mut World,
@@ -315,6 +334,9 @@ impl UnitFrameContext<'_, '_> {
     ) -> io::Result<()> {
         let events = self.services.events.clone();
         let mut context = SimulationEventContext {
+            sound: self.services.sound.as_mut().map(|sound| {
+                &mut **sound as &mut dyn crate::audio::playback::SoundPlayback
+            }),
             universe_draw: None,
             render: if self.services.headless {
                 None
@@ -462,7 +484,7 @@ pub fn register_service_building_bullet_destroyed(events: &SimulationEventBus) {
         let bullet = context.combat.as_ref().unwrap().bullet(&event.bullet);
         let Some(owner) = &bullet.owner_unit else { return Ok(()); };
         let owner = context.unit(owner);
-        if owner.type_id == crate::content::UnitTypes::FLARE
+        if owner.type_ref() == context.units.unit_types.builtin_ref(crate::content::UnitTypes::FLARE)
             && owner.team == context.players.player(context.local_player_id.unwrap()).team
         {
             context.service.as_deref_mut().unwrap().complete(
@@ -535,7 +557,7 @@ pub fn register_logic_unit_created(events: &SimulationEventBus) {
     events.on(&EventListener::<SimulationEvents, UnitCreateEvent>::new(|_, context, event| {
         let (team, unit_type) = {
             let unit = context.unit(&event.unit);
-            (unit.team, unit.type_id)
+            (unit.team, unit.type_id())
         };
         if team == context.state.rules.default_team {
             context.state.stats.units_created = context.state.stats.units_created.wrapping_add(1);
@@ -555,7 +577,7 @@ pub fn register_logic_unit_destroyed(events: &SimulationEventBus) {
     events.on(&EventListener::<SimulationEvents, UnitDestroyEvent>::new(|_, context, event| {
         let (team, unit_type) = {
             let unit = context.unit(&event.unit);
-            (unit.team, unit.type_id)
+            (unit.team, unit.type_id())
         };
         if team != context.state.rules.default_team {
             context.state.stats.enemy_units_destroyed = context.state.stats.enemy_units_destroyed.wrapping_add(1);

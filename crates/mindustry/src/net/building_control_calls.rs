@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/input/InputHandler.java:buildingControlSelect,unitBuildingControlSelect
 // Source: annotations/src/main/java/mindustry/annotations/remote/RemoteReadGenerator.java
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, UnitWorld},
     input::remote_control,
@@ -17,7 +17,7 @@ pub fn read_call(
     combat: &mut CombatWorld,
     connection: Option<ConnectionId>,
     packet: &RpcPacket,
-    controlled_type: Option<&mut Option<ContentId>>,
+    controlled_type: Option<&mut Option<ContentRef>>,
 ) -> io::Result<()> {
     match packet.id {
         RpcId::BuildingControlSelect => {

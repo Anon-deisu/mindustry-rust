@@ -22,13 +22,24 @@ impl Application {
         }
         let in_game = self.logic.state.is_game() && !self.ui.planet_dialog.shown && self.ui.hud.shown();
         let hover_enabled = in_game && !self.ui.has_dialog()
+            && !self.desktop_input.handler.plan_config.borrow().has_config_mouse(self.input.pointer)
             && !self.ui.config.has_config_mouse(self.input.pointer)
             && !self.ui.inventory.has_mouse(self.input.pointer);
-        // StatValues.withTooltip registers consumption listeners only on desktop.
-        let targets = if in_game && !self.ui.menu.platform.mobile {
-            self.ui.placement.consumption_tooltip_targets()
+        let plan_hover = self.logic.state.is_game() && !self.ui.planet_dialog.shown
+            && !self.ui.has_dialog() && !self.ui.minimapfrag.shown()
+            && self.desktop_input.handler.plan_config.borrow().has_mouse(self.input.pointer);
+        // The input-owned plan actor is above placement/inventory/config, and
+        // its ItemSelection buttons retain their own Arc Tooltip listeners.
+        let mut targets = if in_game && !self.ui.menu.platform.mobile && !plan_hover {
+            let mut targets = self.ui.placement.consumption_tooltip_targets();
+            targets.extend(self.ui.hud.core_info.targets());
+            targets.extend(self.ui.hud_unit_info.targets());
+            targets
         } else { Vec::new() };
-        self.ui.tooltips.sync_targets(targets, hover_enabled,
+        if self.logic.state.is_game() && !self.ui.planet_dialog.shown {
+            targets.extend(self.desktop_input.handler.plan_config.borrow().tooltip_targets());
+        }
+        self.ui.tooltips.sync_targets(targets, hover_enabled || plan_hover,
             self.native.as_ref().unwrap().renderer.font_metrics());
         let clickable = if hover_enabled && self.ui.tooltips.mouse_over_scene() && !self.ui.menu.platform.mobile {
             let visibility = super::visibility(&self.logic);
@@ -46,9 +57,12 @@ impl Application {
                 player_is_builder: player.is_builder(&self.logic.world, &self.logic.units),
                 advanced_launch_pad_unlocked: advanced, sun_id: mindustry::content::Planets::SUN,
             };
-            self.ui.placement.consumption_hand_cursor_at(
-                self.input.pointer, self.desktop_input.handler.block.as_ref(), &context)
+            self.ui.hud.core_info.attack_hit(self.input.pointer)
+                || self.ui.placement.consumption_hand_cursor_at(
+                    self.input.pointer, self.desktop_input.handler.block.as_ref(), &context)
         } else { false };
+        let clickable = clickable || (hover_enabled && self.ui.tooltips.mouse_over_scene()
+            && !self.ui.menu.platform.mobile && self.ui.hints.consumes_pointer_down(self.input.pointer));
         if let Some(change) = self.ui.hand_cursor.sync_hover(clickable) {
             self.native.as_ref().unwrap().window.set_cursor(match change {
                 CursorChange::Hand => winit::window::CursorIcon::Pointer,

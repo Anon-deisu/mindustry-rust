@@ -3,6 +3,7 @@
 //! remaining global event listeners are still being connected to their ports.
 use super::{
     World,
+    perf_counter::PerfCounter,
     runtime_context::{RuntimeServices, UnitFrameContext},
 };
 use crate::{
@@ -126,6 +127,8 @@ impl Logic {
     pub fn new(
         mut world: World,
         status_effects: Vec<StatusEffect>,
+        unit_types: crate::entities::UnitTypeStore,
+        combat: CombatWorld,
         unit_content_count: usize,
     ) -> Self {
         let mut state = GameState::default();
@@ -144,6 +147,7 @@ impl Logic {
             state.teams.unit_counts(),
             unit_content_count,
         );
+        units.unit_types = unit_types;
         units.status_effects = status_effects;
         units.boss_status = StatusEffects::BOSS;
         let mut physics_random = crate::arc::math::Rand::new(
@@ -157,13 +161,13 @@ impl Logic {
             world.sync_entities.clone(),
             world.draw_entities.clone(),
         );
-        let effects = crate::entities::effect::EffectSystem::new(world.draw_entities.clone());
+        let effects = crate::entities::effect::EffectSystem::new(world.draw_entities.clone(), world.rng.share());
         let declared_sounds = world.declared_sounds.clone();
         Self {
             time: crate::arc::util::Time::default(),
             world,
             state,
-            combat: CombatWorld::default(),
+            combat,
             units,
             players,
             effects,
@@ -340,8 +344,8 @@ impl Logic {
         let all = self.world.all_entities.clone();
         all.try_clear(|entity| {
             match entity {
-                AllEntity::Weather(handle) => self.weather.remove_ref(&mut self.world, &handle),
-                AllEntity::Puddle(handle) => Puddles::remove_ref(&mut self.world, &handle),
+                AllEntity::Weather(handle) => self.weather.remove_ref(&mut self.world, &handle, services),
+                AllEntity::Puddle(handle) => Puddles::remove_ref(&mut self.world, &handle, services),
                 AllEntity::Fire(handle) => {
                     let mut frame = UnitFrameContext {
                         detached_turrets: Vec::new(),
@@ -358,6 +362,9 @@ impl Logic {
                 }
                 AllEntity::Decal(handle) => {
                     crate::entities::decals::Decals::remove_ref(&mut self.world, &handle)
+                }
+                AllEntity::LaunchCore(handle) => {
+                    crate::entities::launch_cores::LaunchCores::remove_ref(&mut self.world, &handle)
                 }
                 AllEntity::LaunchPayload(handle) => {
                     let mut frame = UnitFrameContext {
@@ -401,7 +408,7 @@ impl Logic {
         let units = self.units.unit_group.clone();
         units.clear(|reference| {
             self.units
-                .remove_ref(&mut self.world, &mut self.combat, &reference, None);
+                .remove_ref(&mut self.world, &mut self.combat, services, &reference, None);
         });
         self.world.clear_buildings();
         let sync = self.world.sync_entities.clone();
@@ -409,7 +416,7 @@ impl Logic {
             match entity {
                 SyncEntity::Unit(reference) => {
                     self.units
-                        .remove_ref(&mut self.world, &mut self.combat, &reference, None)
+                        .remove_ref(&mut self.world, &mut self.combat, services, &reference, None)
                 }
                 SyncEntity::Player(handle) => self
                     .players
@@ -429,8 +436,8 @@ impl Logic {
                     };
                     Fires::remove_ref(&mut self.world, &handle, &mut frame);
                 }
-                SyncEntity::Puddle(handle) => Puddles::remove_ref(&mut self.world, &handle),
-                SyncEntity::Weather(handle) => self.weather.remove_ref(&mut self.world, &handle),
+                SyncEntity::Puddle(handle) => Puddles::remove_ref(&mut self.world, &handle, services),
+                SyncEntity::Weather(handle) => self.weather.remove_ref(&mut self.world, &handle, services),
                 SyncEntity::WorldLabel(handle) => {
                     let mut context = crate::net::world_label_context::NetworkWorldLabelContext {
                         net: &mut *services.net,
@@ -449,7 +456,7 @@ impl Logic {
         draw.try_clear(|entity| {
             match entity {
                 DrawEntity::Unit(reference) => self.units.remove_ref(
-                    &mut self.world, &mut self.combat, &reference, None,
+                    &mut self.world, &mut self.combat, services, &reference, None,
                 ),
                 DrawEntity::Bullet(reference) => {
                     self.combat.clear_captured_bullet(&mut self.world, &reference)
@@ -474,9 +481,13 @@ impl Logic {
                     };
                     Fires::remove_ref(&mut self.world, &reference, &mut frame);
                 }
-                DrawEntity::Puddle(reference) => Puddles::remove_ref(&mut self.world, &reference),
+                DrawEntity::Weather(reference) => self.weather.remove_ref(&mut self.world, &reference, services),
+                DrawEntity::Puddle(reference) => Puddles::remove_ref(&mut self.world, &reference, services),
                 DrawEntity::Decal(reference) => {
                     crate::entities::decals::Decals::remove_ref(&mut self.world, &reference)
+                }
+                DrawEntity::LaunchCore(reference) => {
+                    crate::entities::launch_cores::LaunchCores::remove_ref(&mut self.world, &reference)
                 }
                 DrawEntity::LaunchPayload(reference) => {
                     let mut frame = UnitFrameContext {
@@ -677,7 +688,10 @@ impl Logic {
         delta_seconds: f32,
         services: &mut RuntimeServices<'_>,
         mut capture_save: Option<&mut SectorCaptureSave<'_>>,
+        collect_retained: impl FnOnce(&mut Logic),
     ) -> io::Result<()> {
+        PerfCounter::StateUpdate.begin();
+        let mut entity_update_ns = 0;
         crate::game::map_objectives::collect_map_objectives();
         self.network_client = services.net.client();
         self.units.headless = services.headless;
@@ -717,6 +731,7 @@ impl Logic {
             && !self.state.is_editor()
             && self.state.rules.can_game_over;
         if !self.state.is_game() {
+            PerfCounter::StateUpdate.end();
             return Ok(());
         }
         if !self.network_client {
@@ -766,7 +781,7 @@ impl Logic {
             self.dispatch_unit_statistics();
             self.sync_runtime_rules();
             if !self.network_client && !self.state.is_editor() {
-                self.update_weather(delta);
+                self.update_weather(delta, services.net)?;
                 self.fill_core_items();
             }
 
@@ -802,7 +817,7 @@ impl Logic {
             self.state.env_attrs.clear();
             self.state.env_attrs.add(&self.state.rules.attributes);
             self.weather
-                .add_environment_attributes(&mut self.state.env_attrs);
+                .add_environment_attributes(&self.world, &mut self.state.env_attrs);
             self.combat
                 .set_environment_state(&self.state, delta, self.network_client);
             self.units.network_client = self.network_client;
@@ -811,6 +826,8 @@ impl Logic {
                 .env_attrs
                 .get(crate::world::meta::Attribute::HEAT);
 
+            PerfCounter::EntityUpdate.begin();
+            PerfCounter::EntityMisc.begin();
             self.update_pooling();
             self.combat.update_physics(self.world.get_quad_bounds());
             self.units.update_physics(self.world.get_quad_bounds());
@@ -838,6 +855,7 @@ impl Logic {
                 delta,
                 &self.world,
                 &self.units,
+                &self.combat,
                 |id| effect_parent(&self.world, &self.units, &self.combat, id),
                 &self.world.entity_free_queue,
             );
@@ -845,11 +863,16 @@ impl Logic {
                 self.update_all_entities(delta, services)?;
             }
 
+            PerfCounter::EntityMisc.end();
+
+            PerfCounter::UnitUpdate.begin();
             self.refresh_pathfinder();
             self.update_units(delta, services)?;
             self.dispatch_unit_statistics();
+            PerfCounter::UnitUpdate.end();
             if !self.state.is_editor() {
                 self.update_buildings(delta, services)?;
+                PerfCounter::BulletUpdate.begin();
                 let mut frame = UnitFrameContext {
                     detached_turrets: Vec::new(),
                     state: &mut self.state,
@@ -868,7 +891,10 @@ impl Logic {
                     delta,
                 )?;
                 self.dispatch_environment_triggers();
+                PerfCounter::BulletUpdate.end();
             }
+            PerfCounter::EntityUpdate.end();
+            entity_update_ns = PerfCounter::EntityUpdate.latest_value_ns();
             self.events
                 .push(LogicEvent::Trigger(Trigger::AfterGameUpdate));
         }
@@ -878,8 +904,16 @@ impl Logic {
         if self.state.is_playing() {
             self.units.ai.end_avoidance();
         }
-        crate::world::retained_objects::collect(&mut self.world, &mut self.units);
+        collect_retained(self);
+        PerfCounter::StateUpdate.end_subtract(entity_update_ns);
         Ok(())
+    }
+
+    /// Collects against the application's original TechTree at the update boundary.
+    pub fn collect_retained(&mut self, tree: &mut crate::content::TechTree) {
+        crate::world::retained_objects::collect(
+            &mut self.world, &mut self.units, &mut self.players, tree,
+        );
     }
 
     fn sync_runtime_rules(&mut self) {
@@ -911,6 +945,28 @@ impl Logic {
                 services,
             };
             match task {
+                SimulationTask::AudioWaveMusic => {
+                    if !frame.state.rules.disable_music {
+                        let wave = frame.state.wave.wrapping_sub(2);
+                        let boss_spawned = frame.state.rules.spawns.iter().any(|group| {
+                            group.get_spawned(wave) > 0 && group.borrow().effect == Some(StatusEffects::BOSS)
+                        });
+                        let core_health = frame.players
+                            .player(frame.services.local_player_id.unwrap())
+                            .core(frame.state, &self.world, &self.units)
+                            .map(|core| core.healthf());
+                        let planet = frame.state.get_planet() as usize;
+                        let volume = frame.services.settings.get_int("musicvol");
+                        frame.services.sound.as_deref_mut().unwrap().music_control().unwrap().wave_music(
+                            &mut self.world.rng,
+                            frame.state,
+                            &frame.services.planets[planet],
+                            core_health,
+                            volume,
+                            boss_spawned,
+                        );
+                    }
+                }
                 SimulationTask::CampaignComplete(planet) => {
                     drop(frame);
                     capture_save.as_deref_mut().unwrap().show_complete(planet, self, services)?;
@@ -981,14 +1037,23 @@ impl Logic {
                         frame.services.net.client(),
                         frame.services.headless,
                     );
-                    task.run(&mut self.world, context);
+                    task.run(
+                        &mut self.world, &mut self.combat,
+                        &mut crate::entities::UnitCombatAccess::new(&mut self.units),
+                        &mut frame, context,
+                    )?;
+                }
+                SimulationTask::EffectSound(task) => {
+                    task.run(&mut self.world.rng, frame.services);
                 }
                 SimulationTask::Effect(spawn) => {
                     let data = spawn.data.clone();
                     frame.effects.add_delayed(spawn, |id| {
-                        data.as_ref().and_then(|data| crate::entities::effect::strong_position_parent(
-                            data, &self.world, &self.units, None,
-                        )).or_else(|| effect_parent(&self.world, &self.units, &self.combat, id))
+                        data.as_ref().and_then(|data| crate::entities::effect::strong_bullet_parent(data, &self.combat)
+                            .or_else(|| crate::entities::effect::strong_position_parent(
+                                data, &self.world, &self.units, None,
+                            )))
+                            .or_else(|| effect_parent(&self.world, &self.units, &self.combat, id))
                     });
                 }
                 SimulationTask::BuildingSplash(task) => {
@@ -1068,6 +1133,9 @@ impl Logic {
                 crate::entities::application_tasks::ApplicationTask::CampaignAutoUnlock => {
                     capture_save.unwrap().check_auto_unlocks(self, services)?;
                 }
+                crate::entities::application_tasks::ApplicationTask::HudToast(task) => {
+                    crate::logic::message_runtime::run_hud_toast(task, &mut self.world.rng, services);
+                }
                 crate::entities::application_tasks::ApplicationTask::Runnable(runnable) => runnable(),
                 crate::entities::application_tasks::ApplicationTask::PlanetMeshReady(ready) => ready.install(),
                 crate::entities::application_tasks::ApplicationTask::FinishLaunch { remaining_posts, path, version } => {
@@ -1127,7 +1195,7 @@ impl Logic {
                 EntityPoolTask::Bullet(handle) => self.combat.free_bullet(handle),
                 EntityPoolTask::Fire(handle) => Fires::free_fire(&mut self.world, handle),
                 EntityPoolTask::Puddle(handle) => Puddles::free_puddle(&mut self.world, handle),
-                EntityPoolTask::Weather(handle) => self.weather.free_weather(handle),
+                EntityPoolTask::Weather(handle) => self.world.weather_entities.free_weather(handle),
                 EntityPoolTask::Effect(handle) => self.effects.free_effect(handle),
                 EntityPoolTask::Decal(handle) => {
                     crate::entities::decals::Decals::free_decal(&mut self.world, handle);
@@ -1137,7 +1205,8 @@ impl Logic {
         queue.finish_update();
         self.world.fires.collect_unreferenced();
         self.world.puddles.collect_unreferenced();
-        self.weather.collect_unreferenced();
+        self.world.weather_entities.collect_unreferenced();
+        self.world.launch_cores.collect_unreferenced();
     }
 
     pub fn build_visibility(&self) -> crate::world::meta::VisibilityContext {
@@ -1184,9 +1253,7 @@ impl Logic {
             &mut frame,
             delta,
             |unit, units, world, combat, frame, delta| {
-                let definition = units.unit_type_ref(unit.type_id);
                 unit.update_build_logic(
-                    &definition,
                     world,
                     units,
                     combat,
@@ -1210,7 +1277,7 @@ impl Logic {
         Ok(())
     }
 
-    fn update_weather(&mut self, delta: f32) {
+    fn update_weather(&mut self, delta: f32, net: &mut crate::net::Net) -> std::io::Result<()> {
         self.state
             .rules
             .weather
@@ -1218,7 +1285,7 @@ impl Logic {
         for entry in &mut self.state.rules.weather {
             entry.cooldown -= delta;
             let weather = entry.weather.unwrap();
-            if (entry.cooldown < 0.0 || entry.always) && !self.weather.is_active(weather) {
+            if (entry.cooldown < 0.0 || entry.always) && !self.weather.is_active(&self.world, weather) {
                 let duration = if entry.always {
                     f32::INFINITY
                 } else {
@@ -1233,15 +1300,14 @@ impl Logic {
                         .random(entry.min_frequency, entry.max_frequency);
                 let mut wind = crate::arc::math::Vec2::ZERO;
                 wind.set_to_random_direction(&mut self.world.rng);
-                self.weather.create_weather(
-                    &mut self.world,
-                    weather,
-                    entry.intensity,
-                    duration,
-                    wind,
-                );
+                crate::net::weather_calls::create_weather(
+                    net, &mut self.world,
+                    self.weather.definitions[weather as usize].reference(),
+                    entry.intensity, duration, wind.x, wind.y,
+                )?;
             }
         }
+        Ok(())
     }
 
     fn fill_core_items(&mut self) {
@@ -1304,13 +1370,14 @@ impl Logic {
             match entity {
                 AllEntity::Weather(handle) => self.weather.update_ref(
                     &mut self.world,
+                    &mut self.combat,
                     &mut self.units,
                     &handle,
                     delta,
                     frame.state.rules.wave_team,
                     frame.services.headless,
                     &mut frame,
-                ),
+                )?,
                 AllEntity::Puddle(handle) => {
                     let context = PuddleContext::from_state(
                         frame.state,
@@ -1345,6 +1412,11 @@ impl Logic {
                 }
                 AllEntity::Decal(handle) => {
                     crate::entities::decals::Decals::update_ref(&mut self.world, &handle, delta)
+                }
+                AllEntity::LaunchCore(handle) => {
+                    crate::entities::launch_cores::LaunchCores::update_ref(
+                        &mut self.world, &handle, delta, &mut frame,
+                    )
                 }
                 AllEntity::LaunchPayload(handle) => {
                     let mut access = crate::entities::UnitCombatAccess::new(&mut self.units);
@@ -1400,10 +1472,6 @@ impl Logic {
         self.dispatch_unit_statistics();
         let events = &mut self.events;
         self.world.fires.events.retain(|event| match event {
-            crate::entities::FireEvent::Created => {
-                events.push(LogicEvent::Trigger(Trigger::FireCreate));
-                false
-            }
             crate::entities::FireEvent::Extinguished => {
                 events.push(LogicEvent::Trigger(Trigger::FireExtinguish));
                 false
@@ -1443,7 +1511,7 @@ impl Logic {
             self.state.teams.record_unit(
                 unit.team,
                 unit.unit_ref(),
-                unit.type_id,
+                unit.type_id(),
                 unit.has_effect(self.units.boss_status),
                 &self.state.rules,
                 type_count,
@@ -1475,12 +1543,15 @@ impl Logic {
         delta: f32,
         services: &mut RuntimeServices<'_>,
     ) -> io::Result<()> {
+        PerfCounter::PowerUpdate.begin();
         let environment = &mut self.world.logistics.power_environment;
         environment.solar_multiplier = self.state.rules.solar_multiplier;
         environment.lighting = self.state.rules.lighting;
         environment.ambient_alpha = self.state.rules.ambient_light.a;
         environment.attributes = self.state.env_attrs.clone();
         self.world.update_power_graphs_ref(delta, &mut crate::entities::UnitCombatAccess::new(&mut self.units));
+        PerfCounter::PowerUpdate.end();
+        PerfCounter::BuildingUpdate.begin();
         ProductionRuntime::begin_update(&mut self.world);
         let mut processors = std::mem::take(&mut self.world.processors);
         processors.begin_update(&self.world, &self.units, &self.state);
@@ -1666,6 +1737,7 @@ impl Logic {
                         let result = processors.update_one(
                             &mut self.world,
                             &mut self.units,
+                            &self.weather.definitions,
                             &mut self.combat,
                             &mut frame,
                             id,
@@ -1750,6 +1822,7 @@ impl Logic {
             }
             self.dispatch_environment_triggers();
         }
+        PerfCounter::BuildingUpdate.end();
         Ok(())
     }
 
@@ -1805,6 +1878,7 @@ impl Logic {
                         &self.state.rules,
                         services.registry,
                         &self.world.blocks,
+                        &|reference| self.world.resolve_building_ref(&self.units, reference, None).tile,
                     )?;
                 } else {
                     self.sector_capture(services, capture_save)?;
@@ -1987,7 +2061,7 @@ fn count_payloads(
 ) {
     for payload in payloads {
         if let crate::world::blocks::payloads::Payload::Unit(payload) = payload {
-            teams.record_payload_unit(payload.unit.team, payload.unit.type_id, type_count);
+            teams.record_payload_unit(payload.unit.team, payload.unit.type_id(), type_count);
             count_payloads(teams, &payload.unit.payloads, type_count);
         }
     }

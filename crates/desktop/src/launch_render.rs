@@ -143,7 +143,7 @@ impl NativeLaunchState {
     }
     pub(super) fn draw_overlay(&self, draw: &mut DrawList, width: f32, height: f32) {
         let mut overlay_draw = DrawList::default();
-        overlay_draw.z = Layer::MAX + 0.5;
+        overlay_draw.z = Layer::MAX + 1.0;
         for overlay in &self.overlays {
             overlay_draw.reset();
             overlay_draw.color = Color {

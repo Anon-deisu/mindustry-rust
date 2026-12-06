@@ -39,7 +39,7 @@ pub trait EmpContext: LineQueryContext {
     fn emp_heal(&mut self, id: EntityId, amount: f32) -> io::Result<()>;
     fn emp_damage_building(&mut self, id: EntityId, amount: f32) -> io::Result<()>;
     fn emp_damage_unit(&mut self, id: EntityId, amount: f32) -> io::Result<()>;
-    fn emp_status(&mut self, id: EntityId, status: ContentId, duration: f32);
+    fn emp_status(&mut self, id: EntityId, status: ContentId, duration: f32) -> io::Result<()>;
     fn emp_chance(&mut self, chance: f32) -> bool;
     fn emp_effect(
         &mut self,
@@ -223,7 +223,7 @@ impl EmpBulletType {
                 );
                 context.emp_damage_unit(other.id, self.damage * self.unit_damage_scl)?;
                 if context.emp_chance(self.status_chance) {
-                    context.emp_status(other.id, self.status, self.status_duration);
+                    context.emp_status(other.id, self.status, self.status_duration)?;
                 }
             }
         }

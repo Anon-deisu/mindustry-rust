@@ -70,7 +70,7 @@ impl super::Application {
     /// Original scene listeners accepting this down, independently of the
     /// scene's hover hit. The matching touch focus is retained by the dispatcher.
     pub(super) fn command_scene_pointer_down_handled(&mut self, button: Key) -> bool {
-        if self.ui.has_dialog() {
+        if self.ui.has_dialog() || self.native_minimap_pointer_down_handled(button) {
             return true;
         }
         let left = button == Key::MouseLeft;
@@ -110,6 +110,7 @@ impl super::Application {
         self.ui.hud.shown()
             && self.ui.placement.consumes_pointer_down(left, self.input.pointer, self.desktop_input.handler.block.as_ref(), &context)
             || left && self.ui.hud.consumes_pointer_down(self.input.pointer, &self.logic)
+            || left && self.ui.hints.consumes_pointer_down(self.input.pointer)
     }
 
     pub(super) fn native_command_pointer_motion(&mut self) {

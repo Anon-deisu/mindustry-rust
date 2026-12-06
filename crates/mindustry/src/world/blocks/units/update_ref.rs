@@ -175,22 +175,7 @@ fn consume_ref(
                 (&mut payload.build, payload.payloads.as_deref().unwrap())
             }
         };
-        let definition = definition.borrow();
-        let inputs = match (&*definition, state) {
-            (
-                PayloadDefinition::Units(UnitDefinition::Factory(config)),
-                PayloadState::Units(UnitState::Factory(state)),
-            ) => config.consumption_inputs(state, rules, building.team),
-            (
-                PayloadDefinition::Units(UnitDefinition::Reconstructor(config)),
-                PayloadState::Units(UnitState::Reconstructor(_)),
-            ) => config.consumption_inputs(rules, building.team),
-            (
-                PayloadDefinition::Units(UnitDefinition::Assembler(config)),
-                PayloadState::Units(UnitState::Assembler(state)),
-            ) => config.consumption_inputs(state, rules, building.team),
-            _ => unreachable!("unit production consumer matches its original state"),
-        };
+        let inputs = crate::world::consumers::ConsumptionInputs::for_payload(definition, state, &world.blocks, rules);
         building.consume_inputs(
             world.blocks.resolve(&building.block),
             ConsumerContext {
@@ -274,8 +259,8 @@ fn update_factory_ref(
     let Some(plan_index) = plan_index else {
         return Ok(None);
     };
-    let output = factory(definition).plans[plan_index].unit;
-    if frame.state.rules.is_unit_banned(output) {
+    let output = factory(definition).plans[plan_index].unit.clone();
+    if frame.state.rules.is_unit_banned(&output) {
         with_state(
             world,
             units,
@@ -321,7 +306,7 @@ fn update_factory_ref(
             units,
             &frame.state.rules,
             definition.content_ref().id(),
-            output,
+            &output,
             team,
             receiver,
             detached.as_deref(),
@@ -420,7 +405,7 @@ fn update_reconstructor_ref(
                 let Payload::Unit(payload) = payload else {
                     unreachable!()
                 };
-                config.has_upgrade(payload.unit.type_id, building.team, units, &frame.state)
+                config.has_upgrade(payload.unit.type_ref(), building.team, units, &frame.state)
             }),
         )
     };
@@ -481,7 +466,7 @@ fn update_reconstructor_ref(
                             unreachable!()
                         };
                         Some((
-                            config.upgrade(payload.unit.type_id).unwrap(),
+                            config.upgrade(payload.unit.type_ref()).unwrap(),
                             payload.unit.team,
                         ))
                     } else {
@@ -496,7 +481,7 @@ fn update_reconstructor_ref(
                 units,
                 &frame.state.rules,
                 definition.content_ref().id(),
-                output,
+                &output,
                 team,
                 receiver,
                 detached.as_deref(),
@@ -736,7 +721,7 @@ fn update_assembler_ref(
                 .cloned();
             let Some(reference) = reference else { break };
             let unit = units.resolve_ref(world, &reference, detached.as_deref());
-            if !unit.dead && !frame.services.net.client() && units.unit_type(unit.type_id).killable
+            if !unit.dead && !frame.services.net.client() && units.resolve_unit_type(unit.type_ref()).killable
             {
                 let id = unit.id;
                 crate::net::call::unit_death_parts(
@@ -803,13 +788,13 @@ fn update_assembler_ref(
     if spawn_drone && !frame.services.net.client() {
         let building = resolve_payload_build(world, units, receiver, detached.as_deref());
         let (team, x, y) = (building.team, building.x, building.y);
-        let drone_type = assembler(definition).drone_type;
+        let drone_type = assembler(definition).drone_type.clone();
         let mut payload = create_unit_payload_base(
             world,
             units,
             &frame.state.rules,
             definition.content_ref().id(),
-            drone_type,
+            &drone_type,
             team,
         )?;
         if matches!(
@@ -966,7 +951,7 @@ fn update_assembler_ref(
             .count() as f32
             / config.drones_created as f32;
         let can_create =
-            units.can_create_payload_unit(&frame.state, building.team, state.plan(&config).unit);
+            units.can_create_payload_unit_ref(&frame.state, building.team, &state.plan(&config).unit);
         with_assembler(
             world,
             units,
@@ -1066,7 +1051,7 @@ pub(super) fn spawn_assembler_ref(
         (
             building.team,
             building.rotation as f32 * 90.0,
-            state.plan(&config).unit,
+            state.plan(&config).unit.clone(),
             config.spawn_position(world.resolve_block(&building.block), building),
         )
     };
@@ -1078,31 +1063,12 @@ pub(super) fn spawn_assembler_ref(
         &frame.state.rules,
         detached.as_deref_mut(),
     );
-    {
-        let config = assembler(&definition);
-        with_assembler(
-            world,
-            units,
-            receiver,
-            detached.as_deref_mut(),
-            |_, state, _| {
-                for stack in state.plan(&config).requirements.borrow().iter() {
-                    let stack = stack.borrow();
-                    state.blocks.remove(
-                        stack.item.clone(),
-                        (stack.amount as f32 * frame.state.rules.unit_cost(team) + 0.5).floor()
-                            as i32,
-                    );
-                }
-            },
-        );
-    }
     let mut payload = create_unit_payload_base(
         world,
         units,
         &frame.state.rules,
         definition.content_ref().id(),
-        output,
+        &output,
         team,
     )?;
     let command_position = assembler_state(world, units, receiver, detached.as_deref())
@@ -1180,7 +1146,7 @@ pub(super) fn spawn_assembler_ref(
         spawn.y,
         rotation - 90.0,
         Color::WHITE,
-        Some(std::rc::Rc::new(units.unit_types[&output].clone())),
+        Some(std::rc::Rc::new(output.clone())),
         None,
         None,
     );

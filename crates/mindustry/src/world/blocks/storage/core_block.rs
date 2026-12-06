@@ -2,7 +2,7 @@
 
 use super::StorageBlock;
 use crate::{
-    ContentId, TeamId,
+    TeamId,
     arc::math::{Interp, Vec2},
     world::{Block, command_building::CommandPositionRef, meta::BlockFlag},
 };
@@ -14,7 +14,7 @@ use std::io::{self, Read, Write};
 pub struct CoreBlock {
     pub is_first_tier: bool,
     pub allow_spawn: bool,
-    pub unit_type: ContentId,
+    pub unit_type: crate::ctype::ContentRef,
     pub requires_core_zone: bool,
     pub incinerate_non_buildable: bool,
     pub thruster_length: f32,
@@ -32,12 +32,12 @@ pub struct CoreBlock {
     pub capture_invincibility: f32,
 }
 
-impl Default for CoreBlock {
-    fn default() -> Self {
+impl CoreBlock {
+    pub fn new(unit_type: crate::ctype::ContentRef) -> Self {
         Self {
             is_first_tier: false,
             allow_spawn: true,
-            unit_type: crate::content::UnitTypes::ALPHA,
+            unit_type,
             requires_core_zone: false,
             incinerate_non_buildable: false,
             thruster_length: 3.5,
@@ -83,10 +83,10 @@ impl CoreBlock {
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         core: &crate::world::BuildingRef,
         unit: &crate::entities::UnitRef,
-        controlled_type: Option<&mut Option<ContentId>>,
+        controlled_type: Option<&mut Option<crate::ctype::ContentRef>>,
     ) -> io::Result<()> {
         let selected = units.resolve_ref(world, unit, None);
-        let crate::entities::units::UnitControllerKind::Player(player) = selected.controller else {
+        let crate::entities::units::UnitControllerKind::Player(player) = &selected.controller else {
             return Ok(());
         };
         let building = world.resolve_building_ref(units, core, None);
@@ -102,7 +102,7 @@ impl CoreBlock {
         if !allow_spawn {
             return Ok(());
         }
-        let player = frame.players.player(player).reference.clone();
+        let player = player.clone();
         let actor = frame.players.resolve_handle(&player);
         let (x, y) = (actor.x, actor.y);
         frame.emit_position_effect(world, "spawn", x, y, 0.0, crate::arc::graphics::Color::WHITE);
@@ -136,7 +136,7 @@ impl CoreBlock {
             else {
                 unreachable!("CoreBuild.requestSpawn requires its CoreBlock definition")
             };
-            if !units.unit_type(config.unit_type).supports_env(frame.state.rules.env)
+            if !units.resolve_unit_type(&config.unit_type).supports_env(frame.state.rules.env)
                 || !config.allow_spawn
             {
                 return Ok(());
@@ -182,9 +182,9 @@ impl CoreBlock {
             else {
                 return Ok(());
             };
-            config.unit_type
+            config.unit_type.clone()
         };
-        let spawn_type = units.unit_type_ref(unit_type);
+        let spawn_type = unit_type;
         let (team, x, y) = (building.team, building.x, building.y);
         if building.was_visible {
             frame.emit_position_effect(world, "spawn", x, y, 0.0, crate::arc::graphics::Color::WHITE);
@@ -193,11 +193,12 @@ impl CoreBlock {
         player_body.x = x;
         player_body.y = y;
         if !frame.services.net.client() {
-            let mut detached = units.create_detached(
-                spawn_type.id, team, &frame.state.rules, world,
+            let mut detached = units.create_detached_ref(
+                &spawn_type, team, &frame.state.rules, world,
             )?;
-            for mount in &mut detached.unit.mounts {
-                mount.reload = spawn_type.weapons[mount.weapon_index].reload;
+            for reference in &detached.unit.mounts {
+                let weapon = reference.borrow().weapon.clone();
+                reference.borrow_mut().reload = weapon.borrow().reload;
             }
             detached.unit.x = x;
             detached.unit.y = y;
@@ -206,7 +207,7 @@ impl CoreBlock {
             detached.unit.spawned_by_core = true;
             // UnitComp.controller assigns the player before calling PlayerComp.unit.
             // Consequently PlayerComp.unit does not save the discarded AI's command.
-            detached.unit.controller = crate::entities::units::UnitControllerKind::Player(player.id());
+            detached.unit.controller = crate::entities::units::UnitControllerKind::Player(player.clone());
             let reference = detached.unit.unit_ref();
             drop(detached.controller);
             units.retain_removed_with_controller(detached.unit, None);
@@ -222,7 +223,7 @@ impl CoreBlock {
             })
         {
             let mut event = None;
-            spawn_type.unlock(&mut crate::ctype::RuntimeUnlockContext {
+            units.resolve_unit_type(&spawn_type).unlock(&mut crate::ctype::RuntimeUnlockContext {
                 state: frame.state,
                 network_client: frame.services.net.client(),
                 settings: frame.services.settings,

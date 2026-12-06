@@ -1,0 +1,54 @@
+{
+  "verified_utc": "2026-12-06T05:12:21.100714+00:00",
+  "snapshot": "diagnostic117e",
+  "executable_sha256": "d5ed5d5077bd3fa76f1406b3ad6114f9c19c0c225993ca38a65bde399214ec82",
+  "embedded_game_sha256": "bcccec9ffa7df5751bc7d962f600cd5832dc8e147e2f5e424ee6964865ed0bcb",
+  "source_manifest_sha256": "3b0471bac877fa490286a75aea76a39d0efba1ec64eca60170e2c3e88e6251d2",
+  "source_file_count": 1856,
+  "source_zip_sha256": "f41370a952a49e879ab82ebf34a4bd2fec866b16c072ae9a2d784d058b8e6d45",
+  "source_zip_entries_reread_verified": 1909,
+  "embedded_files_verified": 2923,
+  "unchanged_bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "recover_archive.py": "04ed14952a2aacae9e9d14a2491f34b64270eb933078206f806ebce354e802d0"
+  },
+  "only_changed_generated_constants": [
+    "BUNDLE_ID",
+    "GAME_SHA256"
+  ],
+  "assets_same_paths_lengths_and_hashes": true,
+  "asset_files_compared": 2881,
+  "official_asset_files_verified": 2874,
+  "root_artifact": "target/verification/root-artifact-117e.json",
+  "root_artifact_sha256": "ebda6de73073763e3f9326fe138467bb78b44829d8cd9dba78349b03acf9f45e",
+  "game_native_acceptance": {
+    "record": "target/verification/root-native117e-acceptance.json",
+    "sha256": "88cae178f2f9c69f5d2286e3271707e25520d5e446771d9f0ed219bc062f2cb9"
+  },
+  "verified": [
+    "Workspace check and desktop/server builds exited 0 with no compiler errors.",
+    "Real main-menu route loaded official Maze in sandbox and spawned core/player.",
+    "Real placement constructed ItemSource (114,84) and Conveyor (115,84); copper configuration produced three copper items at frames 525 and 740.",
+    "Framebuffer images show rendered copper items, full minimap, wheel-up enlargement of terrain, and return to world.",
+    "Actual developer setting enabled original phase performance display; framebuffer shows phase labels and values; settings file persisted showperformance=true.",
+    "760-frame process exited normally; original user settings hash was unchanged by the native run."
+  ],
+  "scope_limits": [
+    "Save readback contains initial core-only autosave; source/conveyor save-load persistence is not accepted by this run.",
+    "Core inventory relative-motion visual acceptance remains pending.",
+    "General turret fidelity remains unresolved; this candidate includes only the known heat-origin correction.",
+    "Conveyor item pixel-size measurement is a separate in-progress acceptance.",
+    "Join and graphics-wheel regression evidence is from delivered 115t/115u; the fixes are retained in source117e.",
+    "This is an incremental playable build, not whole-game completion."
+  ],
+  "current_wrapper_native_executions": 0,
+  "historical_bootstrap_native_acceptance": {
+    "record": "target/verification/bundled114c-native-acceptance.json",
+    "sha256": "f75d378cd181847f5e0b2ed8c994619310b788754da8030ae8cdd19c3b893173",
+    "not_relabelled_117e": true
+  },
+  "staging_only": true,
+  "user_cache_or_data_touched": false
+}

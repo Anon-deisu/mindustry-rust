@@ -6,7 +6,8 @@
 //! Local remote-method bodies and their generated Call adapters share the one
 //! canonical frame. The incoming dispatcher forwards only after body success.
 use crate::{
-    ContentId, EntityId, TilePosition,
+    EntityId, TilePosition,
+    ctype::ContentRef,
     ai::types::ControllerState,
     arc::{graphics::Color, math::Angles},
     core::{World, runtime_context::UnitFrameContext},
@@ -66,7 +67,7 @@ impl UnitSpiritTask {
 /// the UnitType flag. LogicAI remains an AIController for isAI().
 pub fn player_controllable(world: &World, units: &UnitWorld, reference: &UnitRef) -> bool {
     let unit = units.resolve_ref(world, reference, None);
-    if !units.unit_type(unit.type_id).player_controllable {
+    if !units.resolve_unit_type(unit.type_ref()).player_controllable {
         return false;
     }
     if let Some(ControllerState::Logic(controller)) = units.controller_ref(world, reference) {
@@ -86,14 +87,20 @@ pub fn can_control_select(
     units: &UnitWorld,
     building: &BuildingRef,
     unit: &UnitRef,
-) -> bool {
+    state: &crate::game::GameState,
+) -> io::Result<bool> {
     let block = &world.resolve_building_ref(units, building, None).block;
     if world.logistics.definitions.get(&block.object_id()).is_some_and(|definition| {
         matches!(&*definition.borrow(), LogisticsBlock::Core(_))
     }) {
-        CoreBlock::can_control_select(world, units, building, unit)
+        Ok(CoreBlock::can_control_select(world, units, building, unit))
+    } else if world.payloads.definitions.contains_key(&block.object_id()) {
+        let body = units.resolve_ref(world, unit, None);
+        world.can_enter_unit_payload_ref(
+            building, body, units.resolve_unit_type(body.type_ref()), units, state,
+        ).map_err(io::Error::other)
     } else {
-        false
+        Ok(false)
     }
 }
 
@@ -128,7 +135,7 @@ pub fn call_unit_building_control_select(
     combat: &mut CombatWorld,
     unit: Option<&UnitRef>,
     building: Option<&BuildingRef>,
-    controlled_type: Option<&mut Option<ContentId>>,
+    controlled_type: Option<&mut Option<ContentRef>>,
 ) -> io::Result<()> {
     if frame.services.net.invokes_locally(RpcId::UnitBuildingControlSelect) {
         unit_building_control_select(
@@ -206,7 +213,7 @@ pub fn building_control_select(
     let actor = frame.players.resolve_handle(&player);
     let unit = actor.unit.as_ref().unwrap();
     if actor.team == world.resolve_building_ref(units, building, None).team
-        && can_control_select(world, units, building, unit)
+        && can_control_select(world, units, building, unit, frame.state)?
     {
         let before = unit.clone();
         call_unit_building_control_select(frame, world, units, combat, Some(&before), Some(building), None)?;
@@ -227,7 +234,7 @@ pub fn unit_building_control_select(
     frame: &mut UnitFrameContext<'_, '_>,
     unit: Option<&UnitRef>,
     building: Option<&BuildingRef>,
-    controlled_type: Option<&mut Option<ContentId>>,
+    controlled_type: Option<&mut Option<ContentRef>>,
 ) -> io::Result<()> {
     let Some(unit) = unit else {
         return Ok(());
@@ -238,7 +245,7 @@ pub fn unit_building_control_select(
     }
     let building = building.unwrap();
     if body.team == world.resolve_building_ref(units, building, None).team
-        && (frame.services.net.client() || can_control_select(world, units, building, unit))
+        && (frame.services.net.client() || can_control_select(world, units, building, unit, frame.state)?)
     {
         let block = &world.resolve_building_ref(units, building, None).block;
         if world.logistics.definitions.get(&block.object_id()).is_some_and(|definition| {
@@ -246,6 +253,10 @@ pub fn unit_building_control_select(
         }) {
             CoreBlock::on_control_select(
                 world, units, combat, frame, building, unit, controlled_type,
+            )?;
+        } else if world.payloads.definitions.contains_key(&block.object_id()) {
+            super::payload_control_select::on_control_select(
+                world, units, combat, frame, building, unit,
             )?;
         }
     }
@@ -397,14 +408,16 @@ pub fn unit_control(
             if let Some(before) = before {
                 let previous = units.resolve_ref(world, &before, None);
                 let transfer = if previous.spawned_by_core {
-                    Some(previous.type_id)
+                    Some(previous.type_ref().clone())
                 } else {
                     previous
                         .docked_type
-                        .filter(|&type_id| units.unit_type(type_id).core_unit_dock)
+                        .as_ref()
+                        .filter(|type_ref| units.resolve_unit_type(type_ref).core_unit_dock)
+                        .cloned()
                 };
-                if let Some(type_id) = transfer {
-                    units.resolve_ref_mut(world, reference, None).docked_type = Some(type_id);
+                if let Some(type_ref) = transfer {
+                    units.resolve_ref_mut(world, reference, None).docked_type = Some(type_ref);
                 }
                 let previous = units.resolve_ref(world, &before, None);
                 if previous.spawned_by_core && !previous.is_player() {
@@ -474,7 +487,7 @@ pub fn unit_clear(
 
     let actor = frame.players.resolve_handle(&player);
     if !actor.dead(world, units) && !actor.unit(world, units).unwrap().spawned_by_core {
-        let mut docked = actor.unit(world, units).unwrap().docked_type;
+        let mut docked = actor.unit(world, units).unwrap().docked_type.clone();
         if docked.is_none() {
             if let Some(core) = actor.best_core(frame.state, world, units) {
                 let building = world.resolve_building_ref(units, &core, None);
@@ -483,20 +496,20 @@ pub fn unit_clear(
                 else {
                     unreachable!();
                 };
-                docked = Some(core.unit_type);
+                docked = Some(core.unit_type.clone());
             }
         }
-        if let Some(docked) = docked.filter(|&type_id| units.unit_type(type_id).core_unit_dock) {
+        if let Some(docked) = docked.filter(|type_ref| units.resolve_unit_type(type_ref).core_unit_dock) {
             let (x, y) = (actor.x, actor.y);
             frame.emit_position_effect(world, "spawn", x, y, 0.0, Color::WHITE);
             if !frame.services.net.client() {
                 let actor = frame.players.resolve_handle(&player);
                 let mut created =
-                    units.create_detached(docked, actor.team, &frame.state.rules, world)?;
+                    units.create_detached_ref(&docked, actor.team, &frame.state.rules, world)?;
                 let previous = actor.unit(world, units).unwrap();
                 created.unit.x = previous.x;
                 created.unit.y = previous.y;
-                if previous.is_flying() && units.unit_type(created.unit.type_id).flying {
+                if previous.is_flying() && units.resolve_unit_type(created.unit.type_ref()).flying {
                     let length = previous.hit_size / 2.0 + created.unit.hit_size / 2.0;
                     created.unit.x += Angles::trnsx(previous.rotation + 180.0, length);
                     created.unit.y += Angles::trnsy(previous.rotation + 180.0, length);
@@ -505,7 +518,7 @@ pub fn unit_clear(
                 // Unit.controller(player) assigns the new controller before
                 // calling Player.unit; Player.unit must not save its old AI command.
                 created.unit.controller =
-                    crate::entities::units::UnitControllerKind::Player(player.id());
+                    crate::entities::units::UnitControllerKind::Player(player.clone());
                 let reference = created.unit.unit_ref();
                 drop(created.controller);
                 units.retain_removed_with_controller(created.unit, None);
@@ -558,6 +571,7 @@ fn allow_action(
         item: None,
         item_amount: 0,
         unit: unit.map(UnitRef::id),
+        payload: None,
         plans: None,
         unit_ids: None,
         unit_command: None,
@@ -638,5 +652,8 @@ fn emit_effect(
         frame.services.settings.get_bool_or("effects", true),
         &world.timers,
         |id| crate::core::logic::effect_parent(world, units, combat, id),
+        |random, sound, x, y, pitch, volume| {
+            frame.services.logic_sound_at(random, sound, x, y, pitch, volume, true);
+        },
     );
 }

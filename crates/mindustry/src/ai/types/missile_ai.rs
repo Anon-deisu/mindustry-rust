@@ -60,9 +60,13 @@ impl MissileAI {
                 shooter: Some(shooter),
             } = &unit.controller
             {
-                if let Some(shooter) = context.units.unit(*shooter).filter(|shooter| !shooter.dead) {
+                let (dead, aim_x, aim_y) = {
+                    let shooter = context.units.resolve_ref(context.world, shooter, Some(unit));
+                    (shooter.dead, shooter.aim_x, shooter.aim_y)
+                };
+                if !dead {
                     unit.look_at(
-                        Angles::angle_between(unit.x, unit.y, shooter.aim_x, shooter.aim_y),
+                        Angles::angle_between(unit.x, unit.y, aim_x, aim_y),
                         definition,
                         context.delta,
                     );
@@ -113,16 +117,6 @@ impl AITargeting for MissileTargeting {
         air: bool,
         ground: bool,
     ) -> Option<WeaponTargetRef> {
-        let aimed_building =
-            if let UnitControllerKind::Missile { shooter: Some(id) } = &unit.controller {
-                context
-                    .units
-                    .unit(*id)
-                    .and_then(|shooter| context.world.build_world(shooter.aim_x, shooter.aim_y))
-                    .map(|building| building.object_ref())
-            } else {
-                None
-            };
         context.find_target_filtered(
             unit.team,
             x,
@@ -135,7 +129,14 @@ impl AITargeting for MissileTargeting {
             |building| {
                 ground
                     && (!context.world.resolve_block(&building.block).under_bullets
-                        || Some(&building.object_ref()) == aimed_building.as_ref())
+                        || match &unit.controller {
+                            UnitControllerKind::Missile { shooter: Some(reference) } => {
+                                let shooter = context.units.resolve_ref(context.world, reference, Some(unit));
+                                context.world.build_world(shooter.aim_x, shooter.aim_y)
+                                    .is_some_and(|aimed| aimed.reference == building.reference)
+                            }
+                            _ => false,
+                        })
             },
         )
     }

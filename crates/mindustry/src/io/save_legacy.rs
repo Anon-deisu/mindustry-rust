@@ -18,7 +18,7 @@
 // Entity-region implementations and inheritance at Mindustry 19a0f40.
 use super::save_version::WireBlockPlan;
 use super::{data::Reads, save_file_reader::skip_legacy_short_chunk, save_version, type_io};
-use crate::EntityId;
+use crate::{EntityId, content::TechNodeRef, ctype::ContentKey};
 use std::{
     collections::BTreeMap,
     io::{self, Read},
@@ -52,7 +52,11 @@ pub struct EntityRecord {
 }
 
 /// Reads the historical entity-region framing without decoding entity fields.
-pub fn read_entities<R: Read>(input: &mut Reads<R>, version: i32) -> io::Result<EntityRegion> {
+pub fn read_entities<R: Read>(
+    input: &mut Reads<R>,
+    version: i32,
+    node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
+) -> io::Result<EntityRegion> {
     match version {
         1..=3 => {
             let teams = if version == 3 {
@@ -75,7 +79,7 @@ pub fn read_entities<R: Read>(input: &mut Reads<R>, version: i32) -> io::Result<
             } else {
                 BTreeMap::new()
             };
-            let teams = save_version::read_team_blocks(input)?
+            let teams = save_version::read_team_blocks(input, node)?
                 .into_iter()
                 .map(|(team, plans)| TeamPlanRow {
                     team,
@@ -132,7 +136,7 @@ fn read_legacy_team_blocks<R: Read>(input: &mut Reads<R>) -> io::Result<Vec<Team
             let y = input.read_i16()?;
             let rotation = input.read_i16()?;
             let block = input.read_i16()?;
-            let config = type_io::WireObject::Integer(input.read_i32()?);
+            let config = type_io::BoundWireObject::Integer(input.read_i32()?);
             plans.push(WireBlockPlan {
                 x,
                 y,

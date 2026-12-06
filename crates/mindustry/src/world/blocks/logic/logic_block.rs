@@ -260,7 +260,12 @@ impl LogicBuild {
         links: &mut [LogicLink],
     ) -> Result<PreparedLogicCode, AssembleError> {
         let mut assembler =
-            LAssembler::assemble(code, world.resolve_block(&base.block).privileged, globals)?;
+            LAssembler::assemble(
+                code,
+                world.resolve_block(&base.block).privileged,
+                globals,
+                rules.allow_logic_data,
+            )?;
         let mut connections = Vec::new();
         for link in links {
             let target = world.build(link.x, link.y);
@@ -484,6 +489,7 @@ impl LogicBuild {
         revision: u8,
         definition: &LogicBlock,
         privileged: bool,
+        tech_node: &dyn Fn(crate::ctype::ContentKey) -> io::Result<Option<crate::content::TechNodeRef>>,
     ) -> io::Result<()> {
         use crate::io::type_io;
         if revision >= 1 {
@@ -502,7 +508,7 @@ impl LogicBuild {
         for _ in 0..var_count {
             variables.push((
                 input.read_utf()?,
-                crate::logic::value_io::SavedValue::read(input)?,
+                crate::logic::value_io::SavedValue::read(input, tech_node)?,
             ));
         }
         let memory = input.read_i32()?;
@@ -601,6 +607,7 @@ impl LogicBuild {
         rules: &Rules,
         globals: &GlobalVars,
         content: &impl Fn(crate::ctype::ContentType, i16) -> Option<i16>,
+        reference: &impl Fn(crate::ctype::ContentType, i16) -> Option<crate::ctype::ContentRef>,
         unit_exists: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> Result<(), AssembleError> {
         let Some(pending) = self.pending_load.take() else {
@@ -644,7 +651,7 @@ impl LogicBuild {
                     value
                         .resolve(
                             content,
-                            &|id| content(crate::ctype::ContentType::Block, id).map(|id| world.block_ref(id)),
+                            reference,
                             &|position| world.build_at(position).map(Building::object_ref),
                             unit_exists,
                         )

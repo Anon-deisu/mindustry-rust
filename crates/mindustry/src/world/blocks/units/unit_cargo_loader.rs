@@ -5,8 +5,8 @@ use crate::{
         graphics::Color,
         math::{Angles, Mathf},
     },
-    content::UnitTypes,
     core::World,
+    ctype::ContentRef,
     entities::{UnitRef, unit_world::UnitWorld},
     game::GameState,
     graphics::{
@@ -19,7 +19,7 @@ use std::io::{self, Read, Write};
 
 #[derive(Clone, Debug)]
 pub struct UnitCargoLoader {
-    pub unit_type: ContentId,
+    pub unit_type: ContentRef,
     pub unit_build_time: f32,
     pub poly_stroke: f32,
     pub poly_radius: f32,
@@ -28,14 +28,14 @@ pub struct UnitCargoLoader {
     pub poly_color: Color,
 }
 impl UnitCargoLoader {
-    pub fn new(block: &mut Block) -> Self {
+    pub fn new(block: &mut Block, unit_type: ContentRef) -> Self {
         block.solid = true;
         block.update = true;
         block.has_items = true;
         block.item_capacity = 200;
         block.ambient_sound = "loopUnitBuilding".into();
         Self {
-            unit_type: UnitTypes::MANIFOLD,
+            unit_type,
             unit_build_time: 60.0 * 8.0,
             poly_stroke: 1.8,
             poly_radius: 8.0,
@@ -48,16 +48,16 @@ impl UnitCargoLoader {
         false
     }
     pub fn can_place_on(&self, units: &UnitWorld, game: &GameState, team: TeamId) -> bool {
-        units.can_create_payload_unit(game, team, self.unit_type)
+        units.can_create_payload_unit_ref(game, team, &self.unit_type)
     }
     pub fn accept_item(&self, base: &Block, building: &Building) -> bool {
         building.items.as_ref().unwrap().total() < base.item_capacity
     }
     pub fn unit_cap_fraction(&self, units: &UnitWorld, game: &GameState, team: TeamId) -> f32 {
-        if units.unit_type(self.unit_type).use_unit_cap {
+        if units.resolve_unit_type(&self.unit_type).use_unit_cap {
             game.teams
                 .get(team)
-                .map_or(0, |data| data.count_type(self.unit_type)) as f32
+                .map_or(0, |data| data.count_type(self.unit_type.id())) as f32
                 / units.unit_payload_cap(game, team) as f32
         } else {
             1.0
@@ -157,7 +157,7 @@ impl UnitTransportSourceBuild {
         );
         if self.unit.is_none() {
             draw.z = Layer::BLOCK_OVER;
-            let definition = units.unit_type(config.unit_type);
+            let definition = units.resolve_unit_type(&config.unit_type);
             let icon = definition.unlockable.full_icon.as_ref().unwrap();
             Drawf::construct_building(
                 draw,

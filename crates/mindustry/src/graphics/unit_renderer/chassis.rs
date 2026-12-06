@@ -96,7 +96,8 @@ impl UnitRenderer {
         let foot_found = regions.is_found(foot);
         if foot_found {
             for leg in &state.legs {
-                Drawf::shadow(draw, leg.base.x, leg.base.y, shadow_size, inverse_drown);
+                let base = leg.base.get();
+                Drawf::shadow(draw, base.x, base.y, shadow_size, inverse_drown);
             }
         }
         for j in (0..state.legs.len()).rev() {
@@ -106,13 +107,15 @@ impl UnitRenderer {
                 state.legs.len() - 1 - j / 2
             };
             let leg = &state.legs[i];
+            let leg_base = leg.base.get();
+            let leg_joint = leg.joint.get();
             let flip = i as f32 >= state.legs.len() as f32 / 2.0;
             let flips = if flip { 1.0 } else { -1.0 };
             let mut position = state.leg_offset(i, def);
             position.add_xy(unit.x, unit.y);
-            let mut extension = leg.base;
-            extension.sub(leg.joint).inv().set_length(def.leg_extension);
-            let foot_angle = Angles::angle_between(position.x, position.y, leg.base.x, leg.base.y);
+            let mut extension = leg_base;
+            extension.sub(leg_joint).inv().set_length(def.leg_extension);
+            let foot_angle = Angles::angle_between(position.x, position.y, leg_base.x, leg_base.y);
             if foot_found && leg.moving && def.shadow_elevation > 0.0 {
                 let scale = def.shadow_elevation * inverse_drown;
                 let elevation = Mathf::slope(1.0 - leg.stage) * scale;
@@ -120,30 +123,30 @@ impl UnitRenderer {
                 region(
                     draw,
                     foot,
-                    leg.base.x + UnitType::SHADOW_TX * elevation,
-                    leg.base.y + UnitType::SHADOW_TY * elevation,
+                    leg_base.x + UnitType::SHADOW_TX * elevation,
+                    leg_base.y + UnitType::SHADOW_TY * elevation,
                     foot_angle,
                 );
                 draw.color = Color::WHITE;
             }
             draw.mix = mix;
             if foot_found {
-                region(draw, foot, leg.base.x, leg.base.y, foot_angle);
+                region(draw, foot, leg_base.x, leg_base.y, foot_angle);
             }
-            let extended_joint = Vec2::new(leg.joint.x + extension.x, leg.joint.y + extension.y);
+            let extended_joint = Vec2::new(leg_joint.x + extension.x, leg_joint.y + extension.y);
             if def.leg_base_under {
                 draw.stroke = lower.height * upper.scale * flips;
-                textured_line(draw, lower, extended_joint, leg.base);
+                textured_line(draw, lower, extended_joint, leg_base);
                 draw.stroke = upper.height * upper.scale * flips;
-                textured_line(draw, upper, position, leg.joint);
+                textured_line(draw, upper, position, leg_joint);
             } else {
                 draw.stroke = upper.height * upper.scale * flips;
-                textured_line(draw, upper, position, leg.joint);
+                textured_line(draw, upper, position, leg_joint);
                 draw.stroke = lower.height * upper.scale * flips;
-                textured_line(draw, lower, extended_joint, leg.base);
+                textured_line(draw, lower, extended_joint, leg_base);
             }
             if regions.is_found(joint) {
-                region(draw, joint, leg.joint.x, leg.joint.y, 0.0);
+                region(draw, joint, leg_joint.x, leg_joint.y, 0.0);
             }
         }
         if regions.is_found(base_joint) {

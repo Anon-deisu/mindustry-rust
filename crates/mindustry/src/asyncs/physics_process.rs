@@ -2,6 +2,7 @@
 use super::physics_quadtree::PhysicsQuadTree;
 use crate::{
     arc::math::{Mathf, Rand, Rect, Vec2},
+    core::perf_counter::PerfCounter,
     entities::unit_ref::UnitRef,
 };
 use std::any::Any;
@@ -298,7 +299,10 @@ impl PhysicsProcess {
             return;
         }
         let local = !context.is_client();
+        PerfCounter::UnitPhysicsWait.begin();
         self.complete();
+        PerfCounter::UnitPhysicsWait.end();
+        PerfCounter::UnitPhysicsAsync.add(self.max_physics_time as i64);
         for object_id in self.pending_adds.drain(..) {
             let reference = self
                 .refs

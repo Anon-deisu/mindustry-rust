@@ -29,6 +29,9 @@ impl BlockProducer {
         block.accepts_unit_payloads = false;
         block.rotate = true;
         block.region_rotated1 = 1;
+        block.add_consumer(crate::world::consumers::Consumer::ItemDynamic(
+            crate::world::consumers::ConsumeItemDynamic::building(),
+        ));
         Self {
             payload,
             build_speed: 0.4,

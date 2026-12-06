@@ -93,6 +93,7 @@ impl MemoryBuild {
         &mut self,
         input: &mut crate::io::data::Reads<R>,
         revision: u8,
+        tech_node: &dyn Fn(crate::ctype::ContentKey) -> std::io::Result<Option<crate::content::TechNodeRef>>,
     ) -> std::io::Result<()> {
         self.pending_load.clear();
         let amount = input.read_i32()?;
@@ -100,7 +101,7 @@ impl MemoryBuild {
             let value = if revision == 0 {
                 crate::logic::value_io::SavedValue::Number(input.read_f64()?)
             } else {
-                crate::logic::value_io::SavedValue::read_memory(input)?
+                crate::logic::value_io::SavedValue::read_memory(input, tech_node)?
             };
             if (i as usize) < self.memory.len() {
                 self.pending_load.push((i as usize, value));
@@ -111,12 +112,12 @@ impl MemoryBuild {
     pub fn finish_read(
         &mut self,
         content: &impl Fn(crate::ctype::ContentType, i16) -> Option<i16>,
-        block: &impl Fn(crate::ContentId) -> Option<crate::ctype::ContentRef>,
+        reference: &impl Fn(crate::ctype::ContentType, crate::ContentId) -> Option<crate::ctype::ContentRef>,
         building: &impl Fn(crate::TilePosition) -> Option<crate::world::building_ref::BuildingRef>,
         unit: &impl Fn(crate::EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) {
         for (index, value) in self.pending_load.drain(..) {
-            self.memory[index] = match value.resolve(content, block, building, unit) {
+            self.memory[index] = match value.resolve(content, reference, building, unit) {
                 crate::logic::value_io::ResolvedValue::Number(value) => MemoryValue::Number(value),
                 crate::logic::value_io::ResolvedValue::Object(value) => MemoryValue::Object(value),
             };

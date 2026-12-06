@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/world/blocks/power/PowerNode.java
+use crate::ai::block_indexer::BuildingIndexContext;
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
 use crate::{
     TeamId,
@@ -237,6 +238,7 @@ fn prepare_links(
     } * TILE_SIZE;
     let candidates = world.block_indexer.intersect_team_buildings(
         world,
+        &BuildingIndexContext::new(world, access.world).with_detached(&[], detached.as_slice(), &[]),
         team,
         Rect::new(
             x as f32 * TILE_SIZE - range,

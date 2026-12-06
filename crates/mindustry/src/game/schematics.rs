@@ -3,14 +3,15 @@ use super::{Schematic, Stile};
 use crate::{
     ContentId, TilePosition,
     arc::math::geom::Point2,
-    content::ContentRegistry,
-    ctype::{ContentRef, ContentType},
+    content::{ContentRegistry, TechNodeRef},
+    ctype::{ContentKey, ContentRef, ContentType},
     io::{
         data::{Reads, Writes},
         json_reader,
         save_file_reader::map_fallback,
-        type_io::{self, Object, WireObject},
+        type_io::{self, Object, BoundWireObject},
     },
+    type_::TeamEntryStore,
     world::{BlockStore, BuildingRef},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -65,9 +66,11 @@ impl Schematics {
         block_store: &BlockStore,
         kind: impl Fn(&ContentRef) -> SchematicBlockKind,
         building: &impl Fn(TilePosition) -> Option<BuildingRef>,
+        team_entries: &TeamEntryStore,
+        tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
     ) -> io::Result<Schematic> {
         let bytes = STANDARD.decode(text.trim()).map_err(invalid)?;
-        Self::read(bytes.as_slice(), registry, block_store, kind, building)
+        Self::read(bytes.as_slice(), registry, block_store, kind, building, team_entries, tech_node)
     }
     pub fn write_base64(
         schematic: &mut Schematic,
@@ -85,8 +88,10 @@ impl Schematics {
         block_store: &BlockStore,
         kind: impl Fn(&ContentRef) -> SchematicBlockKind,
         building: &impl Fn(TilePosition) -> Option<BuildingRef>,
+        team_entries: &TeamEntryStore,
+        tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
     ) -> io::Result<Schematic> {
-        let mut schematic = Self::read(std::fs::File::open(path)?, registry, block_store, kind, building)?;
+        let mut schematic = Self::read(std::fs::File::open(path)?, registry, block_store, kind, building, team_entries, tech_node)?;
         schematic
             .tags
             .entry("name".into())
@@ -100,6 +105,8 @@ impl Schematics {
         block_store: &BlockStore,
         kind: impl Fn(&ContentRef) -> SchematicBlockKind,
         building: &impl Fn(TilePosition) -> Option<BuildingRef>,
+        team_entries: &TeamEntryStore,
+        tech_node: &dyn Fn(ContentKey) -> io::Result<Option<TechNodeRef>>,
     ) -> io::Result<Schematic> {
         let mut header = [0; 4];
         input.read_exact(&mut header)?;
@@ -175,19 +182,20 @@ impl Schematics {
             let mut config = if version[0] == 0 {
                 map_config(kind(&block), input.read_i32()?, position, registry)
             } else {
-                type_io::read_object(&mut input)?
+                type_io::read_object_bound(&mut input, tech_node)?
             };
             if version[0] != 0 && has_content_map {
                 remap_config(&mut config, &content_map);
             }
+            let mut config = config.resolve_blocks(block_store, Some);
+            type_io::bind_team_entries(&mut config, team_entries)?;
             let rotation = input.read_i8()?;
             if block != block_store.current_ref(0) {
                 tiles.push(Stile::new(
                     block,
                     (position >> 16) as i16 as i32,
                     position as i16 as i32,
-                    config.resolve_blocks(block_store, Some)
-                        .map_buildings(&mut |position| building(position)),
+                    config.map_buildings(&mut |position| building(position)),
                     rotation,
                 ));
             }
@@ -242,6 +250,14 @@ impl Schematics {
                     reference.id(),
                     block_store.resolve(reference).name.as_str(),
                 )),
+                Object::TeamEntry(reference) => Some((
+                    ContentType::Team, reference.id(), reference.declared_name(),
+                )),
+                Object::Weather(reference) => Some((
+                    ContentType::Weather,
+                    reference.id(),
+                    reference.declared_name(),
+                )),
                 _ => None,
             };
             if let Some((kind, id, name)) = content {
@@ -291,27 +307,27 @@ fn invalid(error: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error.to_string())
 }
 fn remap_config(
-    config: &mut WireObject,
+    config: &mut BoundWireObject,
     mapping: &HashMap<(ContentType, ContentId), Option<ContentId>>,
 ) {
     // TypeIO's explicit ContentMapper applies only to contentType, not techNodeType
     // or unitCommandType; those still resolve through the active content loader.
     match config {
-        WireObject::Block(id) => {
+        BoundWireObject::Block(id) => {
             *config = mapping
                 .get(&(ContentType::Block, *id))
                 .copied()
                 .flatten()
-                .map_or(WireObject::Null, WireObject::Block);
+                .map_or(BoundWireObject::Null, BoundWireObject::Block);
         }
-        WireObject::Content(kind, id) => {
+        BoundWireObject::Content(kind, id) => {
             *config = mapping
                 .get(&(*kind, *id))
                 .copied()
                 .flatten()
-                .map_or(WireObject::Null, |id| WireObject::Content(*kind, id));
+                .map_or(BoundWireObject::Null, |id| BoundWireObject::Content(*kind, id));
         }
-        WireObject::Objects(objects) => {
+        BoundWireObject::Objects(objects) => {
             for object in objects {
                 remap_config(object, mapping);
             }
@@ -324,7 +340,7 @@ fn map_config(
     value: i32,
     position: i32,
     registry: &ContentRegistry,
-) -> WireObject {
+) -> BoundWireObject {
     match kind {
         SchematicBlockKind::ItemConfig | SchematicBlockKind::LiquidConfig => {
             let content_type = if kind == SchematicBlockKind::ItemConfig {
@@ -333,18 +349,18 @@ fn map_config(
                 ContentType::Liquid
             };
             if registry.name(content_type, value as ContentId).is_some() {
-                WireObject::Content(content_type, value as ContentId)
+                BoundWireObject::Content(content_type, value as ContentId)
             } else {
-                WireObject::Null
+                BoundWireObject::Null
             }
         }
         SchematicBlockKind::LinkConfig => {
             let mut point = Point2::unpack(value);
             point.x -= (position >> 16) as i16 as i32;
             point.y -= position as i16 as i32;
-            WireObject::Point2(point)
+            BoundWireObject::Point2(point)
         }
-        SchematicBlockKind::Light => WireObject::Integer(value),
-        _ => WireObject::Null,
+        SchematicBlockKind::Light => BoundWireObject::Integer(value),
+        _ => BoundWireObject::Null,
     }
 }

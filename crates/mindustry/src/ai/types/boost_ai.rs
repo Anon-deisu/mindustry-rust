@@ -35,11 +35,11 @@ impl BoostAI {
     pub fn update_command_unit(
         command: &mut CommandAI,
         unit: &mut Unit,
-        definition: &UnitType,
         context: &mut dyn CommandContext,
     ) -> Result<CommandUpdate, CommandError> {
-        let outcome = command.default_behavior(unit, definition, context)?;
+        let outcome = command.default_behavior(unit, context)?;
         let ai = context.ai();
+        let definition = ai.units.resolve_unit_type(unit.type_ref());
         unit.update_boosting(true, true, definition, ai.world, ai.units, ai.delta);
         if let Some(target) = &command.attack_target {
             let position = target.position(&ai, Some(unit));

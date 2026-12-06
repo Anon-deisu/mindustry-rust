@@ -135,7 +135,7 @@ impl PayloadDeconstructorState {
     pub fn sense_content(&self, content: &PayloadContent) -> Option<f64> {
         self.deconstructing.as_ref().map(|payload| match (payload, content) {
             (Payload::Build(value), PayloadContent::Block(reference)) => if &value.build.block == reference { 1.0 } else { 0.0 },
-            (Payload::Unit(value), PayloadContent::Unit(id)) => if value.unit.type_id == *id { 1.0 } else { 0.0 },
+            (Payload::Unit(value), PayloadContent::Unit(id)) => if value.unit.type_ref() == id { 1.0 } else { 0.0 },
             _ => 0.0,
         })
     }

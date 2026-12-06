@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/abilities/EnergyFieldAbility.java
+use crate::ai::block_indexer::BuildingIndexContext;
 // Source: core/src/mindustry/entities/abilities/ShieldArcAbility.java
 // Source: core/src/mindustry/entities/abilities/MoveLightningAbility.java
 // Source: core/src/mindustry/entities/abilities/SuppressionFieldAbility.java
@@ -26,7 +27,7 @@ fn unit_target(unit: &Unit) -> EnergyTarget {
         y: unit.y,
         health: unit.health,
         max_health: unit.max_health,
-        unit_type: Some(unit.type_id),
+        unit_type: Some(unit.type_ref().clone()),
         block: None,
     }
 }
@@ -66,7 +67,7 @@ impl EnergyFieldWorld for UnitAbilityContext<'_, '_, '_> {
                     if reference != owner.unit_ref()
                         && unit.within(x, y, range + unit.hit_size / 2.0)
                         && unit.check_target(target_air, target_ground)
-                        && unit.targetable(self.units.unit_type(unit.type_id), owner.team)
+                        && unit.targetable(self.units.resolve_unit_type(unit.type_ref()), owner.team)
                         && (unit.team != owner.team || unit.health < unit.max_health - 0.001)
                     {
                         targets.push(unit_target(unit));
@@ -78,7 +79,8 @@ impl EnergyFieldWorld for UnitAbilityContext<'_, '_, '_> {
             for id in self
                 .world
                 .block_indexer
-                .all_buildings(self.world, x, y, range)
+                .all_buildings(self.world, &BuildingIndexContext::new(self.world, self.units)
+                    .with_detached(&[], &[owner], &[]), x, y, range)
             {
                 let building = &self.world.buildings[&id];
                 let block = self.world.resolve_block(&building.block);
@@ -260,7 +262,7 @@ impl ShieldArcWorld for UnitAbilityContext<'_, '_, '_> {
             delta_y: unit.delta_y,
             vel_x: unit.vel.x,
             vel_y: unit.vel.y,
-            targetable: unit.targetable(self.units.unit_type(unit.type_id), owner.team),
+            targetable: unit.targetable(self.units.resolve_unit_type(unit.type_ref()), owner.team),
             missile: unit.entity_kind == UnitEntityKind::TimedKill,
             flying: unit.is_flying(),
             health: unit.health,
@@ -307,24 +309,19 @@ impl ShieldArcWorld for UnitAbilityContext<'_, '_, '_> {
         y: f32,
         stop_velocity: bool,
     ) -> (f32, f32) {
-        let type_id = self
-            .units
-            .resolve_ref(self.world, target, Some(owner))
-            .type_id;
-        let definition = self.units.unit_type_ref(type_id);
         if owner.unit_ref() == *target {
             if stop_velocity {
                 owner.vel = Vec2::ZERO;
             }
-            owner.move_by(&definition, self.world, x, y);
+            owner.move_by(self.units.resolve_unit_type(owner.type_ref()), self.world, x, y);
             (owner.x, owner.y)
         } else {
             self.units
-                .with_unit_ref_mut(self.world, target, |unit, world| {
+                .with_unit_ref_mut_access(self.world, target, |unit, world, units| {
                     if stop_velocity {
                         unit.vel = Vec2::ZERO;
                     }
-                    unit.move_by(&definition, world, x, y);
+                    unit.move_by(units.resolve_unit_type(unit.type_ref()), world, x, y);
                     (unit.x, unit.y)
                 })
         }
@@ -427,18 +424,18 @@ impl UnitSpawnWorld for UnitAbilityContext<'_, '_, '_> {
     fn unit_build_speed(&self, team: TeamId) -> f32 {
         self.frame.state.rules.unit_build_speed(team)
     }
-    fn can_create_unit(&self, team: TeamId, unit_type: ContentId) -> bool {
+    fn can_create_unit(&self, team: TeamId, unit_type: &crate::ctype::ContentRef) -> bool {
         self.units
-            .can_create_payload_unit(self.frame.state, team, unit_type)
+            .can_create_payload_unit_ref(self.frame.state, team, unit_type)
     }
     fn ability_spawn_unit(
         &mut self,
         owner: &mut Unit,
-        unit_type: ContentId,
+        unit_type: &crate::ctype::ContentRef,
         x: f32,
         y: f32,
     ) -> std::io::Result<()> {
-        let mut newborn = self.units.create_detached(
+        let mut newborn = self.units.create_detached_ref(
             unit_type,
             owner.team,
             &self.frame.state.rules,

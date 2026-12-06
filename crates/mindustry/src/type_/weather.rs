@@ -37,6 +37,12 @@ pub struct Weather {
     pub kind: WeatherKind,
 }
 impl Weather {
+    pub fn resolve<'a>(weathers: &'a [Weather], reference: &crate::ctype::ContentRef) -> &'a Weather {
+        weathers.iter().find(|weather| weather.object_id() == reference.object_id()).unwrap()
+    }
+    pub fn resolve_mut<'a>(weathers: &'a mut [Weather], reference: &crate::ctype::ContentRef) -> &'a mut Weather {
+        weathers.iter_mut().find(|weather| weather.object_id() == reference.object_id()).unwrap()
+    }
     pub fn new(id: ContentId, name: impl Into<String>) -> Self {
         Self {
             unlockable: UnlockableContent::new(id, ContentType::Weather, name),

@@ -8,6 +8,7 @@ use crate::{
     arc::graphics::Color,
     asyncs::PhysicsProcess,
     content::StatusEffects,
+    ctype::ContentRef,
     core::{
         World,
         runtime_context::{RuntimeServices, UnitFrameContext},
@@ -18,7 +19,7 @@ use crate::{
         simulation_timers::SimulationTask,
         unit_creation::UnitCreateContext,
     },
-    game::{FogControl, GameState, Rules, SpawnGroup, event_type::UnitSpawnEvent},
+    game::{FogControl, GameState, Rules, SpawnGroupRef, event_type::UnitSpawnEvent},
     net::{rpc::RpcPacket, rpc_schema::RpcId},
     world::{Building, command_building::CommandPositionRef},
 };
@@ -53,12 +54,13 @@ impl WaveSpawner {
     pub fn prepare_spawn_effect_ref(
         world: &mut World,
         units: &mut UnitWorld,
+        combat: &mut CombatWorld,
         reference: &crate::entities::UnitRef,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
         let wave_team = frame.state.rules.wave_team;
-        units.apply_status_ref(world, reference, StatusEffects::UNMOVING, 30.0, wave_team, None, frame);
-        units.apply_status_ref(world, reference, StatusEffects::INVINCIBLE, 60.0, wave_team, None, frame);
+        units.apply_status_ref(world, combat, reference, StatusEffects::UNMOVING, 30.0, wave_team, None, frame)?;
+        units.apply_status_ref(world, combat, reference, StatusEffects::INVINCIBLE, 60.0, wave_team, None, frame)?;
         Self::unloaded_spawn_event_ref(world, units, reference, frame)
     }
 
@@ -69,9 +71,8 @@ impl WaveSpawner {
         reference: &crate::entities::UnitRef,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
-        let definition = units.unit_type_ref(units.resolve_ref(world, reference, None).type_id);
-        units.with_unit_ref_mut(world, reference, |unit, world| {
-            unit.unloaded(&definition, &mut world.rng);
+        units.with_unit_ref_mut_access(world, reference, |unit, world, units| {
+            unit.unloaded(units.resolve_unit_type(unit.type_ref()), &mut world.rng);
         });
         frame.fire_event(
             world,
@@ -90,17 +91,16 @@ impl WaveSpawner {
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
         let unit = units.resolve_ref(world, reference, None);
-        let (x, y, rotation, unit_type) = (unit.x, unit.y, unit.rotation, unit.type_id);
+        let (x, y, rotation, unit_type) = (unit.x, unit.y, unit.rotation, unit.type_ref().clone());
         if frame.services.net.invokes_locally(RpcId::SpawnEffect) {
-            let unit_type = units.unit_types[&unit_type].clone();
-            Self::emit_spawn_effect(world, frame, x, y, rotation, Some(unit_type));
+            Self::emit_spawn_effect(world, frame, x, y, rotation, Some(unit_type.clone()));
         }
         if frame.services.net.transmits(RpcId::SpawnEffect) {
             let packet = RpcPacket::new(RpcId::SpawnEffect, |out| {
                 out.write_f32(x)?;
                 out.write_f32(y)?;
                 out.write_f32(rotation)?;
-                out.write_i16(unit_type)
+                out.write_i16(unit_type.id())
             })?;
             frame.services.net.send_rpc(&packet)?;
         }
@@ -115,7 +115,7 @@ impl WaveSpawner {
         x: f32,
         y: f32,
         rotation: f32,
-        unit_type: Option<std::sync::Arc<crate::type_::UnitType>>,
+        unit_type: Option<crate::ctype::ContentRef>,
     ) {
         frame.emit_effect_data(
             &world.timers,
@@ -170,8 +170,8 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
     fn unit_world(&self) -> &UnitWorld {
         self.units
     }
-    fn unit_flying(&self, unit_type: ContentId) -> bool {
-        self.units.unit_types[&unit_type].flying
+    fn unit_flying(&self, unit_type: &ContentRef) -> bool {
+        self.units.resolve_unit_type(unit_type).flying
     }
     fn campaign_enemy_spawn_multiplier(&self, state: &GameState) -> f32 {
         self.frame.services.planets[state.get_planet() as usize]
@@ -227,7 +227,7 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
         world: &mut World,
         state: &mut GameState,
         spawner: &mut WaveSpawner,
-        group: usize,
+        group: &SpawnGroupRef,
         team: TeamId,
         x: f32,
         y: f32,
@@ -245,9 +245,9 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
             spawner,
             services: self.frame.services,
         };
-        SpawnGroup::create_registered_unit(
-            group,
+        group.create_unit(
             self.units,
+            self.frame.combat,
             team,
             x,
             y,
@@ -257,8 +257,8 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
                 world,
                 frame: &mut frame,
             },
-            &mut |units, reference, context| {
-                WaveSpawner::prepare_spawn_effect_ref(context.world, units, reference, context.frame)?;
+            &mut |units, combat, reference, context| {
+                WaveSpawner::prepare_spawn_effect_ref(context.world, units, combat, reference, context.frame)?;
                 context.frame.spawner.events.push(WaveSpawnEvent::UnitSpawn { unit: reference.id() });
                 WaveSpawner::send_spawn_effect_ref(context.world, units, reference, context.frame)
             },

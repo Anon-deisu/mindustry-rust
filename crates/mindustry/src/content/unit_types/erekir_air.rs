@@ -70,7 +70,7 @@ pub(super) fn obviate(registry: &ContentRegistry, combat: &mut CombatWorld) -> U
     weapon.shake = 3.0;
     weapon.cooldown_time = weapon.reload - 10.0;
     // The anonymous BasicBulletType initializer's `shoot` is the enclosing Weapon field.
-    weapon.shoot = Pattern::Helix(ShootHelix::new(5.0, 1.0));
+    weapon.shoot = Pattern::Helix(ShootHelix::new(5.0, 1.0)).into();
 
     let mut bullet = BasicBulletType::default();
     bullet.shoot_effect = OBVIATE_SHOOT.into();
@@ -203,9 +203,9 @@ pub(super) fn quell(_registry: &ContentRegistry, combat: &mut CombatWorld) -> (U
     fragment.speed = 0.0;
     fragment.keep_velocity = false;
     fragment.collides_air = false;
-    fragment.spawn_unit = Some(UnitTypes::QUELL_MISSILE);
 
     let mut missile = MissileUnitType::new(UnitTypes::QUELL_MISSILE, "quell-missile");
+    fragment.spawn_unit = Some(missile.unlockable.content.reference());
     missile.target_air = false;
     missile.speed = 4.3;
     missile.max_range = 6.0;
@@ -310,7 +310,7 @@ pub(super) fn disrupt(
         shots: 3,
         shot_delay: 5.0,
         ..ShootPattern::default()
-    });
+    }).into();
     weapon.inaccuracy = 28.0;
     let mut blade = RegionPart::new("-blade");
     blade.heat_progress = PartProgress::Warmup;
@@ -335,8 +335,8 @@ pub(super) fn disrupt(
     bullet.speed = 0.0;
     bullet.keep_velocity = false;
     bullet.collides_air = false;
-    bullet.spawn_unit = Some(UnitTypes::DISRUPT_MISSILE);
     let mut missile = MissileUnitType::new(UnitTypes::DISRUPT_MISSILE, "disrupt-missile");
+    bullet.spawn_unit = Some(missile.unlockable.content.reference());
     missile.target_air = false;
     missile.speed = 4.6;
     missile.max_range = 5.0;

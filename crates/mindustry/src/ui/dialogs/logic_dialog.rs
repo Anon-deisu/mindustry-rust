@@ -1180,7 +1180,7 @@ pub fn type_name(variable: &LVar) -> &'static str {
     match &variable.objval {
         None => "null",
         Some(LogicObject::String(_)) => "string",
-        Some(LogicObject::Block(_) | LogicObject::Content { .. }) => "content",
+        Some(LogicObject::Block(_) | LogicObject::UnitType(_) | LogicObject::Weather(_) | LogicObject::TeamEntry(_) | LogicObject::Content { .. }) => "content",
         Some(LogicObject::Building(_)) => "building",
         Some(LogicObject::Team(_)) => "team",
         Some(LogicObject::Unit(_)) => "unit",

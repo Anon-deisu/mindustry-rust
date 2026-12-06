@@ -8,7 +8,7 @@ use crate::{
     ctype::{ContentRef, ContentType},
     io::{
         data::{Reads, Writes},
-        type_io::{self, Object, WireObject},
+        type_io::{self, BoundWireObject, Object},
     },
 };
 use std::{
@@ -20,10 +20,13 @@ use std::{
 pub enum SavedValue {
     Number(f64),
     String(Vec<u16>),
-    Object(WireObject),
+    Object(BoundWireObject),
 }
 impl SavedValue {
-    pub fn read_memory<R: Read>(input: &mut Reads<R>) -> io::Result<Self> {
+    pub fn read_memory<R: Read>(
+        input: &mut Reads<R>,
+        tech_node: &dyn Fn(crate::ctype::ContentKey) -> io::Result<Option<crate::content::TechNodeRef>>,
+    ) -> io::Result<Self> {
         let kind = input.read_u8()?;
         if kind == 11 {
             return Ok(Self::Number(input.read_f64()?));
@@ -35,11 +38,14 @@ impl SavedValue {
                 Ok(Self::String(input.read_utf16()?))
             };
         }
-        Ok(Self::Object(type_io::read_object_type(
-            input, kind, false, true,
+        Ok(Self::Object(type_io::read_object_type_bound(
+            input, kind, false, true, tech_node,
         )?))
     }
-    pub fn read<R: Read>(input: &mut Reads<R>) -> io::Result<Self> {
+    pub fn read<R: Read>(
+        input: &mut Reads<R>,
+        tech_node: &dyn Fn(crate::ctype::ContentKey) -> io::Result<Option<crate::content::TechNodeRef>>,
+    ) -> io::Result<Self> {
         let kind = input.read_u8()?;
         if kind == 4 {
             return if input.read_u8()? == 0 {
@@ -48,7 +54,7 @@ impl SavedValue {
                 Ok(Self::String(input.read_utf16()?))
             };
         }
-        Ok(match type_io::read_object_type(input, kind, false, true)? {
+        Ok(match type_io::read_object_type_bound(input, kind, false, true, tech_node)? {
             Object::Integer(n) => Self::Number(n as f64),
             Object::Long(n) => Self::Number(n as f64),
             Object::Float(n) => Self::Number(n as f64),
@@ -59,7 +65,7 @@ impl SavedValue {
     pub fn resolve(
         &self,
         content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
-        block: &impl Fn(ContentId) -> Option<ContentRef>,
+        reference: &impl Fn(ContentType, ContentId) -> Option<ContentRef>,
         building: &impl Fn(TilePosition) -> Option<BuildingRef>,
         unit: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> ResolvedValue {
@@ -69,7 +75,7 @@ impl SavedValue {
                 ResolvedValue::Object(Some(LogicObject::String(value.clone().into())))
             }
             Self::Object(object) => {
-                ResolvedValue::Object(resolve_object(object, content, block, building, unit))
+                ResolvedValue::Object(resolve_object(object, content, reference, building, unit))
             }
         }
     }
@@ -93,9 +99,9 @@ impl ResolvedValue {
     }
 }
 fn resolve_object(
-    object: &WireObject,
+    object: &BoundWireObject,
     content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
-    block: &impl Fn(ContentId) -> Option<ContentRef>,
+    reference: &impl Fn(ContentType, ContentId) -> Option<ContentRef>,
     building: &impl Fn(TilePosition) -> Option<BuildingRef>,
     unit: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
 ) -> Option<LogicObject> {
@@ -107,8 +113,17 @@ fn resolve_object(
         Object::Building(position) => return building(*position).map(LogicObject::Building),
         Object::Unit(id) => return unit(*id).map(LogicObject::Unit),
         Object::Team(id) => LogicObject::Team(*id),
-        Object::Block(id) => return block(*id).map(LogicObject::Block),
+        Object::Block(id) => return reference(ContentType::Block, *id).map(LogicObject::Block),
         Object::Content(kind, id) => {
+            if *kind == ContentType::Weather {
+                return reference(*kind, *id).map(LogicObject::Weather);
+            }
+            if *kind == ContentType::Team {
+                return reference(*kind, *id).map(LogicObject::TeamEntry);
+            }
+            if *kind == ContentType::Unit {
+                return reference(*kind, *id).map(LogicObject::UnitType);
+            }
             return content(*kind, *id).map(|id| LogicObject::Content {
                 kind: *kind as u8,
                 id,
@@ -123,19 +138,136 @@ fn resolve_object(
             });
         }
         Object::LAccess(id) => LogicObject::Access(LAccess::ALL[*id as usize]),
-        Object::BlockTechNode(id) => {
-            return block(*id)
-                .map(|reference| LogicObject::Data(Rc::new(LogicData(Object::BlockTechNode(reference)))));
+        Object::TechNode(reference) => {
+            LogicObject::Data(Rc::new(LogicData(Object::TechNode(reference.clone()))))
         }
-        Object::TechNode(kind, id) => {
-            return content(*kind, *id)
-                .map(|id| LogicObject::Data(Rc::new(LogicData(Object::TechNode(*kind, id)))));
-        }
-        object => LogicObject::Data(Rc::new(LogicData(
-            object.clone().map_blocks(&mut |id| block(id)),
-        ))),
+        Object::TeamEntry(reference) => LogicObject::TeamEntry(reference.clone()),
+        Object::Weather(reference) => LogicObject::Weather(reference.clone()),
+        Object::UnitType(reference) => LogicObject::UnitType(reference.clone()),
+        object => LogicObject::Data(Rc::new(LogicData(resolve_data_content(
+            object.clone().map_blocks(&mut |id| reference(ContentType::Block, id)),
+            reference,
+        )))),
     })
 }
+fn resolve_data_content(
+    mut object: Object<ContentRef, TilePosition>,
+    reference: &impl Fn(ContentType, ContentId) -> Option<ContentRef>,
+) -> Object<ContentRef, TilePosition> {
+    match &mut object {
+        Object::Content(ContentType::Team, id) => {
+            object = reference(ContentType::Team, *id).map_or(Object::Null, Object::TeamEntry);
+        }
+        Object::Content(ContentType::Unit, id) => {
+            object = reference(ContentType::Unit, *id).map_or(Object::Null, Object::UnitType);
+        }
+        Object::Content(ContentType::Weather, id) => {
+            object = reference(ContentType::Weather, *id).map_or(Object::Null, Object::Weather);
+        }
+        Object::Objects(values) => {
+            let old = std::mem::take(values);
+            *values = old.into_iter().map(|value| resolve_data_content(value, reference)).collect();
+        }
+        _ => {}
+    }
+    object
+}
+/// Captures the actual argument value, not LVar.num()'s object conversion.
+pub fn capture_value(value: &LVar) -> ResolvedValue {
+    if value.isobj {
+        ResolvedValue::Object(value.objval.clone())
+    } else {
+        ResolvedValue::Number(value.numval)
+    }
+}
+
+/// TypeIO.readObject(false), unlike the saved boxed-data path above.
+/// Numeric values at the top level are Number values; numbers inside Object[]
+/// retain their concrete boxed Number type in LogicData.
+pub fn read_runtime<R: Read>(
+    input: &mut Reads<R>,
+    world: &crate::core::World,
+    units: &crate::entities::UnitWorld,
+    registry: &crate::content::ContentRegistry,
+    tech_node: &dyn Fn(crate::ctype::ContentKey) -> io::Result<Option<crate::content::TechNodeRef>>,
+) -> io::Result<ResolvedValue> {
+    let value = read_runtime_object(input, world, units, registry, tech_node)?;
+    if let Some(LogicObject::Data(data)) = &value {
+        let number = match &data.0 {
+            Object::Integer(value) => Some(*value as f64),
+            Object::Long(value) => Some(*value as f64),
+            Object::Float(value) => Some(*value as f64),
+            Object::Double(value) => Some(*value),
+            _ => None,
+        };
+        if let Some(number) = number {
+            return Ok(ResolvedValue::Number(number));
+        }
+    }
+    Ok(ResolvedValue::Object(value))
+}
+
+/// The actual readObject(false) value for RPC listeners. Unlike syncVariable's
+/// assignment above, listeners receive boxed Numbers without numeric coercion.
+pub fn read_runtime_object<R: Read>(
+    input: &mut Reads<R>,
+    world: &crate::core::World,
+    units: &crate::entities::UnitWorld,
+    registry: &crate::content::ContentRegistry,
+    tech_node: &dyn Fn(crate::ctype::ContentKey) -> io::Result<Option<crate::content::TechNodeRef>>,
+) -> io::Result<Option<LogicObject>> {
+    let object = type_io::read_object_net(input, world, units, registry, tech_node)?;
+    Ok(bind_runtime_object(object, world, units))
+}
+
+fn bind_runtime_object(
+    object: Object,
+    world: &crate::core::World,
+    units: &crate::entities::UnitWorld,
+) -> Option<LogicObject> {
+    Some(match object {
+        Object::Null => return None,
+        Object::String(value) => LogicObject::string(&value),
+        Object::StringUtf16(value) => LogicObject::String(value.into()),
+        Object::Building(reference) => LogicObject::Building(reference),
+        Object::Unit(id) => return units.unit_ref(id).map(LogicObject::Unit),
+        Object::Team(id) => LogicObject::Team(id),
+        Object::Block(reference) => LogicObject::Block(reference),
+        Object::Weather(reference) => LogicObject::Weather(reference),
+        Object::TeamEntry(reference) => LogicObject::TeamEntry(reference),
+        Object::UnitType(reference) => LogicObject::UnitType(reference),
+        Object::Content(kind, id) => LogicObject::Content { kind: kind as u8, id },
+        Object::UnitCommand(id) => LogicObject::Content {
+            kind: ContentType::UnitCommand as u8, id: id as ContentId,
+        },
+        Object::LAccess(id) => LogicObject::Access(LAccess::ALL[id as usize]),
+        Object::Boolean(value) => LogicObject::Boolean(value),
+        Object::Objects(values) => LogicObject::Array(Rc::new(super::l_var::LogicArray {
+            items: std::cell::RefCell::new(values.into_iter()
+                .map(|value| bind_runtime_object(value, world, units)).collect()),
+        })),
+        // The remaining types contain no entity fields. Preserve their original
+        // numeric/array/point/tech-node variant, moving its data into the owner.
+        object => LogicObject::Data(Rc::new(LogicData(object.map_buildings(&mut |reference| {
+            Some(world.resolve_building_ref(units, &reference, None).tile)
+        })))),
+    })
+}
+
+pub fn write_value<W: Write>(
+    output: &mut Writes<W>,
+    value: &ResolvedValue,
+    position: &impl Fn(&BuildingRef) -> TilePosition,
+) -> io::Result<()> {
+    match value {
+        ResolvedValue::Number(value) => {
+            output.write_u8(11)?;
+            output.write_f64(*value)
+        }
+        ResolvedValue::Object(value) => write_object(output, value.as_ref(), position),
+    }
+}
+
 pub fn write_var<W: Write>(
     output: &mut Writes<W>,
     value: &LVar,
@@ -154,7 +286,22 @@ pub fn write_object<W: Write>(
     position: &impl Fn(&BuildingRef) -> TilePosition,
 ) -> io::Result<()> {
     match value {
-        None | Some(LogicObject::Sequence(_)) => output.write_u8(0),
+        None | Some(LogicObject::Sequence(_) | LogicObject::Bullet(_)) => output.write_u8(0),
+        Some(LogicObject::Array(array)) => {
+            let values = array.items.borrow();
+            if values.len() > type_io::MAX_ARRAY_SIZE {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Array size too large: {}", values.len()),
+                ));
+            }
+            output.write_u8(22)?;
+            output.write_i32(values.len() as i32)?;
+            for value in values.iter() {
+                write_object(output, value.as_ref(), position)?;
+            }
+            Ok(())
+        }
         Some(LogicObject::String(value)) => {
             output.write_u8(4)?;
             output.write_u8(1)?;
@@ -177,6 +324,21 @@ pub fn write_object<W: Write>(
             output.write_u8(ContentType::Block as u8)?;
             output.write_i16(reference.id())
         }
+        Some(LogicObject::TeamEntry(reference)) => {
+            output.write_u8(5)?;
+            output.write_u8(ContentType::Team as u8)?;
+            output.write_i16(reference.id())
+        }
+        Some(LogicObject::Weather(reference)) => {
+            output.write_u8(5)?;
+            output.write_u8(ContentType::Weather as u8)?;
+            output.write_i16(reference.id())
+        }
+        Some(LogicObject::UnitType(reference)) => {
+            output.write_u8(5)?;
+            output.write_u8(ContentType::Unit as u8)?;
+            output.write_i16(reference.id())
+        }
         Some(LogicObject::Content { kind, id }) => {
             output.write_u8(5)?;
             output.write_u8(*kind)?;
@@ -193,9 +355,5 @@ pub fn write_object<W: Write>(
         Some(LogicObject::Data(data)) => {
             type_io::write_object_with_buildings(output, &data.0, &|position| *position)
         },
-        Some(LogicObject::Object(id)) => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("Unknown object type: logic object {id}"),
-        )),
     }
 }

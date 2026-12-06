@@ -43,6 +43,9 @@ pub fn run_core_landing(
                     crate::ctype::ContentValue::Block(reference) => {
                         world.resolve_block(reference).name.clone()
                     }
+                    crate::ctype::ContentValue::Unit(reference) => reference.declared_name().to_owned(),
+                    crate::ctype::ContentValue::Weather(reference) => reference.declared_name().to_owned(),
+                    crate::ctype::ContentValue::TeamEntry(reference) => world.team_entries.resolve(reference).name.clone(),
                     crate::ctype::ContentValue::Other(key) => {
                         frame.services.registry.name(key.content_type, key.id).unwrap().to_owned()
                     }

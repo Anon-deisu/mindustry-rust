@@ -33,7 +33,7 @@ pub struct EnergyTarget {
     pub y: f32,
     pub health: f32,
     pub max_health: f32,
-    pub unit_type: Option<ContentId>,
+    pub unit_type: Option<crate::ctype::ContentRef>,
     pub block: Option<crate::ctype::ContentRef>,
 }
 pub trait EnergyFieldUnit: AbilityUnit {
@@ -257,7 +257,7 @@ impl EnergyFieldAbility {
                     self.any_nearby = true;
                     world.energy_damage(unit, &reference, damage)?;
                     if let AbilityHealthRef::Unit(ref target) = reference {
-                        world.apply_status(unit, target, self.status, self.status_duration);
+                        world.apply_status(unit, target, self.status, self.status_duration)?;
                     }
                     let hit = world.energy_target(unit, &reference);
                     let (owner_x, owner_y) = unit.position();

@@ -114,6 +114,12 @@ pub(crate) fn read_fields(
                     let key = super::patch_fields::unlockable(&string(value)?, registry)?;
                     read.insert(if key.content_type == ContentType::Block {
                         ContentValue::Block(registry.block_reference(key.id))
+                    } else if key.content_type == ContentType::Weather {
+                        ContentValue::Weather(registry.weather_reference(key.id))
+                    } else if key.content_type == ContentType::Team {
+                        ContentValue::TeamEntry(registry.team_entry_reference(key.id))
+                    } else if key.content_type == ContentType::Unit {
+                        ContentValue::Unit(registry.unit_reference(key.id))
                     } else {
                         ContentValue::Other(key)
                     });

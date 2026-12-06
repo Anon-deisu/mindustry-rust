@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/world/blocks/power/BeamNode.java
+use crate::ai::block_indexer::BuildingIndexContext;
 use crate::{
     TeamId,
     arc::{graphics::Color, math::Rect},
@@ -160,7 +161,7 @@ pub fn get_node_links(
         let mut score = f32::MAX;
         for reference in world
             .block_indexer
-            .intersect_team_buildings(world, team, bounds)
+            .intersect_team_buildings(world, &BuildingIndexContext::new(world, access.world), team, bounds)
         {
             let b = resolve_building(world, access, &reference, None, None);
             if world.logistics.definitions.get(&b.block.object_id())

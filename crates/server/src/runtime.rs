@@ -56,6 +56,8 @@ pub struct ServerRuntime {
     pub network_messages: Vec<String>,
     pub auto_paused: bool,
     pub icons: mindustry::ui::fonts::ContentIcons,
+    pub bundle: mindustry::ui::Bundle,
+    pub system_locale: String,
     pub autosave_count: mindustry::arc::util::Interval,
 }
 impl ServerRuntime {
@@ -78,6 +80,7 @@ impl ServerRuntime {
             settings.defaults(key, SettingValue::String(value.into()));
         }
         settings.defaults("playerlimit", SettingValue::Int(30));
+        settings.defaults("locale", SettingValue::String("default".into()));
         settings.load()?;
         let version = Version::custom();
         let mut mods = mindustry::modding::mods::Mods::new(
@@ -118,21 +121,12 @@ impl ServerRuntime {
         let mut logic = Logic::new(
             base.world,
             base.statuses,
+            base.unit_types,
+            base.combat,
             loader.registry.count(mindustry::ctype::ContentType::Unit),
         );
         logic.units.headless = true;
         logic.weather.definitions = loader.weather_defs;
-        mindustry::content::Bullets::load(&mut logic.combat);
-        let units = mindustry::content::UnitTypes::load(
-            &loader.registry,
-            &mut logic.combat,
-            &logic.world.liquids,
-        );
-        logic.units.unit_types = units
-            .all
-            .into_iter()
-            .map(|unit| (unit.id, Arc::new(unit)))
-            .collect();
         mindustry::content::Blocks::load_turrets(
             &mut logic.world,
             &mut logic.combat,
@@ -265,6 +259,8 @@ impl ServerRuntime {
             network_messages: Vec::new(),
             auto_paused: false,
             icons,
+            bundle: mindustry::ui::Bundle::default(),
+            system_locale: mindustry::core::system_locale::system_locale(),
             autosave_count: mindustry::arc::util::Interval::default(),
         };
         runtime.reload_assets()?;
@@ -463,6 +459,7 @@ impl ServerRuntime {
                     &mut logic.combat,
                     connection,
                     packet,
+                    &logic.weather.definitions,
                 )
             }),
             RpcId::BuildingControlSelect => self.with_runtime_services(|logic, services| {
@@ -506,23 +503,9 @@ impl ServerRuntime {
                         Some(connection),
                         packet,
                         &|key, world, units, frame| {
-                            use mindustry::ctype::ContentType;
-                            let content = match key.content_type {
-                                ContentType::Block => &world.block(key.id).content,
-                                ContentType::Item => &world.items[key.id as usize].unlockable,
-                                ContentType::Liquid => &world.liquids[key.id as usize].unlockable,
-                                ContentType::Unit => &units.unit_type(key.id).unlockable,
-                                ContentType::Status => &units.status_effects[key.id as usize].unlockable,
-                                ContentType::Weather => &weathers[key.id as usize].unlockable,
-                                ContentType::Planet => &frame.services.planets[key.id as usize].unlockable,
-                                ContentType::Sector => &frame.services.presets[key.id as usize].unlockable,
-                                ContentType::Team => return Err(io::Error::new(
-                                    io::ErrorKind::Unsupported,
-                                    "TeamEntry canonical content owner is not implemented",
-                                )),
-                                _ => unreachable!("TypeIO validates UnlockableContent before tech-node lookup"),
-                            };
-                            Ok(content.tech_node.is_some())
+                            mindustry::content::runtime_context::read_tech_node(
+                                world, units, weathers, frame.services.planets, frame.services.presets, key,
+                            )
                         },
                     )
                 })
@@ -538,10 +521,19 @@ impl ServerRuntime {
                                 "Unknown AdminAction ordinal",
                             )
                         })?;
-                    Ok((target, action, mindustry::io::type_io::read_object(input)?))
+                    let params = mindustry::io::type_io::read_object_bound(
+                        input,
+                        &|key| mindustry::content::runtime_context::read_tech_node(
+                            &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
+                            &self.planets.all, &self.sector_presets.all, key,
+                        ),
+                    )?;
+                    Ok((target, action, params))
                 })?;
+                let mut params = params.resolve_blocks(&self.logic.world.blocks, Some);
+                mindustry::io::type_io::bind_team_entries(&mut params, &self.logic.world.team_entries)?;
                 let params = mindustry::io::type_io::resolve_object_entities(
-                    params.resolve_blocks(&self.logic.world.blocks, Some),
+                    params,
                     &|position| self.logic.world.build_at(position).map(mindustry::world::Building::object_ref),
                     &|id| self.logic.units.units.contains_key(&id),
                 );
@@ -567,6 +559,12 @@ impl ServerRuntime {
                         );
                         let mut services = mindustry::core::runtime_context::RuntimeServices {
                             sound: Some(&mut sound),
+            marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Headless,
+            marker_graphics: None,
+            logic_text: mindustry::logic::message_runtime::LogicText {
+                bundle: &self.bundle, icons: &self.icons,
+                system_language: self.system_locale.split('_').next().unwrap(), mobile: false,
+            },
             announcements: None,
             placement: None,
             announcement_text: None,
@@ -675,7 +673,9 @@ impl ServerRuntime {
         )
     }
     pub fn update_logic(&mut self, delta: f32) -> io::Result<()> {
-        self.with_runtime_services(|logic, services| logic.update(delta, services, None))
+        self.with_runtime_services_and_tree(|logic, services, tree| {
+            logic.update(delta, services, None, |logic| logic.collect_retained(tree))
+        })
     }
     pub fn set_state(&mut self, state: mindustry::game::State) -> io::Result<()> {
         self.with_runtime_services(|logic, services| logic.set_state(state, services))
@@ -687,12 +687,28 @@ impl ServerRuntime {
             &mut mindustry::core::runtime_context::RuntimeServices<'_>,
         ) -> io::Result<T>,
     ) -> io::Result<T> {
+        self.with_runtime_services_and_tree(|logic, services, _tree| action(logic, services))
+    }
+    fn with_runtime_services_and_tree<T>(
+        &mut self,
+        action: impl FnOnce(
+            &mut Logic,
+            &mut mindustry::core::runtime_context::RuntimeServices<'_>,
+            &mut mindustry::content::TechTree,
+        ) -> io::Result<T>,
+    ) -> io::Result<T> {
         let declared_sounds = self.logic.declared_sounds.clone();
         let mut sound = mindustry::audio::playback::SilentSoundPlayback::new(
             &declared_sounds, true,
         );
         let mut services = mindustry::core::runtime_context::RuntimeServices {
             sound: Some(&mut sound),
+            marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Headless,
+            marker_graphics: None,
+            logic_text: mindustry::logic::message_runtime::LogicText {
+                bundle: &self.bundle, icons: &self.icons,
+                system_language: self.system_locale.split('_').next().unwrap(), mobile: false,
+            },
             announcements: None,
             placement: None,
             announcement_text: None,
@@ -721,7 +737,7 @@ impl ServerRuntime {
             headless: true,
             effect_viewport: None,
         };
-        action(&mut self.logic, &mut services)
+        action(&mut self.logic, &mut services, &mut self.tree)
     }
     pub fn update_snapshots(&mut self) -> io::Result<()> {
         let frames_per_second = self.frames_per_second;
@@ -761,6 +777,7 @@ impl ServerRuntime {
                     &self.logic.state.rules,
                     &self.content,
                     &self.logic.world.blocks,
+                    &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile,
                 )
             },
         )?;
@@ -768,7 +785,7 @@ impl ServerRuntime {
     }
     pub fn load_map(&mut self, map: Map, mode: Gamemode) -> io::Result<()> {
         let rules = map
-            .apply_rules(mode, &self.content, &mut self.waves)
+            .apply_rules(mode, &self.content, &mut self.waves, &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Headless, unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal })
             .map_err(io::Error::other)?;
         self.with_save_runtime(true, |runtime| {
             runtime
@@ -809,7 +826,7 @@ impl ServerRuntime {
         )?)
         .map_err(io::Error::other)?;
         self.logic.state.rules =
-            Rules::from_json_base(self.logic.state.rules.clone(), &json, &self.content)
+            Rules::from_json_base(self.logic.state.rules.clone(), &json, &self.content, &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Headless, unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal })
                 .map_err(io::Error::other)?;
         Ok(())
     }
@@ -836,6 +853,10 @@ impl ServerRuntime {
         ) -> io::Result<T>,
     ) -> io::Result<T> {
         let mut hooks = crate::save_hooks::ServerSaveHooks {
+            logic_text: mindustry::logic::message_runtime::LogicText {
+                bundle: &self.bundle, icons: &self.icons,
+                system_language: self.system_locale.split('_').next().unwrap(), mobile: false,
+            },
             tree: &self.tree,
             planets: &mut self.planets,
             presets: &mut self.sector_presets,
@@ -857,7 +878,7 @@ impl ServerRuntime {
             logic: &mut self.logic,
             registry: &mut self.content,
             waves: &mut self.waves,
-            asset_runtime: None,
+            asset_runtime: mindustry::io::save_runtime::MapRuntimeAssets::Headless(hooks.logic_text),
             asset_cache: &mut self.asset_cache,
             maps: &self.maps.all,
             custom_map_directory: &self.maps.custom_directory,
@@ -1035,6 +1056,7 @@ fn apply_map_filters(
                     filter,
                     world,
                     &mut *access.world,
+                    &logic.weather.definitions,
                     combat,
                     frame,
                     1.0,

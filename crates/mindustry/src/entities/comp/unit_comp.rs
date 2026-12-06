@@ -9,7 +9,7 @@ use crate::{
     },
     entities::{
         comp::{HealthComp, HealthEvent, HitboxComp, PhysicsComp, ShieldComp, ShieldDamage},
-        units::{StatusEntry, unit_controller::UnitControllerKind, weapon_mount::WeaponMount},
+        units::{StatusEntryRef, unit_controller::UnitControllerKind, weapon_mount::{WeaponMountRef, WeaponMounts}},
     },
     game::Rules,
     type_::{ItemStack, StatusEffect, UnitType},
@@ -75,7 +75,8 @@ pub struct Unit {
     /// The generated Java class identity survives content-definition patches.
     pub generated_class: Option<u8>,
     pub reference: crate::entities::unit_ref::UnitRef,
-    pub type_id: ContentId,
+    /// The original UnitType object, independent of loader membership ordinals.
+    pub type_ref: Option<crate::ctype::ContentRef>,
     pub entity_kind: crate::type_::UnitEntityKind,
     pub team: TeamId,
     pub x: f32,
@@ -85,6 +86,9 @@ pub struct Unit {
     pub walk_time: f32,
     pub walk_extension: f32,
     pub tread_time: f32,
+    pub(crate) tread_effect_time: f32,
+    pub(crate) last_tank_slowdown: f32,
+    pub(crate) last_tank_deep_floor: Option<crate::ctype::ContentRef>,
     pub(crate) walked: bool,
     pub(crate) is_mech: bool,
     pub vel: Vec2,
@@ -124,7 +128,7 @@ pub struct Unit {
     pub added: bool,
     pub pending_destroy: bool,
     pub spawned_by_core: bool,
-    pub docked_type: Option<ContentId>,
+    pub docked_type: Option<crate::ctype::ContentRef>,
     pub last_commanded: Option<String>,
     pub flag: f64,
     pub controller: UnitControllerKind,
@@ -134,13 +138,13 @@ pub struct Unit {
     pub aim_y: f32,
     pub is_shooting: bool,
     pub is_rotate: bool,
-    pub mounts: Vec<WeaponMount>,
+    pub mounts: WeaponMounts,
     pub abilities: Vec<crate::entities::abilities::Ability>,
     pub stack: ItemStack,
     pub item_time: f32,
     pub payloads: Vec<Payload>,
     pub payload_power: Option<crate::world::blocks::power::PowerGraph>,
-    pub statuses: Vec<StatusEntry>,
+    pub statuses: Vec<StatusEntryRef>,
     pub applied: HashSet<ContentId>,
     pub speed_multiplier: f32,
     pub damage_multiplier: f32,
@@ -189,7 +193,7 @@ impl Unit {
             object_id,
             generated_class: None,
             reference: crate::entities::unit_ref::UnitRef::new(object_id, id),
-            type_id: def.id,
+            type_ref: Some(def.unlockable.content.reference()),
             entity_kind,
             team,
             x: 0.0,
@@ -199,6 +203,9 @@ impl Unit {
             walk_time: 0.0,
             walk_extension: 0.0,
             tread_time: 0.0,
+            tread_effect_time: 0.0,
+            last_tank_slowdown: 1.0,
+            last_tank_deep_floor: None,
             walked: false,
             is_mech: entity_kind == crate::type_::UnitEntityKind::Mech,
             vel: Vec2::new(0.0, 0.0),
@@ -264,7 +271,7 @@ impl Unit {
                 .weapons
                 .iter()
                 .enumerate()
-                .map(|(i, w)| WeaponMount::new(i, w))
+                .map(|(i, w)| WeaponMountRef::new(i, w.clone()))
                 .collect(),
             abilities: def.abilities.clone(),
             stack: ItemStack::default(),
@@ -316,7 +323,7 @@ impl Unit {
         id: EntityId,
         class_id: u8,
         entity_kind: crate::type_::UnitEntityKind,
-        alpha_id: ContentId,
+        alpha_type: crate::ctype::ContentRef,
         world: &mut crate::core::World,
     ) -> Self {
         let object_id = NEXT_UNIT_OBJECT.fetch_add(1, Ordering::Relaxed);
@@ -325,7 +332,7 @@ impl Unit {
             object_id,
             generated_class: Some(class_id),
             reference: crate::entities::unit_ref::UnitRef::new(object_id, id),
-            type_id: alpha_id,
+            type_ref: Some(alpha_type),
             entity_kind,
             team: crate::game::team::DERELICT,
             x: 0.0,
@@ -335,6 +342,9 @@ impl Unit {
             walk_time: 0.0,
             walk_extension: 0.0,
             tread_time: 0.0,
+            tread_effect_time: 0.0,
+            last_tank_slowdown: 1.0,
+            last_tank_deep_floor: None,
             walked: false,
             is_mech: entity_kind == crate::type_::UnitEntityKind::Mech,
             vel: Vec2::ZERO,
@@ -392,7 +402,7 @@ impl Unit {
             aim_y: 0.0,
             is_shooting: false,
             is_rotate: false,
-            mounts: Vec::new(),
+            mounts: WeaponMounts::default(),
             abilities: Vec::new(),
             stack: ItemStack::new(crate::content::Items::COPPER, 0),
             item_time: 0.0,
@@ -454,8 +464,17 @@ impl Unit {
             ));
         }
     }
+    /// Ordinary Unit.type access; nullable reader fields keep their original
+    /// value until the source afterRead/afterSync operation dereferences them.
+    pub fn type_ref(&self) -> &crate::ctype::ContentRef {
+        self.type_ref.as_ref().unwrap()
+    }
+    /// Serialization/counting projection for non-null ordinary type accesses.
+    pub fn type_id(&self) -> ContentId {
+        self.type_ref().id()
+    }
     pub fn set_type(&mut self, def: &UnitType) {
-        self.type_id = def.id;
+        self.type_ref = Some(def.unlockable.content.reference());
         self.max_health = def.health;
         self.drag = def.drag;
         self.shield_comp.armor = def.armor;
@@ -480,7 +499,7 @@ impl Unit {
                 .weapons
                 .iter()
                 .enumerate()
-                .map(|(i, w)| WeaponMount::new(i, w))
+                .map(|(i, w)| WeaponMountRef::new(i, w.clone()))
                 .collect();
         }
     }
@@ -491,8 +510,11 @@ impl Unit {
         self.id = id;
         self.reference.set_id(id);
     }
-    /// UnitComp.afterRead type-derived state; controller restoration is owned by AiRuntime.
+    /// Generated HitboxComp and UnitComp.afterRead hooks; controller restoration is owned by AiRuntime.
     pub fn after_read(&mut self, def: &UnitType) {
+        self.hitbox.update_last_position(self.x, self.y);
+        self.delta_x = self.hitbox.delta_x;
+        self.delta_y = self.hitbox.delta_y;
         self.set_type(def);
     }
     pub fn is_valid(&self) -> bool {
@@ -521,8 +543,8 @@ impl Unit {
                 | UnitControllerKind::Factory(crate::type_::ControllerFactory::None)
         )
     }
-    pub fn projectile_shooter(&self) -> Option<EntityId> {
-        self.controller.projectile_shooter(self.id)
+    pub fn projectile_shooter(&self) -> Option<crate::entities::unit_ref::UnitRef> {
+        self.controller.projectile_shooter(self.unit_ref())
     }
     pub fn is_enemy(&self, def: &UnitType) -> bool {
         def.is_enemy
@@ -739,7 +761,12 @@ impl Unit {
                 .map_or(&air, |tile| &tile.floor)
         };
         let floor = world.floor(floor_ref).unwrap();
-        floor.speed_multiplier.powf(def.floor_multiplier) * self.speed_multiplier
+        let multiplier = floor.speed_multiplier.powf(def.floor_multiplier) * self.speed_multiplier;
+        if self.entity_kind == crate::type_::UnitEntityKind::Tank {
+            multiplier * self.last_tank_slowdown
+        } else {
+            multiplier
+        }
     }
     pub fn speed(&self, def: &UnitType, floor_speed: f32) -> f32 {
         let strafe = if self.is_grounded() || !self.is_player() {
@@ -765,8 +792,10 @@ impl Unit {
             * floor_speed
     }
     pub fn control_weapons(&mut self, rotate: bool, shoot: bool, def: &UnitType) {
-        for mount in &mut self.mounts {
-            if def.weapons[mount.weapon_index].controllable {
+        for reference in &self.mounts {
+            let weapon = reference.borrow().weapon.clone();
+            if weapon.borrow().controllable {
+                let mut mount = reference.borrow_mut();
                 mount.rotate = rotate;
                 mount.shoot = shoot;
             }
@@ -781,8 +810,10 @@ impl Unit {
         }
         self.aim_x = vector.x + self.x;
         self.aim_y = vector.y + self.y;
-        for mount in &mut self.mounts {
-            if def.weapons[mount.weapon_index].controllable {
+        for reference in &self.mounts {
+            let weapon = reference.borrow().weapon.clone();
+            if weapon.borrow().controllable {
+                let mut mount = reference.borrow_mut();
                 if clear_target {
                     mount.target = None;
                 }
@@ -831,8 +862,8 @@ impl Unit {
         }
     }
     pub fn set_weapon_rotation(&mut self, rotation: f32) {
-        for mount in &mut self.mounts {
-            mount.rotation = rotation;
+        for mount in &self.mounts {
+            mount.borrow_mut().rotation = rotation;
         }
     }
     pub fn has_item(&self) -> bool {
@@ -934,20 +965,6 @@ impl Unit {
             self.events.push(UnitEvent::ShieldBreak(self.id));
         }
     }
-    pub(crate) fn process_damage_frame(
-        &mut self,
-        result: ShieldDamage,
-        def: &UnitType,
-        random: &mut Rand,
-        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
-    ) {
-        if result.health_event == HealthEvent::Killed {
-            self.killed_frame(def, random, services);
-        }
-        if result.shield_broken {
-            self.events.push(UnitEvent::ShieldBreak(self.id));
-        }
-    }
     pub fn kill_frame(
         &mut self,
         def: &UnitType,
@@ -967,7 +984,7 @@ impl Unit {
     }
     fn mark_killed(&mut self, def: &UnitType) {
         self.was_player = self.local;
-        self.health = self.health.min(0.0);
+        self.health = Mathf::min(self.health, 0.0);
         self.dead = true;
         self.events.push(UnitEvent::Killed(self.id));
         if !def.flying || !def.create_wreck {
@@ -998,10 +1015,10 @@ impl Unit {
         }
     }
     pub fn heal(&mut self, amount: f32) {
+        self.health_comp.heal(amount);
         if self.health < self.max_health && amount > 0.0 {
             self.was_healed = true;
         }
-        self.health_comp.heal(amount);
     }
     pub fn unloaded(&mut self, def: &UnitType, random: &mut Rand) {
         if let Some(legs) = &mut self.legs {
@@ -1014,7 +1031,8 @@ impl Unit {
             return Color::WHITE;
         }
         let (mut r, mut g, mut b, mut total) = (1.0, 1.0, 1.0, 0.0);
-        for entry in &self.statuses {
+        for reference in &self.statuses {
+            let entry = reference.borrow();
             let intensity = if entry.time < 10.0 {
                 entry.time / 10.0
             } else {

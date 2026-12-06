@@ -42,7 +42,7 @@ impl BulletDefinition {
     pub fn range_with_units(
         &self,
         definitions: &[Self],
-        unit_range: &mut dyn FnMut(crate::ContentId) -> Option<f32>,
+        unit_range: &mut dyn FnMut(&crate::ctype::ContentRef) -> Option<f32>,
     ) -> f32 {
         match self {
             Self::Multi(b) => b.calculate_range(|id| {
@@ -58,7 +58,7 @@ impl BulletDefinition {
             Self::ContinuousFlame(b) => b.continuous_base.calculate_range(),
             _ => self
                 .deref()
-                .calculate_range(self.spawn_unit.or(self.despawn_unit).and_then(unit_range)),
+                .calculate_range(self.spawn_unit.as_ref().or(self.despawn_unit.as_ref()).and_then(unit_range)),
         }
     }
     pub fn continuous_type(&self) -> Option<&ContinuousBulletType> {
@@ -87,7 +87,7 @@ impl BulletDefinition {
     pub fn estimate_dps(
         id: crate::ContentId,
         definitions: &[Self],
-        unit_dps: &dyn Fn(crate::ContentId) -> f32,
+        unit_dps: &dyn Fn(&crate::ctype::ContentRef) -> f32,
     ) -> f32 {
         let definition = &definitions[id as usize];
         if let Self::Multi(b) = definition {
@@ -103,9 +103,9 @@ impl BulletDefinition {
         }
         let base = if definition.cached_dps.get() >= 0.0 {
             definition.cached_dps.get()
-        } else if let Some(unit) = definition.spawn_unit {
+        } else if let Some(unit) = &definition.spawn_unit {
             unit_dps(unit)
-        } else if let Some(unit) = definition.despawn_unit {
+        } else if let Some(unit) = &definition.despawn_unit {
             unit_dps(unit)
         } else {
             let mut sum = (definition.damage + definition.splash_damage * 0.75)

@@ -1,44 +1,17 @@
 // Source: core/src/mindustry/type/StatusEffect.java
 use crate::world::meta::{Stat, StatUnit, StatValue, Stats};
 use crate::{
-    ContentId, TeamId,
-    arc::{
-        graphics::Color,
-        math::{Mathf, Rand},
-    },
+    ContentId,
+    arc::graphics::Color,
     ctype::{ContentType, UnlockableContent},
-    entities::units::StatusEntry,
 };
 use std::collections::{HashMap, HashSet};
-
-pub trait StatusTarget {
-    fn damage_continuous_pierce(&mut self, amount: f32, delta: f32, random: &mut Rand);
-    fn damage_pierce(&mut self, amount: f32, random: &mut Rand);
-    fn damage(&mut self, amount: f32, random: &mut Rand);
-    fn heal(&mut self, amount: f32);
-    fn position(&self) -> (f32, f32);
-    fn hit_size(&self) -> f32;
-    fn bounds(&self) -> f32;
-    fn team(&self) -> TeamId;
-    fn in_fog_to_player(&self) -> bool;
-    fn emit_effect(&mut self, effect: &str, x: f32, y: f32, color: Color, parentize: bool);
-    fn trigger(&mut self, trigger: &str);
-}
 
 #[derive(Clone, Copy, Debug)]
 pub enum StatusDamage {
     Transition,
     Fixed(f32),
 }
-impl StatusDamage {
-    fn value(self, current: f32) -> f32 {
-        match self {
-            Self::Transition => current,
-            Self::Fixed(value) => value,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub enum StatusTransition {
     Opposite,
@@ -216,118 +189,7 @@ impl StatusEffect {
     pub fn trans(&mut self, effect: ContentId, handler: StatusTransition) {
         self.transitions.insert(effect, handler);
     }
-    pub fn update(
-        &self,
-        unit: &mut impl StatusTarget,
-        entry: &mut StatusEntry,
-        delta: f32,
-        headless: bool,
-        random: &mut Rand,
-    ) {
-        if self.damage > 0.0 {
-            unit.damage_continuous_pierce(self.damage, delta, random);
-        } else if self.damage < 0.0 {
-            unit.heal(-self.damage * delta);
-        }
-        if self.interval_damage_time > 0.0 {
-            entry.damage_time += delta;
-            if entry.damage_time >= self.interval_damage_time {
-                entry.damage_time %= self.interval_damage_time;
-                if self.interval_damage_pierce {
-                    unit.damage_pierce(self.interval_damage, random);
-                } else {
-                    unit.damage(self.interval_damage, random);
-                }
-            }
-        }
-        if !headless
-            && self.effect != "none"
-            && Mathf::chance_delta(random, self.effect_chance as f64, delta)
-            && !unit.in_fog_to_player()
-        {
-            let length = random.range(unit.hit_size() / 2.0);
-            let angle = random.random(0.0, Mathf::PI2);
-            let (x, y) = unit.position();
-            unit.emit_effect(
-                &self.effect,
-                x + Mathf::cos(angle) * length,
-                y + Mathf::sin(angle) * length,
-                self.color,
-                self.parentize_effect,
-            );
-        }
-    }
-    pub fn apply_transition(
-        &self,
-        unit: &mut impl StatusTarget,
-        to: ContentId,
-        entry: &mut StatusEntry,
-        time: f32,
-        wave_team: TeamId,
-        random: &mut Rand,
-    ) -> bool {
-        let Some(transition) = self.transitions.get(&to) else {
-            return false;
-        };
-        match *transition {
-            StatusTransition::Opposite => {
-                entry.time -= time * 0.5;
-                if entry.time <= 0.0 {
-                    entry.time = time;
-                    entry.effect = to;
-                }
-            }
-            StatusTransition::Damage {
-                amount,
-                piercing,
-                wave_trigger,
-            } => {
-                let amount = amount.value(self.transition_damage);
-                if piercing {
-                    unit.damage_pierce(amount, random);
-                } else {
-                    unit.damage(amount, random);
-                }
-                if unit.team() == wave_team {
-                    if let Some(trigger) = wave_trigger {
-                        unit.trigger(trigger);
-                    }
-                }
-            }
-            StatusTransition::Burning {
-                amount,
-                duration_cap,
-            } => {
-                unit.damage_pierce(amount.value(self.transition_damage), random);
-                let (x, y) = unit.position();
-                let half_bounds = unit.bounds() / 2.0;
-                unit.emit_effect(
-                    "burning",
-                    x + random.range(half_bounds),
-                    y + random.range(half_bounds),
-                    Color::WHITE,
-                    false,
-                );
-                entry.set(self.id, (time + entry.time).min(duration_cap));
-            }
-            StatusTransition::ChangeExtend => {
-                entry.set(to, entry.time + time);
-            }
-        }
-        true
-    }
-    pub fn applied(&self, unit: &mut impl StatusTarget, extend: bool) {
-        if !extend || self.apply_extend {
-            let (x, y) = unit.position();
-            unit.emit_effect(
-                &self.apply_effect,
-                x,
-                y,
-                self.apply_color,
-                self.parentize_apply_effect,
-            );
-        }
-    }
+
 }
 impl std::ops::Deref for StatusEffect {
     type Target = UnlockableContent;

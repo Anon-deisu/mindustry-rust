@@ -391,8 +391,9 @@ impl NetClient {
         logic: &mut Logic,
         packet: &RpcPacket,
         registry: &ContentRegistry,
-    ) -> io::Result<()> {
-        logic.state.rules = packet.read(|input| type_io::read_rules(input, registry))?;
+    textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
+) -> io::Result<()> {
+        logic.state.rules = packet.read(|input| type_io::read_rules(input, registry, &crate::io::json_io::JsonReadContext { building: &|position| logic.world.current_build_ref(position), marker_textures: textures, unit_internal: &|reference| logic.units.resolve_unit_type(reference).internal }))?;
         Ok(())
     }
     pub fn ping_response(&mut self, time: i64) {
@@ -460,13 +461,11 @@ impl NetClient {
         Ok(())
     }
     pub fn block_snapshot(
-        &mut self,
         world: &mut crate::core::World,
         registry: &ContentRegistry,
         header: &crate::io::save_version::ContentHeader,
-        rules: &crate::game::Rules,
         packet: &RpcPacket,
-        mut entities: Option<&mut crate::io::map_io::MapEntityContext<'_>>,
+        entities: &mut crate::io::map_io::MapEntityContext<'_>,
     ) -> io::Result<()> {
         let (amount, bytes) =
             packet.read(|input| Ok((input.read_i16()?, type_io::read_bytes(input)?)))?;
@@ -496,9 +495,8 @@ impl NetClient {
                 world,
                 registry,
                 header,
-                rules,
                 id,
-                entities.as_deref_mut(),
+                entities,
             )?;
         }
         Ok(())
@@ -534,15 +532,19 @@ impl NetClient {
         }
         Ok(())
     }
-    pub fn hidden_snapshot(&mut self, logic: &mut Logic, ids: &[EntityId]) {
+    pub fn hidden_snapshot(
+        logic: &mut Logic,
+        ids: &[EntityId],
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+    ) {
         for &id in ids {
             if let Some(crate::entities::sync_group::SyncEntity::Unit(reference)) =
                 logic.world.sync_entities.get_by_id(id)
             {
                 logic
                     .units
-                    .remove_ref(&mut logic.world, &mut logic.combat, &reference, None);
-                self.clear_removed_entity(id);
+                    .remove_ref(&mut logic.world, &mut logic.combat, services, &reference, None);
+                services.net_client.as_deref_mut().unwrap().clear_removed_entity(reference.id());
             }
         }
     }
@@ -778,24 +780,12 @@ pub fn unit_lifecycle_rpc(
         )
     })?;
     if let Some(reference) = reference {
-        let was_added = units.resolve_ref(world, &reference, None).added;
         match packet.id {
             RpcId::UnitDespawn => units.unit_despawn_ref(world, combat, frame, &reference, None),
             RpcId::UnitSafeDeath => units.unit_safe_death_ref(world, combat, frame, &reference, None),
             RpcId::UnitCapDeath => units.unit_cap_death_ref(world, frame, &reference, None),
             RpcId::UnitEnvDeath => units.unit_env_death_ref(world, frame, &reference, None),
             _ => unreachable!(),
-        }
-        if was_added
-            && matches!(packet.id, RpcId::UnitDespawn | RpcId::UnitSafeDeath)
-            && frame.services.net.client()
-        {
-            frame
-                .services
-                .net_client
-                .as_mut()
-                .expect("Client unit removal requires canonical NetClient")
-                .add_removed_entity(reference.id());
         }
     }
     Ok(())
@@ -863,8 +853,7 @@ pub fn state_snapshot(
     logic.state.server_tps = tps as u8 as i32;
     {
         let mut random = logic.world.processors.globals.random.borrow_mut();
-        random.seed0 = rand0;
-        random.seed1 = rand1;
+        random.set_state(rand0, rand1);
     }
     services.universe.update_net_seconds(time_data);
     let mut input = Reads::new(core_data.as_slice());

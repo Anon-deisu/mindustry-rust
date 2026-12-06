@@ -126,6 +126,7 @@ impl super::Application {
             editor.begin_edit_map(
                 &mut logic.world,
                 registry,
+                &logic.weather.definitions,
                 &map,
                 &mut logic.combat,
                 &mut access,

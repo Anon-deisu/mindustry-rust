@@ -20,6 +20,7 @@ use crate::{
 };
 use std::{
     any::Any,
+    cell::RefCell,
     collections::{BTreeMap, HashMap},
     rc::Rc,
 };
@@ -30,7 +31,12 @@ pub use explosion_effect::ExplosionEffect;
 pub mod particle_effect;
 pub use particle_effect::ParticleEffect;
 pub mod payload_transfer;
+pub mod seq_effect;
+pub use seq_effect::SeqEffect;
 pub mod shockwave_dust;
+pub mod tread_dust;
+pub mod sound_effect;
+pub use sound_effect::SoundEffect;
 pub mod triangle_effect;
 pub use triangle_effect::TriangleEffect;
 pub mod wave_effect;
@@ -97,6 +103,22 @@ pub(crate) fn strong_position_parent(
     None
 }
 
+/// Bullet data retains its original pooled allocation, including after reset.
+pub(crate) fn strong_bullet_parent(
+    data: &EffectData,
+    combat: &crate::entities::CombatWorld,
+) -> Option<ParentTransform> {
+    let crate::logic::LogicObject::Bullet(reference) = data.downcast_ref::<crate::logic::LogicObject>()? else {
+        return None;
+    };
+    let bullet = combat.captured_bullet_ref(reference);
+    Some(ParentTransform {
+        position: Vec2::new(bullet.x, bullet.y),
+        // BulletComp is a Posc, but does not implement Rotc or RotBlock.
+        rotation: None,
+    })
+}
+
 pub type EffectRenderer =
     for<'world> fn(&mut EffectContainer<'world>, &mut DrawList, &mut LightRenderer, &Lighting);
 
@@ -114,7 +136,7 @@ pub struct ItemEffectData {
 #[derive(Clone)]
 pub enum PayloadEffectContent {
     Block(crate::ctype::ContentRef),
-    UnitType(std::sync::Arc<crate::type_::UnitType>),
+    UnitType(crate::ctype::ContentRef),
 }
 /// UnitAssembler.YeetData captures spawn.cpy(), but retains the actual content.
 #[derive(Clone)]
@@ -127,7 +149,7 @@ pub struct PayloadDepositData {
 pub struct LegDestroyData {
     pub region: crate::graphics::TextureRegion,
     pub a: Vec2,
-    pub b: Vec2,
+    pub b: crate::entities::comp::legs_comp::LegPosition,
 }
 
 #[derive(Clone)]
@@ -145,6 +167,8 @@ pub struct Effect {
     pub renderer: EffectRenderer,
     initialized: bool,
     pub initializer: Option<fn(&mut Effect)>,
+    /// Composite init operates on the same registered child definitions.
+    pub system_initializer: Option<fn(&mut EffectSystem, i32)>,
     /// The concrete effect definition, separate from per-spawn Effect.data.
     pub definition_data: Option<EffectData>,
     pub is_none: bool,
@@ -170,6 +194,7 @@ impl Effect {
             renderer,
             initialized: false,
             initializer: None,
+            system_initializer: None,
             definition_data: None,
             is_none: false,
         }
@@ -257,6 +282,7 @@ pub struct Shake {
 pub struct EffectContainer<'world> {
     pub world: &'world crate::core::World,
     pub units: &'world crate::entities::UnitWorld,
+    pub combat: &'world crate::entities::CombatWorld,
     pub assets: &'world dyn EffectRenderAssets,
     pub id: i32,
     pub x: f32,
@@ -268,6 +294,9 @@ pub struct EffectContainer<'world> {
     pub data: Option<EffectData>,
     pub definition_data: Option<EffectData>,
     pub definition: &'world Effect,
+    pub definitions: &'world BTreeMap<i32, Effect>,
+    /// Shared by nested containers until the outer render writes canonical clips.
+    pub clip_updates: &'world RefCell<BTreeMap<i32, f32>>,
     pub delta: f32,
     pub paused: bool,
     pub animate_shields: bool,
@@ -302,6 +331,13 @@ impl EffectContainer<'_> {
     pub fn definition_data<T: Any>(&self) -> Option<&T> {
         self.definition_data.as_ref()?.downcast_ref()
     }
+    pub fn definition_clip(&self, id: i32) -> f32 {
+        self.clip_updates.borrow().get(&id).copied()
+            .unwrap_or_else(|| self.definitions[&id].clip)
+    }
+    pub fn set_definition_clip(&self, id: i32, clip: f32) {
+        self.clip_updates.borrow_mut().insert(id, clip);
+    }
     pub fn scaled(&self, lifetime: f32, render: impl FnOnce(&mut Self)) {
         if self.time <= lifetime {
             let mut inner = self.clone();
@@ -328,6 +364,7 @@ pub struct EffectSpawn {
 #[derive(Clone)]
 pub(crate) enum EffectCreation {
     Multi(Vec<i32>),
+    Sound(Rc<RefCell<SoundEffect>>),
     Wrap {
         effect: i32,
         color: Color,
@@ -367,6 +404,8 @@ pub struct EffectSystem {
     free_states: Vec<EffectState>,
     overflow: Vec<EffectState>,
     next_effect: i32,
+    /// Alias of the application's actual Mathf/global RNG, never a second stream.
+    random: crate::arc::math::Rand,
     creation: BTreeMap<i32, EffectCreation>,
 }
 
@@ -409,7 +448,7 @@ impl EffectSystem {
                 .find(|state| state.identity.ptr_eq(handle)))
             .unwrap()
     }
-    pub fn new(draw_entities: crate::entities::draw_group::DrawGroup) -> Self {
+    pub fn new(draw_entities: crate::entities::draw_group::DrawGroup, random: crate::arc::math::Rand) -> Self {
         Self {
             logic_fx: crate::logic::logic_fx::LogicFxRef::default(),
             definitions: BTreeMap::new(),
@@ -421,6 +460,7 @@ impl EffectSystem {
             free_states: Vec::new(),
             overflow: Vec::new(),
             next_effect: 0,
+            random,
             creation: BTreeMap::new(),
         }
     }
@@ -442,6 +482,14 @@ impl EffectSystem {
         self.creation.insert(id, EffectCreation::Multi(effects));
         id
     }
+    pub fn register_sound(&mut self, name: impl Into<String>, sound: SoundEffect) -> i32 {
+        let mut effect = Effect::new(name, 50.0, 0.0, wrapper_renderer);
+        effect.start_delay = -1.0;
+        effect.system_initializer = Some(sound_effect::init_sound);
+        let id = self.register(effect);
+        self.creation.insert(id, EffectCreation::Sound(Rc::new(RefCell::new(sound))));
+        id
+    }
     pub fn register_wrap(
         &mut self,
         name: impl Into<String>,
@@ -449,13 +497,9 @@ impl EffectSystem {
         color: Color,
         rotation: f32,
     ) -> i32 {
-        let child = &self.definitions[&effect];
-        let id = self.register(Effect::new(
-            name,
-            child.lifetime,
-            child.clip,
-            wrapper_renderer,
-        ));
+        let mut wrapper = Effect::new(name, 50.0, 0.0, wrapper_renderer);
+        wrapper.system_initializer = Some(init_wrap);
+        let id = self.register(wrapper);
         self.creation.insert(
             id,
             EffectCreation::Wrap {
@@ -503,6 +547,20 @@ impl EffectSystem {
     pub fn get(&self, id: i32) -> Option<&Effect> {
         self.definitions.get(&id)
     }
+    /// Explicit init, including recursive child init, does not consume the
+    /// first-create marker. Only create marks its own definition initialized.
+    pub fn init(&mut self, id: i32) {
+        if let Some(initialize) = self.definitions[&id].system_initializer {
+            initialize(self, id);
+        } else {
+            self.definitions.get_mut(&id).unwrap().init();
+        }
+    }
+    pub fn apply_clip_updates(&mut self, updates: BTreeMap<i32, f32>) {
+        for (id, clip) in updates {
+            self.definitions.get_mut(&id).unwrap().clip = clip;
+        }
+    }
     pub fn find(&self, name: &str) -> Option<&Effect> {
         self.names.get(name).map(|id| &self.definitions[id])
     }
@@ -514,8 +572,9 @@ impl EffectSystem {
         enable_effects: bool,
         timers: &DelayQueue<SimulationTask>,
         parent: impl Fn(EntityId) -> Option<ParentTransform>,
+        mut sound: impl FnMut(&mut crate::arc::math::Rand, crate::audio::SoundId, f32, f32, f32, f32),
     ) -> bool {
-        self.create_inner(spawn, camera, headless, enable_effects, timers, &parent)
+        self.create_inner(spawn, camera, headless, enable_effects, timers, &parent, &mut sound)
     }
     fn create_inner(
         &mut self,
@@ -525,6 +584,7 @@ impl EffectSystem {
         enable_effects: bool,
         timers: &DelayQueue<SimulationTask>,
         parent: &dyn Fn(EntityId) -> Option<ParentTransform>,
+        sound: &mut dyn FnMut(&mut crate::arc::math::Rand, crate::audio::SoundId, f32, f32, f32, f32),
     ) -> bool {
         let effect = &self.definitions[&spawn.effect];
         if headless || !enable_effects || effect.is_none {
@@ -555,6 +615,7 @@ impl EffectSystem {
                         enable_effects,
                         timers,
                         parent,
+                        sound,
                     );
                     rotation += rotation_spacing;
                 }
@@ -573,6 +634,7 @@ impl EffectSystem {
                         enable_effects,
                         timers,
                         parent,
+                        sound,
                     );
                 }
                 return created;
@@ -594,6 +656,23 @@ impl EffectSystem {
                     enable_effects,
                     timers,
                     parent,
+                    sound,
+                );
+            }
+            Some(EffectCreation::Sound(definition)) => {
+                // SoundEffect overrides create: no wrapper camera check or
+                // implicit init; only the child takes the normal create path.
+                if effect.start_delay > 0.0 {
+                    timers.run(effect.start_delay, SimulationTask::EffectSound(sound_effect::SoundEffectTask {
+                        effect: definition.clone(), x: spawn.x, y: spawn.y,
+                    }));
+                } else {
+                    definition.borrow().play(&mut self.random, spawn.x, spawn.y, sound);
+                }
+                let child = definition.borrow().effect.unwrap();
+                return self.create_inner(
+                    EffectSpawn { effect: child, ..spawn },
+                    camera, headless, enable_effects, timers, parent, sound,
                 );
             }
             None => {}
@@ -606,11 +685,11 @@ impl EffectSystem {
         {
             return false;
         }
-        let effect = self.definitions.get_mut(&spawn.effect).unwrap();
-        if !effect.initialized {
-            effect.initialized = true;
-            effect.init();
+        if !self.definitions[&spawn.effect].initialized {
+            self.definitions.get_mut(&spawn.effect).unwrap().initialized = true;
+            self.init(spawn.effect);
         }
+        let effect = &self.definitions[&spawn.effect];
         if effect.start_delay <= 0.0 {
             self.add(spawn, parent);
         } else {
@@ -664,6 +743,7 @@ impl EffectSystem {
         delta: f32,
         world: &crate::core::World,
         units: &crate::entities::UnitWorld,
+        combat: &crate::entities::CombatWorld,
         parent: impl Fn(EntityId) -> Option<ParentTransform>,
         queue: &EntityFreeQueue<EntityPoolTask>,
     ) {
@@ -673,7 +753,8 @@ impl EffectSystem {
             let state = self.states.get_mut(&reference.0).unwrap();
             let transform = state.child.parent.and_then(|id| {
                 state.data.as_ref()
-                    .and_then(|data| strong_position_parent(data, world, units, None))
+                    .and_then(|data| strong_bullet_parent(data, combat)
+                        .or_else(|| strong_position_parent(data, world, units, None)))
                     .or_else(|| parent(id))
             });
             state.child.update(&mut state.position, &mut state.rotation, transform);
@@ -686,6 +767,7 @@ impl EffectSystem {
         &mut self,
         world: &crate::core::World,
         units: &crate::entities::UnitWorld,
+        combat: &crate::entities::CombatWorld,
         assets: &dyn EffectRenderAssets,
         draw: &mut DrawList,
         lights: &mut LightRenderer,
@@ -696,7 +778,7 @@ impl EffectSystem {
     ) {
         let group = self.group.clone();
         group.each(|reference| {
-            self.draw_ref(&reference.0, world, units, assets, draw, lights, lighting,
+            self.draw_ref(&reference.0, world, units, combat, assets, draw, lights, lighting,
                 delta, paused, animate_shields);
         });
     }
@@ -707,6 +789,7 @@ impl EffectSystem {
         reference: &EntityHandle,
         world: &crate::core::World,
         units: &crate::entities::UnitWorld,
+        combat: &crate::entities::CombatWorld,
         assets: &dyn EffectRenderAssets,
         draw: &mut DrawList,
         lights: &mut LightRenderer,
@@ -723,7 +806,7 @@ impl EffectSystem {
                 .find(|state| state.identity.ptr_eq(reference)).unwrap(),
         };
         state.draw(
-            &self.definitions[&state.effect], world, units, assets,
+            &mut self.definitions, world, units, combat, assets,
             draw, lights, lighting, delta, paused, animate_shields,
         );
     }
@@ -731,6 +814,16 @@ impl EffectSystem {
 }
 
 // Wrapped effects override create instead of rendering an entity of their own.
+fn init_wrap(effects: &mut EffectSystem, id: i32) {
+    let EffectCreation::Wrap { effect, .. } = effects.creation[&id] else { unreachable!() };
+    effects.init(effect);
+    let child = &effects.definitions[&effect];
+    let (clip, lifetime) = (child.clip, child.lifetime);
+    let wrapper = effects.definitions.get_mut(&id).unwrap();
+    wrapper.clip = clip;
+    wrapper.lifetime = lifetime;
+}
+
 fn wrapper_renderer(
     _: &mut EffectContainer,
     _: &mut DrawList,

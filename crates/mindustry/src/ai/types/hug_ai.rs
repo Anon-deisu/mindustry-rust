@@ -32,12 +32,13 @@ impl HugAI {
                     + context.world.resolve_block(&core.block).size as f32 * 4.0,
             ) {
                 self.base.target = Some(WeaponTargetRef::Building(core.object_ref()));
-                for mount in &mut unit.mounts {
-                    let weapon = &definition.weapons[mount.weapon_index];
+                for reference in &unit.mounts {
+                    let weapon_ref = reference.borrow().weapon.clone();
+                    let weapon = weapon_ref.borrow();
                     if weapon.controllable
                         && context.combat.bullet_types[weapon.bullet as usize].collides_ground
                     {
-                        mount.target = self.base.target.clone();
+                        reference.borrow_mut().target = self.base.target.clone();
                     }
                 }
             }

@@ -1031,8 +1031,8 @@ impl Mods {
     ) -> io::Result<ModLoadReport> {
         use super::content_parser::{ContentParser, unlockable_mut};
         let effects = std::cell::RefCell::new(effects);
-        let effect_reader = |value: &crate::io::json_reader::Jval, warnings: &mut Vec<String>| {
-            ContentParser::read_effect(value, &mut effects.borrow_mut(), warnings, true)
+        let effect_reader = |value: &crate::io::json_reader::Jval, sounds: &crate::modding::declared_assets::EffectSoundContext<'_>, warnings: &mut Vec<String>| {
+            ContentParser::read_effect(value, &mut effects.borrow_mut(), sounds, warnings, true)
         };
         let loaded_sounds = HashSet::new();
         let mut assets = super::declared_assets::DeclaredReadAssets {
@@ -1165,7 +1165,10 @@ impl Mods {
         let pending_blocks: HashSet<_> = pending.iter()
             .filter_map(|(_, target)| match target {
                 super::data_patcher::PatchTarget::Block(reference) => Some(reference.clone()),
-                super::data_patcher::PatchTarget::Other(_) => None,
+                super::data_patcher::PatchTarget::Unit(_)
+                | super::data_patcher::PatchTarget::Weather(_)
+                | super::data_patcher::PatchTarget::TeamEntry(_)
+                | super::data_patcher::PatchTarget::Other(_) => None,
             }).collect();
         for (run, target) in pending {
             if let Err(message) = super::content_parser::initialize_init(world, units.as_deref_mut(), &target) {

@@ -146,7 +146,6 @@ impl Unit {
     /// Runs BuilderComp at its generated component-order position, just after velocity.
     pub fn update_build_logic(
         &mut self,
-        definition: &UnitType,
         world: &mut World,
         units: &mut crate::entities::UnitWorld,
         combat: &mut crate::entities::CombatWorld,
@@ -165,6 +164,7 @@ impl Unit {
                 build::Build,
             },
         };
+        let definition = units.resolve_unit_type(self.type_ref());
         if definition.build_speed <= 0.0 {
             return Ok(());
         }
@@ -470,7 +470,7 @@ impl Unit {
             }
             let build_cost = world.construction.states[&id].build_cost;
             let bs = 1.0 / build_cost
-                * definition.build_speed
+                * units.resolve_unit_type(self.type_ref()).build_speed
                 * self.build_speed_multiplier
                 * frame.state.rules.build_speed(self.team);
             let finished = if current.breaking {

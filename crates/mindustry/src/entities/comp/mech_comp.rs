@@ -3,7 +3,6 @@ use super::unit_comp::Unit;
 use crate::{
     arc::math::{Angles, Mathf, Vec2, geom::Geometry},
     core::{World, runtime_context::UnitFrameContext},
-    entities::units::weapon_mount::WeaponEvent,
     type_::UnitType,
     ctype::ContentRef,
 };
@@ -61,7 +60,7 @@ impl Unit {
         headless: bool,
         delta: f32,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) -> Vec<WeaponEvent> {
+    ) {
         if self.walked || client || self.is_remote() {
             let length = self.hitbox.delta_len();
             self.base_rotation = Angles::move_toward(
@@ -77,12 +76,11 @@ impl Unit {
         let extend = self.walk_extend(definition, false);
         let base = self.walk_extend(definition, true);
         let scaled = base % 1.0;
-        let mut events = Vec::new();
         if !headless
             && scaled < self.walk_extension
             && base % 2.0 > 1.0
             && !self.is_flying()
-            && !self.hidden_in_fog
+            && !self.in_fog_to_player(frame)
         {
             let side = -Mathf::sign(extend);
             let width = self.hit_size / 2.0 * side as f32;
@@ -90,12 +88,9 @@ impl Unit {
             let x = self.x + Angles::trnsx_xy(self.base_rotation, length, width);
             let y = self.y + Angles::trnsy_xy(self.base_rotation, length, width);
             if definition.step_shake > 0.0 {
-                events.push(WeaponEvent::Shake {
-                    intensity: definition.step_shake,
-                    duration: definition.step_shake,
-                    x,
-                    y,
-                });
+                frame.services.shake_at(
+                    definition.step_shake, definition.step_shake, x, y,
+                );
             }
             if definition.mech_step_particles {
                 if let Some(tile) = world.tile_world(x, y) {
@@ -120,7 +115,6 @@ impl Unit {
             );
         }
         self.walk_extension = scaled;
-        events
     }
 
     pub fn mech_drown_floor(

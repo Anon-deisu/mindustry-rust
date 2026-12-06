@@ -15,3 +15,6 @@ pub use shoot_pattern::{Pattern, ShootPattern, Shot, ShotHandler, TryShotHandler
 pub use shoot_sine::ShootSine;
 pub use shoot_spread::ShootSpread;
 pub use shoot_summon::ShootSummon;
+
+pub mod pattern_ref;
+pub use pattern_ref::{PatternRef, PatternArray, BarrelArray};

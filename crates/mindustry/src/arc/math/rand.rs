@@ -1,11 +1,49 @@
 // Source: Arc/arc-core/src/arc/math/Rand.java
 // Original authors: Inferno and davebaol.
 //! Arc's xorshift128+ generator, including its Java overflow and byte ordering.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Rand {
-    pub seed0: i64,
-    pub seed1: i64,
+use std::{
+    fmt,
+    sync::{Arc, Mutex},
+};
+
+enum RandState {
+    Owned([i64; 2]),
+    Shared(Arc<Mutex<[i64; 2]>>),
 }
+
+pub struct Rand {
+    state: RandState,
+}
+
+impl Clone for Rand {
+    fn clone(&self) -> Self {
+        let [seed0, seed1] = self.snapshot();
+        Self::from_state(seed0, seed1)
+    }
+}
+
+impl fmt::Debug for Rand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [seed0, seed1] = self.snapshot();
+        f.debug_struct("Rand")
+            .field("seed0", &seed0)
+            .field("seed1", &seed1)
+            .finish()
+    }
+}
+
+impl PartialEq for Rand {
+    fn eq(&self, other: &Self) -> bool {
+        if let (RandState::Shared(left), RandState::Shared(right)) = (&self.state, &other.state) {
+            if Arc::ptr_eq(left, right) {
+                return true;
+            }
+        }
+        self.snapshot() == other.snapshot()
+    }
+}
+
+impl Eq for Rand {}
 
 impl Default for Rand {
     fn default() -> Self {
@@ -38,12 +76,30 @@ impl Default for Rand {
 
 impl Rand {
     pub fn new(seed: i64) -> Self {
-        let mut result = Self { seed0: 0, seed1: 0 };
+        let mut result = Self::from_state(0, 0);
         result.set_seed(seed);
         result
     }
     pub const fn from_state(seed0: i64, seed1: i64) -> Self {
-        Self { seed0, seed1 }
+        Self { state: RandState::Owned([seed0, seed1]) }
+    }
+    fn snapshot(&self) -> [i64; 2] {
+        match &self.state {
+            RandState::Owned(state) => *state,
+            RandState::Shared(state) => *state.lock().unwrap(),
+        }
+    }
+    /// Explicit aliases advance and reseed the same generator. Clone remains
+    /// an independent owned copy, as before this shared representation.
+    pub fn share(&mut self) -> Self {
+        match &self.state {
+            RandState::Owned(state) => {
+                let state = Arc::new(Mutex::new(*state));
+                self.state = RandState::Shared(state.clone());
+                Self { state: RandState::Shared(state) }
+            }
+            RandState::Shared(state) => Self { state: RandState::Shared(state.clone()) },
+        }
     }
     fn murmur_hash3(mut x: u64) -> u64 {
         x ^= x >> 33;
@@ -57,23 +113,27 @@ impl Rand {
         self.set_state(seed0 as i64, Self::murmur_hash3(seed0) as i64);
     }
     pub fn set_state(&mut self, seed0: i64, seed1: i64) {
-        self.seed0 = seed0;
-        self.seed1 = seed1;
-    }
-    pub fn get_state(&self, seed: i32) -> i64 {
-        if seed == 0 {
-            self.seed0
-        } else {
-            self.seed1
+        match &mut self.state {
+            RandState::Owned(state) => *state = [seed0, seed1],
+            RandState::Shared(state) => *state.lock().unwrap() = [seed0, seed1],
         }
     }
+    pub fn get_state(&self, seed: i32) -> i64 {
+        self.snapshot()[if seed == 0 { 0 } else { 1 }]
+    }
     pub fn next_long(&mut self) -> i64 {
-        let mut s1 = self.seed0 as u64;
-        let s0 = self.seed1 as u64;
-        self.seed0 = s0 as i64;
-        s1 ^= s1 << 23;
-        self.seed1 = (s1 ^ s0 ^ (s1 >> 17) ^ (s0 >> 26)) as i64;
-        self.seed1.wrapping_add(s0 as i64)
+        fn next(state: &mut [i64; 2]) -> i64 {
+            let mut s1 = state[0] as u64;
+            let s0 = state[1] as u64;
+            state[0] = s0 as i64;
+            s1 ^= s1 << 23;
+            state[1] = (s1 ^ s0 ^ (s1 >> 17) ^ (s0 >> 26)) as i64;
+            state[1].wrapping_add(s0 as i64)
+        }
+        match &mut self.state {
+            RandState::Owned(state) => next(state),
+            RandState::Shared(state) => next(&mut state.lock().unwrap()),
+        }
     }
     pub fn next_bits(&mut self, bits: u32) -> i32 {
         (self.next_long() & (1i64.wrapping_shl(bits).wrapping_sub(1))) as i32

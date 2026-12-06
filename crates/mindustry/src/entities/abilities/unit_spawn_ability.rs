@@ -1,7 +1,8 @@
 // Source: core/src/mindustry/entities/abilities/UnitSpawnAbility.java
 use super::{AbilityData, AbilityUnit, StatusFieldWorld};
 use crate::{
-    ContentId, TeamId,
+    TeamId,
+    ctype::ContentRef,
     arc::math::Angles,
     graphics::{
         draw::{DrawList, TextureRegion},
@@ -12,13 +13,13 @@ use crate::{
 
 pub trait UnitSpawnWorld: StatusFieldWorld {
     fn unit_build_speed(&self, team: TeamId) -> f32;
-    fn can_create_unit(&self, team: TeamId, unit_type: ContentId) -> bool;
+    fn can_create_unit(&self, team: TeamId, unit_type: &ContentRef) -> bool;
     /// Creates the object on client and server, fires UnitCreateEvent, and only
     /// adds/notifies on the server, in that order, using the shared world RNG.
     fn ability_spawn_unit(
         &mut self,
         owner: &mut Self::Unit,
-        unit_type: ContentId,
+        unit_type: &ContentRef,
         x: f32,
         y: f32,
     ) -> std::io::Result<()>;
@@ -26,7 +27,7 @@ pub trait UnitSpawnWorld: StatusFieldWorld {
 #[derive(Clone, Debug)]
 pub struct UnitSpawnAbility {
     pub base: AbilityData,
-    pub unit: Option<ContentId>,
+    pub unit: Option<ContentRef>,
     pub spawn_time: f32,
     pub spawn_x: f32,
     pub spawn_y: f32,
@@ -49,7 +50,7 @@ impl Default for UnitSpawnAbility {
     }
 }
 impl UnitSpawnAbility {
-    pub fn new(unit: ContentId, spawn_time: f32, spawn_x: f32, spawn_y: f32) -> Self {
+    pub fn new(unit: ContentRef, spawn_time: f32, spawn_x: f32, spawn_y: f32) -> Self {
         Self {
             unit: Some(unit),
             spawn_time,
@@ -65,7 +66,7 @@ impl UnitSpawnAbility {
         delta: f32,
     ) -> std::io::Result<()> {
         self.timer += delta * world.unit_build_speed(unit.team());
-        if self.timer >= self.spawn_time && world.can_create_unit(unit.team(), self.unit.unwrap()) {
+        if self.timer >= self.spawn_time && world.can_create_unit(unit.team(), self.unit.as_ref().unwrap()) {
             let (ux, uy) = unit.position();
             let x = ux + Angles::trnsx_xy(unit.rotation(), self.spawn_y, -self.spawn_x);
             let y = uy + Angles::trnsy_xy(unit.rotation(), self.spawn_y, -self.spawn_x);
@@ -81,7 +82,7 @@ impl UnitSpawnAbility {
                     None
                 },
             );
-            world.ability_spawn_unit(unit, self.unit.unwrap(), x, y)?;
+            world.ability_spawn_unit(unit, self.unit.as_ref().unwrap(), x, y)?;
             self.timer = 0.0;
         }
         Ok(())

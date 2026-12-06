@@ -3,7 +3,7 @@ use crate::{
     ContentId, EntityId, TeamId,
     arc::math::{Vec2, geom::Rect},
     core::World,
-    ctype::ContentType,
+    ctype::{ContentRef, ContentType},
     entities::unit_world::UnitWorld,
     game::{GameState, Rules},
     io::data::{Reads, Writes},
@@ -19,14 +19,14 @@ use std::io::{self, Read, Write};
 
 #[derive(Clone, Debug)]
 pub struct AssemblerUnitPlan {
-    pub unit: ContentId,
+    pub unit: ContentRef,
     pub requirements: crate::world::consumers::RequirementArray<PayloadStack>,
     pub item_req: crate::world::consumers::RequirementArray<ItemStack>,
     pub liquid_req: crate::world::consumers::RequirementArray<LiquidStack>,
     pub time: f32,
 }
 impl AssemblerUnitPlan {
-    pub fn new(unit: ContentId, time: f32, requirements: Vec<PayloadStack>) -> Self {
+    pub fn new(unit: ContentRef, time: f32, requirements: Vec<PayloadStack>) -> Self {
         Self {
             unit,
             time,
@@ -40,16 +40,18 @@ impl AssemblerUnitPlan {
 pub struct UnitAssembler {
     pub payload: PayloadBlock,
     pub area_size: i32,
-    pub drone_type: ContentId,
+    pub drone_type: ContentRef,
     pub drones_created: i32,
     pub drone_construct_time: f32,
     pub capacities: Vec<i32>,
     pub plans: Vec<AssemblerUnitPlan>,
+    pub cons_payload: Option<crate::world::consumers::ConsumerRef>,
+    pub cons_item: Option<crate::world::consumers::ConsumerRef>,
     pub create_sound: String,
     pub create_sound_volume: f32,
 }
 impl UnitAssembler {
-    pub fn new(block: &mut Block) -> Self {
+    pub fn new(block: &mut Block, drone_type: ContentRef) -> Self {
         let payload = PayloadBlock::new(block);
         block.update = true;
         block.solid = true;
@@ -70,11 +72,13 @@ impl UnitAssembler {
         Self {
             payload,
             area_size: 11,
-            drone_type: crate::content::UnitTypes::ASSEMBLY_DRONE,
+            drone_type,
             drones_created: 4,
             drone_construct_time: 240.0,
             capacities: Vec::new(),
             plans: Vec::with_capacity(4),
+            cons_payload: None,
+            cons_item: None,
             create_sound: "unitCreateBig".into(),
             create_sound_volume: 1.0,
         }
@@ -161,8 +165,9 @@ impl UnitAssembler {
             block.size as f32 * TILE_SIZE
                 + (self.area_size + 1) as f32 * TILE_SIZE * 2.0,
         );
-        block.has_consumers = true;
-        block.has_liquids = true;
+        self.cons_payload = Some(block.add_consumer(Consumer::PayloadDynamic(crate::world::consumers::ConsumePayloadDynamic::building())));
+        self.cons_item = Some(block.add_consumer(Consumer::ItemDynamic(crate::world::consumers::ConsumeItemDynamic::building())));
+        block.add_consumer(Consumer::LiquidsDynamic(crate::world::consumers::ConsumeLiquidsDynamic::building()));
     }
     pub fn check_content_array_capacity(&mut self, items: usize) {
         self.capacities.resize(items, 0);
@@ -189,10 +194,8 @@ impl UnitAssembler {
     pub fn maximum_accepted(&self, item: ContentId, team: TeamId, rules: &Rules) -> i32 {
         (self.capacities[item as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
     }
-    pub fn consumption_inputs(&self, state: &UnitAssemblerBuild, rules: &Rules, team: TeamId) -> crate::world::consumers::ConsumptionInputs {
-        let plan = state.plan(self);
-        crate::world::consumers::ConsumptionInputs { items: Some(plan.item_req.clone()), liquids: Some(plan.liquid_req.clone()), multiplier: Some(rules.unit_cost(team)) }
-    }
+
+
 }
 
 pub struct UnitAssemblerBuild {
@@ -256,38 +259,35 @@ impl UnitAssemblerBuild {
         }
         self.current_tier = max;
     }
-    pub fn payload_efficiency(&self, config: &UnitAssembler, team: TeamId, rules: &Rules) -> f32 {
-        if self.plan(config).requirements.borrow().iter().all(|stack| {
-            let stack = stack.borrow();
-            self.blocks.get(&stack.item)
-                >= (stack.amount as f32 * rules.unit_cost(team) + 0.5).floor() as i32
-        }) {
-            1.0
-        } else {
-            0.0
-        }
-    }
     pub fn should_consume(
         &self,
-        config: &UnitAssembler,
+        definition: &crate::world::Definition<PayloadDefinition>,
+        world: &World,
+        payload_state: &crate::world::blocks::payloads::PayloadState,
         building: &Building,
         units: &UnitWorld,
         game: &GameState,
     ) -> bool {
-        let plan = self.plan(config);
-        let cost = game.rules.unit_cost(building.team);
-        building.enabled
-            && !self.was_occupied
-            && units.can_create_payload_unit(game, building.team, plan.unit)
-            && plan.requirements.borrow().iter().all(|stack| {
-            let stack = stack.borrow();
-                self.blocks.get(&stack.item) >= (stack.amount as f32 * cost + 0.5).floor() as i32
-            })
-            && plan.item_req.borrow().iter().all(|stack| {
-                let stack = stack.borrow();
-                building.items.as_ref().unwrap().get(stack.item)
-                    >= (stack.amount as f32 * cost + 0.5).floor() as i32
-            })
+        if !building.enabled || self.was_occupied { return false; }
+        let unit = {
+            let definition = definition.borrow();
+            let PayloadDefinition::Units(super::UnitDefinition::Assembler(config)) = &*definition else { unreachable!() };
+            self.plan(config).unit.clone()
+        };
+        if !units.can_create_payload_unit_ref(game, building.team, &unit) { return false; }
+        let inputs = crate::world::consumers::ConsumptionInputs::for_payload(definition, payload_state, &world.blocks, &game.rules);
+        let payload = {
+            let definition = definition.borrow();
+            let PayloadDefinition::Units(super::UnitDefinition::Assembler(config)) = &*definition else { unreachable!() };
+            config.cons_payload.as_ref().unwrap().clone()
+        };
+        if payload.requirement_efficiency(building, &inputs) <= 0.0 { return false; }
+        let items = {
+            let definition = definition.borrow();
+            let PayloadDefinition::Units(super::UnitDefinition::Assembler(config)) = &*definition else { unreachable!() };
+            config.cons_item.as_ref().unwrap().clone()
+        };
+        items.requirement_efficiency(building, &inputs) > 0.0
             && game.tick >= f64::from(game.rules.unit_activation_delay(building.team))
     }
     pub fn accept_content(
@@ -352,7 +352,8 @@ impl UnitAssemblerBuild {
         same: bool,
         detached: Option<&crate::entities::Unit>,
     ) -> bool {
-        let output = units.unit_type(self.plan(config).unit);
+        let output_ref = &self.plan(config).unit;
+        let output = units.resolve_unit_type(output_ref);
         let spawn = config.spawn_position(world.resolve_block(&building.block), building);
         if !output.flying {
             let size = output.hit_size;
@@ -371,9 +372,9 @@ impl UnitAssemblerBuild {
             .iter()
             .any(|reference| {
                 let unit = units.resolve_ref(world, reference, detached);
-                (!same || unit.type_id != output.id)
+                (!same || unit.type_ref() != output_ref)
                     && !unit.spawned_by_core
-                    && ((units.unit_type(unit.type_id).allow_leg_step && output.allow_leg_step)
+                    && ((units.resolve_unit_type(unit.type_ref()).allow_leg_step && output.allow_leg_step)
                         || (output.flying && unit.is_flying())
                         || (!output.flying && unit.is_grounded()))
                     && unit.hitbox.hitbox_tile(unit.x, unit.y).overlaps(rect)
@@ -423,7 +424,7 @@ impl UnitAssemblerBuild {
 }
 pub fn payload_key(payload: &Payload) -> PayloadContent {
     match payload {
-        Payload::Unit(unit) => PayloadContent::Unit(unit.unit.type_id),
+        Payload::Unit(unit) => PayloadContent::Unit(unit.unit.type_ref().clone()),
         Payload::Build(building) => PayloadContent::Block(building.build.block.clone()),
     }
 }

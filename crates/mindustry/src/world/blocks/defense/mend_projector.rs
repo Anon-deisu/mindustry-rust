@@ -65,7 +65,7 @@ impl MendProjector {
 }
 
 pub trait MendContext {
-    fn check_suppression(&mut self, building: &Building) -> bool;
+    fn check_suppression(&mut self, building: &Building, delta: f32) -> bool;
     fn timer(&mut self, building: &mut Building, timer: i32, interval: f32) -> bool;
     fn time(&self) -> f32;
     fn consume(&mut self, building: &mut Building);
@@ -111,7 +111,7 @@ impl MendBuild {
         delta: f32,
         context: &mut impl MendContext,
     ) {
-        let can_heal = !context.check_suppression(&self.base);
+        let can_heal = !context.check_suppression(&self.base, delta);
         self.smooth_efficiency =
             lerp_delta(self.smooth_efficiency, self.base.efficiency, 0.08, delta);
         self.heat = lerp_delta(

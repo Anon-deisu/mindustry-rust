@@ -7,7 +7,7 @@ use crate::{ContentId, ctype::{ContentKey, ContentRef, ContentType}};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PayloadContent {
     Block(ContentRef),
-    Unit(ContentId),
+    Unit(ContentRef),
     /// Non-Block content retains its existing loader-key representation.
     Other(ContentKey),
 }
@@ -25,7 +25,7 @@ impl PayloadContent {
     pub fn wire_id(&self) -> ContentId {
         match self {
             Self::Block(reference) => reference.id(),
-            Self::Unit(id) => *id,
+            Self::Unit(reference) => reference.id(),
             Self::Other(key) => key.id,
         }
     }

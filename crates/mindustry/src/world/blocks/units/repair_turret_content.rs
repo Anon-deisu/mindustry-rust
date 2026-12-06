@@ -4,7 +4,7 @@ use crate::{
     type_::Liquid,
     world::{
         Block, TILE_SIZE,
-        consumers::{ConsumeCoolant, ConsumePower, Consumer},
+        consumers::{ConsumeCoolant, ConsumePowerCondition, Consumer},
         meta::{Stat, StatUnit, StatValue, Stats},
     },
 };
@@ -18,13 +18,7 @@ impl RepairTurret {
             block.add_consumer(Consumer::Coolant(coolant));
         }
 
-        // RepairPointBuild's target predicate is evaluated by the real power
-        // request dispatch; the consumer stores the original configured usage.
-        block.add_consumer(Consumer::Power(ConsumePower::new(
-            self.power_use,
-            0.0,
-            false,
-        )));
+        block.add_consumer(Consumer::PowerCondition(ConsumePowerCondition::has_target(self.power_use)));
         block.clip_size = block
             .clip_size
             .max(block.size as f32 * TILE_SIZE + (self.repair_radius + TILE_SIZE) * 2.0);

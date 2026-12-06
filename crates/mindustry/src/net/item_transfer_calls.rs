@@ -33,7 +33,7 @@ fn take_body(
     // The Java body does not add an item-null check to takeItems.
     let item = item.unwrap();
     let target = units.resolve_ref(world, to, detached.as_deref());
-    let definition = units.unit_type_ref(target.type_id);
+    let definition = units.resolve_unit_type(target.type_ref());
     let amount = target.max_accepted(item, &definition).min(amount);
     let removed = stack_refs::remove_stack_ref(
         world,
@@ -48,9 +48,9 @@ fn take_body(
     if removed == 0 {
         return;
     }
-    units
-        .resolve_ref_mut(world, to, detached.as_deref_mut())
-        .add_item(item, removed, &definition);
+    units.with_unit_type_mut(world, to, detached.as_deref_mut(), |target, definition| {
+        target.add_item(item, removed, definition);
+    });
     for index in 0..(removed / 3).clamp(1, 8) {
         world.timers.run(
             index as f32 * 3.0,

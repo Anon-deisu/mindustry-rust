@@ -63,6 +63,7 @@ impl LAssembler {
         text: &str,
         privileged: bool,
         globals: &GlobalVars,
+        allow_logic_data: bool,
     ) -> Result<Self, AssembleError> {
         let mut parser = LParser::new(text, privileged);
         parser.status_names = globals
@@ -73,6 +74,10 @@ impl LAssembler {
         let statements = parser.parse()?;
         let mut assembler = Self::new(privileged, globals);
         for statement in statements {
+            // ClientDataStatement.build returns null before creating its variables.
+            if statement.opcode == "clientdata" && !allow_logic_data {
+                continue;
+            }
             let instruction = assembler.build(&statement)?;
             assembler.instructions.push(instruction);
         }
@@ -221,6 +226,83 @@ impl LAssembler {
                 rule: super::LogicRule::from_name(&f[0]).unwrap(),
                 value: self.var(&f[1]),
                 params: std::array::from_fn(|index| self.var(&f[index + 2])),
+            },
+            "query" => LInstruction::Query {
+                shape: super::QueryShape::from_name(&f[0]).unwrap(),
+                kind: super::QueryType::from_name(&f[1]).unwrap(),
+                team: self.var(&f[2]),
+                x: self.var(&f[3]),
+                y: self.var(&f[4]),
+                width: self.var(&f[5]),
+                height: self.var(&f[6]),
+            },
+            "setprop" => LInstruction::SetProp {
+                property: self.var(&f[0]),
+                of: self.var(&f[1]),
+                value: self.var(&f[2]),
+            },
+            "bullet" => LInstruction::SpawnBullet {
+                result: self.var(&f[0]),
+                from: self.var(&f[1]),
+                weapon: self.var(&f[2]),
+                x: self.var(&f[3]),
+                y: self.var(&f[4]),
+                rotation: self.var(&f[5]),
+                team: self.var(&f[6]),
+                owner: self.var(&f[7]),
+                damage: self.var(&f[8]),
+                velocity_scl: self.var(&f[9]),
+                life_scl: self.var(&f[10]),
+                aim_x: self.var(&f[11]),
+                aim_y: self.var(&f[12]),
+            },
+            "weathersense" => LInstruction::WeatherSense {
+                weather: self.var(&f[1]),
+                result: self.var(&f[0]),
+            },
+            "weatherset" => LInstruction::WeatherSet {
+                weather: self.var(&f[0]),
+                state: self.var(&f[1]),
+            },
+            "sync" => LInstruction::Sync {
+                variable: self.var(&f[0]),
+            },
+            "clientdata" => LInstruction::ClientData {
+                channel: self.var(&f[0]),
+                value: self.var(&f[1]),
+                reliable: self.var(&f[2]),
+            },
+            "playsound" => LInstruction::PlaySound {
+                positional: f[0] == "true",
+                id: self.var(&f[1]),
+                volume: self.var(&f[2]),
+                pitch: self.var(&f[3]),
+                pan: self.var(&f[4]),
+                x: self.var(&f[5]),
+                y: self.var(&f[6]),
+                limit: self.var(&f[7]),
+            },
+            "playmusic" => LInstruction::PlayMusic {
+                name: self.var(&f[0]),
+                interrupt: self.var(&f[1]),
+            },
+            "message" => LInstruction::Message {
+                kind: super::MessageType::from_name(&f[0]).unwrap(),
+                duration: self.var(&f[1]),
+                success: self.var(&f[2]),
+            },
+            "localeprint" => LInstruction::LocalePrint { name: self.var(&f[0]) },
+            "setmarker" => LInstruction::SetMarker {
+                kind: super::LMarkerControl::from_name(&f[0]).unwrap(),
+                id: self.var(&f[1]),
+                params: std::array::from_fn(|index| self.var(&f[index + 2])),
+            },
+            "makemarker" => LInstruction::MakeMarker {
+                kind: f[0].clone(),
+                id: self.var(&f[1]),
+                x: self.var(&f[2]),
+                y: self.var(&f[3]),
+                replace: self.var(&f[4]),
             },
             "fetch" => LInstruction::Fetch {
                 kind: super::FetchType::from_name(&f[0]).unwrap(),

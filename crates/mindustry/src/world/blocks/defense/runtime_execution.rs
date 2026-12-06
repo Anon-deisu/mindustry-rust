@@ -416,6 +416,7 @@ impl DefenseRuntime {
         let mut events = Vec::new();
         let mut context = RuntimeContext {
             world,
+            units,
             frame,
             events: &mut events,
         };
@@ -425,12 +426,12 @@ impl DefenseRuntime {
             (ExecutionKind::RepairTurret, DefenseState::RepairTurret(state)) => {
                 let mut building = building;
                 state.update_tile(&mut building, context.world,
-                    &mut crate::entities::UnitCombatAccess::new(units), delta, None);
+                    &mut crate::entities::UnitCombatAccess::new(context.units), delta, None);
                 building
             }
             (ExecutionKind::RepairTower, DefenseState::RepairTower(state)) => {
                 state.update_tile(&building, context.world,
-                    &mut crate::entities::UnitCombatAccess::new(units), context.frame, delta, None);
+                    &mut crate::entities::UnitCombatAccess::new(context.units), context.frame, delta, None);
                 building
             }
             (ExecutionKind::Door, DefenseState::Door(_)) => building,
@@ -439,7 +440,7 @@ impl DefenseRuntime {
                 let mut core = super::block_unit_world::BlockUnitWorldContext {
                     world: context.world,
                     combat,
-                    units,
+                    units: context.units,
                     frame: context.frame,
                 };
                 let mut leaf = super::door_context::AutoDoorRuntimeContext { core: &mut core };
@@ -460,7 +461,7 @@ impl DefenseRuntime {
                 let mut core = super::block_unit_world::BlockUnitWorldContext {
                     world: context.world,
                     combat,
-                    units,
+                    units: context.units,
                     frame: context.frame,
                 };
                 let mut leaf = super::leaf_context::LeafRuntimeContext {
@@ -474,7 +475,7 @@ impl DefenseRuntime {
                 let mut core = super::block_unit_world::BlockUnitWorldContext {
                     world: context.world,
                     combat,
-                    units,
+                    units: context.units,
                     frame: context.frame,
                 };
                 let mut leaf = super::leaf_context::LeafRuntimeContext {
@@ -489,7 +490,7 @@ impl DefenseRuntime {
                 let mut core = super::block_unit_world::BlockUnitWorldContext {
                     world: context.world,
                     combat,
-                    units,
+                    units: context.units,
                     frame: context.frame,
                 };
                 let mut leaf = super::leaf_context::LeafRuntimeContext {
@@ -505,7 +506,7 @@ impl DefenseRuntime {
                 let mut core = super::block_unit_world::BlockUnitWorldContext {
                     world: context.world,
                     combat,
-                    units,
+                    units: context.units,
                     frame: context.frame,
                 };
                 let mut leaf = super::leaf_context::LeafRuntimeContext {
@@ -526,7 +527,7 @@ impl DefenseRuntime {
                 let mut core = super::block_unit_world::BlockUnitWorldContext {
                     world: context.world,
                     combat,
-                    units,
+                    units: context.units,
                     frame: context.frame,
                 };
                 let mut leaf = super::leaf_context::LeafRuntimeContext {
@@ -665,7 +666,6 @@ impl DefenseRuntime {
                 let mut force_context = ForceRuntimeContext {
                     common: &mut context,
                     combat,
-                    units,
                     config: &config,
                     delta,
                 };

@@ -30,10 +30,11 @@ impl ContentParser {
     pub fn read_effect(
         value: &Jval,
         effects: &mut crate::entities::effect::EffectSystem,
+        sounds: &super::declared_assets::EffectSoundContext<'_>,
         warnings: &mut Vec<String>,
         allow_class_resolution: bool,
     ) -> Result<String, String> {
-        super::effect_content::read(value, effects, warnings, allow_class_resolution)
+        super::effect_content::read(value, effects, sounds, warnings, allow_class_resolution)
     }
 
     pub fn declare(
@@ -124,6 +125,15 @@ impl ContentParser {
                 world.liquids.push(value);
                 asset.content = Some(PatchTarget::Other(ContentKey { content_type: ContentType::Liquid, id }));
             }
+            ContentType::Team => {
+                let team = read_team_field(&mut fields)?;
+                let id = registry.register(ContentType::Team, name).map_err(|error| error.to_string())?;
+                let mut entry = crate::type_::TeamEntry::new(id, name, team);
+                metadata(&mut entry.unlockable, asset, origin, &mut fields)?;
+                let reference = world.team_entries.declare(entry);
+                registry.bind_team_entry(reference.clone());
+                asset.content = Some(PatchTarget::TeamEntry(reference));
+            }
             ContentType::Status => {
                 let units = units.ok_or("New StatusEffect requires the canonical UnitWorld")?;
                 let id = registry
@@ -178,11 +188,18 @@ impl ContentParser {
             else {
                 return Err("Content must be a JSON object".into());
             };
+            if content_type == ContentType::Team {
+                // The source validates/removes team before locate(), even for patches;
+                // an existing TeamEntry retains its original final Team.
+                read_team_field(&mut fields)?;
+            }
             let key = ContentKey { content_type, id };
-            let target = if content_type == ContentType::Block {
-                PatchTarget::Block(registry.block_reference(id))
-            } else {
-                PatchTarget::Other(key)
+            let target = match content_type {
+                ContentType::Block => PatchTarget::Block(registry.block_reference(id)),
+                ContentType::Weather => PatchTarget::Weather(registry.weather_reference(id)),
+                ContentType::Team => PatchTarget::TeamEntry(registry.team_entry_reference(id)),
+                ContentType::Unit => PatchTarget::Unit(registry.unit_reference(id)),
+                _ => PatchTarget::Other(key),
             };
             let value = unlockable_mut(world, units, &target)?;
             // Replacements preserve the definition's original mod ownership.
@@ -242,6 +259,7 @@ impl ContentParser {
         else {
             return Err("Content must be a JSON object".into());
         };
+        if content_type == ContentType::Team { required_team(&fields)?; }
         let block = content_type == ContentType::Block;
         let existing_block_reference = if block {
             existing.map(|id| registry.block_reference(id))
@@ -325,9 +343,20 @@ impl ContentParser {
             PatchTarget::Block(reference) => {
                 super::block_content_fields::read_fields(world, reference, fields, registry, assets)
             }
-            PatchTarget::Other(key) => {
+            PatchTarget::Unit(reference) => {
+                let units = units.ok_or("Missing unit owner")?;
                 let mut warnings = Vec::new();
-                Self::read_fields(definition_mut(world, units, *key)?, fields, registry, assets, &mut warnings)?;
+                Self::read_fields(units.resolve_unit_type_mut(reference), fields, registry, assets, &mut warnings)?;
+                Ok(warnings)
+            }
+            PatchTarget::TeamEntry(reference) => {
+                let mut warnings = Vec::new();
+                Self::read_fields(world.team_entries.resolve_mut(reference), fields, registry, assets, &mut warnings)?;
+                Ok(warnings)
+            }
+            target => {
+                let mut warnings = Vec::new();
+                Self::read_fields(definition_mut(world, units, target.key())?, fields, registry, assets, &mut warnings)?;
                 Ok(warnings)
             }
         }
@@ -392,7 +421,9 @@ pub(crate) fn unlockable_mut<'a>(
 ) -> Result<&'a mut UnlockableContent, String> {
     let key = match target {
         PatchTarget::Block(reference) => return Ok(&mut world.resolve_block_mut(reference).content),
-        PatchTarget::Other(key) => *key,
+        PatchTarget::Unit(reference) => return Ok(&mut units.ok_or("Missing unit owner")?.resolve_unit_type_mut(reference).unlockable),
+        PatchTarget::TeamEntry(reference) => return Ok(&mut world.team_entries.resolve_mut(reference).unlockable),
+        target => target.key(),
     };
     Ok(match key.content_type {
         ContentType::Item => &mut world.items[key.id as usize].unlockable,
@@ -473,13 +504,15 @@ pub(crate) fn initialize_init(
                 block.initialize_content(&world.items, &world.liquids, false);
                 if config.elevation < 0.0 { config.elevation = block.size as f32 / 2.0; }
                 let units = units.unwrap();
-                let unit = std::sync::Arc::get_mut(units.unit_types.get_mut(&config.unit_type.unwrap()).unwrap()).unwrap();
+                let unit = units.resolve_unit_type_mut(config.unit_type.as_ref().unwrap());
                 config.after_patch(unit);
                 return Ok(());
             }
             return super::block_content_init::initialize(world, reference);
         }
-        PatchTarget::Other(key) => *key,
+        PatchTarget::Unit(reference) => reference.key(),
+        PatchTarget::TeamEntry(_) => return Ok(()),
+        target => target.key(),
     };
     match key.content_type {
         ContentType::Item => {},
@@ -519,4 +552,16 @@ pub(crate) fn initialize_init(
         _ => return Err("Unimplemented initialization for this content type".into()),
     }
     Ok(())
+}
+
+// ContentParser's Team class parser validates before reserving a content ordinal.
+fn read_team_field(fields: &mut Vec<(String, Jval)>) -> Result<crate::TeamId, String> {
+    let index = fields.iter().position(|(name, _)| name == "team").ok_or("Team field missing.")?;
+    let team = required_team(fields)?;
+    fields.remove(index);
+    Ok(team)
+}
+fn required_team(fields: &[(String, Jval)]) -> Result<crate::TeamId, String> {
+    let value = &fields.iter().find(|(name, _)| name == "team").ok_or("Team field missing.")?.1;
+    super::patch_fields::parse_team(value)
 }

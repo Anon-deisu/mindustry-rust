@@ -1,9 +1,27 @@
 // Source: core/src/mindustry/mod/ContentParser.java (classParsers/internalRead)
-use super::patch_fields::{Field, array};
+use super::patch_fields::{Field, Stored, array};
 use crate::{content::ContentRegistry, io::json_reader::Jval};
 use std::collections::HashSet;
 
-pub type EffectReader<'a> = dyn Fn(&Jval, &mut Vec<String>) -> Result<String, String> + 'a;
+pub type EffectReader<'a> = dyn Fn(&Jval, &EffectSoundContext<'_>, &mut Vec<String>) -> Result<String, String> + 'a;
+
+/// A nested Effect constructor reads Sound fields at the same assignment site
+/// as every other declared asset, using the same Sound object graph.
+pub struct EffectSoundContext<'a> {
+    pub sounds: &'a super::declared_sounds::DeclaredSounds,
+    pub headless: bool,
+    pub allow_asset_loading: bool,
+    pub loaded_sounds: &'a HashSet<String>,
+}
+
+impl EffectSoundContext<'_> {
+    pub(crate) fn read(&self, value: &Jval, warnings: &mut Vec<String>) -> Result<crate::audio::SoundId, String> {
+        let binding = self.sounds.read(
+            value, self.headless, self.allow_asset_loading, self.loaded_sounds, warnings,
+        )?;
+        Ok(self.sounds.reference(&binding))
+    }
+}
 
 /// Parser services borrow the actual effect owner and share the application's
 /// sound declarations. Nested reflected constructors use the same reader.
@@ -16,6 +34,16 @@ pub struct DeclaredReadAssets<'a> {
 }
 
 impl DeclaredReadAssets<'_> {
+    fn read_effect(&self, value: &Jval, warnings: &mut Vec<String>) -> Result<String, String> {
+        let context = EffectSoundContext {
+            sounds: self.sounds,
+            headless: self.headless,
+            allow_asset_loading: self.allow_asset_loading,
+            loaded_sounds: self.loaded_sounds,
+        };
+        (self.effect)(value, &context, warnings)
+    }
+
     pub(crate) fn assign(
         &mut self,
         field: Field<'_>,
@@ -24,11 +52,36 @@ impl DeclaredReadAssets<'_> {
         warnings: &mut Vec<String>,
     ) -> Result<(), String> {
         match field {
-            Field::EffectName(target) => *target = (self.effect)(value, warnings)?,
+            Field::Shared(reference) => {
+                enum Read { Effect, OptionalEffect, Sound, SoundChoice, DestroySound, Weapon, Plain }
+                let reader = reference.with_field(|field| Ok(match field {
+                    Field::EffectName(_) => Read::Effect,
+                    Field::OptionalEffectName(_) => Read::OptionalEffect,
+                    Field::SoundName(_) => Read::Sound,
+                    Field::SoundChoice(_) => Read::SoundChoice,
+                    Field::BlockDestroySound(..) => Read::DestroySound,
+                    Field::WeaponRef(_) => Read::Weapon,
+                    _ => Read::Plain,
+                }))?;
+                let parsed = match reader {
+                    Read::Effect => Stored::Text(self.read_effect(value, warnings)?),
+                    Read::OptionalEffect => Stored::OptionalText(Some(self.read_effect(value, warnings)?)),
+                    Read::Sound => Stored::Text(self.sounds.read(value, self.headless, self.allow_asset_loading, self.loaded_sounds, warnings)?),
+                    Read::SoundChoice => Stored::SoundChoice(crate::audio::SoundChoice::Named(self.sounds.read(value, self.headless, self.allow_asset_loading, self.loaded_sounds, warnings)?)),
+                    Read::DestroySound => Stored::BlockDestroySound(self.sounds.read(value, self.headless, self.allow_asset_loading, self.loaded_sounds, warnings)?, Vec::new().into()),
+                    Read::Weapon => Stored::WeaponRef(super::patch_fields::weapon_with_assets(value, registry, self, warnings)?),
+                    Read::Plain => return reference.with_field(|field| self.assign(field, value, registry, warnings)),
+                };
+                reference.with_field(|field| field.restore(parsed, registry))?;
+            }
+            Field::WeaponRef(target) => {
+                *target = super::patch_fields::weapon_with_assets(value, registry, self, warnings)?;
+            }
+            Field::EffectName(target) => *target = self.read_effect(value, warnings)?,
             Field::OptionalEffectName(target) => {
                 // ContentParser invokes the class parser before Json's nullable
                 // value handling; an explicit null is not a missing property.
-                *target = Some((self.effect)(value, warnings)?);
+                *target = Some(self.read_effect(value, warnings)?);
             }
             Field::SoundName(target) => {
                 *target = self.sounds.read(value, self.headless, self.allow_asset_loading, self.loaded_sounds, warnings)?;
@@ -69,6 +122,7 @@ impl DeclaredReadAssets<'_> {
         warnings: &mut Vec<String>,
     ) -> Result<(), String> {
         match field {
+            Field::Shared(reference) => reference.with_field(|field| self.append(field, value, registry, bullets, warnings)),
             Field::Weapons(target) => {
                 let values = match value {
                     Jval::Array(values) => values.as_slice(),

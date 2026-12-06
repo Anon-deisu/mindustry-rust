@@ -15,6 +15,7 @@ const SEQUENCE: u8 = 2;
 const DATA: u8 = 3;
 const RADAR: u8 = 4;
 const UNIT_LOCATE: u8 = 5;
+const OBJECT_ARRAY: u8 = 16;
 
 pub(crate) fn scan_logic(graph: &mut Graph, owner: Node, state: &LogicState) {
     match state {
@@ -31,7 +32,11 @@ pub(crate) fn scan_logic(graph: &mut Graph, owner: Node, state: &LogicState) {
                     scan_variable(graph, owner, variable);
                 }
             }
-            // pending_load stores TypeIO wire values, not resolved object handles.
+            if let Some(pending) = &processor.pending_load {
+                for (_, value) in &pending.variables {
+                    scan_saved_value(graph, owner, value);
+                }
+            }
         }
         LogicState::Memory(memory) => {
             for value in &memory.memory {
@@ -40,12 +45,25 @@ pub(crate) fn scan_logic(graph: &mut Graph, owner: Node, state: &LogicState) {
                     MemoryValue::Number(_) | MemoryValue::Object(None) => {}
                 }
             }
+            for (_, value) in &memory.pending_load {
+                scan_saved_value(graph, owner, value);
+            }
         }
         LogicState::Display(display) => graph.building(owner, &display.root),
         LogicState::TileableDisplay(display) => graph.building(owner, &display.display.root),
         LogicState::Canvas(_)
         | LogicState::Light(_)
         | LogicState::Message(_) => {}
+    }
+}
+
+fn scan_saved_value(
+    graph: &mut Graph,
+    owner: Node,
+    value: &crate::logic::value_io::SavedValue,
+) {
+    if let crate::logic::value_io::SavedValue::Object(object) = value {
+        super::retained_objects::scan_saved_type_io_object(graph, owner, object);
     }
 }
 
@@ -90,16 +108,29 @@ fn scan_variable(graph: &mut Graph, owner: Node, variable: &VarRef) {
 pub(crate) fn scan_object(graph: &mut Graph, owner: Node, object: &LogicObject) {
     match object {
         LogicObject::Block(reference) => graph.block(owner, reference),
+        LogicObject::UnitType(reference) => graph.unit_type(owner, reference),
+        LogicObject::TeamEntry(reference) => graph.team_entry(owner, reference),
         LogicObject::Building(reference) => graph.building(owner, reference),
         LogicObject::Unit(reference) => graph.unit(owner, reference),
         LogicObject::Sequence(sequence) => {
             let node = Node::Shared(SEQUENCE, Rc::as_ptr(sequence) as usize);
             if graph.shared(owner, node, Rc::strong_count(sequence)) {
-                for object in sequence.items.iter().flatten() {
+                for object in sequence.items.borrow().iter().flatten() {
                     scan_object(graph, node, object);
                 }
             }
         }
+        LogicObject::Array(array) => {
+            let node = Node::Shared(OBJECT_ARRAY, Rc::as_ptr(array) as usize);
+            if graph.shared(owner, node, Rc::strong_count(array)) {
+                for object in array.items.borrow().iter().flatten() {
+                    scan_object(graph, node, object);
+                }
+            }
+        }
+        // The actual EntityHandle keeps its Bullet allocation in CombatWorld
+        // live/retired/pool/overflow storage. It is not a Unit/Building edge.
+        LogicObject::Bullet(_) => {}
         LogicObject::Data(data) => {
             let node = Node::Shared(DATA, Rc::as_ptr(data) as usize);
             if graph.shared(owner, node, Rc::strong_count(data)) {
@@ -108,12 +139,13 @@ pub(crate) fn scan_object(graph: &mut Graph, owner: Node, object: &LogicObject) 
         }
         // The remaining scalar/value objects contain no retained entity handle.
         // Boxed Data keeps nested BuildingBox positions; its Block handles are scanned above.
-        LogicObject::String(_)
+        // Weather content is held by its canonical content store and has no entity edges.
+        LogicObject::Weather(_)
+        | LogicObject::String(_)
         | LogicObject::Team(_)
         | LogicObject::Content { .. }
         | LogicObject::Access(_)
-        | LogicObject::Boolean(_)
-        | LogicObject::Object(_) => {}
+        | LogicObject::Boolean(_) => {}
     }
 }
 
@@ -129,6 +161,65 @@ fn scan_instruction(graph: &mut Graph, owner: Node, instruction: &LInstruction) 
         LInstruction::SetRule { rule: _, value, params } => {
             scan_variable(graph, owner, value);
             scan_variables(graph, owner, params);
+        }
+        LInstruction::Query { shape: _, kind: _, team, x, y, width, height } => {
+            for variable in [team, x, y, width, height] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::SetProp { property, of, value } => {
+            for variable in [property, of, value] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::SpawnBullet {
+            result, from, weapon, x, y, rotation, team, owner: bullet_owner, damage,
+            velocity_scl, life_scl, aim_x, aim_y,
+        } => {
+            for variable in [
+                result, from, weapon, x, y, rotation, team, bullet_owner, damage,
+                velocity_scl, life_scl, aim_x, aim_y,
+            ] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::WeatherSense { result, weather } => {
+            scan_variable(graph, owner, result);
+            scan_variable(graph, owner, weather);
+        }
+        LInstruction::WeatherSet { weather, state } => {
+            scan_variable(graph, owner, weather);
+            scan_variable(graph, owner, state);
+        }
+        LInstruction::Sync { variable } => scan_variable(graph, owner, variable),
+        LInstruction::ClientData { channel, value, reliable } => {
+            for variable in [channel, value, reliable] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::PlaySound { positional: _, id, volume, pitch, pan, x, y, limit } => {
+            for variable in [id, volume, pitch, pan, x, y, limit] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::PlayMusic { name, interrupt } => {
+            for variable in [name, interrupt] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::Message { duration, success, .. } => {
+            scan_variable(graph, owner, duration);
+            scan_variable(graph, owner, success);
+        }
+        LInstruction::LocalePrint { name } => scan_variable(graph, owner, name),
+        LInstruction::SetMarker { id, params, .. } => {
+            scan_variable(graph, owner, id);
+            scan_variables(graph, owner, params);
+        }
+        LInstruction::MakeMarker { id, x, y, replace, .. } => {
+            for variable in [id, x, y, replace] {
+                scan_variable(graph, owner, variable);
+            }
         }
         LInstruction::Effect {
             effect: _,

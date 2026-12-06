@@ -210,7 +210,7 @@ impl BuildingCacheCapture {
             }
         }
         let count = self.vertices.len() / SPRITE_BYTES * 6 - first_index;
-        if let Some(last) = self.runs.last_mut().filter(|last| last.texture.id == texture.id) {
+        if let Some(last) = self.runs.last_mut().filter(|last| last.texture.allocation == texture.allocation) {
             last.count += count;
         } else {
             self.runs.push(TextureRun { texture, first_index, count });

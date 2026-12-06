@@ -54,12 +54,20 @@ fn read_build_turret(
     units: &mut crate::entities::UnitWorld,
     header: &super::save_version::ContentHeader,
     registry: &crate::content::ContentRegistry,
+    lifecycle: &dyn super::entity_save::EntityReadLifecycle,
+    weathers: &[crate::type_::Weather],
 ) -> io::Result<()> {
     let id = units.block_units.iter()
         .find_map(|(&id, proxy)| (proxy.unit.reference == state.unit).then_some(id)).unwrap();
     let mut proxy = units.block_units.remove(&id).unwrap();
     let result = state.read_state(input, &mut proxy.unit, |input| {
-        super::type_io::read_plans(&mut Reads::new(input), world, units, header, registry)
+        super::type_io::read_plans(
+            &mut Reads::new(input), world, units, header, registry,
+            &|key| lifecycle.tech_node(
+                &world.blocks, &world.team_entries, &world.items, &world.liquids,
+                units, weathers, key,
+            ),
+        )
     });
     units.block_units.insert(id, proxy);
     result
@@ -244,122 +252,148 @@ pub fn read_payload(
     input: &mut dyn Read,
     block_id: ContentId,
 ) -> io::Result<BuildPayload> {
-    let world = reader.world;
-    let block_reference = world.block_ref(block_id);
-    let block = world.resolve_block(&block_reference);
+    let block_reference = reader.world.block_ref(block_id);
     let mut input = Reads::new(input);
-    let graph_id = if block.has_power {
+    let graph_id = if reader.world.blocks.resolve(&block_reference).has_power {
         let graph = crate::world::blocks::power::PowerGraph::new();
         let id = graph.id();
         reader.power_graphs.push(graph);
         id
-    } else {
-        0
-    };
+    } else { 0 };
     let mut payload = BuildPayload::new(
-        block,
-        0,
-        (world.item_count, world.liquid_count),
-        graph_id,
-        world.empty_tile_ref(),
+        reader.world.blocks.resolve(&block_reference), 0,
+        (reader.world.item_count, reader.world.liquid_count),
+        graph_id, reader.world.empty_tile_ref(),
     );
-    payload.defense = world
-        .defense
-        .create_payload_state(&mut payload.build, block, reader.time, reader.random, reader.units, &world.declared_sounds)
-        .map(Box::new);
-    payload.logistics = world
-        .logistics
-        .create_payload_state(block, world.item_count, reader.random)
-        .map(Box::new);
+    payload.defense = reader.world.defense.create_payload_state(
+        &mut payload.build, reader.world.blocks.resolve(&block_reference),
+        reader.time, &mut reader.world.rng, reader.units, &reader.world.declared_sounds,
+    ).map(Box::new);
+    payload.logistics = reader.world.logistics.create_payload_state(
+        reader.world.blocks.resolve(&block_reference), reader.world.item_count, &mut reader.world.rng,
+    ).map(Box::new);
     let revision = input.read_i8()?;
+    let header = reader.header;
+    let registry = reader.registry;
     payload.build.read_base_mapped(
-        &mut input,
-        block,
-        (world.item_count, world.liquid_count),
-        |id| reader.map(ContentType::Item, id),
-        |id| reader.map(ContentType::Liquid, id),
+        &mut input, reader.world.blocks.resolve(&block_reference),
+        (reader.world.item_count, reader.world.liquid_count),
+        |id| header.map_id(registry, ContentType::Item, id),
+        |id| header.map_id(registry, ContentType::Liquid, id),
     )?;
     if let Some(state) = payload.logistics.as_mut() {
         state.read_saved(&mut input, revision as u8)?;
         state.remap_item_ids(|id| reader.map(ContentType::Item, id));
         state.remap_liquid_ids(|id| reader.map(ContentType::Liquid, id));
         state.after_saved_read(&mut payload.build);
-    } else if let Some(state) = world.production.read_payload_state(
-        &block_reference,
-        payload.build.tile,
-        &mut input,
-        revision,
+    } else if let Some(state) = reader.world.production.read_payload_state(
+        &block_reference, payload.build.tile, &mut input, revision,
     )? {
         payload.production = Some(Box::new(state));
-    } else {
-        let header = reader.header;
-        let registry = reader.registry;
-        if let Some(state) = payload.defense.as_mut() {
-            if let Some(crate::world::blocks::defense::runtime::DefenseState::BuildTurret(state)) = &mut state.defense {
-                read_build_turret(state, &mut input, world, reader.units, header, registry)?;
-            } else {
-                world.defense.read_payload_state_into(
-                    &block_reference,
-                    state,
-                    &mut input,
-                    revision,
-                    |id| header.map_id(registry, ContentType::Item, id),
-                    |kind, id| decode_payload_content(&world.blocks, header, registry, kind, id),
-                )?;
-            }
-        } else if let Some(state) = world.cargo.create_state(&block_reference) {
-            state
-                .borrow_mut()
-                .read(&mut input, &mut |id| reader.map(ContentType::Item, id))?;
-            world
-                .cargo
-                .register_state_ref(&payload.build.object_ref(), &state);
-            payload.cargo = Some(state);
-        } else if let Some(handle) = world
-            .processors
-            .definitions
-            .get(&block_reference.object_id())
-        {
-            let definition = handle.borrow();
-            let mut state = definition.new_saved_state(
-                payload.build.object_ref(),
-                block.privileged,
-                &world.processors.globals,
-            );
-            state.read_saved(&definition, block, &mut input, revision as u8)?;
-            payload.logic = Some(Box::new(state));
-        } else if block.subclass.as_deref() == Some("SwitchBlock") {
-            SwitchBlock::read_saved(&mut payload.build, &mut input, revision as u8)?;
-        } else if let Some(state) = world.payloads.read_payload_state(
-            &block_reference,
-            payload.build.rotation,
-            &mut input,
-            revision,
-            &mut |input| reader.read_payload(input),
-            &mut |kind, id| decode_payload_content(&world.blocks, header, registry, kind, id),
-        )? {
-            payload.payloads = Some(Box::new(state));
-        } else if let Some(legacy) = block.legacy.as_ref() {
-            legacy.read_saved(&mut input, revision as u8)?;
+    } else if let Some(state) = payload.defense.as_mut() {
+        if let Some(crate::world::blocks::defense::runtime::DefenseState::BuildTurret(state)) = &mut state.defense {
+            read_build_turret(
+                state, &mut input, reader.world, reader.units, header, registry,
+                &*reader.lifecycle, reader.weathers,
+            )?;
         } else {
-            no_subclass_state(block)?;
+            reader.world.defense.read_payload_state_into(
+                &block_reference, state, &mut input, revision,
+                |id| header.map_id(registry, ContentType::Item, id),
+                |kind, id| decode_payload_content(&reader.world.blocks, header, registry, kind, id),
+            )?;
         }
+    } else if let Some(state) = reader.world.cargo.create_state(&block_reference) {
+        state.borrow_mut().read(&mut input, &mut |id| reader.map(ContentType::Item, id))?;
+        reader.world.cargo.register_state_ref(&payload.build.object_ref(), &state);
+        payload.cargo = Some(state);
+    } else if let Some(handle) = reader.world.processors.definitions.get(&block_reference.object_id()) {
+        let definition = handle.borrow();
+        let block = reader.world.blocks.resolve(&block_reference);
+        let mut state = definition.new_saved_state(payload.build.object_ref(), block.privileged, &reader.world.processors.globals);
+        let blocks = &reader.world.blocks;
+        let team_entries = &reader.world.team_entries;
+        let items = &reader.world.items;
+        let liquids = &reader.world.liquids;
+        let units = &*reader.units;
+        let lifecycle = &*reader.lifecycle;
+        let weathers = reader.weathers;
+        state.read_saved(&definition, block, &mut input, revision as u8, &|key| {
+            let Some(id) = header.map_id(registry, key.content_type, key.id) else {
+                return Ok(None);
+            };
+            lifecycle.tech_node(
+                blocks, team_entries, items, liquids, units, weathers,
+                crate::ctype::ContentKey { id, ..key },
+            )
+        })?;
+        payload.logic = Some(Box::new(state));
+    } else if reader.world.blocks.resolve(&block_reference).subclass.as_deref() == Some("SwitchBlock") {
+        SwitchBlock::read_saved(&mut payload.build, &mut input, revision as u8)?;
+    } else if let Some(handle) = reader.world.payloads.definitions.get(&block_reference.object_id()).cloned() {
+        let state = reader.world.payloads.create_payload_state(&block_reference, payload.build.rotation).unwrap();
+        payload.payloads = Some(Box::new(crate::world::blocks::payloads::PayloadRuntime::read_payload_state_fields(
+            &handle, state, &mut input, revision, reader,
+        )?));
+    } else {
+        let block = reader.world.blocks.resolve(&block_reference);
+        if let Some(legacy) = block.legacy.as_ref() {
+            legacy.read_saved(&mut input, revision as u8)?;
+        } else { no_subclass_state(block)?; }
     }
     Ok(payload)
 }
 
 /// BuildingComp.readAll, shared by map loads and block network snapshots.
 /// The existing canonical building has already completed create/init/created.
+/// Reads fields into the same Building's actual payload-state owner. No state
+/// borrow spans nested Payload.read, which may synchronously move this receiver.
+struct LivePayloadStateReader<'reader, 'world> {
+    reader: &'reader mut EntityReader<'world>,
+    receiver: crate::world::BuildingRef,
+}
+impl crate::world::blocks::payloads::state_io::PayloadReadContext
+    for LivePayloadStateReader<'_, '_>
+{
+    fn read_payload(&mut self, input: &mut dyn Read) -> io::Result<Option<crate::world::blocks::payloads::Payload>> {
+        self.reader.read_payload(input)
+    }
+    fn map_content(&mut self, kind: ContentType, id: ContentId) -> Option<PayloadContent> {
+        decode_payload_content(&self.reader.world.blocks, self.reader.header, self.reader.registry, kind, id)
+    }
+}
+impl crate::world::blocks::payloads::state_io::PayloadStateReadContext
+    for LivePayloadStateReader<'_, '_>
+{
+    fn with_state<R>(
+        &mut self,
+        op: impl FnOnce(&mut crate::world::blocks::payloads::PayloadState) -> R,
+    ) -> R {
+        crate::world::building_ref::with_building_ref(
+            self.reader.world,
+            self.reader.units,
+            &self.receiver,
+            |target, world, _| match target {
+                crate::world::building_ref::BuildingRefTarget::Live(id) => {
+                    op(world.payloads.states.get_mut(&id).unwrap())
+                }
+                crate::world::building_ref::BuildingRefTarget::Payload(payload) => {
+                    op(payload.payloads.as_deref_mut().unwrap())
+                }
+            },
+        )
+    }
+}
+
 pub fn read_building_all(
     input: &mut dyn Read,
     world: &mut crate::core::World,
     registry: &crate::content::ContentRegistry,
     header: &super::save_version::ContentHeader,
-    rules: &crate::game::Rules,
     id: crate::EntityId,
     revision: i8,
     legacy: bool,
-    mut entities: Option<&mut super::map_io::MapEntityContext<'_>>,
+    entities: &mut super::map_io::MapEntityContext<'_>,
 ) -> io::Result<()> {
     let reference = world.buildings[&id].object_ref();
     let block = world.buildings[&id].block.clone();
@@ -379,8 +413,11 @@ pub fn read_building_all(
     if matches!(world.defense.states.get(&id), Some(crate::world::blocks::defense::runtime::DefenseState::BuildTurret(_))) {
         let mut state = world.defense.states.remove(&id).unwrap();
         let crate::world::blocks::defense::runtime::DefenseState::BuildTurret(turret) = &mut state else { unreachable!() };
-        let units = &mut *entities.as_mut().unwrap().units;
-        let result = read_build_turret(turret, &mut input, world, units, header, registry);
+        let units = &mut *entities.units;
+        let result = read_build_turret(
+            turret, &mut input, world, units, header, registry,
+            &*entities.lifecycle, entities.weathers,
+        );
         world.defense.states.insert(id, state);
         result?;
     } else if let Some(legacy) = world.blocks.resolve(&block).legacy.as_ref() {
@@ -404,51 +441,58 @@ pub fn read_building_all(
             header.map_id(registry, ContentType::Item, id)
         })?
     {
+        let blocks = &world.blocks;
+        let team_entries = &world.team_entries;
+        let items = &world.items;
+        let liquids = &world.liquids;
+        let units = &*entities.units;
+        let lifecycle = &*entities.lifecycle;
+        let weathers = entities.weathers;
         let handled = world.processors.read_state(
             building,
-            world.blocks.resolve(&block),
+            blocks.resolve(&block),
             &mut input,
             revision,
+            &|key| {
+                let Some(id) = header.map_id(registry, key.content_type, key.id) else {
+                    return Ok(None);
+                };
+                lifecycle.tech_node(
+                    blocks, team_entries, items, liquids, units, weathers,
+                    crate::ctype::ContentKey { id, ..key },
+                )
+            },
         )?;
         if !handled && world.payloads.definitions.contains_key(&block.object_id()) {
-            let context = entities.as_mut().ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "payload-bearing map buildings require the entity-aware loader",
-                )
-            })?;
-            let rotation = world.buildings[&id].rotation;
-            let mut random = std::mem::replace(&mut world.rng, crate::arc::math::Rand::new(0));
+            let handle = world.payloads.definitions[&block.object_id()].clone();
             let mut power_graphs = Vec::new();
-            let mut reader = super::entity_save::EntityReader {
-                world,
-                power_graphs: &mut power_graphs,
-                units: context.units,
-                registry,
-                header: &header,
-                random: &mut random,
-                time: context.time,
+            let result = {
+                let mut reader = super::entity_save::EntityReader {
+                    world: &mut *world,
+                    lifecycle: &mut *entities.lifecycle,
+                    weathers: entities.weathers,
+                    power_graphs: &mut power_graphs,
+                    units: &mut *entities.units,
+                    registry,
+                    header,
+                    time: entities.time,
+                };
+                let mut cursor = LivePayloadStateReader {
+                    reader: &mut reader,
+                    receiver: reference.clone(),
+                };
+                crate::world::blocks::payloads::PayloadRuntime::read_payload_state_in_place(
+                    &handle, &mut input, revision, &mut cursor,
+                )
             };
-            let state = world.payloads.read_payload_state(
-                &block,
-                rotation,
-                &mut input,
-                revision,
-                &mut |input| reader.read_payload(input),
-                &mut |kind, id| decode_payload_content(&world.blocks, header, registry, kind, id),
-            );
-            world.rng = random;
-            for graph in power_graphs {
-                world.logistics.graphs.insert(graph.id(), graph);
-            }
-            let state = state?.unwrap();
-            world.payloads.states.insert(id, state);
+            for graph in power_graphs { world.logistics.graphs.insert(graph.id(), graph); }
+            result?;
         }
         if !handled && world.blocks.resolve(&block).subclass.as_deref() == Some("ConstructBlock") {
             let mut state = crate::world::blocks::construct_block::ConstructState::new(
                 world.block_ref(crate::content::Blocks::AIR),
             );
-            state.read_state_mapped(&mut input, revision, &world.blocks, &rules, |id| {
+            state.read_state_mapped(&mut input, revision, &world.blocks, entities.lifecycle.rules(), |id| {
                 header.map_id(registry, ContentType::Block, id)
             })?;
             world.construction.states.insert(id, state);
@@ -496,7 +540,7 @@ pub fn building_revision(world: &crate::core::World, building: &Building) -> io:
     Ok(0)
 }
 
-fn decode_payload_content(
+pub(crate) fn decode_payload_content(
     blocks: &crate::world::BlockStore,
     header: &super::save_version::ContentHeader,
     registry: &crate::content::ContentRegistry,
@@ -506,7 +550,7 @@ fn decode_payload_content(
     let id = header.map_id(registry, kind, id)?;
     Some(match kind {
         ContentType::Block => PayloadContent::Block(blocks.current_ref(id)),
-        ContentType::Unit => PayloadContent::Unit(id),
+        ContentType::Unit => PayloadContent::Unit(registry.unit_reference(id)),
         _ => PayloadContent::Other(crate::ctype::ContentKey {
             content_type: kind,
             id,

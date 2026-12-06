@@ -4,7 +4,6 @@ use crate::{
     ContentId,
     arc::math::Vec2,
     entities::{comp::unit_comp::Unit, units::ai_controller::AIController},
-    type_::UnitType,
     world::{Building, BuildingRef, meta::BlockFlag},
 };
 use std::io;
@@ -61,7 +60,6 @@ impl CargoAI {
     pub fn update_movement(
         &mut self,
         unit: &mut Unit,
-        definition: &UnitType,
         context: &mut impl CargoContext,
     ) -> io::Result<()> {
         let Some(building_id) = context.tethered_building(unit) else {
@@ -72,6 +70,7 @@ impl CargoAI {
         }
         if !unit.has_item() {
             let ai = context.ai();
+            let definition = ai.units.resolve_unit_type(unit.type_ref());
             let build = context.building(&building_id, unit);
             let (x, y) = (build.x, build.y);
             self.base.move_to(
@@ -124,6 +123,7 @@ impl CargoAI {
                 return Ok(());
             }
             let ai = context.ai();
+            let definition = ai.units.resolve_unit_type(unit.type_ref());
             let target = context.building(&target_id, unit);
             let (x, y) = (target.x, target.y);
             self.base.move_to(

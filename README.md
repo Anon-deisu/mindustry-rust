@@ -1,3 +1,7 @@
+# Latest checkpoint: 117e
+
+Fixed 1856-file source built for desktop and server. Actual Maze construction/copper transport, minimap and developer performance display passed the recorded 760-frame run. A subsequent review of existing 115t movement captures measured zero core-panel drift; 117e retains that repair. Root and embedded-asset builds are 117e. [Scope, evidence and remaining work](docs/SNAPSHOT117E.md).
+
 # Latest checkpoint:115u (wheel direction; conveyor item geometry)
 
 Exact6-file increment over115t. Graphics-list wheel down/up verified by actual framebuffer/OCR. Conveyor item size restored to original5 world units; carried-item visual acceptance remains pending. Hover-preview dimensions, core anchor drift and turret fidelity remain unresolved. Root/bundle115u. See [scope and evidence](docs/SNAPSHOT115U.md).

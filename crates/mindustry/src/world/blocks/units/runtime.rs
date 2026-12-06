@@ -52,7 +52,7 @@ pub struct UnitProductionEvent {
     pub reconstruction: bool,
     pub assembly: bool,
     pub rotation: f32,
-    pub unit_type: ContentId,
+    pub unit_type: ContentRef,
 }
 
 /// UnitType.create(team) plus the concrete source controller, without adding to Groups.unit.
@@ -61,11 +61,11 @@ pub(crate) fn create_unit_payload_base(
     units: &UnitWorld,
     rules: &Rules,
     block: ContentId,
-    unit_type: ContentId,
+    unit_type: &ContentRef,
     team: TeamId,
 ) -> Result<UnitPayload, PayloadRuntimeError> {
     let newborn = units
-        .create_detached(unit_type, team, rules, world)
+        .create_detached_ref(unit_type, team, rules, world)
         .map_err(|error| PayloadRuntimeError::Event {
             block,
             error: error.to_string(),
@@ -79,13 +79,13 @@ pub(crate) fn create_unit_payload(
     units: &UnitWorld,
     rules: &Rules,
     block: ContentId,
-    unit_type: ContentId,
+    unit_type: &ContentRef,
     team: TeamId,
     command_source: &crate::world::BuildingRef,
     detached: Option<&crate::entities::Unit>,
 ) -> Result<UnitPayload, PayloadRuntimeError> {
     let mut payload = create_unit_payload_base(world, units, rules, block, unit_type, team)?;
-    let definition = units.unit_type(unit_type);
+    let definition = units.resolve_unit_type(unit_type);
     if let ControllerState::Command(ai) = payload.controller_state.as_deref_mut().unwrap() {
         // UnitType.create runs before the source reads commandPos; keep the
         // actual receiver available and observe any creation callback changes.
@@ -201,28 +201,7 @@ impl UnitDefinition {
             Self::AssemblerModule(_) => 0,
         }
     }
-    pub fn consumption_inputs(
-        &self,
-        state: &UnitState,
-        rules: &Rules,
-        team: TeamId,
-    ) -> crate::world::consumers::ConsumptionInputs {
-        match (self, state) {
-            (Self::Factory(factory), UnitState::Factory(state)) => {
-                factory.consumption_inputs(state, rules, team)
-            }
-            (Self::Reconstructor(config), UnitState::Reconstructor(_)) => {
-                config.consumption_inputs(rules, team)
-            }
-            (Self::Assembler(config), UnitState::Assembler(state)) => {
-                config.consumption_inputs(state, rules, team)
-            }
-            (Self::AssemblerModule(_), UnitState::AssemblerModule(_)) => {
-                crate::world::consumers::ConsumptionInputs::default()
-            }
-            _ => unreachable!("unit block definition matches its state"),
-        }
-    }
+
     pub fn accept_item(
         &self,
         base: &Block,
@@ -270,41 +249,6 @@ impl UnitDefinition {
             | (Self::Assembler(_), UnitState::Assembler(_))
             | (Self::AssemblerModule(_), UnitState::AssemblerModule(_)) => {}
             _ => unreachable!("unit block definition matches its state"),
-        }
-    }
-    pub fn should_consume(
-        &self,
-        state: &UnitState,
-        _world: &World,
-        building: &Building,
-        units: &UnitWorld,
-        game: &GameState,
-    ) -> bool {
-        match (self, state) {
-            (Self::Factory(_), UnitState::Factory(state)) => {
-                state.should_consume(building, &game.rules, game.tick)
-            }
-            (Self::Reconstructor(_), UnitState::Reconstructor(state)) => {
-                state.should_consume(building, &game.rules, game.tick)
-            }
-            (Self::Assembler(config), UnitState::Assembler(state)) => {
-                state.should_consume(config, building, units, game)
-            }
-            (Self::AssemblerModule(_), UnitState::AssemblerModule(_)) => building.should_consume(),
-            _ => unreachable!("unit definition matches state"),
-        }
-    }
-    pub fn payload_efficiency(
-        &self,
-        state: &UnitState,
-        building: &Building,
-        rules: &Rules,
-    ) -> Option<f32> {
-        match (self, state) {
-            (Self::Assembler(config), UnitState::Assembler(state)) => {
-                Some(state.payload_efficiency(config, building.team, rules))
-            }
-            _ => None,
         }
     }
     pub fn is_unit_block(&self) -> bool {
@@ -469,19 +413,19 @@ impl UnitDefinition {
                 {
                     return false;
                 }
-                let Some(upgrade) = config.upgrade(unit.type_id) else {
+                let Some(upgrade) = config.upgrade(unit.type_ref()) else {
                     return false;
                 };
-                if Reconstructor::needs_upgrade_warning(upgrade, building.team, units, game) {
+                if Reconstructor::needs_upgrade_warning(&upgrade, building.team, units, game) {
                     cannot_upgrade();
                     return false;
                 }
-                Reconstructor::can_accept_target(upgrade, building.team, units, game)
+                Reconstructor::can_accept_target(&upgrade, building.team, units, game)
             }
             (Self::Assembler(config), UnitState::Assembler(state)) => state.accept_content(
                 config,
                 building,
-                &PayloadContent::Unit(unit.type_id),
+                &PayloadContent::Unit(unit.type_ref().clone()),
                 world
                     .payloads
                     .definitions
@@ -511,7 +455,7 @@ impl UnitDefinition {
                 state.accept_content(
                     config,
                     building,
-                    &PayloadContent::Unit(unit.type_id),
+                    &PayloadContent::Unit(unit.type_ref().clone()),
                     true,
                     &game.rules,
                 )
@@ -531,12 +475,12 @@ impl UnitDefinition {
         match (self, state) {
             (Self::Factory(_), UnitState::Factory(_)) => false,
             (Self::Reconstructor(config), UnitState::Reconstructor(_)) => {
-                config.accept_unit_payload(unit.type_id, building.team, units, game)
+                config.accept_unit_payload(unit.type_ref(), building.team, units, game)
             }
             (Self::Assembler(config), UnitState::Assembler(state)) => {
                 state.plan(config).requirements.borrow().iter().any(|stack| {
                     let stack = stack.borrow();
-                    stack.item == PayloadContent::Unit(unit.type_id)
+                    stack.item == PayloadContent::Unit(unit.type_ref().clone())
                         && state.blocks.get(&stack.item)
                             < (stack.amount as f32 * game.rules.unit_cost(building.team) + 0.5)
                                 .floor() as i32

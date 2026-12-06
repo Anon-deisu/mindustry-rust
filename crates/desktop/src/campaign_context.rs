@@ -41,12 +41,16 @@ use std::io;
 // Expanding the field borrows here lets event handlers retain disjoint Control fields.
 macro_rules! borrow_services {
     ($hooks:ident, $registry:expr, $resources:expr, $sound:expr) => {{
-        let (regions, minimap, announcement_text) = match $resources {
+        let MapRuntimeResources { logic_text, marker_textures, marker_graphics, graphics } = ($resources).reborrow();
+        let (regions, minimap, announcement_text) = match graphics {
             Some((regions, minimap, text)) => (Some(regions), Some(minimap as &mut dyn mindustry::graphics::minimap_renderer::MinimapMutation), Some(text)),
             None => (None, None, None),
         };
         RuntimeServices {
             sound: Some($sound),
+            logic_text,
+            marker_textures,
+            marker_graphics,
             announcements: Some($hooks.world_ui.announcements.clone()),
             placement: Some($hooks.world_ui.placement.clone()),
             announcement_text,
@@ -279,7 +283,7 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_, '_> {
         &mut self,
         logic: &mut Logic,
         registry: &ContentRegistry,
-        resources: MapRuntimeResources<'_>,
+        mut resources: MapRuntimeResources<'_>,
         action: &mut dyn FnMut(&mut Logic, &mut RuntimeServices<'_>) -> io::Result<()>,
     ) -> io::Result<()> {
         let mut sound = crate::native_audio_host::NativeSoundHost::with_access(
@@ -328,7 +332,7 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_, '_> {
         &mut self,
         logic: &mut Logic,
         registry: &ContentRegistry,
-        resources: MapRuntimeResources<'_>,
+        mut resources: MapRuntimeResources<'_>,
     ) -> io::Result<()> {
         let mut sound = crate::native_audio_host::NativeSoundHost::with_access(
             self.audio.clone(), &mut *self.sound, &self.declared_sounds,
@@ -342,7 +346,7 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_, '_> {
         registry: &ContentRegistry,
         is_map: bool,
         client: Option<SaveClientState>,
-        resources: MapRuntimeResources<'_>,
+        mut resources: MapRuntimeResources<'_>,
     ) -> io::Result<()> {
         runtime_context::restore_campaign(
             logic,
@@ -370,7 +374,7 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_, '_> {
                 services: &mut services,
             };
             InputHandler::check_unit(
-                client.controlled_type,
+                client.controlled_type.clone(),
                 &mut logic.world,
                 &mut logic.units,
                 &mut logic.combat,

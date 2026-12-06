@@ -148,7 +148,7 @@ impl DefenseRuntime {
         if building.efficiency > 0.0 {
             use crate::arc::math::{Angles, Mathf};
             let unit = units.resolve_ref(world, &state.unit, None);
-            let definition = units.unit_type(unit.type_id);
+            let definition = units.resolve_unit_type(unit.type_ref());
             if !unit.actively_building(definition, world, rules, editor)
                 && unit.last_active_plan.is_none()
             {
@@ -524,9 +524,9 @@ impl DefenseRuntime {
             .unit
             .as_ref()
             .map(|reference| units.resolve_ref(world, reference, None));
-        let definition = units.unit_type(config.unit_type);
+        let definition = units.resolve_unit_type(&config.unit_type);
         let flying_layer = match unit {
-            Some(unit) => units.unit_type(unit.type_id).flying_layer,
+            Some(unit) => units.resolve_unit_type(unit.type_ref()).flying_layer,
             None => definition.flying_layer,
         };
         let block = world.resolve_block(&building.block);

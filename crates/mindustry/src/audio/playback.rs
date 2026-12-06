@@ -14,7 +14,26 @@ pub struct SoundListener {
     pub headless: bool,
 }
 
+pub trait MusicPlayback {
+    fn control(&mut self) -> &mut super::SoundControl;
+    fn logic_find_music(&mut self, name: &[u16]) -> Option<super::MusicId>;
+    fn logic_music(&mut self, random: &mut Rand, music: Option<super::MusicId>,
+        interrupt: bool, music_volume_percent: i32, rule_music_volume: f32);
+    fn reload_music(&mut self);
+    fn reset_music(&mut self, random: &mut Rand, now_ms: i64);
+    fn wave_music(&mut self, random: &mut Rand, state: &mut crate::game::GameState,
+        planet: &crate::type_::Planet, core_health: Option<f32>,
+        music_volume_percent: i32, boss_spawned: bool);
+}
+
 pub trait SoundPlayback {
+    fn music_control(&mut self) -> Option<&mut dyn MusicPlayback>;
+    fn logic_sound(&self, registry_id: i32) -> SoundId;
+    fn logic_sfx_volume(&self) -> f32;
+    fn logic_at(&mut self, random: &mut Rand, listener: SoundListener, sound: SoundId,
+        x: f32, y: f32, pitch: f32, volume: f32, limit: bool);
+    fn logic_global(&mut self, random: &mut Rand, sound: SoundId,
+        volume: f32, pitch: f32, pan: f32, limit: bool);
     fn sound_id(&self, name: &str) -> SoundId;
     fn at(&mut self, random: &mut Rand, listener: SoundListener,
         name: &str, x: f32, y: f32, pitch: f32, volume: f32);
@@ -63,6 +82,22 @@ impl SilentSoundPlayback {
     }
 }
 impl SoundPlayback for SilentSoundPlayback {
+    // A headless server has no Control/SoundControl instance.
+    fn music_control(&mut self) -> Option<&mut dyn MusicPlayback> { None }
+    fn logic_sound(&self, registry_id: i32) -> SoundId {
+        self.declarations.sound_from_registry(registry_id)
+    }
+    fn logic_sfx_volume(&self) -> f32 { 0.0 }
+    fn logic_at(&mut self, random: &mut Rand, listener: SoundListener, sound: SoundId,
+        x: f32, y: f32, _pitch: f32, volume: f32, _limit: bool) {
+        let volume = self.falloff(listener, x, y) * 0.0 * volume;
+        if volume < 0.005 { return; }
+        self.select(random, sound);
+    }
+    fn logic_global(&mut self, random: &mut Rand, sound: SoundId,
+        _volume: f32, _pitch: f32, _pan: f32, _limit: bool) {
+        self.select(random, sound);
+    }
     fn sound_id(&self, name: &str) -> SoundId {
         self.declarations.loaded_sound_id(name).unwrap()
     }
@@ -101,6 +136,9 @@ pub struct SilentSoundBackend<'a> {
     owner: &'a SilentSoundPlayback,
     random: &'a mut Rand,
     listener: SoundListener,
+}
+impl SilentSoundBackend<'_> {
+    pub fn random(&mut self) -> &mut Rand { self.random }
 }
 impl super::SoundBackend for SilentSoundBackend<'_> {
     fn calc_volume(&self, _sound: SoundId, x: f32, y: f32) -> f32 {

@@ -91,7 +91,31 @@ impl<'a> UnitCombatAccess<'a> {
             reference,
             detached,
         );
-        unit.damage(amount, &self.world.unit_types[&unit.type_id], rules)
+        unit.damage(amount, self.world.unit_types.resolve(unit.type_ref()), rules)
+    }
+    /// HealthComp.damage(float, boolean), including BlockUnitComp's replacement.
+    /// Pierce and armor-multiplier overloads retain ShieldComp's separate dispatch.
+    pub fn damage_ref_with_effect_frame(
+        &mut self,
+        world: &mut crate::core::World,
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        reference: &super::unit_ref::UnitRef,
+        amount: f32,
+        with_effect: bool,
+        detached: Option<&mut Unit>,
+    ) -> std::io::Result<()> {
+        if self.resolve_ref(world, reference, detached.as_deref()).entity_kind
+            == crate::type_::UnitEntityKind::Block
+        {
+            let building = self.unit_block_building(reference).unwrap();
+            return crate::world::blocks::defense::block_unit_world::damage_building_with_effect_ref(
+                world, combat, self, frame, &building, amount, with_effect, detached, None,
+            );
+        }
+        self.damage_ref_frame(
+            world, combat, frame, reference, amount, Some(1.0), with_effect, detached,
+        )
     }
     /// ShieldComp damage -> virtual rawDamage -> synchronous kill RPC. None
     /// armor multiplier is damagePierce; Some(multiplier) applies the source armor path.
@@ -111,7 +135,7 @@ impl<'a> UnitCombatAccess<'a> {
     ) -> std::io::Result<()> {
         use crate::entities::comp::HealthEvent;
         let unit = self.resolve_ref(world, reference, detached.as_deref());
-        let definition = self.world.unit_type_ref(unit.type_id);
+        let killable = self.world.resolve_unit_type(unit.type_ref()).killable;
         let previous_hit_time = unit.hit_time;
         let armor = if unit.armor_override >= 0.0 {
             unit.armor_override
@@ -176,18 +200,18 @@ impl<'a> UnitCombatAccess<'a> {
         let unit = self.resolve_ref_mut(world, reference, detached.as_deref_mut());
         let mut result =
             unit.shield_comp
-                .raw_damage(&mut unit.health_comp, scaled, definition.killable);
+                .raw_damage(&mut unit.health_comp, scaled, killable);
         if result.health_event == HealthEvent::Killed {
             self.kill_ref(world, combat, frame, reference, detached.as_deref_mut())?;
         }
-        let unit = self.resolve_ref_mut(world, reference, detached.as_deref_mut());
+        let unit = self.resolve_ref(world, reference, detached.as_deref());
         result.shield_broken = remainder > 0.0
-            && definition.killable
+            && killable
             && had_shields
             && unit.shield_comp.shield <= 0.0001;
         if result.shield_broken {
             let unit = self.resolve_ref(world, reference, detached.as_deref());
-            let color = self.world.unit_type(unit.type_id).shield_color
+            let color = self.world.resolve_unit_type(unit.type_ref()).shield_color
                 .unwrap_or(crate::game::Team::get(unit.team.into()).color);
             let data: crate::entities::effect::EffectData =
                 std::rc::Rc::new(reference.clone());
@@ -225,7 +249,7 @@ impl<'a> UnitCombatAccess<'a> {
             return;
         }
         let unit_team = unit.team;
-        let definition = self.world.unit_type(unit.type_id);
+        let definition = self.world.resolve_unit_type(unit.type_ref());
         let (owner, team, check_target) = if let Some(reference) = &bullet.owner_unit {
             let owner = self.resolve_ref(world, reference, detached);
             (
@@ -287,7 +311,7 @@ impl<'a> UnitCombatAccess<'a> {
         unit.damage_pierce(
             amount,
             with_effect,
-            &self.world.unit_types[&unit.type_id],
+            self.world.unit_types.resolve(unit.type_ref()),
             rules,
         )
     }
@@ -314,39 +338,22 @@ impl<'a> UnitCombatAccess<'a> {
             amount,
             mult,
             with_effect,
-            &self.world.unit_types[&unit.type_id],
+            self.world.unit_types.resolve(unit.type_ref()),
             rules,
         )
     }
     pub fn apply_status_ref(
         &mut self,
         world: &mut crate::core::World,
+        combat: &mut crate::entities::CombatWorld,
         reference: &super::unit_ref::UnitRef,
         effect: ContentId,
         duration: f32,
         wave_team: TeamId,
         detached: Option<&mut Unit>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    ) {
-        let unit = super::unit_ref::resolve_parts_mut(
-            &mut self.world.units,
-            &mut self.world.block_units,
-            &mut self.world.retired_units,
-            &mut world.payloads.states,
-            &mut world.retired_buildings,
-            reference,
-            detached,
-        );
-        unit.apply_status(
-            effect,
-            duration,
-            &self.world.unit_types[&unit.type_id],
-            &self.world.status_effects,
-            wave_team,
-            &mut world.rng,
-            &world.timers,
-            frame,
-        );
+    ) -> std::io::Result<()> {
+        self.world.apply_status_ref(world, combat, reference, effect, duration, wave_team, detached, frame)
     }
     pub fn enemy_units_in_rect(
         &self,
@@ -375,13 +382,33 @@ impl<'a> UnitCombatAccess<'a> {
         shooter: Option<EntityId>,
         context: &mut super::unit_creation::UnitCreateContext<'_, '_, '_>,
     ) -> std::io::Result<EntityId> {
-        let definition = self.world.unit_type_ref(type_id);
+        let shooter = shooter.map(|id| self.unit(id).unwrap().unit_ref());
+        let type_ref = self.world.unit_type_ref(type_id);
+        self.spawn_projectile_ref(
+            &type_ref, team, x, y, angle, shooter.as_ref(), None, None, None, context,
+        ).map(|reference| reference.id())
+    }
+    /// BulletType.create keeps the original shooter until the created controller is inspected.
+    pub fn spawn_projectile_ref(
+        &mut self,
+        type_ref: &crate::ctype::ContentRef,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        angle: f32,
+        shooter_unit: Option<&super::unit_ref::UnitRef>,
+        shooter_building: Option<&crate::world::BuildingRef>,
+        detached_unit: Option<&mut Unit>,
+        detached_building: Option<&mut crate::world::Building>,
+        context: &mut super::unit_creation::UnitCreateContext<'_, '_, '_>,
+    ) -> std::io::Result<super::UnitRef> {
         let mut detached =
             self.world
-                .create_detached(type_id, team, &context.frame.state.rules, context.world)?;
+                .create_detached_ref(type_ref, team, &context.frame.state.rules, context.world)?;
         detached.unit.x = x;
         detached.unit.y = y;
         detached.unit.rotation = angle;
+        let definition = self.world.resolve_unit_type(type_ref);
         if definition.missile_accel_time <= 0.0 {
             detached.unit.vel = Vec2::new(
                 Angles::trnsx(angle, definition.speed),
@@ -389,9 +416,23 @@ impl<'a> UnitCombatAccess<'a> {
             );
         }
         if let UnitControllerKind::Missile { shooter: owner } = &mut detached.unit.controller {
-            *owner = shooter;
+            if let Some(reference) = shooter_unit {
+                *owner = Some(reference.clone());
+            }
+            if let Some(reference) = shooter_building {
+                if let Some(unit) = crate::core::runtime_context::RuntimePlayerUnitResolver::new()
+                    .control_block_unit_ref(
+                        context.world, self.world, reference, &context.frame.state.rules,
+                        detached_unit, detached_building,
+                    )?
+                {
+                    *owner = Some(unit);
+                }
+            }
         }
-        self.world.add_detached(detached, context)
+        let reference = detached.unit.unit_ref();
+        self.world.add_detached(detached, context)?;
+        Ok(reference)
     }
     pub fn unit_type(&self, id: ContentId) -> &UnitType {
         &self.world.unit_types[&id]
@@ -408,7 +449,7 @@ impl<'a> UnitCombatAccess<'a> {
         let unit = self
             .world
             .resolve_ref(world, reference, detached.as_deref());
-        if unit.dead || frame.services.net.client() || !self.world.unit_type(unit.type_id).killable
+        if unit.dead || frame.services.net.client() || !self.world.resolve_unit_type(unit.type_ref()).killable
         {
             return Ok(());
         }
@@ -441,7 +482,7 @@ impl<'a> UnitCombatAccess<'a> {
     }
     pub fn damage_unit(&mut self, id: EntityId, amount: f32, rules: &Rules) -> ShieldDamage {
         let unit = self.world.units.get_mut(&id).unwrap();
-        unit.damage(amount, &self.world.unit_types[&unit.type_id], rules)
+        unit.damage(amount, self.world.unit_types.resolve(unit.type_ref()), rules)
     }
     pub fn damage_unit_pierce(
         &mut self,
@@ -454,7 +495,7 @@ impl<'a> UnitCombatAccess<'a> {
         unit.damage_pierce(
             amount,
             with_effect,
-            &self.world.unit_types[&unit.type_id],
+            self.world.unit_types.resolve(unit.type_ref()),
             rules,
         )
     }
@@ -471,34 +512,20 @@ impl<'a> UnitCombatAccess<'a> {
             amount,
             mult,
             with_effect,
-            &self.world.unit_types[&unit.type_id],
+            self.world.unit_types.resolve(unit.type_ref()),
             rules,
         )
     }
     pub fn apply_status(
-        &mut self,
-        id: EntityId,
-        effect: ContentId,
-        duration: f32,
-        wave_team: TeamId,
-        random: &mut Rand,
-        timers: &crate::arc::util::time::DelayQueue<super::simulation_timers::SimulationTask>,
-        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    ) {
-        let unit = self.world.units.get_mut(&id).unwrap();
-        unit.apply_status(
-            effect,
-            duration,
-            &self.world.unit_types[&unit.type_id],
-            &self.world.status_effects,
-            wave_team,
-            random,
-            timers,
-            frame,
-        );
+        &mut self, world: &mut crate::core::World, combat: &mut crate::entities::CombatWorld,
+        id: EntityId, effect: ContentId, duration: f32,
+        wave_team: TeamId, frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
+        let reference = self.world.units[&id].unit_ref();
+        self.apply_status_ref(world, combat, &reference, effect, duration, wave_team, None, frame)
     }
     pub fn kill_unit(&mut self, id: EntityId) {
         let unit = self.world.units.get_mut(&id).unwrap();
-        unit.kill(&self.world.unit_types[&unit.type_id]);
+        unit.kill(self.world.unit_types.resolve(unit.type_ref()));
     }
 }

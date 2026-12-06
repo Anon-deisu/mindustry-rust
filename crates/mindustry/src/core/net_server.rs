@@ -55,7 +55,7 @@ pub type ClientLogicDataHandler = Rc<
         &mut Logic,
         &mut crate::core::runtime_context::RuntimeServices<'a>,
         &crate::entities::entity_pool::EntityHandle,
-        &Rc<RefCell<type_io::Object>>,
+        &Option<crate::logic::LogicObject>,
     ) -> io::Result<()>,
 >;
 pub type ServerPacketHandlers = Rc<RefCell<Vec<ServerPacketHandler>>>;
@@ -76,7 +76,7 @@ pub struct NetServer {
     player_limit_cache: i32,
     custom_packet_handlers: HashMap<String, ServerPacketHandlers>,
     custom_binary_packet_handlers: HashMap<String, ServerBinaryPacketHandlers>,
-    logic_client_data_handlers: HashMap<String, ClientLogicDataHandlers>,
+    logic_client_data_handlers: HashMap<Vec<u16>, ClientLogicDataHandlers>,
 }
 pub enum AdminRequestResult {
     Denied,
@@ -123,7 +123,10 @@ impl NetServer {
         self.custom_binary_packet_handlers.entry(packet_type.into()).or_default().clone()
     }
     pub fn add_logic_data_handler(&mut self, channel: &str, handler: ClientLogicDataHandler) {
-        self.logic_client_data_handlers.entry(channel.into()).or_default().borrow_mut().push(handler);
+        self.add_logic_data_handler_utf16(&channel.encode_utf16().collect::<Vec<_>>(), handler);
+    }
+    pub fn add_logic_data_handler_utf16(&mut self, channel: &[u16], handler: ClientLogicDataHandler) {
+        self.logic_client_data_handlers.entry(channel.to_vec()).or_default().borrow_mut().push(handler);
     }
     /// Reliable and unreliable packets call the same synchronous source handler.
     /// The sender is bound once at delivery, before any listener changes Groups.player.
@@ -157,8 +160,8 @@ impl NetServer {
         logic: &mut Logic,
         services: &mut crate::core::runtime_context::RuntimeServices<'_>,
         player: &crate::entities::entity_pool::EntityHandle,
-        channel: &str,
-        value: &Rc<RefCell<type_io::Object>>,
+        channel: &[u16],
+        value: &Option<crate::logic::LogicObject>,
     ) -> io::Result<()> {
         let handlers = services.net_server.logic_client_data_handlers.get(channel).cloned();
         if let Some(handlers) = handlers {
@@ -875,8 +878,8 @@ impl NetServer {
             out.write_bool(logic.state.game_over)?;
             out.write_i32(universe_seconds)?;
             out.write_i8(frames_per_second.min(255) as i8)?;
-            out.write_i64(random.seed0)?;
-            out.write_i64(random.seed1)?;
+            out.write_i64(random.get_state(0))?;
+            out.write_i64(random.get_state(1))?;
             type_io::write_bytes(out, &cores)
         })?)
     }
@@ -1288,6 +1291,7 @@ impl NetServer {
                 item: None,
                 item_amount: 0,
                 unit: None,
+                payload: None,
                 plans: None,
                 unit_ids: None,
                 unit_command: None,

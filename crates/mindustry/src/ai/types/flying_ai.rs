@@ -114,7 +114,7 @@ impl AITargeting for FlyingTargeting {
             return core;
         }
         if context.state.rules.random_wave_ai {
-            let seed = unit.type_id as i32
+            let seed = unit.type_id() as i32
                 + if context.state.rules.waves {
                     context.state.wave
                 } else {

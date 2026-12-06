@@ -5,7 +5,7 @@ use super::{
     dialogs::network_widgets::DialogFrame,
     element::{Bounds, TextMetrics, WHITE, rgba},
     menu_builder::{
-        MenuAssetSource, MenuBuilder, MenuResult, NodeBuilder, StreamImages, UiTree, edit_text,
+        MenuAssetSource, MenuBuilder, MenuResult, NodeBuilder, PaneTouchPhase, StreamImages, UiTree, edit_text,
     },
 };
 use crate::{
@@ -19,6 +19,7 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuCommand {
+    MinimapPing { position: [f32; 2], text: String },
     MenuChoose {
         menu_id: i32,
         option: i32,
@@ -38,6 +39,16 @@ type MenuListener = Rc<dyn Fn(&mut Player, i32)>;
 type TextInputListener = Rc<dyn Fn(&mut Player, Option<&str>)>;
 type MenuBuilderListener = Rc<dyn Fn(&mut Player, &mut MenuResult)>;
 
+#[derive(Clone, Copy)]
+enum TextInputTarget { Remote(i32), Minimap([f32; 2]) }
+impl TextInputTarget {
+    fn result(self, text: Option<String>) -> Vec<MenuCommand> {
+        match self {
+            Self::Remote(text_input_id) => vec![MenuCommand::TextInputResult { text_input_id, text }],
+            Self::Minimap(position) => text.into_iter().map(|text| MenuCommand::MinimapPing { position, text }).collect(),
+        }
+    }
+}
 enum RemoteDialogKind {
     Menu {
         menu_id: i32,
@@ -51,7 +62,7 @@ enum RemoteDialogKind {
         tree: UiTree,
     },
     TextInput {
-        text_input_id: i32,
+        target: TextInputTarget,
         title: String,
         message: String,
         text: String,
@@ -79,6 +90,7 @@ struct RemoteDialog {
 /// It owns widget state, not a Net, PlayerWorld, renderer or secondary event bus.
 pub struct Menus {
     frame: DialogFrame,
+    footer_touch: Option<(u64, u64)>,
     dialogs: Vec<RemoteDialog>,
     next_identity: u64,
     follow_up_menus: BTreeMap<i32, u64>,
@@ -94,6 +106,7 @@ impl Default for Menus {
     fn default() -> Self {
         Self {
             frame: DialogFrame::default(),
+            footer_touch: None,
             dialogs: Vec::new(),
             next_identity: 0,
             follow_up_menus: BTreeMap::new(),
@@ -299,7 +312,7 @@ impl Menus {
         let text = default.unwrap_or_default();
         let cursor = text.len();
         self.push(RemoteDialogKind::TextInput {
-            text_input_id,
+            target: TextInputTarget::Remote(text_input_id),
             title: title.unwrap_or_default(),
             message: message.unwrap_or_default(),
             text,
@@ -309,6 +322,11 @@ impl Menus {
             cursor,
             selected: false,
         });
+    }
+    pub fn minimap_ping_text(&mut self, position: [f32; 2], message: String) {
+        self.push(RemoteDialogKind::TextInput { target: TextInputTarget::Minimap(position),
+            title: String::new(), message, text: String::new(), max_length: 40,
+            numeric: false, allow_empty: false, cursor: 0, selected: false });
     }
     pub fn open_uri(&mut self, uri: Option<String>, bundle: &Bundle) {
         if let Some(uri) = uri {
@@ -371,12 +389,7 @@ impl Menus {
                     option: -1,
                 }]
             }
-            RemoteDialogKind::TextInput { text_input_id, .. } => {
-                vec![MenuCommand::TextInputResult {
-                    text_input_id,
-                    text: None,
-                }]
-            }
+            RemoteDialogKind::TextInput { target, .. } => target.result(None),
             RemoteDialogKind::Confirm { .. } => Vec::new(),
             RemoteDialogKind::Builder { .. } => unreachable!(),
         }
@@ -397,20 +410,13 @@ impl Menus {
                 vec![command]
             }
             RemoteDialogKind::Builder { .. } => self.cancel(),
-            RemoteDialogKind::TextInput {
-                text_input_id,
-                text,
-                ..
-            } => {
+            RemoteDialogKind::TextInput { target, text, .. } => {
                 if id == 0 {
                     return self.cancel();
                 }
-                let command = MenuCommand::TextInputResult {
-                    text_input_id: *text_input_id,
-                    text: Some(text.clone()),
-                };
+                let commands = target.result(Some(text.clone()));
                 self.dialogs.pop();
-                vec![command]
+                commands
             }
             RemoteDialogKind::Confirm { command, .. } => {
                 let result = if id == 1 {
@@ -422,6 +428,96 @@ impl Menus {
                 result
             }
         }
+    }
+    pub fn act(&mut self, delta: f32) {
+        for dialog in &mut self.dialogs {
+            if let RemoteDialogKind::Builder { tree, .. } = &mut dialog.kind {
+                tree.act(delta);
+            }
+        }
+    }
+    pub fn cancel_pointer(&mut self) {
+        self.frame.pressed = None;
+        self.footer_touch = None;
+        for dialog in &mut self.dialogs {
+            if let RemoteDialogKind::Builder { tree, .. } = &mut dialog.kind {
+                tree.cancel_pointer();
+            }
+        }
+    }
+    pub fn input_scroll(&mut self, amount_x: f32, amount_y: f32, bundle: &Bundle) -> Vec<MenuCommand> {
+        if let Some(RemoteDialog { kind: RemoteDialogKind::Builder { tree, .. }, .. }) = self.dialogs.last_mut() {
+            tree.scroll_scene(amount_x, amount_y);
+            Vec::new()
+        } else {
+            self.input(UiInput::Scroll { amount: amount_y }, bundle)
+        }
+    }
+    pub fn input_touch(&mut self, id: u64, point: [f32; 2], phase: PaneTouchPhase) -> Vec<MenuCommand> {
+        let Some(dialog) = self.dialogs.last() else { return Vec::new(); };
+        if !matches!(dialog.kind, RemoteDialogKind::Builder { .. }) {
+            return Vec::new();
+        }
+        let identity = dialog.identity;
+        if self.footer_touch.is_some_and(|(_, owner)| owner != identity) {
+            self.footer_touch = None;
+            self.frame.pressed = None;
+        }
+        if self.footer_touch.is_some_and(|(touch, _)| touch == id) {
+            self.frame.pointer = point;
+            match phase {
+                PaneTouchPhase::Ended => {
+                    self.footer_touch = None;
+                    let pressed = self.frame.pressed.take();
+                    let hit = self.frame.hits(dialog.buttons.iter().copied());
+                    if let Some(button) = hit.filter(|button| Some(*button) == pressed) {
+                        self.cancel_pointer();
+                        return self.activate(button);
+                    }
+                }
+                PaneTouchPhase::Cancelled => {
+                    self.footer_touch = None;
+                    self.frame.pressed = None;
+                }
+                PaneTouchPhase::Started | PaneTouchPhase::Moved => {}
+            }
+            return Vec::new();
+        }
+        if matches!(phase, PaneTouchPhase::Started) && self.footer_touch.is_none() {
+            self.frame.pointer = point;
+            if let Some(button) = self.frame.hits(dialog.buttons.iter().copied()) {
+                self.frame.pressed = Some(button);
+                self.footer_touch = Some((id, identity));
+                return Vec::new();
+            }
+        }
+        let dialog = self.dialogs.last_mut().unwrap();
+        if let RemoteDialogKind::Builder { builder, tree } = &mut dialog.kind {
+            let result = tree.input_touch(id, point, phase);
+            if tree.take_cancel_touch_focus() {
+                self.frame.pressed = None;
+                self.footer_touch = None;
+            }
+            if let Some(result) = result {
+                let (id, token, hide) = (builder.id, builder.token, builder.hide_on_click);
+                return self.builder_result(identity, id, token, hide, result);
+            }
+        }
+        Vec::new()
+    }
+    fn builder_result(
+        &mut self, identity: u64, id: i32, token: i64, hide: bool, mut result: MenuResult,
+    ) -> Vec<MenuCommand> {
+        result.token = token;
+        let mut commands = if self.client {
+            vec![MenuCommand::MenuBuilderChoose { menu_id: id, result }]
+        } else {
+            Vec::new()
+        };
+        if hide {
+            commands.extend(self.close_builder(identity, true));
+        }
+        commands
     }
     pub fn input(&mut self, event: UiInput, _bundle: &Bundle) -> Vec<MenuCommand> {
         if self.dialogs.is_empty() {
@@ -450,23 +546,15 @@ impl Menus {
         }
         let dialog = self.dialogs.last_mut().unwrap();
         if let RemoteDialogKind::Builder { builder, tree } = &mut dialog.kind {
-            if let Some(mut result) = tree.input(event) {
-                result.token = builder.token;
-                let id = builder.id;
-                let hide = builder.hide_on_click;
+            let result = tree.input(event);
+            if tree.take_cancel_touch_focus() {
+                self.frame.pressed = None;
+                self.footer_touch = None;
+            }
+            if let Some(result) = result {
+                let (id, token, hide) = (builder.id, builder.token, builder.hide_on_click);
                 let identity = dialog.identity;
-                let mut commands = if self.client {
-                    vec![MenuCommand::MenuBuilderChoose {
-                        menu_id: id,
-                        result,
-                    }]
-                } else {
-                    Vec::new()
-                };
-                if hide {
-                    commands.extend(self.close_builder(identity, true));
-                }
-                return commands;
+                return self.builder_result(identity, id, token, hide, result);
             }
             return Vec::new();
         }

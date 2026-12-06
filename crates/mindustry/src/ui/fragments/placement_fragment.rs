@@ -475,7 +475,7 @@ impl PlacementFragment {
                 &logic.world, Some(player.team), crate::arc::math::Rect::new(cursor[0]-5.0,cursor[1]-5.0,10.0,10.0),
             ).iter().any(|reference| {
                 let unit = logic.units.resolve_ref(&logic.world, reference, None);
-                unit.is_valid() && player.unit.as_ref() != Some(reference) && logic.units.unit_type(unit.type_id).hoverable
+                unit.is_valid() && player.unit.as_ref() != Some(reference) && logic.units.resolve_unit_type(unit.type_ref()).hoverable
             });
             if !unit_hover {
                 if let Some(tile) = logic.world.tile_world(cursor[0], cursor[1]) {
@@ -573,6 +573,11 @@ impl PlacementFragment {
                 let hidden = match &content {
                     crate::ctype::ContentValue::Block(reference) => context.logic.world.resolve_block(reference)
                         .is_hidden(&context.logic.state.rules, Some(context.visibility), context.advanced_launch_pad_unlocked),
+                    crate::ctype::ContentValue::Weather(reference) => crate::type_::Weather::resolve(
+                        &context.logic.weather.definitions, reference,
+                    ).is_hidden(),
+                    crate::ctype::ContentValue::TeamEntry(reference) => context.logic.world.team_entries.resolve(reference).is_hidden(),
+                    crate::ctype::ContentValue::Unit(reference) => context.logic.units.resolve_unit_type(reference).is_hidden(),
                     crate::ctype::ContentValue::Other(key) => match key.content_type {
                         crate::ctype::ContentType::Item => context.logic.world.items[key.id as usize].is_hidden(),
                         crate::ctype::ContentType::Liquid => context.logic.world.liquids[key.id as usize].is_hidden(),

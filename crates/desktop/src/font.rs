@@ -967,6 +967,12 @@ impl mindustry::ui::element::TextMetrics for Fonts {
     }
 }
 
+impl mindustry::ui::announcements::AnnouncementLayout for Fonts {
+    fn glyph_min_size(&self, character: char, font: FontKind) -> f32 {
+        Fonts::glyph_min_size(self, character, font)
+    }
+}
+
 /// Reconstructs the SFNT table directory from WOFF1 without changing font data.
 fn decode_woff(bytes: &[u8]) -> io::Result<Vec<u8>> {
     let invalid = |message| io::Error::new(io::ErrorKind::InvalidData, message);

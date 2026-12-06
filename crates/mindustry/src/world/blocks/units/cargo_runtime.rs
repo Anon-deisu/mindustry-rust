@@ -343,14 +343,14 @@ impl CargoRuntime {
         let CargoDefinition::Loader(config) = &*definition else {
             unreachable!("loader dispatch uses UnitCargoLoader");
         };
-        let unit_type = config.unit_type;
+        let unit_type = config.unit_type.clone();
         let ready = {
             let mut body = body.borrow_mut();
             let CargoState::Loader(state) = &mut *body else {
                 unreachable!("loader owns UnitTransportSourceBuild");
             };
             state.update_reference(world, access.world, frame.services.net.client(), detached_unit);
-            let can_create = access.world.can_create_payload_unit(frame.state, building.team, unit_type);
+            let can_create = access.world.can_create_payload_unit_ref(frame.state, building.team, &unit_type);
             state.advance(config, building, can_create, delta)
         };
         let (team, x, y) = (building.team, building.x, building.y);
@@ -358,7 +358,7 @@ impl CargoRuntime {
         drop(access);
         if ready && !frame.services.net.client() {
             let mut created = units
-                .create_detached(unit_type, team, &frame.state.rules, world)
+                .create_detached_ref(&unit_type, team, &frame.state.rules, world)
                 .map_err(CargoRuntimeError::Network)?;
             if created.unit.entity_kind == UnitEntityKind::BuildingTetherPayload {
                 created.unit.tether_building = Some(receiver.clone());

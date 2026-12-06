@@ -80,7 +80,6 @@ pub enum CommandUpdate {
 pub type CommandOwnerUpdate = fn(
     &mut CommandAI,
     &mut Unit,
-    &UnitType,
     &mut dyn CommandContext,
 ) -> Result<CommandUpdate, CommandError>;
 
@@ -92,7 +91,6 @@ pub trait CommandBehavior {
     fn update(
         &mut self,
         unit: &mut Unit,
-        definition: &UnitType,
         context: &mut dyn CommandContext,
         stances: &StanceBits,
     ) -> Result<CommandUpdate, CommandError>;
@@ -109,8 +107,9 @@ pub trait CommandBehavior {
 /// Concrete world operations are provided by the canonical runtime. This trait
 /// has no substitute pathfinding, pickup, payload-transfer, or controller behavior.
 pub trait CommandContext {
+    fn type_definition(&self, reference: &crate::ctype::ContentRef) -> &UnitType;
     fn ai(&self) -> AiContext<'_>;
-    fn kill_unit(&mut self, unit: &mut Unit, definition: &UnitType);
+    fn kill_unit(&mut self, unit: &mut Unit) -> Result<(), CommandError>;
     fn commands(&self) -> &[UnitCommand];
     fn stances(&self) -> &UnitStances;
     fn network_client(&self) -> bool;
@@ -123,18 +122,16 @@ pub trait CommandContext {
         &mut self,
         controller: &mut super::builder_ai::BuilderAI,
         unit: &mut Unit,
-        definition: &UnitType,
         stances: &StanceBits,
     ) -> Result<(), CommandError>;
     fn path_position(
         &mut self,
         unit: &Unit,
-        definition: &UnitType,
         destination: Vec2,
         main_destination: Vec2,
     ) -> CommandPathResult;
     fn is_near_obstacle(&self, unit: &Unit, other: &Unit) -> bool;
-    fn is_path_impassable(&self, unit: &Unit, definition: &UnitType, x: i32, y: i32) -> bool;
+    fn is_path_impassable(&self, unit: &Unit, x: i32, y: i32) -> bool;
     fn peer_target_position(&self, unit: &crate::entities::unit_ref::UnitRef) -> Option<Vec2>;
     fn formation_offset(&self, group: usize, index: usize) -> Option<Vec2>;
     fn update_group_raycast(&mut self, unit: &Unit, group: usize, index: usize, destination: Vec2);
@@ -142,38 +139,32 @@ pub trait CommandContext {
     fn can_pickup_unit(
         &self,
         carrier: &Unit,
-        definition: &UnitType,
         target: &crate::entities::UnitRef,
     ) -> bool;
     fn pickup_unit(
         &mut self,
         carrier: &mut Unit,
-        definition: &UnitType,
         target: &crate::entities::UnitRef,
     ) -> Result<(), CommandError>;
     fn can_pickup_build_payload(
         &self,
         carrier: &Unit,
-        definition: &UnitType,
         building: EntityId,
     ) -> Result<bool, CommandError>;
     fn can_pickup_building(
         &self,
         carrier: &Unit,
-        definition: &UnitType,
         building: EntityId,
     ) -> Result<bool, CommandError>;
     fn pickup_build_payload(
         &mut self,
         carrier: &mut Unit,
-        definition: &UnitType,
         building: EntityId,
         whole_building: bool,
     ) -> Result<(), CommandError>;
     fn drop_payload(
         &mut self,
         carrier: &mut Unit,
-        definition: &UnitType,
     ) -> Result<(), CommandError>;
     fn can_enter_payload(
         &mut self,
@@ -492,7 +483,6 @@ impl CommandAI {
     pub fn update(
         &mut self,
         unit: &mut Unit,
-        definition: &UnitType,
         context: &mut dyn CommandContext,
     ) -> Result<CommandUpdate, CommandError> {
         if self.command == Some(UnitCommand::MINE)
@@ -530,6 +520,7 @@ impl CommandAI {
             CommandPosition::Position(_) => true,
             CommandPosition::Target(target) => target.is_valid(&context.ai(), Some(unit)),
         });
+        let definition = context.type_definition(unit.type_ref());
         if self.command.is_none() && !definition.commands.is_empty() {
             self.command = definition
                 .default_command
@@ -551,12 +542,13 @@ impl CommandAI {
                 controller.set_unit(unit.id);
             }
             match controller.owner_update() {
-                Some(update) => update(self, unit, definition, context),
-                None => controller.update(unit, definition, context, &self.stances),
+                Some(update) => update(self, unit, context),
+                None => controller.update(unit, context, &self.stances),
             }
         } else {
-            let outcome = self.default_behavior(unit, definition, context)?;
+            let outcome = self.default_behavior(unit, context)?;
             let ai = context.ai();
+            let definition = ai.units.resolve_unit_type(unit.type_ref());
             if self.should_boost() && definition.can_boost {
                 let near_attack =
                     self.attack_target
@@ -591,11 +583,11 @@ impl CommandAI {
     fn try_pickup_unit(
         &self,
         unit: &mut Unit,
-        definition: &UnitType,
         context: &mut dyn CommandContext,
     ) -> Result<(), CommandError> {
         let target = {
             let ai = context.ai();
+            let definition = ai.units.resolve_unit_type(unit.type_ref());
             ai.closest_ally(
                 unit,
                 definition.hit_size * 2.0,
@@ -603,14 +595,14 @@ impl CommandAI {
                     other.is_ai()
                         && other.reference != unit.reference
                         && other.is_grounded()
-                        && context.can_pickup_unit(unit, definition, &other.reference)
+                        && context.can_pickup_unit(unit, &other.reference)
                         && other.within(unit.x, unit.y, other.hit_size + unit.hit_size)
                 },
                 |other| Mathf::dst2(other.x, other.y, unit.x, unit.y),
             )
         };
         if let Some(target) = target {
-            context.pickup_unit(unit, definition, &target)?;
+            context.pickup_unit(unit, &target)?;
         }
         Ok(())
     }
@@ -624,16 +616,15 @@ impl CommandAI {
     pub fn default_behavior(
         &mut self,
         unit: &mut Unit,
-        definition: &UnitType,
         context: &mut dyn CommandContext,
     ) -> Result<CommandUpdate, CommandError> {
-        if !context.network_client() && Self::payload_capable(definition) {
+        if !context.network_client() && Self::payload_capable(context.type_definition(unit.type_ref())) {
             self.payload_pickup_cooldown -= context.ai().delta;
             if self.command == Some(UnitCommand::UNLOAD_PAYLOAD) && unit.has_payload() {
-                context.drop_payload(unit, definition)?;
+                context.drop_payload(unit)?;
             }
             if self.command == Some(UnitCommand::LOAD_UNITS) {
-                self.try_pickup_unit(unit, definition, context)?;
+                self.try_pickup_unit(unit, context)?;
             }
             if self.command == Some(UnitCommand::LOAD_BLOCKS)
                 && self
@@ -648,8 +639,8 @@ impl CommandAI {
                         .map(|building| building.id)
                 };
                 if let Some(building) = building {
-                    if context.can_pickup_build_payload(unit, definition, building)? {
-                        context.pickup_build_payload(unit, definition, building, false)?;
+                    if context.can_pickup_build_payload(unit, building)? {
+                        context.pickup_build_payload(unit, building, false)?;
                     } else if !matches!(
                         context
                             .ai()
@@ -657,16 +648,16 @@ impl CommandAI {
                             .resolve_block(&context.ai().world.buildings[&building].block)
                             .build_visibility,
                         BuildVisibility::Hidden
-                    ) && context.can_pickup_building(unit, definition, building)?
+                    ) && context.can_pickup_building(unit, building)?
                     {
-                        context.pickup_build_payload(unit, definition, building, true)?;
+                        context.pickup_build_payload(unit, building, true)?;
                     }
                 }
             }
         }
         if !context.network_client()
             && self.command == Some(UnitCommand::ENTER_PAYLOAD)
-            && definition.allowed_in_payloads
+            && context.type_definition(unit.type_ref()).allowed_in_payloads
         {
             let building = if self.target_pos.is_none() {
                 context
@@ -685,6 +676,7 @@ impl CommandAI {
         }
         {
             let ai = context.ai();
+            let definition = ai.units.resolve_unit_type(unit.type_ref());
             self.base.update_visuals(unit, definition, &ai);
             if !definition.weapons.is_empty() {
                 let targeting = CommandTargeting {
@@ -701,8 +693,9 @@ impl CommandAI {
             self.target_pos = None;
         }
         if self.attack_target.is_none() && self.target_pos.is_none() {
-            self.finish_path(unit, definition, context)?;
+            self.finish_path(unit, context)?;
         }
+        let definition = context.type_definition(unit.type_ref());
         let ramming = self.stances.get(UnitStance::RAM);
         if let Some(target) = &self.attack_target {
             self.target_pos = Some(context.attack_target_position(target, unit));
@@ -811,7 +804,8 @@ impl CommandAI {
                     move_target = offset_destination;
                 } else {
                     let result =
-                        context.path_position(unit, definition, offset_destination, destination);
+                        context.path_position(unit, offset_destination, destination);
+                    let definition = context.type_definition(unit.type_ref());
                     unreachable = result.unreachable;
                     do_move &= result.move_unit
                         && (!self.blocking_unit || self.time_spent_blocked > 300.0);
@@ -844,7 +838,6 @@ impl CommandAI {
                     && (unreachable
                         || context.is_path_impassable(
                             unit,
-                            definition,
                             World::to_tile(offset_destination.x),
                             World::to_tile(offset_destination.y),
                         ))
@@ -858,7 +851,7 @@ impl CommandAI {
                         }
                     }
                     self.attack_target = None;
-                    self.finish_path(unit, definition, context)?;
+                    self.finish_path(unit, context)?;
                     return Ok(CommandUpdate::Active);
                 }
             } else {
@@ -867,6 +860,7 @@ impl CommandAI {
             if self.command == Some(UnitCommand::LOOP_PAYLOAD) {
                 always_arrive = true;
             }
+            let definition = context.type_definition(unit.type_ref());
             if do_move {
                 let ai = context.ai();
                 if definition.circle_target && self.attack_target.is_some() {
@@ -962,7 +956,7 @@ impl CommandAI {
                 && (unit.within(offset_destination.x, offset_destination.y, arrival_radius)
                     || circling_arrived)
             {
-                self.finish_path(unit, definition, context)?;
+                self.finish_path(unit, context)?;
             }
             if self.stop_when_in_range
                 && self.target_pos.is_some()
@@ -972,7 +966,7 @@ impl CommandAI {
                     engage_range * 0.9,
                 )
             {
-                self.finish_path(unit, definition, context)?;
+                self.finish_path(unit, context)?;
                 self.stop_when_in_range = false;
             }
         } else if self.base.target.is_some() {
@@ -1023,7 +1017,6 @@ impl CommandAI {
     pub fn finish_path(
         &mut self,
         unit: &mut Unit,
-        definition: &UnitType,
         context: &mut dyn CommandContext,
     ) -> Result<(), CommandError> {
         if self.command == Some(UnitCommand::ENTER_PAYLOAD)
@@ -1039,7 +1032,7 @@ impl CommandAI {
         }
         if !context.network_client()
             && self.command == Some(UnitCommand::LOOP_PAYLOAD)
-            && Self::payload_capable(definition)
+            && Self::payload_capable(context.type_definition(unit.type_ref()))
         {
             if self.transfer_state == TransferState::None {
                 self.transfer_state = if unit.has_payload() {
@@ -1056,7 +1049,7 @@ impl CommandAI {
                     let mut previous = None;
                     while unit.has_payload() && previous != Some(unit.payloads.len()) {
                         previous = Some(unit.payloads.len());
-                        context.drop_payload(unit, definition)?;
+                        context.drop_payload(unit)?;
                     }
                     if unit.has_payload() {
                         return Ok(());
@@ -1067,7 +1060,7 @@ impl CommandAI {
                     let mut previous = None;
                     while previous != Some(unit.payloads.len()) {
                         previous = Some(unit.payloads.len());
-                        self.try_pickup_unit(unit, definition, context)?;
+                        self.try_pickup_unit(unit, context)?;
                     }
                     if !unit.has_payload() {
                         return Ok(());

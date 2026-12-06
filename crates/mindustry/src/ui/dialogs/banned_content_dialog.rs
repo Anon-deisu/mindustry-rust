@@ -17,15 +17,15 @@ use std::collections::HashSet;
 pub enum BannedCatalog<'a> {
     Blocks(&'a BlockStore, &'a HashSet<ContentRef>),
     Units(
-        &'a std::collections::BTreeMap<ContentId, std::sync::Arc<UnitType>>,
-        &'a HashSet<ContentId>,
+        &'a crate::entities::unit_type_store::UnitTypeStore,
+        &'a HashSet<ContentRef>,
     ),
 }
 pub enum BannedCatalogMut<'a> {
     Blocks(&'a BlockStore, &'a mut HashSet<ContentRef>),
     Units(
-        &'a std::collections::BTreeMap<ContentId, std::sync::Arc<UnitType>>,
-        &'a mut HashSet<ContentId>,
+        &'a crate::entities::unit_type_store::UnitTypeStore,
+        &'a mut HashSet<ContentRef>,
     ),
 }
 impl BannedCatalogMut<'_> {
@@ -58,7 +58,7 @@ impl BannedCatalogMut<'_> {
 #[derive(Clone, PartialEq, Eq)]
 enum BannedContent {
     Block(ContentRef),
-    Unit(ContentId),
+    Unit(ContentRef),
 }
 struct BannedEntry<'a> {
     content: &'a UnlockableContent,
@@ -87,9 +87,9 @@ impl<'a> BannedCatalog<'a> {
                 .filter(|u| !u.is_hidden())
                 .map(|u| BannedEntry {
                     content: &u.unlockable,
-                    reference: BannedContent::Unit(u.id),
+                    reference: BannedContent::Unit(u.unlockable.content.reference()),
                     category: None,
-                    selected: set.contains(&u.id),
+                    selected: set.contains(&u.unlockable.content.reference()),
                 })
                 .collect(),
         }

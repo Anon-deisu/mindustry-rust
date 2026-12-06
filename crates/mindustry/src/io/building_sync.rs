@@ -9,7 +9,7 @@ use super::{
     map_io::MapEntityContext,
     save_version::ContentHeader,
 };
-use crate::{EntityId, content::ContentRegistry, core::World, game::Rules, world::Building};
+use crate::{EntityId, content::ContentRegistry, core::World, world::Building};
 use std::io::{self, Read, Write};
 
 /// BuildingComp.writeSync delegates to writeAll. StoredBuilding.data is those
@@ -31,11 +31,11 @@ pub fn read_building_sync(
     world: &mut World,
     registry: &ContentRegistry,
     header: &ContentHeader,
-    rules: &Rules,
     id: EntityId,
-    entities: Option<&mut MapEntityContext<'_>>,
+    entities: &mut MapEntityContext<'_>,
 ) -> io::Result<()> {
     let building = &world.buildings[&id];
+    let reference = building.object_ref();
     let revision = building_revision(world, building)?;
     // Only Turret and its subclasses override readSync. PointDefenseTurret and
     // TractorBeamTurret have separate runtime families and keep readAll's values.
@@ -47,16 +47,32 @@ pub fn read_building_sync(
     };
 
     read_building_all(
-        input, world, registry, header, rules, id, revision, false, entities,
+        input, world, registry, header, id, revision, false, entities,
     )?;
 
     // Source restores these two floating-point turret fields only after readAll
     // returns successfully. Building.rotation is the base integer rotation and
     // is not restored; neither are ammo, health, modules or other synced fields.
     if let Some((rotation, reload_counter)) = old_turret {
-        let turret = world.defense.turrets.states.get_mut(&id).unwrap();
-        turret.rotation = rotation;
-        turret.reload_counter = reload_counter;
+        // Nested unit afterRead may synchronously move or remove this original
+        // building. readSync restores fields on that same receiver, not its ID.
+        crate::world::building_ref::with_building_ref(
+            world,
+            &mut *entities.units,
+            &reference,
+            |target, world, _units| {
+                let turret = match target {
+                    crate::world::building_ref::BuildingRefTarget::Live(id) => {
+                        world.defense.turrets.states.get_mut(&id).unwrap()
+                    }
+                    crate::world::building_ref::BuildingRefTarget::Payload(payload) => {
+                        payload.defense.as_mut().unwrap().turret.as_mut().unwrap()
+                    }
+                };
+                turret.rotation = rotation;
+                turret.reload_counter = reload_counter;
+            },
+        );
     }
     Ok(())
 }

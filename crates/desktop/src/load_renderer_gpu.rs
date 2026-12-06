@@ -412,6 +412,11 @@ impl LoadRendererGpu {
                         glow::ONE_MINUS_SRC_ALPHA,
                     )
                 }
+                BlendMode::Underwater => {
+                    gl.enable(glow::BLEND);
+                    gl.blend_func_separate(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA,
+                        glow::DST_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+                }
                 BlendMode::Disabled => gl.disable(glow::BLEND),
             }
         }

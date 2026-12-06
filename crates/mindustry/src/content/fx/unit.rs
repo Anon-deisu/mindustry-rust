@@ -71,7 +71,7 @@ fn unit_control(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer
     } else {
         (
             e.units
-                .unit_type(select.type_id)
+                .resolve_unit_type(select.type_ref())
                 .full_icon
                 .as_ref()
                 .unwrap(),
@@ -119,7 +119,7 @@ fn unit_despawn(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer
     };
     let region = e
         .units
-        .unit_type(select.type_id)
+        .resolve_unit_type(select.type_ref())
         .full_icon
         .as_ref()
         .unwrap();

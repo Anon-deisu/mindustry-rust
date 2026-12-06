@@ -19,7 +19,12 @@ pub struct LineUnit {
 }
 pub trait LineDamageContext: BulletContext {
     fn line_units(&self, team: TeamId, rect: Rect, air: bool, ground: bool) -> Vec<LineUnit>;
-    fn line_building(&self, id: EntityId) -> BulletBuilding;
+    fn line_building_at(
+        &self,
+        x: i32,
+        y: i32,
+    ) -> Option<(crate::world::BuildingRef, BulletBuilding)>;
+    fn line_building(&self, reference: &crate::world::BuildingRef) -> BulletBuilding;
     fn unit_collision(
         &mut self,
         unit: EntityId,
@@ -193,12 +198,12 @@ pub fn collide_laser(
     bullet.fdata = result;
     Ok(result)
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum CollisionTarget {
     Unit(BulletTarget),
-    Building(EntityId),
+    Building(crate::world::BuildingRef),
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct LineCollision {
     x: f32,
     y: f32,
@@ -231,9 +236,8 @@ pub fn collide_line(
             World::to_tile(end.x),
             World::to_tile(end.y),
             |cx, cy| {
-                if let Some(building) = context.building_at(cx, cy) {
-                    let id = building.target.id;
-                    let collide = context.building_collides(bullet, id)
+                if let Some((reference, building)) = context.line_building_at(cx, cy) {
+                    let collide = context.building_collides_ref(bullet, &reference)
                         && bullet.check_under_build(
                             definition,
                             context,
@@ -242,14 +246,14 @@ pub fn collide_line(
                             cy as f32 * 8.0,
                         )
                         && ((building.target.team != Some(bullet.team)
-                            && context.building_collides(bullet, id))
-                            || context.type_test_collision(bullet, id))
+                            && context.building_collides_ref(bullet, &reference))
+                            || context.type_test_collision_ref(bullet, &reference))
                         && blocks.insert(building.tile_position);
                     if collide {
                         collided.push(LineCollision {
                             x: cx as f32 * 8.0,
                             y: cy as f32 * 8.0,
-                            target: CollisionTarget::Building(id),
+                            target: CollisionTarget::Building(reference),
                         });
                         for (dx, dy) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
                             let (tx, ty) = (cx + dx, cy + dy);
@@ -266,7 +270,7 @@ pub fn collide_line(
                                         ),
                                     ))
                             {
-                                if let Some(other) = context.building_at(tx, ty) {
+                                if let Some((reference, other)) = context.line_building_at(tx, ty) {
                                     if bullet.check_under_build(
                                         definition,
                                         context,
@@ -279,7 +283,7 @@ pub fn collide_line(
                                         collided.push(LineCollision {
                                             x: dx as f32 + cx as f32 * 8.0,
                                             y: (dy + cy) as f32 * 8.0,
-                                            target: CollisionTarget::Building(other.target.id),
+                                            target: CollisionTarget::Building(reference),
                                         });
                                     }
                                 }
@@ -325,21 +329,21 @@ pub fn collide_line(
                     bullet.collision(definition, context, target, collision.x, collision.y)?;
                     count += 1;
                 }
-                CollisionTarget::Building(id) => {
-                    let building = context.line_building(id);
+                CollisionTarget::Building(reference) => {
+                    let building = context.line_building(&reference);
                     let health = building.target.health.unwrap();
                     if building.target.team != Some(bullet.team)
-                        && context.building_collides(bullet, id)
+                        && context.building_collides_ref(bullet, &reference)
                     {
-                        context.building_collision(bullet, id)?;
+                        context.building_collision_ref(bullet, &reference)?;
                         context.hit(bullet, definition, collision.x, collision.y)?;
                         count += 1;
                     }
-                    if context.type_test_collision(bullet, id) {
-                        context.hit_tile(
+                    if context.type_test_collision_ref(bullet, &reference) {
+                        context.hit_tile_ref(
                             bullet,
                             definition,
-                            id,
+                            &reference,
                             collision.x,
                             collision.y,
                             health,

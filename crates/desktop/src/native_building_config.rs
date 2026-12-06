@@ -125,6 +125,7 @@ impl super::Application {
                     &self.logic.state.rules,
                     &self.content,
                     &self.logic.world.blocks,
+                    &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile,
                 )?;
             }
             UiAction::ShowContentInfo(value) => self.show_native_content_info(&value)?,
@@ -221,7 +222,7 @@ impl super::Application {
                 self.ui.effects.animate_shields = self.ui.settings.settings.get_bool("animatedwater");
                 self.ui.effects.show(
                     entries, true, &mut self.logic.effects, &self.logic.world,
-                    &self.logic.units, &native.renderer, &native.renderer, &mut self.lights, &lighting,
+                    &self.logic.units, &self.logic.combat, &native.renderer, &native.renderer, &mut self.lights, &lighting,
                 )?;
             }
             LogicDialogAction::CopyClipboard(text) => self.copy_text(&text)?,

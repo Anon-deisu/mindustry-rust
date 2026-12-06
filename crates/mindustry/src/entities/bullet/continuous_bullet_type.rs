@@ -75,17 +75,13 @@ impl ContinuousBulletType {
         self.length
     }
 
-    /// Arc Interval.get(1, damageInterval), using the simulation Time.time.
+    /// TimerComp.timer(1, damageInterval), using the simulation Time.time.
     /// A non-continuous bullet's update returns before touching this timer.
     pub fn damage_due(&self, bullet: &mut Bullet, time: f32) -> bool {
         if !self.continuous {
             return false;
         }
-        let due = time - bullet.timers[1] >= self.damage_interval || time < bullet.timers[1];
-        if due {
-            bullet.timers[1] = time;
-        }
-        due
+        bullet.timer(1, self.damage_interval, time)
     }
 
     /// Reads the original owner only when timescaleDamage is enabled, then

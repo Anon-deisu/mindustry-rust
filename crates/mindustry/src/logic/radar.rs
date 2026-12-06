@@ -95,7 +95,7 @@ impl RadarInstruction {
                         unit.x,
                         unit.y,
                         unit.team,
-                        units.unit_type(unit.type_id).max_range,
+                        units.resolve_unit_type(unit.type_ref()).max_range,
                     );
                     let was_logic = matches!(&unit.controller, UnitControllerKind::Logic(_));
                     units.logic_mut_ref(world, reference, access.processor.clone());
@@ -154,7 +154,7 @@ impl RadarInstruction {
                 ) {
                     let unit = units.resolve_ref(world, &reference, None);
                     if !unit.within(x, y, range)
-                        || !unit.targetable(units.unit_type(unit.type_id), searched_team)
+                        || !unit.targetable(units.resolve_unit_type(unit.type_ref()), searched_team)
                         || matches!(&source,Some(LogicObject::Unit(current)) if *current==reference)
                     {
                         continue;

@@ -263,7 +263,8 @@ impl PlanetDialog {
         view: &CampaignView<'_>,
         registry: &crate::content::ContentRegistry,
         waves: &mut crate::game::Waves,
-    ) -> Result<(), String> {
+    textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
+) -> Result<(), String> {
         self.required_loadouts.clear();
         for planet in &view.planets.all {
             for sector in &planet.sectors {
@@ -276,7 +277,8 @@ impl PlanetDialog {
                     registry,
                     waves,
                     Planets::SUN,
-                )? {
+                &crate::io::json_io::JsonReadContext { building: &|position| view.logic.world.current_build_ref(position), marker_textures: textures, unit_internal: &|reference| view.logic.units.resolve_unit_type(reference).internal },
+)? {
                     self.required_loadouts.insert(sector.key, required);
                 }
             }
@@ -490,11 +492,12 @@ impl PlanetDialog {
         }
         if let Some(preset) = preset.filter(|preset| preset.require_unlock) {
             return view.unlocked(&preset.content_value())
-                || preset.tech_node.is_none_or(|id| {
-                    view.tree.get(id).parent.is_none_or(|parent| {
-                        let content = &view.tree.get(parent).content;
+                || preset.tech_node.as_ref().is_none_or(|node| {
+                    let parent = node.borrow().parent;
+                    parent.is_none_or(|parent| {
+                        let content = view.tree.get(parent).content.clone();
                         let key = content.key();
-                        view.unlocked(content)
+                        view.unlocked(&content)
                             && (key.content_type != ContentType::Sector
                                 || view
                                     .sector(view.presets.all[key.id as usize].sector.unwrap())
@@ -985,11 +988,9 @@ impl PlanetDialog {
             } else if preset.is_some_and(|preset| {
                 preset.require_unlock
                     && !view.unlocked(&preset.content_value())
-                    && preset.tech_node.is_some_and(|id| {
-                        view.tree
-                            .get(id)
-                            .parent
-                            .is_none_or(|parent| view.unlocked(&view.tree.get(parent).content))
+                    && preset.tech_node.as_ref().is_some_and(|node| {
+                        let parent = node.borrow().parent;
+                        parent.is_none_or(|parent| view.node_unlocked(parent))
                     })
             }) {
                 Some(large_icon("lock"))
@@ -1177,13 +1178,14 @@ impl PlanetDialog {
         let preset = sector.preset.map(|id| &view.presets.all[id as usize]);
         if self.is_locked(sector, view) {
             lines.push(view.bundle.resolve("@complete").into());
-            let node = view.tree.get(preset.unwrap().tech_node.unwrap());
-            lines.extend(
-                node.objectives
-                    .iter()
-                    .filter(|objective| !objective.complete(view))
-                    .map(|objective| format!("> {}", objective.display(view))),
-            );
+            let node = preset.unwrap().tech_node.as_ref().unwrap();
+            let count = node.borrow().objectives.len();
+            for index in 0..count {
+                let objective = node.borrow().objectives[index].clone();
+                if !objective.complete(view) {
+                    lines.push(format!("> {}", objective.display(view)));
+                }
+            }
         } else if !sector.has_base(&view.logic.state) {
             lines.push(format!(
                 "{} {}",

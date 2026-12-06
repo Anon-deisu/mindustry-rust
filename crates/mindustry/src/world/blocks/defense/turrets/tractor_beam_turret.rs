@@ -175,7 +175,7 @@ impl TractorBeamBuild {
             None,
         ) {
             let unit = units.resolve_ref(world, &reference, None);
-            let definition = units.unit_type(unit.type_id);
+            let definition = units.resolve_unit_type(unit.type_ref());
             if unit.dead
                 || !unit.check_target(config.target_air, config.target_ground)
                 || unit.team == 0
@@ -308,13 +308,14 @@ impl TractorBeamBuild {
                     drop(config);
                     units.apply_status_ref(
                         world,
+                        combat,
                         &reference,
                         status,
                         duration,
                         frame.state.rules.wave_team,
                         None,
                         frame,
-                    );
+                    )?;
                     config = definition.borrow();
                 }
                 self.any = true;
@@ -328,9 +329,9 @@ impl TractorBeamBuild {
                             * config.scaled_force)
                         * edelta,
                 );
-                let definition = units.unit_type_ref(target.type_id);
                 drop(config);
-                units.with_unit_ref_mut(world, &reference, |target, world| {
+                units.with_unit_ref_mut_access(world, &reference, |target, world, units| {
+                    let definition = units.resolve_unit_type(target.type_ref());
                     let remote = target.is_remote();
                     if let Some(movement) =
                         PhysicsComp::impulse_net(&mut target.vel, target.hit_size, impulse, remote)

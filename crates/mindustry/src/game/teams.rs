@@ -196,7 +196,7 @@ pub struct Teams {
     map: Box<[Option<Box<TeamData>>; 256]>,
     pub active: Vec<TeamId>,
     pub present: Vec<TeamId>,
-    pub bosses: Vec<EntityId>,
+    pub bosses: Vec<UnitRef>,
 }
 impl Default for Teams {
     fn default() -> Self {
@@ -414,13 +414,12 @@ impl Teams {
         unit_type_count: usize,
     ) {
         let data = self.get_mut(team);
-        let id = unit.id();
         data.units.push(unit.clone());
         data.present_flag = true;
-        data.units_by_type.entry(unit_type).or_default().push(unit);
+        data.units_by_type.entry(unit_type).or_default().push(unit.clone());
         data.update_count(unit_type, 1, unit_type_count);
         if team == rules.wave_team && is_boss {
-            self.bosses.push(id);
+            self.bosses.push(unit);
         }
     }
     pub fn record_payload_unit(

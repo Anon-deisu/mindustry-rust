@@ -54,27 +54,25 @@ impl UnitDefinition {
             }
             _ => return SensedObject::NoSensed,
         };
-        SensedObject::Object(unit.map(|id| LogicObject::Content {
-            kind: crate::ctype::ContentType::Unit as u8,
-            id,
-        }))
+        SensedObject::Object(unit.map(LogicObject::UnitType))
     }
     pub fn status(
-        &self,
         state: &UnitState,
         world: &World,
         building: &Building,
         units: &UnitWorld,
         game: &GameState,
     ) -> BlockStatus {
-        if !matches!(self, Self::AssemblerModule(_))
+        if !matches!(state, UnitState::AssemblerModule(_))
             && !(game.tick >= f64::from(game.rules.unit_activation_delay(building.team)))
         {
             return BlockStatus::InactiveUnitFactory;
         }
         building.status(
             game.tick,
-            self.should_consume(state, world, building, units, game),
+            world.payloads.payload_should_consume(world, building,
+                crate::world::blocks::payloads::update::payload_state(world, units, &building.reference, None),
+                units, game),
             true,
         )
     }

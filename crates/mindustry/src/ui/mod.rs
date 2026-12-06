@@ -19,6 +19,7 @@ pub mod links;
 pub mod logic;
 pub mod menu_builder;
 pub mod menus;
+pub mod minimap;
 pub mod multi_req_image;
 pub mod notifications;
 pub mod req_image;
@@ -51,6 +52,7 @@ pub enum UiAction {
     CopyToClipboard(String),
     RulesClipboard(dialogs::custom_rules_dialog::RulesClipboardCommand),
     RulesPlanet(crate::ContentId),
+    RulesReset,
     ApplyGameRules,
     EditorCommand(dialogs::map_editor_dialog::EditorCommand),
     EditorMapsCommand(dialogs::editor_maps_dialog::EditorMapsCommand),
@@ -92,7 +94,9 @@ pub enum UiAction {
     SetPaused(bool),
     PauseCommand(dialogs::paused_dialog::PauseCommand),
     SkipWave,
+    SkipHint,
     RequestAdminWave,
+    PanToCore(crate::world::building_ref::BuildingRef),
     ShowBlockInfo(crate::ctype::ContentRef),
     ShowContentInfo(crate::ctype::ContentValue),
 }
@@ -244,7 +248,13 @@ pub struct Ui {
     pub load_dialog: dialogs::load_dialog::LoadDialog,
     pub save_dialog: dialogs::save_dialog::SaveDialog,
     pub loading: fragments::loading_fragment::LoadingFragment,
+    pub fade_in: fragments::fade_in_fragment::FadeInFragment,
+    pub performance: fragments::performance_fragment::PerformanceFragment,
     pub hud: fragments::hud_fragment::HudFragment,
+    pub hud_unit_info: fragments::hud_unit_info::HudUnitInfo,
+    pub minimap: minimap::Minimap,
+    pub minimapfrag: fragments::minimap_fragment::MinimapFragment,
+    pub hints: fragments::hints_fragment::HintsFragment,
     pub placement: fragments::placement_fragment::PlacementFragment,
     pub content_info: dialogs::content_info_dialog::ContentInfoDialog,
     pub database: dialogs::database_dialog::DatabaseDialog,
@@ -646,6 +656,27 @@ impl Ui {
             None
         }
     }
+    /// Both per-event axes use Arc scene signs before reaching menu widgets.
+    pub fn input_menu_scroll(&mut self, amount_x: f32, amount_y: f32) -> Vec<UiAction> {
+        if self.loading.captures_input() || self.error_message.text.is_some() {
+            return self.input(UiInput::Scroll { amount: amount_y });
+        }
+        self.menus.input_scroll(amount_x, amount_y, &self.bundle)
+            .into_iter().map(UiAction::MenuCommand).collect()
+    }
+    pub fn input_menu_touch(
+        &mut self, id: u64, point: [f32; 2], phase: menu_builder::PaneTouchPhase,
+    ) -> Vec<UiAction> {
+        if self.loading.captures_input() || self.error_message.text.is_some() {
+            self.cancel_menu_pointer();
+            return Vec::new();
+        }
+        self.menus.input_touch(id, point, phase)
+            .into_iter().map(UiAction::MenuCommand).collect()
+    }
+    pub fn cancel_menu_pointer(&mut self) {
+        self.menus.cancel_pointer();
+    }
     pub fn input_editor(
         &mut self,
         event: UiInput,
@@ -876,19 +907,28 @@ impl Ui {
         let mut tooltips = crate::arc::scene::ui::tooltip_manager::TooltipManager::default();
         tooltips.text_background = Some(styles.drawables["black8"].clone());
         tooltips.text_margin = 4.0;
+        let hud = fragments::hud_fragment::HudFragment::default();
+        let announcements = announcements::Announcements::default();
+        announcements.set_core_info(hud.core_info_view());
         Self {
             tooltips,
             hand_cursor: Default::default(),
             bundle,
             styles,
-            announcements: announcements::Announcements::default(),
+            announcements,
             menu: MenuFragment::new(version),
             menus: menus::Menus::default(),
             labels: crate::entities::world_labels::WorldLabelUi::default(),
             load_dialog: dialogs::load_dialog::LoadDialog::default(),
             save_dialog: dialogs::save_dialog::SaveDialog::default(),
             loading: fragments::loading_fragment::LoadingFragment::default(),
-            hud: fragments::hud_fragment::HudFragment::default(),
+            fade_in: fragments::fade_in_fragment::FadeInFragment::default(),
+            performance: fragments::performance_fragment::PerformanceFragment,
+            hud,
+            hud_unit_info: Default::default(),
+            minimap: Default::default(),
+            minimapfrag: Default::default(),
+            hints: fragments::hints_fragment::HintsFragment::default(),
             placement: fragments::placement_fragment::PlacementFragment::default(),
             content_info: dialogs::content_info_dialog::ContentInfoDialog::default(),
             database: dialogs::database_dialog::DatabaseDialog::default(),
@@ -949,6 +989,7 @@ impl Ui {
         self.menu.resize(width, height, scale);
         self.menus.resize(width, height, scale);
         self.hud.resize(width, height, scale);
+        self.hints.resize(width, height, scale);
         self.placement.resize(width, height, scale);
         self.content_info.resize(width, height, scale);
         self.database.resize(width, height, scale);
@@ -995,6 +1036,7 @@ impl Ui {
         self.loading.resize(width, height, scale);
         self.viewport = [width, height];
         self.scale = scale;
+        self.announcements.set_scale(scale);
     }
     pub fn set_contributors(&mut self, text: &str) {
         self.about.set_contributors(text);
@@ -1007,8 +1049,9 @@ impl Ui {
         registry: &crate::content::ContentRegistry,
         blocks: &crate::world::BlockStore,
         waves: &mut crate::game::Waves,
+        position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition, read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<(), String> {
-        self.custom.play.prepare_rules(registry, blocks, waves)
+        self.custom.play.prepare_rules(registry, blocks, waves, position, read)
     }
     pub fn set_rule_planets(&mut self, planets: &crate::content::Planets) {
         self.custom.play.custom_rules.set_planets(planets);
@@ -1034,13 +1077,14 @@ impl Ui {
         &self,
         registry: &crate::content::ContentRegistry,
         blocks: &crate::world::BlockStore,
+        position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition,
     ) -> Result<String, String> {
         if self.game_rules.shown {
             let mut rules = self.game_rules_value.as_ref().unwrap().clone();
-            rules.spawns.clear();
-            crate::io::json_io::write(&rules, registry, blocks)
+            rules.spawns = crate::game::SpawnGroups::new();
+            crate::io::json_io::write(&rules, registry, blocks, position)
         } else {
-            self.custom.play.copy_rules_text(registry, blocks)
+            self.custom.play.copy_rules_text(registry, blocks, position)
         }
     }
     pub fn rules_clipboard_copied(&mut self) {
@@ -1056,20 +1100,20 @@ impl Ui {
         text: &str,
         registry: &crate::content::ContentRegistry,
         blocks: &crate::world::BlockStore,
+        position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition, read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<(), String> {
         if self.game_rules.shown {
             self.game_rules.clipboard_completed();
-            let mut rules: crate::game::Rules = crate::io::json_io::read(text, registry)?;
+            let mut rules: crate::game::Rules = crate::io::json_io::read(text, registry, read)?;
             let previous = self.game_rules_value.as_ref().unwrap();
             rules.spawns = previous.spawns.clone();
             rules.objectives = previous.objectives.clone();
-            let rules = rules.copy(registry, blocks)?;
             self.game_rules.show(&rules);
             self.game_rules.changed = true;
             self.game_rules_value = Some(rules);
             Ok(())
         } else {
-            self.custom.play.paste_rules_text(text, registry, blocks)
+            self.custom.play.paste_rules_text(text, registry, blocks, position, read)
         }
     }
     /// PausedDialog edits a JsonIO copy and only applies it after the child dialog closes.
@@ -1078,13 +1122,33 @@ impl Ui {
         state: &crate::game::GameState,
         registry: &crate::content::ContentRegistry,
         blocks: &crate::world::BlockStore,
+        position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition, read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<(), String> {
-        let rules = state.rules.copy(registry, blocks)?;
+        let rules = state.rules.copy(registry, blocks, position, read)?;
         self.game_rules.in_game = state.is_game();
         self.game_rules.changed = false;
         self.game_rules.show(&rules);
         self.game_rules_value = Some(rules);
         Ok(())
+    }
+    /// Invoke the source provider at the reset click, not when the dialog opens.
+    pub fn reset_rules(
+        &mut self,
+        state: &crate::game::GameState,
+        registry: &crate::content::ContentRegistry,
+        blocks: &crate::world::BlockStore,
+        waves: &mut crate::game::Waves,
+        position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition,
+        read: &crate::io::json_io::JsonReadContext<'_>,
+    ) -> Result<(), String> {
+        if self.game_rules.shown {
+            let rules = state.rules.copy(registry, blocks, position, read)?;
+            self.game_rules.reset_completed(&rules);
+            self.game_rules_value = Some(rules);
+            Ok(())
+        } else {
+            self.custom.play.reset_rules(registry, waves, read)
+        }
     }
     pub fn take_game_rules(&mut self) -> crate::game::Rules {
         self.game_rules_value.take().unwrap()
@@ -1171,8 +1235,9 @@ impl Ui {
                 }
                 return Vec::new();
             }
-            self.game_rules
-                .input(event, rules, &logic.state.rules, &self.bundle);
+            if self.game_rules.input(event, rules, &self.bundle) {
+                return vec![UiAction::RulesReset];
+            }
             self.game_rules.open_content_child(rules, logic);
             if let Some(id) = self.game_rules.take_planet_choice() {
                 return vec![UiAction::RulesPlanet(id)];
@@ -1200,6 +1265,9 @@ impl Ui {
         if !self.has_dialog() {
             let actions = self.hud.input(&event, logic);
             if !actions.is_empty() {
+                return actions;
+            }
+            if let Some(actions) = self.hints.input(&event) {
                 return actions;
             }
         }
@@ -1401,9 +1469,13 @@ impl Ui {
         logic: &crate::core::Logic,
         objective_texts: &[String],
         player: Option<&fragments::hud_fragment::HudPlayerDisplay<'_>>,
+        metrics: &impl element::TextMetrics,
+        icons: &fonts::ContentIcons,
+        bar_top_width: f32,
     ) {
         self.hud
-            .draw(list, logic, &self.bundle, objective_texts, player);
+            .draw(list, logic, &self.bundle, objective_texts, player, metrics, icons, bar_top_width);
+        self.hud_unit_info.draw(list);
     }
     pub fn input(&mut self, event: UiInput) -> Vec<UiAction> {
         if let Some(actions) = self.input_overlay(&event) {
@@ -1592,9 +1664,11 @@ impl Ui {
         });
         actions
     }
-    pub fn update(&mut self, delta_seconds: f32) {
+    pub fn update(&mut self, delta_seconds: f32, in_menu: bool) {
+        self.menus.act(delta_seconds);
+        self.fade_in.act();
         self.tooltips.update(delta_seconds);
-        self.announcements.update(delta_seconds, self.hud.shown);
+        self.announcements.update(delta_seconds, in_menu, self.hud.shown, self.hud.shown());
         self.restart.update(delta_seconds);
         self.campaign_complete.update(delta_seconds);
         self.research_dialog.update(delta_seconds);
@@ -1737,6 +1811,8 @@ impl Ui {
         metrics: &impl element::TextMetrics,
         atlas: &impl crate::ui::menu_builder::MenuAssetSource,
         icons: &fonts::ContentIcons,
+        planets: &crate::content::Planets,
+        presets: &crate::content::SectorPresets,
     ) {
         if self.content_info.shown {
             list.z = crate::graphics::Layer::MAX + 1.0;
@@ -1749,6 +1825,8 @@ impl Ui {
                 metrics,
                 atlas,
                 icons,
+                planets,
+                presets,
             );
         }
     }
@@ -1785,11 +1863,11 @@ impl Ui {
     pub fn show_unit_info(
         &mut self,
         logic: &crate::core::Logic,
-        id: crate::ContentId,
+        reference: &crate::ctype::ContentRef,
         network_client: bool,
         patched: bool,
     ) {
-        let unit = logic.units.unit_type(id);
+        let unit = logic.units.resolve_unit_type(reference);
         let requirements = crate::content::runtime_context::RuntimeUnitRequirements {
             world: &logic.world,
             units: &logic.units,
@@ -1838,12 +1916,29 @@ impl Ui {
                 );
                 return Ok(());
             }
+            ContentValue::Weather(reference) => {
+                let weather = crate::type_::Weather::resolve(&logic.weather.definitions, reference);
+                self.content_info.show(
+                    &weather.unlockable,
+                    &crate::world::meta::Stats::default(),
+                    weather.unlocked_rules(logic.network_client, &logic.state.rules.researched),
+                    patched,
+                    self.settings.settings.get_bool("console"),
+                    "Weather",
+                );
+                return Ok(());
+            }
+            ContentValue::TeamEntry(reference) => {
+                let entry = logic.world.team_entries.resolve(reference);
+                self.show_team_info(entry, entry.unlocked_rules(logic.network_client, &logic.state.rules.researched), patched);
+                return Ok(());
+            }
+            ContentValue::Unit(reference) => {
+                self.show_unit_info(logic, reference, logic.network_client, patched);
+                return Ok(());
+            }
             ContentValue::Other(key) => key,
         };
-        if key.content_type == ContentType::Unit {
-            self.show_unit_info(logic, key.id, logic.network_client, patched);
-            return Ok(());
-        }
         let (content, stats, class) = match key.content_type {
             ContentType::Item => {
                 let item = &mut logic.world.items[key.id as usize];
@@ -1924,11 +2019,10 @@ impl Ui {
             self.settings.settings.get_bool("console"),
             "TeamEntry",
         );
+        // Arc Label.setText keeps the original @key when the bundle has no entry.
+        let key = entry.lore_key();
         self.content_info.set_extra_text(
-            self.bundle
-                .get(&entry.lore_key())
-                .expect("TeamEntry lore key is in the bundle")
-                .to_owned(),
+            self.bundle.get(&key).map(str::to_owned).unwrap_or_else(|| format!("@{key}")),
         );
     }
     pub fn draw(
@@ -2017,10 +2111,8 @@ impl Ui {
     /// composited repeatedly or covered by an editor/campaign child.
     pub fn draw_announcements(
         &self, list: &mut DrawList,
-        metrics: &impl element::TextMetrics, in_menu: bool,
     ) {
-        self.announcements.update(0.0, !in_menu && self.hud.shown);
-        self.announcements.draw(list, metrics, self.viewport, self.scale);
+        self.announcements.draw(list, self.viewport);
     }
     pub fn draw_overlays(
         &mut self,

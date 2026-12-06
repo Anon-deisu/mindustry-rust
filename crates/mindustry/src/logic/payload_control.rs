@@ -21,8 +21,7 @@ pub(super) fn drop(
     id: EntityId,
 ) -> Result<(), LogicExecutionError> {
     let mut unit = units.units.remove(&id).unwrap();
-    let definition = units.unit_type_ref(unit.type_id);
-    let result = units.drop_last_carried_payload(world, combat, &mut unit, &definition, frame);
+    let result = units.drop_last_carried_payload(world, combat, &mut unit, frame);
     units.units.insert(id, unit);
     result.map(|_| ()).map_err(Into::into)
 }
@@ -30,11 +29,12 @@ pub(super) fn drop(
 pub(super) fn take_unit(
     world: &mut World,
     units: &mut UnitWorld,
+    combat: &mut crate::entities::CombatWorld,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     id: EntityId,
 ) -> Result<(), LogicExecutionError> {
     let carrier = &units.units[&id];
-    let definition = units.unit_type(carrier.type_id);
+    let definition = units.resolve_unit_type(carrier.type_ref());
     let range = definition.hit_size * 2.0;
     let mut closest = None;
     let mut closest_distance = 0.0;
@@ -69,7 +69,7 @@ pub(super) fn take_unit(
     }
     if let Some(target) = closest {
         let mut carrier = units.units.remove(&id).unwrap();
-        let result = units.pickup_unit_payload_ref(world, &mut carrier, &target, frame);
+        let result = units.pickup_unit_payload_ref(world, combat, &mut carrier, &target, frame);
         units.restore_updated_unit(carrier, true);
         result?;
     }
@@ -84,7 +84,7 @@ pub(super) fn take_building(
     id: EntityId,
 ) -> Result<(), LogicExecutionError> {
     let carrier = &units.units[&id];
-    let definition = units.unit_type(carrier.type_id);
+    let definition = units.resolve_unit_type(carrier.type_ref());
     let Some(building) = world
         .build_world(carrier.x, carrier.y)
         .filter(|building| building.team == carrier.team)
@@ -116,6 +116,7 @@ pub(super) fn take_building(
 pub(super) fn enter(
     world: &mut World,
     units: &mut UnitWorld,
+    combat: &mut crate::entities::CombatWorld,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     id: EntityId,
 ) -> Result<Option<crate::entities::comp::payload_comp::PayloadUnitIdTask>, LogicExecutionError> {
@@ -129,7 +130,7 @@ pub(super) fn enter(
     if !world.can_enter_unit_payload(
         building.id,
         unit,
-        units.unit_type(unit.type_id),
+        units.resolve_unit_type(unit.type_ref()),
         units,
         frame.state,
     )? {
@@ -138,7 +139,7 @@ pub(super) fn enter(
     let building = building.id;
     let unit = units.units.remove(&id).unwrap();
     let controller = Box::new(units.ai.controllers.remove(&id).unwrap());
-    match units.control_select_unit_payload(world, unit, building, controller, frame) {
+    match units.control_select_unit_payload(world, combat, unit, building, controller, frame) {
         Ok(task) => Ok(task),
         Err((error, unit, controller)) => {
             units.units.insert(id, unit);

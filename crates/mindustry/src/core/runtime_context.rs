@@ -27,6 +27,9 @@ use crate::{
 /// source headless branch, not a synthesized texture provider.
 pub struct RuntimeServices<'a> {
     pub sound: Option<&'a mut dyn crate::audio::playback::SoundPlayback>,
+    pub logic_text: crate::logic::message_runtime::LogicText<'a>,
+    pub marker_textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'a>,
+    pub marker_graphics: Option<&'a mut dyn crate::graphics::objective_marker_renderer::MarkerGraphics>,
     /// Same UI announcement state, absent only in the headless application.
     pub announcements: Option<crate::ui::announcements::Announcements>,
     pub placement: Option<crate::ui::fragments::placement_fragment::PlacementCategories>,
@@ -58,12 +61,22 @@ pub struct RuntimeServices<'a> {
     pub effect_viewport: Option<crate::graphics::Viewport>,
 }
 
-/// The executing TurretBuild stays owned by its update stack. Synchronous
-/// callbacks borrow that exact subtype alongside its Building reference.
+/// The executing ranged build stays owned by its update stack. The turret
+/// tree directory borrows its actual subtype fields during synchronous calls.
+#[derive(Clone, Copy)]
+pub enum BorrowedRangedState<'a> {
+    Turret(&'a crate::world::blocks::defense::turrets::TurretBuild),
+    Force {
+        broken: &'a bool,
+        phase_heat: &'a f32,
+        radscl: &'a f32,
+    },
+}
+
 #[derive(Clone)]
 pub struct BorrowedTurretState<'a> {
     pub building: crate::world::BuildingRef,
-    pub state: &'a crate::world::blocks::defense::turrets::TurretBuild,
+    pub state: BorrowedRangedState<'a>,
 }
 
 /// World, UnitWorld and CombatWorld remain separate canonical field borrows at
@@ -92,7 +105,38 @@ impl<'frame, 'services> UnitFrameContext<'frame, 'services> {
     ) -> T {
         let mut detached_turrets: Vec<BorrowedTurretState<'borrow>> =
             self.detached_turrets.clone();
-        detached_turrets.push(BorrowedTurretState { building, state });
+        detached_turrets.push(BorrowedTurretState {
+            building,
+            state: BorrowedRangedState::Turret(state),
+        });
+        self.with_ranged_states(detached_turrets, run)
+    }
+
+    /// Bullet.absorb may synchronously create a laser fragment. The body is
+    /// borrowed mutably by CombatContext while these disjoint ForceBuild
+    /// fields remain the original on-stack range and onRemoved state.
+    pub fn with_force_state<'borrow, T>(
+        &'borrow mut self,
+        building: crate::world::BuildingRef,
+        broken: &'borrow bool,
+        phase_heat: &'borrow f32,
+        radscl: &'borrow f32,
+        run: impl FnOnce(&mut UnitFrameContext<'borrow, 'services>) -> T,
+    ) -> T {
+        let mut detached_turrets: Vec<BorrowedTurretState<'borrow>> =
+            self.detached_turrets.clone();
+        detached_turrets.push(BorrowedTurretState {
+            building,
+            state: BorrowedRangedState::Force { broken, phase_heat, radscl },
+        });
+        self.with_ranged_states(detached_turrets, run)
+    }
+
+    fn with_ranged_states<'borrow, T>(
+        &'borrow mut self,
+        detached_turrets: Vec<BorrowedTurretState<'borrow>>,
+        run: impl FnOnce(&mut UnitFrameContext<'borrow, 'services>) -> T,
+    ) -> T {
         let mut frame = UnitFrameContext {
             state: &mut *self.state,
             paths: &mut *self.paths,
@@ -116,17 +160,41 @@ impl UnitFrameContext<'_, '_> {
         player: &crate::entities::entity_pool::EntityHandle,
         next: Option<crate::entities::unit_ref::UnitRef>,
     ) -> std::io::Result<()> {
-        let changed = self
-            .players
-            .resolve_handle_mut(player)
-            .set_unit(next.clone(), world, units, &self.state.rules)
+        self.set_player_unit_with_detached(world, units, player, next, None)
+    }
+
+    /// Player.unit updates the original receiver before its synchronous event.
+    /// Entity readers may supply that same receiver before its owning read returns.
+    pub fn set_player_unit_with_detached(
+        &mut self,
+        world: &mut crate::core::World,
+        units: &mut crate::entities::UnitWorld,
+        player: &crate::entities::entity_pool::EntityHandle,
+        next: Option<crate::entities::unit_ref::UnitRef>,
+        mut detached: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<()> {
+        let changed = self.players.resolve_handle_mut(player)
+            .set_unit_with_detached(next.clone(), world, units, &self.state.rules, detached.as_deref_mut())
             .map_err(std::io::Error::other)?;
         if changed {
+            if let Some(reference) = &next {
+                let unit = units.resolve_ref(world, reference, detached.as_deref());
+                if unit.is_remote() && !self.services.net.client() {
+                    let class = crate::io::entity_save::EntityWriter {
+                        world, units, registry: self.services.registry, fog: self.state.rules.fog,
+                    }.class_id(unit)?;
+                    crate::io::entity_sync::snap_unit_interpolation(
+                        units.resolve_ref_mut(world, reference, detached.as_deref_mut()),
+                        class,
+                        crate::arc::util::Time::millis(),
+                    )?;
+                }
+            }
             self.fire_event(
                 world,
                 units,
                 &mut crate::game::event_type::UnitChangeEvent::new(player.clone(), next),
-                None,
+                detached,
                 None,
             )?;
         }
@@ -199,6 +267,9 @@ impl UnitFrameContext<'_, '_> {
             self.services.settings.get_bool_or("effects", true),
             timers,
             resolve_parent,
+            |random, sound, x, y, pitch, volume| {
+                self.services.logic_sound_at(random, sound, x, y, pitch, volume, true);
+            },
         )
     }
 
@@ -433,6 +504,54 @@ impl PlayerUnitResolver for RuntimePlayerUnitResolver {
 }
 
 impl RuntimeServices<'_> {
+    /// Resolve the generated Sounds registry before reading playback arguments.
+    pub fn logic_sound_id(&self, id: i32) -> crate::audio::SoundId {
+        self.sound.as_deref().unwrap().logic_sound(id)
+    }
+    pub fn logic_sound_at(
+        &mut self,
+        random: &mut crate::arc::math::Rand,
+        sound: crate::audio::SoundId,
+        x: f32,
+        y: f32,
+        pitch: f32,
+        volume: f32,
+        limit: bool,
+    ) {
+        let listener = self.sound_listener();
+        self.sound.as_deref_mut().unwrap().logic_at(
+            random, listener, sound, x, y, pitch, volume, limit,
+        );
+    }
+    pub fn logic_sfx_volume(&self) -> f32 {
+        self.sound.as_deref().unwrap().logic_sfx_volume()
+    }
+    pub fn logic_sound_global(
+        &mut self,
+        random: &mut crate::arc::math::Rand,
+        sound: crate::audio::SoundId,
+        volume: f32,
+        pitch: f32,
+        pan: f32,
+        limit: bool,
+    ) {
+        self.sound.as_deref_mut().unwrap().logic_global(
+            random, sound, volume, pitch, pan, limit,
+        );
+    }
+    pub fn logic_find_music(&mut self, name: &[u16]) -> Option<crate::audio::MusicId> {
+        self.sound.as_deref_mut().unwrap().music_control().unwrap().logic_find_music(name)
+    }
+    pub fn logic_play_music(
+        &mut self,
+        random: &mut crate::arc::math::Rand,
+        music: Option<crate::audio::MusicId>,
+        interrupt: bool,
+        rule_music_volume: f32,
+    ) {
+        let volume = self.settings.get_int("musicvol");
+        self.sound.as_deref_mut().unwrap().music_control().unwrap().logic_music(random, music, interrupt, volume, rule_music_volume);
+    }
     fn sound_listener(&self) -> crate::audio::playback::SoundListener {
         if self.headless {
             crate::audio::playback::SoundListener {

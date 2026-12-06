@@ -124,6 +124,7 @@ impl super::Application {
                     &self.logic.state.rules,
                     &self.content,
                     &self.logic.world.blocks,
+                    &|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None).tile,
                 )
                     .map_err(io::Error::other)?;
                 self.copy_text(&text)
@@ -137,7 +138,7 @@ impl super::Application {
                     .map_err(|error| io::Error::other(error.to_string()))?
                     .unwrap();
                 let result =
-                    mindustry::io::json_io::read::<mindustry::game::Rules>(&text, &self.content);
+                    mindustry::io::json_io::read::<mindustry::game::Rules>(&text, &self.content, &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal });
                 match result {
                     Ok(mut rules) => {
                         // JsonIO.copy(newRules, rules) is the source's shallow

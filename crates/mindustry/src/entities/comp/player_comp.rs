@@ -73,6 +73,17 @@ pub struct Player {
 impl Player {
     pub const DEATH_DELAY: f32 = 60.0;
     pub const PING_DURATION: f32 = 20.0 * 60.0;
+    pub(crate) fn visit_retained_units(&self, visit: &mut dyn FnMut(&UnitRef)) {
+        for unit in [&self.unit, &self.last_read_unit, &self.just_switch_from, &self.just_switch_to]
+            .into_iter().flatten()
+        {
+            visit(unit);
+        }
+        for event in &self.events {
+            let PlayerEvent::UnitChanged { unit, .. } = event;
+            if let Some(unit) = unit { visit(unit); }
+        }
+    }
     pub fn new(id: EntityId) -> Self {
         Self {
             id,
@@ -155,7 +166,7 @@ impl Player {
     }
     pub fn is_builder(&self, world: &World, units: &UnitWorld) -> bool {
         self.unit(world, units).is_some_and(|unit| {
-            units.unit_type(unit.type_id).build_speed > 0.0 && unit.build_speed_multiplier > 0.0
+            units.resolve_unit_type(unit.type_ref()).build_speed > 0.0 && unit.build_speed_multiplier > 0.0
         })
     }
     pub fn core<'a>(
@@ -198,7 +209,7 @@ impl Player {
                 };
                 if cores.len() != 1
                     && !units
-                        .unit_type(core.unit_type)
+                        .resolve_unit_type(&core.unit_type)
                         .supports_env(state.rules.env)
                 {
                     return None;
@@ -228,12 +239,12 @@ impl Player {
         if !player.dead(world, units) {
             let reference = player.unit.as_ref().unwrap();
             let unit = units.resolve_ref(world, reference, None);
-            let definition = units.unit_type_ref(unit.type_id);
+            let definition = units.resolve_unit_type(unit.type_ref());
             let should_boost = definition.can_boost
                 && (unit.on_solid(&definition, world)
                     || player.boosting
                     || unit.is_flying() && !unit.can_land(&definition, world, units));
-            let unit = units.resolve_ref_mut(world, reference, None);
+            units.with_unit_type_mut(world, reference, None, |unit, definition| {
             player.x = unit.x;
             player.y = unit.y;
             unit.team = player.team;
@@ -250,6 +261,7 @@ impl Player {
                     delta,
                 );
             }
+            });
         } else if let Some(core) = player.best_core(frame.state, world, units) {
             player.death_timer += delta;
             if player.death_timer >= Self::DEATH_DELAY {
@@ -317,12 +329,12 @@ impl Player {
         self.set_unit(next, world, units, rules)?;
         self.last_read_unit = self.unit.clone();
         if let Some(reference) = &self.unit {
-            let definition = units.unit_type_ref(units.resolve_ref(world, reference, None).type_id);
             drop(units.take_controller_ref(world, reference));
-            let unit = units.resolve_ref_mut(world, reference, None);
-            unit.aim(self.mouse_x, self.mouse_y, &definition, true);
-            unit.control_weapons(self.shooting, self.shooting, &definition);
-            unit.controller = UnitControllerKind::Player(self.id);
+            units.with_unit_type_mut(world, reference, None, |unit, definition| {
+                unit.aim(self.mouse_x, self.mouse_y, definition, true);
+                unit.control_weapons(self.shooting, self.shooting, definition);
+                unit.controller = UnitControllerKind::Player(self.reference.clone());
+            });
         }
         Ok(())
     }
@@ -332,6 +344,16 @@ impl Player {
         world: &mut World,
         units: &mut UnitWorld,
         rules: &Rules,
+    ) -> Result<bool, CommandError> {
+        self.set_unit_with_detached(next, world, units, rules, None)
+    }
+    pub(crate) fn set_unit_with_detached(
+        &mut self,
+        next: Option<UnitRef>,
+        world: &mut World,
+        units: &mut UnitWorld,
+        rules: &Rules,
+        mut detached: Option<&mut Unit>,
     ) -> Result<bool, CommandError> {
         if self.local
             && next == self.just_switch_from
@@ -345,7 +367,7 @@ impl Player {
         }
         if let Some(reference) = &next {
             if let Some(ControllerState::Command(controller)) =
-                units.controller_ref(world, reference)
+                units.controller_ref_with_detached(world, reference, detached.as_deref())
             {
                 self.last_command = controller.command;
             }
@@ -355,23 +377,19 @@ impl Player {
             if let Some(command) = self.last_command {
                 let mut controller = units.take_controller_ref(world, reference).unwrap();
                 if let ControllerState::Command(controller) = controller.as_mut() {
-                    let definition =
-                        units.unit_type_ref(units.resolve_ref(world, reference, None).type_id);
-                    controller.command(
-                        command,
-                        units.resolve_ref_mut(world, reference, None),
-                        &definition,
-                    );
+                    units.with_unit_type_mut(world, reference, None, |unit, definition| {
+                        controller.command(command, unit, definition);
+                    });
                 }
                 units.put_controller_ref(world, reference, controller);
             }
         }
         self.unit = next;
         if let Some(reference) = &self.unit {
-            drop(units.take_controller_ref(world, reference));
-            let unit = units.resolve_ref_mut(world, reference, None);
+            drop(units.take_controller_ref_with_detached(world, reference, detached.as_deref_mut()));
+            let unit = units.resolve_ref_mut(world, reference, detached.as_deref_mut());
             unit.team = self.team;
-            unit.controller = UnitControllerKind::Player(self.id);
+            unit.controller = UnitControllerKind::Player(self.reference.clone());
             unit.local = self.local;
             if self.local {
                 self.selected_block = None;

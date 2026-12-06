@@ -391,8 +391,8 @@ impl UnitRenderer {
         draw.mix = Color::CLEAR;
     }
     /// Original Weapon.draw followed immediately by its subclass override.
-    /// The temporary ownership move is restored; healing lastEnd/offset remains
-    /// in the one canonical mount, never in a detached clone.
+    /// Each array and mount stays attached to its original owner while its
+    /// handle is borrowed for the non-callback draw-command phase.
     pub fn draw_weapons(
         unit: &mut Unit,
         def: &UnitType,
@@ -414,10 +414,16 @@ impl UnitRenderer {
         if unit.hidden_in_fog {
             return;
         }
-        let mut mounts = std::mem::take(&mut unit.mounts);
-        for mount in &mut mounts {
-            let weapon = &def.weapons[mount.weapon_index];
-            Self::draw_weapon(unit, def, weapon, mount, regions, draw, time);
+        let mounts = unit.mounts.clone();
+        for mount_ref in &mounts {
+            let weapon_ref = mount_ref.borrow().weapon.clone();
+            {
+                let mount = mount_ref.borrow();
+                let weapon = weapon_ref.borrow();
+                Self::draw_weapon(unit, def, &weapon, &mount, regions, draw, time);
+            }
+            let weapon = weapon_ref.borrow();
+            let mut mount = mount_ref.borrow_mut();
             match &weapon.behavior {
                 WeaponBehavior::Base
                 | WeaponBehavior::PointDefense(_)
@@ -452,12 +458,12 @@ impl UnitRenderer {
                     } else {
                         None
                     };
-                    repair.draw(weapon, unit, mount, target, time, regions, draw, lod);
+                    repair.draw(&weapon, unit, &mut mount, target, time, regions, draw, lod);
                 }
                 WeaponBehavior::Mine(mine) => mine.draw(
-                    weapon,
+                    &weapon,
                     unit,
-                    mount,
+                    &mount,
                     def,
                     world,
                     rules,
@@ -469,9 +475,9 @@ impl UnitRenderer {
                     lod,
                 ),
                 WeaponBehavior::Build(build) => build.draw(
-                    weapon,
+                    &weapon,
                     unit,
-                    mount,
+                    &mount,
                     def,
                     world,
                     rules,
@@ -482,7 +488,6 @@ impl UnitRenderer {
                 ),
             }
         }
-        unit.mounts = mounts;
         draw.reset();
     }
     /// UnitType.drawShield delegates to Arc Fill.light's paired-triangle fan.
@@ -609,12 +614,15 @@ impl UnitRenderer {
             return;
         }
         Self::draw_shared_body(unit, def, regions, draw, time, linear);
-        for mount in &unit.mounts {
+        for mount_ref in &unit.mounts {
+            let mount = mount_ref.borrow();
+            let weapon_ref = mount.weapon.clone();
+            let weapon = weapon_ref.borrow();
             Self::draw_weapon(
                 unit,
                 def,
-                &def.weapons[mount.weapon_index],
-                mount,
+                &weapon,
+                &mount,
                 regions,
                 draw,
                 time,
@@ -660,11 +668,13 @@ impl UnitRenderer {
         if def.draw_body {
             Self::draw_outline(unit, def, regions, draw);
         }
-        for mount in &unit.mounts {
-            let weapon = &def.weapons[mount.weapon_index];
+        for mount_ref in &unit.mounts {
+            let mount = mount_ref.borrow();
+            let weapon_ref = mount.weapon.clone();
+            let weapon = weapon_ref.borrow();
             if !weapon.top {
                 draw.z = z + weapon.layer_offset;
-                Self::draw_weapon_outline(unit, weapon, mount, regions, draw);
+                Self::draw_weapon_outline(unit, &weapon, &mount, regions, draw);
                 draw.z = z;
             }
         }
@@ -700,11 +710,14 @@ impl UnitRenderer {
             let mut params = if part.weapon_index >= 0 {
                 unit.mounts
                     .get(part.weapon_index as usize)
-                    .map(|mount| {
+                    .map(|mount_ref| {
+                        let mount = mount_ref.borrow();
+                        let weapon_ref = mount.weapon.clone();
+                        let weapon = weapon_ref.borrow();
                         part_params(
                             unit,
-                            &def.weapons[mount.weapon_index],
-                            mount,
+                            &weapon,
+                            &mount,
                             unit.x,
                             unit.y,
                             unit.rotation,
@@ -890,7 +903,8 @@ impl UnitRenderer {
         }
         let mut params = part_params(unit, weapon, mount, x, y, rotation + 90.0);
         params.side_multiplier = if weapon.flip_sprite { -1 } else { 1 };
-        for part in &weapon.parts {
+        for part_ref in &weapon.parts {
+            let part = part_ref.borrow();
             if part.under {
                 params.recoil = if part.recoil_index >= 0 {
                     mount
@@ -920,7 +934,7 @@ impl UnitRenderer {
         if regions.has_region(&heat) && mount.heat > 0.0 {
             draw.color = Color {
                 a: mount.heat,
-                ..weapon.heat_color
+                ..weapon.heat_color.get()
             };
             draw.blend = BlendMode::Additive;
             sprite(draw, regions, &heat, x, y, rotation);
@@ -928,7 +942,8 @@ impl UnitRenderer {
             draw.color = Color::WHITE;
         }
         draw.scale[0] = previous;
-        for part in &weapon.parts {
+        for part_ref in &weapon.parts {
+            let part = part_ref.borrow();
             if !part.under {
                 params.recoil = if part.recoil_index >= 0 {
                     mount

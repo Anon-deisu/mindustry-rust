@@ -23,7 +23,7 @@ use std::{
     path::PathBuf,
 };
 #[path = "logic_payload_gpu.rs"]
-mod payload;
+pub(super) mod payload;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 struct BufferKey(u64);
@@ -36,7 +36,7 @@ impl BufferKey {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct DisplayBuffer {
     framebuffer: glow::Framebuffer,
     texture: Texture,
@@ -53,13 +53,8 @@ pub(super) struct LogicGpu {
     payload_canvases: HashSet<u64>,
 }
 impl LogicGpu {
-    pub(super) fn dispose(&self, gl: &glow::Context) {
+    pub(super) fn dispose(&self) {
         for owner in self.buffer_owners.values() { owner.dispose(); }
-        for buffer in self.buffers.values() {
-            unsafe {
-                gl.delete_framebuffer(buffer.framebuffer);
-            }
-        }
     }
 }
 
@@ -83,14 +78,9 @@ impl Renderer {
                 };
                 let dirty = state.update_texture(definition, false);
                 drop(config);
-                if dirty || !self.logic_gpu.canvases.contains(&building.object_id) {
-                    let image = state.texture.as_ref().unwrap();
-                    self.upload_logic_rgba(
-                        &format!("canvas-{}", building.object_id),
-                        image.width as u32,
-                        image.height as u32,
-                        &image.rgba,
-                    )?;
+                if dirty || state.texture.as_ref().unwrap().allocation.is_none() {
+                    self.upload_canvas_texture(&format!("canvas-{}", building.object_id),
+                        state.texture.as_mut().unwrap())?;
                     self.logic_gpu.canvases.insert(building.object_id);
                 }
             }
@@ -128,7 +118,7 @@ impl Renderer {
             )?
         };
         texture.fixed_linear = Some(true);
-        self.filter(texture);
+        self.filter(&texture);
         let framebuffer = unsafe {
             let framebuffer = self.gl.create_framebuffer()?;
             self.gl
@@ -137,7 +127,7 @@ impl Renderer {
                 glow::FRAMEBUFFER,
                 glow::COLOR_ATTACHMENT0,
                 glow::TEXTURE_2D,
-                Some(texture.id),
+                texture.binding(),
                 0,
             );
             if self.gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE {
@@ -149,11 +139,15 @@ impl Renderer {
             self.gl.clear(glow::COLOR_BUFFER_BIT);
             framebuffer
         };
+        let gl = std::rc::Rc::clone(&self.gl);
+        owner.bind_native(texture.allocation.clone(), move || unsafe {
+            gl.delete_framebuffer(framebuffer);
+        });
         self.logic_gpu.buffers.insert(
             key,
             DisplayBuffer {
                 framebuffer,
-                texture,
+                texture: texture.clone(),
             },
         );
         self.logic_gpu.buffer_owners.insert(key, owner);
@@ -184,7 +178,7 @@ impl Renderer {
         operations: Vec<DisplayRenderOp>,
         image_keys: &HashMap<i32, BufferKey>,
     ) -> Result<(), Box<dyn Error>> {
-        let buffer = self.logic_gpu.buffers[&key];
+        let buffer = self.logic_gpu.buffers[&key].clone();
         let viewport = [buffer.texture.width, buffer.texture.height];
         unsafe {
             self.gl
@@ -212,6 +206,26 @@ impl Renderer {
                     color,
                     transform,
                 } => {
+                    if let DisplayImage::Content { kind, id } = source
+                        && kind == mindustry::ctype::ContentType::Team as u8
+                    {
+                        if let Some(reference) = world.team_entries.current(id as i16) {
+                            let icon = world.team_entries.resolve(&reference).full_icon.as_ref().unwrap();
+                            let native = icon.native.as_ref().unwrap();
+                            let [u, v, u2, v2] = native.uv;
+                            let (cos, sin) = (mindustry::arc::math::Mathf::cos_deg(rotation), mindustry::arc::math::Mathf::sin_deg(rotation));
+                            let (w, h) = (size / 2.0, size * icon.height / icon.width / 2.0);
+                            let mut vertices = Vec::with_capacity(24);
+                            for ([x, y], [u, v]) in [([-w, -h], [u, v2]), ([w, -h], [u2, v2]), ([w, h], [u2, v]), ([-w, h], [u, v])] {
+                                vertices.extend_from_slice(&[position[0] + x * cos - y * sin, position[1] + x * sin + y * cos, color.to_float_bits(), u, v, Color::CLEAR.to_float_bits()]);
+                            }
+                            let mut list = DrawList::new();
+                            list.push(mindustry::graphics::draw::Primitive::RawTextureVertices { texture: native.texture.clone(), vertices });
+                            apply_outer(&mut list, transform.as_ref());
+                            self.render_commands_to_fbo(viewport, &list)?;
+                        }
+                        continue;
+                    }
                     let name = match source {
                         DisplayImage::Display(index) => {
                             let source = image_keys.get(&index).copied();
@@ -260,7 +274,7 @@ impl Renderer {
                 } => {
                     if let Some(ch) = char::from_u32(character as u32) {
                         let glyph = self.glyph(FontKind::Logic, ch, 16.0)?;
-                        if let Some(texture) = glyph.texture {
+                        if let Some(texture) = &glyph.texture {
                             self.set_transform(transform.as_ref());
                             unsafe {
                                 self.gl
@@ -274,7 +288,7 @@ impl Renderer {
                                     glyph.size[1],
                                 ),
                                 [0.0, 0.0, 1.0, 1.0],
-                                texture,
+                                texture.clone(),
                                 color,
                             );
                         }
@@ -324,7 +338,7 @@ impl Renderer {
                     if draw_displays {
                         let root = payload::logic_state(world, units, &state.root).display().unwrap();
                         let key = BufferKey(root.buffer.as_ref().unwrap().id);
-                        let buffer = self.logic_gpu.buffers[&key];
+                        let buffer = self.logic_gpu.buffers[&key].clone();
                         draw.z = Layer::BLOCK_OVER;
                         draw.blend = BlendMode::Disabled;
                         draw.sprite(
@@ -420,14 +434,12 @@ impl Renderer {
             .copied()
             .collect();
         for key in removed {
-            let buffer = self.logic_gpu.buffers.remove(&key).unwrap();
-            self.logic_gpu.buffer_owners.remove(&key).unwrap().dispose();
+            // Source remove/merge already disposed the shared native allocation.
+            // This pass only releases the renderer's lookup registrations.
+            self.logic_gpu.buffers.remove(&key).unwrap();
+            self.logic_gpu.buffer_owners.remove(&key).unwrap();
             self.regions.remove(&key.region_name());
             self.textures.remove(&key.image_path());
-            unsafe {
-                self.gl.delete_framebuffer(buffer.framebuffer);
-                self.gl.delete_texture(buffer.texture.id);
-            }
         }
         let removed: Vec<_> = self
             .logic_gpu
@@ -436,7 +448,9 @@ impl Renderer {
             .copied()
             .collect();
         for id in removed {
-            self.remove_logic_pixels(&format!("canvas-{id}"));
+            let name = format!("canvas-{id}");
+            self.textures.remove(&PathBuf::from(format!("logic-pixels://{name}")));
+            self.regions.remove(&name);
             self.logic_gpu.canvases.remove(&id);
         }
     }

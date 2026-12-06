@@ -134,10 +134,11 @@ pub fn set_rules(
     rules: &crate::game::Rules,
     registry: &crate::content::ContentRegistry,
     blocks: &crate::world::BlockStore,
+    position: &dyn Fn(&crate::world::BuildingRef) -> crate::TilePosition,
 ) -> io::Result<()> {
     if net.transmits(RpcId::SetRules) {
         net.send_rpc(&RpcPacket::new(RpcId::SetRules, |out| {
-            type_io::write_rules(out, rules, registry, blocks)
+            type_io::write_rules(out, rules, registry, blocks, position)
         })?)?;
     }
     Ok(())
@@ -288,11 +289,12 @@ pub fn complete_objective_parts(
     units: &mut crate::entities::UnitWorld,
     combat: &mut crate::entities::CombatWorld,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    weathers: &[crate::type_::Weather],
     index: i32,
     delta: f32,
 ) -> io::Result<Option<crate::logic::LogicError>> {
     let error = if frame.services.net.invokes_locally(RpcId::CompleteObjective) {
-        crate::game::objective_runtime::complete_objective_body(world, units, combat, frame, index, delta)?
+        crate::game::objective_runtime::complete_objective_body(world, units, combat, frame, weathers, index, delta)?
     } else {
         None
     };

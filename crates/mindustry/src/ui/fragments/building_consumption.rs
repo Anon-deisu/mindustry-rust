@@ -195,6 +195,8 @@ struct RequirementLink {
 }
 
 enum Predicate {
+    Payloads(Vec<RequirementRef<crate::type_::PayloadStack>>, Option<crate::type_::PayloadSeq>),
+    PayloadFilter(Vec<crate::world::blocks::payloads::PayloadContent>, Option<crate::type_::PayloadSeq>),
     Items(Vec<RequirementRef<crate::type_::ItemStack>>),
     Liquids(Vec<RequirementRef<crate::type_::LiquidStack>>),
     Liquid,
@@ -214,6 +216,7 @@ pub struct BuildingConsumption {
     target: Option<(BuildingRef, TeamId)>,
     same_team_when_built: bool,
     groups: Vec<StaticGroup>,
+    consumer_order: Vec<ConsumerRef>,
     dynamic: dynamic::DynamicConsumption,
     links: Vec<RequirementLink>,
 }
@@ -223,6 +226,7 @@ impl BuildingConsumption {
         self.target = None;
         self.same_team_when_built = false;
         self.groups.clear();
+        self.consumer_order.clear();
         self.dynamic = dynamic::DynamicConsumption::default();
         self.links.clear();
     }
@@ -244,30 +248,47 @@ impl BuildingConsumption {
         // Building.display decides this once while constructing the Table.
         // Changing the building's team alone is not a display rebuild.
         if !self.same_team_when_built { return; }
-        self.dynamic.prepare(logic, reference, rebuild, planets, presets);
-        let block = world.resolve_block(&building.block);
         if rebuild {
-            for reference in &block.consumers {
-                let skip = {
-                    let consumer = reference.base();
-                    consumer.optional && consumer.booster
-                };
-                if skip { continue; }
-                if let Some(group) = make_static(logic, building, reference) {
-                    self.groups.push(group);
-                }
-            }
+            self.consumer_order = world.resolve_block(&building.block).consumers.iter()
+                .filter(|reference| { let consumer = reference.base(); !(consumer.optional && consumer.booster) })
+                .cloned().collect();
         }
-        for entry in &mut self.groups {
+        let groups = &mut self.groups;
+        self.dynamic.prepare(logic, reference, rebuild, planets, presets, |consumer| {
+            if let Some(group) = make_static(logic, building, consumer, planets, presets) { groups.push(group); }
+        });
+        for (order_index, reference) in self.consumer_order.iter().enumerate() {
+            let occurrence = self.consumer_order[..order_index].iter().filter(|other| other.ptr_eq(reference)).count();
+            if let Some(index) = self.dynamic.consumer_index(reference, occurrence) {
+                self.dynamic.update_predicates(index, logic, building);
+                continue;
+            }
+            let Some(index) = self.groups.iter().enumerate().filter(|(_, entry)| entry.consumer.ptr_eq(reference)).nth(occurrence).map(|(index, _)| index) else { continue; };
+            let entry = &mut self.groups[index];
             let requirements = entry.group.requirements_mut();
             match &entry.predicate {
+                Predicate::Payloads(stacks, inventory) => {
+                    for (requirement, stack) in requirements.iter_mut().zip(stacks) {
+                        let (content, amount) = { let stack = stack.borrow(); (stack.item.clone(), stack.amount) };
+                        let multiplier = dynamic::consumer_multiplier(logic, &building.reference).unwrap_or_else(|| {
+                            let multiplier = entry.consumer.base().multiplier.clone(); multiplier.get(building)
+                        });
+                        requirement.image.valid = inventory.as_ref().unwrap().contains_amount(&content,
+                            crate::world::consumers::ConsumeItems::required_amount(amount, multiplier));
+                    }
+                }
+                Predicate::PayloadFilter(contents, inventory) => {
+                    for (requirement, content) in requirements.iter_mut().zip(contents) {
+                        requirement.image.valid = inventory.as_ref().unwrap().contains_amount(content, 1);
+                    }
+                }
                 Predicate::Items(stacks) => {
                     for (requirement, stack) in requirements.iter_mut().zip(stacks) {
                         let (item, amount) = {
                             let stack = stack.borrow();
                             (stack.item, stack.amount)
                         };
-                        let multiplier = dynamic::consumer_multiplier(logic, reference)
+                        let multiplier = dynamic::consumer_multiplier(logic, &building.reference)
                             .unwrap_or_else(|| {
                                 let multiplier = entry.consumer.base().multiplier.clone();
                                 multiplier.get(building)
@@ -304,13 +325,16 @@ impl BuildingConsumption {
                 }
             }
         }
-        for group in self.dynamic.before.iter_mut().chain(self.groups.iter_mut().map(|entry| &mut entry.group)).chain(self.dynamic.after.iter_mut()) {
-            group.act(logic.time.delta);
-        }
+        self.dynamic.act(logic.time.delta);
+        for entry in &mut self.groups { entry.group.act(logic.time.delta); }
     }
 
     fn groups(&self) -> impl Iterator<Item = &ConsumptionGroup> {
-        self.dynamic.before.iter().chain(self.groups.iter().map(|entry| &entry.group)).chain(self.dynamic.after.iter())
+        self.consumer_order.iter().enumerate().filter_map(|(index, reference)| {
+            let occurrence = self.consumer_order[..index].iter().filter(|other| other.ptr_eq(reference)).count();
+            self.groups.iter().filter(|entry| entry.consumer.ptr_eq(reference)).nth(occurrence).map(|entry| &entry.group)
+                .or_else(|| self.dynamic.consumer_index(reference, occurrence).map(|index| self.dynamic.group(index)))
+        }).chain(self.dynamic.extra_groups())
     }
 
     pub fn displayed_for_team(&self) -> bool { self.same_team_when_built }
@@ -353,11 +377,46 @@ impl BuildingConsumption {
     }
 }
 
-fn make_static(logic: &Logic, building: &Building, reference: &ConsumerRef) -> Option<StaticGroup> {
+fn make_static(logic: &Logic, building: &Building, reference: &ConsumerRef,
+    planets: &crate::content::Planets, presets: &crate::content::SectorPresets) -> Option<StaticGroup> {
     // ConsumeItemExplode.build is empty despite inheriting ConsumeItemFilter.
     if reference.is_item_explode() { return None; }
     let world = &logic.world;
-    let (predicate, group) = if reference.is_item_filter() {
+    let (predicate, group) = if matches!(&*reference.borrow(), Consumer::Payloads(_)) {
+        let inventory = payload_inventory(logic, building);
+        let array = { let consumer = reference.borrow(); let Consumer::Payloads(c) = &*consumer else { unreachable!() }; c.payloads.clone() };
+        let mut captured = Vec::new();
+        let mut requirements = Vec::new();
+        let mut index = 0;
+        while index < array.len() {
+            let stack = array.borrow()[index].clone();
+            let (content, amount) = { let value = stack.borrow(); (value.item.clone(), value.amount) };
+            let multiplier = dynamic::consumer_multiplier(logic, &building.reference).unwrap_or_else(|| {
+                let multiplier = reference.base().multiplier.clone(); multiplier.get(building)
+            });
+            captured.push(stack);
+            let content = payload_content(logic, &content, planets, presets);
+            requirements.push(Requirement::new(content.ui_icon.as_ref().unwrap(),
+                Some(crate::world::consumers::ConsumeItems::required_amount(amount, multiplier)), false)
+                .with_content(content.content_value(), &content.localized_name));
+            index += 1;
+        }
+        (Predicate::Payloads(captured, inventory), ConsumptionGroup::grid(requirements))
+    } else if matches!(&*reference.borrow(), Consumer::PayloadFilter(_)) {
+        let inventory = payload_inventory(logic, building);
+        let mut contents = Vec::new();
+        let mut requirements = Vec::new();
+        for block in world.blocks.iter() {
+            // The mutable filter field is read anew for each content callback.
+            let filter = { let consumer = reference.borrow(); let Consumer::PayloadFilter(c) = &*consumer else { unreachable!() }; c.filter.clone() };
+            if filter.get(&block.content) && block.unlocked_now_rules(logic.state.is_campaign(), logic.network_client, &logic.state.rules.researched) {
+                contents.push(crate::world::blocks::payloads::PayloadContent::Block(block.reference()));
+                requirements.push(Requirement::new(block.ui_icon.as_ref().unwrap(), Some(1), false)
+                    .with_content(block.content_value(), &block.localized_name));
+            }
+        }
+        (Predicate::PayloadFilter(contents, inventory), ConsumptionGroup::cycle(requirements))
+    } else if reference.is_item_filter() {
         let ids: Vec<_> = world.items.iter().filter(|item| reference.accepts_item(item)
             && item.unlocked_now_rules(logic.state.is_campaign(), logic.network_client, &logic.state.rules.researched)
             && !item.hidden).map(|item| item.id).collect();
@@ -400,7 +459,7 @@ fn make_static(logic: &Logic, building: &Building, reference: &ConsumerRef) -> O
     } else {
         let consumer = reference.borrow();
         match &*consumer {
-        Consumer::Power(_) => return None,
+        Consumer::Power(_) | Consumer::PowerCondition(_) => return None,
         Consumer::Liquid(consumer) => {
             let liquid = &world.liquids[consumer.liquid as usize];
             (Predicate::Liquid, ConsumptionGroup::single(Requirement::new(liquid.ui_icon.as_ref().unwrap(), None, false), true))
@@ -418,4 +477,31 @@ fn make_static(logic: &Logic, building: &Building, reference: &ConsumerRef) -> O
         }
     };
     Some(StaticGroup { consumer: reference.clone(), predicate, group })
+}
+
+/// Building.getPayloads virtual receiver: the two original overrides own a
+/// PayloadSeq object; UI predicates retain that object rather than the field.
+pub(super) fn payload_inventory(logic: &Logic, building: &Building) -> Option<crate::type_::PayloadSeq> {
+    use crate::world::blocks::{payloads::PayloadState, units::UnitState, defense::turrets::TurretSpecialState};
+    let (state, turret) = if let Some(payload) = logic.world.building_ref_parts(&logic.units).find_payload(&building.reference) {
+        (payload.payloads.as_deref(), payload.defense.as_deref().and_then(|state| state.turret.as_ref()))
+    } else {
+        (logic.world.payloads.states.get(&building.id), logic.world.defense.turrets.states.get(&building.id))
+    };
+    if let Some(PayloadState::Units(UnitState::Assembler(state))) = state { return Some(state.blocks.clone()); }
+    if let Some(turret) = turret {
+        if let TurretSpecialState::PayloadAmmo(state) = &turret.special { return Some(state.payloads.clone()); }
+    }
+    // BuildingComp.getPayloads returns null; no synthetic inventory is created.
+    None
+}
+fn payload_content<'a>(logic: &'a Logic, content: &crate::world::blocks::payloads::PayloadContent,
+    planets: &'a crate::content::Planets, presets: &'a crate::content::SectorPresets) -> &'a crate::ctype::UnlockableContent {
+    use crate::world::blocks::payloads::PayloadContent;
+    match content {
+        PayloadContent::Block(reference) => &logic.world.resolve_block(reference).content,
+        PayloadContent::Unit(reference) => &logic.units.resolve_unit_type(reference).unlockable,
+        PayloadContent::Other(key) => crate::content::runtime_context::unlockable_content(
+            &logic.world, &logic.units, &logic.weather.definitions, planets, presets, *key),
+    }
 }

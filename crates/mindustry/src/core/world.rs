@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/core/World.java
+use crate::ai::block_indexer::BuildingIndexContext;
 // Source: core/src/mindustry/world/Tile.java
 use crate::{
     ContentId, EntityId, TeamId, TilePosition,
@@ -55,6 +56,7 @@ pub struct World {
     pub environment:crate::world::blocks::environment::EnvironmentRuntime,
     pub item_count: usize,
     pub liquid_count: usize,
+    pub team_entries: crate::type_::TeamEntryStore,
     pub items: Vec<crate::type_::Item>,
     pub liquids: Vec<crate::type_::Liquid>,
     pub unit_commands: Vec<crate::ai::unit_command::UnitCommand>,
@@ -65,6 +67,7 @@ pub struct World {
     pub time: f32,
     pub timers:crate::arc::util::time::DelayQueue<crate::entities::simulation_timers::SimulationTask>,
     pub app_tasks: crate::arc::util::TaskQueue<crate::entities::application_tasks::ApplicationTask>,
+    pub wall_timers: crate::arc::util::TimerSystem<crate::entities::application_tasks::ApplicationTask>,
     pub tile_changes: i32,
     pub floor_changes: i32,
     pub logistics: LogisticsRuntime,
@@ -77,7 +80,9 @@ pub struct World {
     pub puddles: crate::entities::puddles::Puddles,
     pub fires: crate::entities::fires::Fires,
     pub decals: crate::entities::decals::Decals,
+    pub launch_cores: crate::entities::launch_cores::LaunchCores,
     pub world_labels: crate::entities::world_labels::WorldLabels,
+    pub weather_entities: crate::entities::weather_entities::WeatherEntities,
     generating: bool,
     invalid_map: bool,
     pub events: Vec<WorldEvent>,
@@ -107,6 +112,8 @@ pub enum WorldEvent {
 impl World {
     pub fn new(blocks: crate::world::BlockStore, item_count: usize, liquid_count: usize) -> Self {
         let air = blocks.current_ref(crate::content::Blocks::AIR);
+        let app_tasks = crate::arc::util::TaskQueue::new();
+        let wall_timers = crate::arc::util::TimerSystem::new(app_tasks.clone());
         Self {
             tiles: Tiles::new(0, 0, air.clone()),
             entity_free_queue:crate::entities::entity_pool::EntityFreeQueue::default(),
@@ -125,6 +132,7 @@ impl World {
             environment:crate::world::blocks::environment::EnvironmentRuntime::default(),
             item_count,
             liquid_count,
+            team_entries: crate::type_::TeamEntryStore::default(),
             items: Vec::new(),
             liquids: Vec::new(),
             unit_commands: Vec::new(),
@@ -139,7 +147,8 @@ impl World {
             default_team: 1,
             time: 0.0,
             timers:crate::arc::util::time::DelayQueue::default(),
-            app_tasks: crate::arc::util::TaskQueue::default(),
+            app_tasks,
+            wall_timers,
             tile_changes: 1,
             floor_changes: 1,
             logistics: LogisticsRuntime::default(),
@@ -152,7 +161,9 @@ impl World {
             puddles: crate::entities::puddles::Puddles::default(),
             fires: crate::entities::fires::Fires::default(),
             decals: crate::entities::decals::Decals::default(),
+            launch_cores: crate::entities::launch_cores::LaunchCores::default(),
             world_labels: crate::entities::world_labels::WorldLabels::default(),
+            weather_entities: crate::entities::weather_entities::WeatherEntities::default(),
             generating: false,
             invalid_map: false,
             events: Vec::new(),
@@ -475,7 +486,10 @@ impl World {
         self.tile_changes = -1;
         self.floor_changes = -1;
         let mut indexer = std::mem::take(&mut self.block_indexer);
-        indexer.world_loaded(self, access.world, &combat.bullet_types, &frame.detached_turrets);
+        indexer.world_loaded(
+            self, &BuildingIndexContext::new(self, access.world),
+            &combat.bullet_types, &frame.detached_turrets,
+        );
         self.block_indexer = indexer;
         self.events.push(WorldEvent::Loaded);
         frame.fire_event(
@@ -741,7 +755,8 @@ impl World {
             building.set_tile(self.resolve_tile(&original_tile), block, rotation.rem_euclid(4));
             // Generated Building.add returns when already added. Editor
             // updateRenderer supplies the same live Building on a new Tile.
-            let add_to_group = block.update && should_add && !building.added;
+            let invoke_add = block.update && should_add;
+            let add_to_group = invoke_add && !building.added;
             if add_to_group {
                 building.update_group = Some(self.building_group.clone());
                 self.building_group.add(id);
@@ -792,8 +807,20 @@ impl World {
             if add_to_group {
                 // Generated add runs BuildingComp's power hook before EntityComp.added.
                 self.buildings.get_mut(&id).unwrap().added = true;
+            }
+            if invoke_add {
+                // Subclass add overrides continue after super.add's added guard.
                 self.payloads.on_added(id, self.buildings[&id].rotation);
                 self.processors.added(id);
+            }
+            // BuildingComp.init registers after add(), not only when add()
+            // changed group membership. Tile.build is assigned after created().
+            if should_add && !frame.services.headless
+                && self.declared_sounds.reference(&self.resolve_block(&building_block).ambient_sound)
+                    != self.declared_sounds.reference("none")
+            {
+                frame.services.sound.as_deref_mut().unwrap().music_control().unwrap()
+                    .control().add_ambient_source(reference.clone(), &self.app_tasks);
             }
             block_unit_world::check_allow_update(self, access, frame, &reference, detached_unit.as_deref_mut(), None);
             crate::world::blocks::power::placement_callbacks::created(self, &building_block);
@@ -910,10 +937,9 @@ impl World {
                 }
             }
             let mut indexer = std::mem::take(&mut self.block_indexer);
-            indexer.add_index_with(
-                self, access.world, self.resolve_tile(&original_tile), None,
-                detached_unit.as_deref(), &combat.bullet_types, &frame.detached_turrets,
-            );
+            indexer.add_index(self, &BuildingIndexContext::new(self, access.world)
+                .with_detached(&[], detached_unit.as_deref().as_slice(), &[]), self.resolve_tile(&original_tile),
+                &combat.bullet_types, &frame.detached_turrets);
             self.block_indexer = indexer;
             self.tile_changes = self.tile_changes.wrapping_add(1);
             self.events.push(WorldEvent::TileChanged(original_tile.pos()));
@@ -950,6 +976,7 @@ impl World {
             self.events.push(WorldEvent::BuildingRemoved(id));
         }
         building.stop_sound_loop();
+        self.processors.remove_entity(id);
     }
     /// Removes membership and moves the original body and every runtime state.
     /// Payload pickup and permanent removal share these onRemoved hooks, not
@@ -1016,10 +1043,9 @@ impl World {
         self.buildings.get_mut(&id).unwrap().proximity.clear();
         if !self.generating {
             let mut indexer = std::mem::take(&mut self.block_indexer);
-            indexer.remove_index_with(
-                self, units.world, self.resolve_tile(&original_center), Some(&self.buildings[&id]),
-                detached_unit.as_deref(), bullets, detached_turrets,
-            );
+            indexer.remove_index_with(self, &BuildingIndexContext::new(self, units.world)
+                .with_detached(&[&self.buildings[&id]], detached_unit.as_deref().as_slice(), &[]), self.resolve_tile(&original_center),
+                bullets, detached_turrets);
             self.block_indexer = indexer;
         }
         // Tile.preChanged clears every linked non-target tile with its own
@@ -1122,10 +1148,9 @@ impl World {
                 }
                 Step::AfterTile(position) if !world.generating => {
                     let mut indexer = std::mem::take(&mut world.block_indexer);
-                    indexer.add_index_with(
-                        world, units.world, world.resolve_tile(&position), None,
-                        detached_unit.as_deref(), bullets, &detached_turrets,
-                    );
+                    indexer.add_index(world, &BuildingIndexContext::new(world, units.world)
+                        .with_detached(&[], detached_unit.as_deref().as_slice(), &[]), world.resolve_tile(&position),
+                        bullets, &detached_turrets);
                     world.block_indexer = indexer;
                     world.tile_changes = world.tile_changes.wrapping_add(1);
                     world.events.push(WorldEvent::TileChanged(position.pos()));
@@ -1215,10 +1240,9 @@ impl World {
                     &mut crate::game::event_type::TilePreChangeEvent { tile: Some(position.clone()) }, detached_unit.as_deref_mut(), Some(building))?,
                 Step::AfterTile(position) if !world.generating => {
                     let mut indexer = std::mem::take(&mut world.block_indexer);
-                    indexer.add_index_with(
-                        world, units.world, world.resolve_tile(&position), Some(building),
-                        detached_unit.as_deref(), bullets, &detached_turrets,
-                    );
+                    indexer.add_index(world, &BuildingIndexContext::new(world, units.world)
+                        .with_detached(&[building], detached_unit.as_deref().as_slice(), &[]), world.resolve_tile(&position),
+                        bullets, &detached_turrets);
                     world.block_indexer = indexer;
                     world.tile_changes = world.tile_changes.wrapping_add(1);
                     world.events.push(WorldEvent::TileChanged(position.pos()));
@@ -1284,10 +1308,9 @@ impl World {
         building.proximity.clear();
         if !self.generating {
             let mut indexer = std::mem::take(&mut self.block_indexer);
-            indexer.remove_index_with(
-                self, units.world, self.resolve_tile(building.tile_ref()), Some(building),
-                detached_unit.as_deref(), bullets, detached_turrets,
-            );
+            indexer.remove_index_with(self, &BuildingIndexContext::new(self, units.world)
+                .with_detached(&[building], detached_unit.as_deref().as_slice(), &[]), self.resolve_tile(building.tile_ref()),
+                bullets, detached_turrets);
             self.block_indexer = indexer;
         }
         for dx in 0..size { for dy in 0..size {

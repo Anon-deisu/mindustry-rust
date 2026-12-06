@@ -178,7 +178,12 @@ impl Fire {
                         let [dx, dy] = [[1, 0], [0, 1], [-1, 0], [0, -1]]
                             [world.rng.random_int_max(3) as usize];
                         let target = world.tile(tile_x + dx, tile_y + dy).map(|tile| tile.pos());
-                        Fires::create(world, target, context);
+                        if Fires::create(world, target, context) {
+                            frame.fire_combat_trigger(
+                                world, units, combat, crate::game::event_type::Trigger::FireCreate,
+                                None, None,
+                            )?;
+                        }
                     }
                 }
                 let fire = world.fires.resolve_mut(&identity);
@@ -190,7 +195,7 @@ impl Fire {
                         let (x, y) = (fire.x, fire.y);
                         let rotation = world.rng.random_max(360.0);
                         let fireball = combat.special_bullets.as_ref().unwrap().fireball;
-                        combat.create(
+                        combat.create_net(
                             world,
                             BulletSpawn::new(fireball, crate::game::team::DERELICT, x, y, rotation),
                             &mut crate::entities::UnitCombatAccess::new(units),
@@ -224,10 +229,11 @@ impl Fire {
                     let targets = units.units_in_rect(world, None, area);
                     for unit in targets {
                         let target = units.resolve_ref(world, &unit, None);
-                        let definition = units.unit_type(target.type_id);
+                        let definition = units.resolve_unit_type(target.type_ref());
                         if target.is_flying()
                             || definition.immunities.contains(&StatusEffects::BURNING)
                             || !target.hittable(definition)
+                            || !area.overlaps(target.hitbox.hitbox(target.x, target.y))
                         {
                             continue;
                         }
@@ -243,13 +249,14 @@ impl Fire {
                         )?;
                         units.apply_status_ref(
                             world,
+                            combat,
                             &unit,
                             StatusEffects::BURNING,
                             60.0 * 5.0,
                             frame.state.rules.wave_team,
                             None,
                             frame,
-                        );
+                        )?;
                     }
                 }
             }
@@ -264,12 +271,7 @@ impl Fire {
         // TimedComp.update has priority 100 and runs after FireComp.update,
         // including on clients. Fire's own speed increment does not replace it.
         let fire = world.fires.resolve_mut(&identity);
-        let next = fire.time + context.delta;
-        fire.time = if next.is_nan() || fire.lifetime.is_nan() {
-            f32::NAN
-        } else {
-            next.min(fire.lifetime)
-        };
+        fire.time = Mathf::min(fire.time + context.delta, fire.lifetime);
         if fire.time >= fire.lifetime {
             Fires::remove_ref(world, &identity, frame);
         }

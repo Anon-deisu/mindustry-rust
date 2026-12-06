@@ -48,9 +48,8 @@ impl Renderer {
             // replace it, destroy the atlas, or silently recreate its texture.
             let region = &self.regions[ERROR_ASSET];
             let texture = self.textures.get_mut(&region.image).unwrap();
-            if !texture.disposed {
-                unsafe { self.gl.delete_texture(texture.id) };
-                texture.disposed = true;
+            if !texture.allocation.disposed() {
+                unsafe { texture.dispose() };
             }
         } else {
             self.remove_generated_texture(name);

@@ -104,7 +104,7 @@ fn draw_commanded_layer(
                     .as_ref()
                     .map(|target| target_position(target, world, units))
                     .or(ai.target_pos);
-                if (unit.is_flying() || units.unit_type(unit.type_id).allow_leg_step) != flying {
+                if (unit.is_flying() || units.resolve_unit_type(unit.type_ref()).allow_leg_step) != flying {
                     continue;
                 }
                 if let Some(target) = ai.target_pos {

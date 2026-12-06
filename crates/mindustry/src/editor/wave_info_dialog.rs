@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/editor/WaveInfoDialog.java
 use super::{WaveGraph, WaveGraphLayout};
 use crate::{
-    ContentId,
+    ctype::ContentRef,
     world::TileRef,
     ai::WaveSpawner,
     arc::{
@@ -11,7 +11,7 @@ use crate::{
     content::{Blocks, ContentRegistry, StatusEffects},
     core::World,
     entities::UnitWorld,
-    game::{Rules, SpawnGroup, Team, Waves},
+    game::{Rules, SpawnGroup, SpawnGroupRef, SpawnGroups, Team, Waves},
     graphics::draw::{DrawList, FontKind, align},
     ui::{
         Bundle, Styles, UiInput,
@@ -51,11 +51,12 @@ enum FieldKind {
 }
 struct Field {
     kind: FieldKind,
-    group: Option<u64>,
+    group: Option<SpawnGroupRef>,
+    row: Option<usize>,
     field: TextField,
     bounds: Bounds,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Hit {
     Close,
     Edit,
@@ -63,22 +64,22 @@ enum Hit {
     Add,
     Sort,
     Filter,
-    Expand(u64),
-    Copy(u64),
-    Effect(u64),
-    Unit(u64),
-    Remove(u64),
-    Guardian(u64),
-    Team(u64),
-    Spawn(u64),
+    Expand(SpawnGroupRef),
+    Copy(SpawnGroupRef),
+    Effect(SpawnGroupRef),
+    Unit(SpawnGroupRef),
+    Remove(SpawnGroupRef),
+    Guardian(SpawnGroupRef),
+    Team(SpawnGroupRef),
+    Spawn(SpawnGroupRef),
     Choice(usize),
     PopupClose,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum UnitChoice {
     Filter,
     Add,
-    Change(u64),
+    Change(SpawnGroupRef),
 }
 struct SpawnChoice {
     tile: TileRef,
@@ -89,29 +90,27 @@ enum Popup {
     Edit,
     Confirm(bool),
     Sort,
-    Units(UnitChoice),
-    Effects(u64),
-    Team(u64),
-    Spawn(u64, Vec<SpawnChoice>, usize, bool),
+    Units(UnitChoice, Vec<ContentRef>),
+    Effects(SpawnGroupRef),
+    Team(SpawnGroupRef),
+    Spawn(SpawnGroupRef, Vec<SpawnChoice>, usize, bool),
 }
 
 /// One edited group list: the graph reads the same groups instead of a cloned presentation model.
-/// Stable local keys preserve expandedGroup identity through source sorting and insertion.
+/// Listeners and expandedGroup retain the original receiver through Seq edits.
 pub struct WaveInfoDialog {
     pub shown: bool,
     pub graph: WaveGraph,
     clipboard_load_enabled: bool,
     frame: DialogFrame,
-    keys: Vec<u64>,
-    next_key: u64,
-    expanded: Option<u64>,
+    expanded: Option<SpawnGroupRef>,
     search: i32,
-    filter_type: Option<ContentId>,
+    filter_type: Option<ContentRef>,
     sort: WaveSort,
     reverse: bool,
     checked_spawns: bool,
     fields: Vec<Field>,
-    visible: Vec<u64>,
+    visible: Vec<SpawnGroupRef>,
     scroll: f32,
     popup: Option<Popup>,
     popup_scroll: f32,
@@ -126,8 +125,6 @@ impl Default for WaveInfoDialog {
             graph: WaveGraph::new(),
             clipboard_load_enabled: false,
             frame: DialogFrame::default(),
-            keys: Vec::new(),
-            next_key: 0,
             expanded: None,
             search: -1,
             filter_type: None,
@@ -170,15 +167,18 @@ impl WaveInfoDialog {
         let original = if rules.spawns.is_empty() {
             waves.get(registry)?
         } else {
-            &rules.spawns
+            rules.spawns.clone()
         };
-        let copies = original
-            .iter()
-            .map(|g| {
+        let copies = if original.is_null() {
+            SpawnGroups::null()
+        } else {
+            original.iter().map(|g| {
                 g.to_json(registry)
                     .and_then(|v| SpawnGroup::from_json_runtime(&v, registry, units))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+                    .map(SpawnGroupRef::new)
+            }).collect::<Result<SpawnGroups, _>>()?
+        };
+        let copies = if copies.is_null() { SpawnGroups::new() } else { copies };
         self.graph = WaveGraph::new();
         self.fields.clear();
         self.replace_groups(copies);
@@ -187,26 +187,16 @@ impl WaveInfoDialog {
         self.layout();
         Ok(())
     }
-    fn replace_groups(&mut self, groups: Vec<SpawnGroup>) {
+    fn replace_groups(&mut self, groups: SpawnGroups) {
         self.graph.groups = groups;
-        self.keys = (0..self.graph.groups.len())
-            .map(|_| {
-                self.next_key += 1;
-                self.next_key
-            })
-            .collect();
     }
     fn hide(&mut self, rules: &mut Rules) {
-        rules.spawns = std::mem::take(&mut self.graph.groups);
-        self.keys.clear();
+        rules.spawns = self.graph.groups.clone();
         self.shown = false;
         self.popup = None;
         for f in &mut self.fields {
             f.field.set_focused(false);
         }
-    }
-    fn index(&self, key: u64) -> usize {
-        self.keys.iter().position(|&v| v == key).unwrap()
     }
     pub fn focused_text_field_id(&self) -> Option<u64> {
         if !self.shown || self.popup.is_some() {
@@ -224,7 +214,8 @@ impl WaveInfoDialog {
     }
     fn field(
         kind: FieldKind,
-        group: Option<u64>,
+        group: Option<SpawnGroupRef>,
+        row: Option<usize>,
         text: String,
         metrics: &impl TextMetrics,
     ) -> Field {
@@ -245,44 +236,38 @@ impl WaveInfoDialog {
         Field {
             kind,
             group,
+            row,
             field,
             bounds: Bounds::default(),
         }
     }
     fn rebuild(&mut self, units: &UnitWorld, metrics: &impl TextMetrics) {
-        let mut rows: Vec<_> = std::mem::take(&mut self.keys)
-            .into_iter()
-            .zip(std::mem::take(&mut self.graph.groups))
-            .collect();
         let sort = self.sort;
-        rows.sort_by(|(_, a), (_, b)| {
-            let scores = |g: &SpawnGroup| match sort {
-                WaveSort::Begin => (g.begin as f32, g.unit_type as f32),
-                WaveSort::Health => (units.unit_type(g.unit_type).health, g.begin as f32),
-                WaveSort::Type => (g.unit_type as f32, g.begin as f32),
+        self.graph.groups.sort_by(|a, b| {
+            let scores = |g: &SpawnGroup| {
+                let reference = g.unit_type_ref().unwrap();
+                match sort {
+                    WaveSort::Begin => (g.begin as f32, reference.id() as f32),
+                    WaveSort::Health => (units.resolve_unit_type(&reference).health, g.begin as f32),
+                    WaveSort::Type => (reference.id() as f32, g.begin as f32),
+                }
             };
-            let (a1, a2) = scores(a);
-            let (b1, b2) = scores(b);
+            let (a1, a2) = scores(&a.borrow());
+            let (b1, b2) = scores(&b.borrow());
             java_float_cmp(a1, b1).then_with(|| java_float_cmp(a2, b2))
         });
-        if self.reverse {
-            rows.reverse();
-        }
-        for (k, g) in rows {
-            self.keys.push(k);
-            self.graph.groups.push(g);
-        }
+        if self.reverse { self.graph.groups.reverse(); }
         self.visible.clear();
-        for (i, g) in self.graph.groups.iter_mut().enumerate() {
-            if g.effect == Some(StatusEffects::NONE) {
-                g.effect = None;
-            }
+        for reference in self.graph.groups.iter() {
+            let mut g = reference.borrow_mut();
+            if g.effect == Some(StatusEffects::NONE) { g.effect = None; }
             if (self.search >= 0 && g.get_spawned(self.search) <= 0)
-                || self.filter_type.is_some_and(|t| t != g.unit_type)
+                || self.filter_type.as_ref().is_some_and(|t| g.unit_type_ref().as_ref() != Some(t))
             {
                 continue;
             }
-            self.visible.push(self.keys[i]);
+            drop(g);
+            self.visible.push(reference);
         }
         let old_search = self
             .fields
@@ -294,6 +279,7 @@ impl WaveInfoDialog {
             Self::field(
                 FieldKind::Search,
                 None,
+                None,
                 if self.search < 0 {
                     String::new()
                 } else {
@@ -302,8 +288,9 @@ impl WaveInfoDialog {
                 metrics,
             )
         }));
-        if let Some(key) = self.expanded.filter(|k| self.visible.contains(k)) {
-            let g = &self.graph.groups[self.index(key)];
+        for (row, reference) in self.visible.iter().enumerate() {
+            if self.expanded.as_ref() != Some(reference) { continue; }
+            let g = reference.borrow();
             for (kind, text) in [
                 (FieldKind::Begin, g.begin.wrapping_add(1).to_string()),
                 (
@@ -335,7 +322,7 @@ impl WaveInfoDialog {
                 ),
             ] {
                 self.fields
-                    .push(Self::field(kind, Some(key), text, metrics));
+                    .push(Self::field(kind, Some(reference.clone()), Some(row), text, metrics));
             }
         }
         self.graph.rebuild(units);
@@ -351,32 +338,27 @@ impl WaveInfoDialog {
         let s = self.frame.scale;
         Bounds::new(p.x, p.y + 78.0 * s, p.width, p.height - 132.0 * s)
     }
-    fn row_height(&self, key: u64) -> f32 {
-        if self.expanded == Some(key) {
+    fn row_height(&self, group: &SpawnGroupRef) -> f32 {
+        if self.expanded.as_ref() == Some(group) {
             436.0 * self.frame.scale
         } else {
             62.0 * self.frame.scale
         }
     }
-    fn row_bounds(&self, key: u64) -> Bounds {
+    fn row_bounds(&self, row: usize) -> Bounds {
         let p = self.list_pane();
-        let mut top = p.y + p.height + self.scroll;
-        for &k in &self.visible {
-            let h = self.row_height(k);
-            if k == key {
-                return Bounds::new(
-                    p.x + 16.0 * self.frame.scale,
-                    top - h,
-                    340.0 * self.frame.scale,
-                    h - 16.0 * self.frame.scale,
-                );
-            }
-            top -= h;
-        }
-        unreachable!("rendered group belongs to the current visible group list")
+        let top = p.y + p.height + self.scroll
+            - self.visible.iter().take(row).map(|group| self.row_height(group)).sum::<f32>();
+        let height = self.row_height(&self.visible[row]);
+        Bounds::new(
+            p.x + 16.0 * self.frame.scale,
+            top - height,
+            340.0 * self.frame.scale,
+            height - 16.0 * self.frame.scale,
+        )
     }
     fn clamp_scroll(&mut self) {
-        let total: f32 = self.visible.iter().map(|&k| self.row_height(k)).sum();
+        let total: f32 = self.visible.iter().map(|group| self.row_height(group)).sum();
         self.scroll = self
             .scroll
             .clamp(0.0, (total - self.list_pane().height).max(0.0));
@@ -411,7 +393,8 @@ impl WaveInfoDialog {
         let rows: Vec<_> = self
             .visible
             .iter()
-            .map(|&k| (k, self.row_bounds(k)))
+            .enumerate()
+            .map(|(row, _)| self.row_bounds(row))
             .collect();
         for f in &mut self.fields {
             f.field.scale = s;
@@ -423,7 +406,7 @@ impl WaveInfoDialog {
                     40.0 * s,
                 )
             } else {
-                let b = rows.iter().find(|(k, _)| Some(*k) == f.group).unwrap().1;
+                let b = rows[f.row.unwrap()];
                 let (col, row, w) = match f.kind {
                     FieldKind::Begin => (0, 0, 100.0),
                     FieldKind::End => (1, 0, 100.0),
@@ -473,19 +456,19 @@ impl WaveInfoDialog {
                 "@waves.filter".into(),
             ),
         ];
-        for &key in &self.visible {
-            let b = self.row_bounds(key);
+        for (row, key) in self.visible.iter().enumerate() {
+            let b = self.row_bounds(row);
             let top = b.y + b.height;
             v.push((
-                Hit::Expand(key),
+                Hit::Expand(key.clone()),
                 Bounds::new(b.x, top - 46.0 * s, b.width, 46.0 * s),
                 String::new(),
             ));
             for (i, h) in [
-                Hit::Copy(key),
-                Hit::Effect(key),
-                Hit::Unit(key),
-                Hit::Remove(key),
+                Hit::Copy(key.clone()),
+                Hit::Effect(key.clone()),
+                Hit::Unit(key.clone()),
+                Hit::Remove(key.clone()),
             ]
             .into_iter()
             .enumerate()
@@ -507,22 +490,22 @@ impl WaveInfoDialog {
                     .into(),
                 ));
             }
-            if self.expanded == Some(key) {
-                let g = &self.graph.groups[self.index(key)];
+            if self.expanded.as_ref() == Some(key) {
+                let g = key.borrow();
                 v.push((
-                    Hit::Guardian(key),
+                    Hit::Guardian(key.clone()),
                     Bounds::new(b.x + 8.0 * s, top - 315.0 * s, 250.0 * s, 34.0 * s),
                     "@waves.guardian".into(),
                 ));
                 v.push((
-                    Hit::Team(key),
+                    Hit::Team(key.clone()),
                     Bounds::new(b.x + 120.0 * s, top - 357.0 * s, 80.0 * s, 36.0 * s),
                     g.team
                         .map(|t| Team::get(t as i32).name.clone())
                         .unwrap_or_else(|| "@none".into()),
                 ));
                 v.push((
-                    Hit::Spawn(key),
+                    Hit::Spawn(key.clone()),
                     Bounds::new(b.x + 120.0 * s, top - 402.0 * s, 160.0 * s, 36.0 * s),
                     if g.spawn == -1 {
                         "@waves.spawn.all".into()
@@ -574,17 +557,15 @@ impl WaveInfoDialog {
                 ("@waves.sort.type".into(), true),
                 ("@waves.sort.reverse".into(), true),
             ],
-            Popup::Units(choice) => {
+            Popup::Units(choice, references) => {
                 let mut out = Vec::new();
                 if matches!(choice, UnitChoice::Filter) {
                     out.push(("@settings.resetKey".into(), true));
                 }
                 out.extend(
-                    units
-                        .unit_types
-                        .values()
-                        .filter(|u| !u.is_hidden())
-                        .map(|u| (u.localized_name.clone(), true)),
+                    references.iter().map(|reference| {
+                        (units.resolve_unit_type(reference).localized_name.clone(), true)
+                    }),
                 );
                 out
             }
@@ -616,7 +597,7 @@ impl WaveInfoDialog {
     }
     fn popup_columns(&self) -> usize {
         match self.popup {
-            Some(Popup::Units(_) | Popup::Effects(_)) => 3,
+            Some(Popup::Units(..) | Popup::Effects(_)) => 3,
             Some(Popup::Spawn(..)) => 4,
             Some(Popup::Team(_)) => 7,
             _ => 1,
@@ -634,7 +615,7 @@ impl WaveInfoDialog {
                 if index == list.len() { *all_checked } else { list[index].checked }
             }
             Popup::Team(key) => {
-                self.graph.groups[self.index(*key)].team
+                key.borrow().team
                     == if index == 0 {
                         None
                     } else {
@@ -652,7 +633,7 @@ impl WaveInfoDialog {
         let b = self.popup_bounds();
         let s = self.frame.scale;
         let cols = match self.popup {
-            Some(Popup::Units(_) | Popup::Effects(_)) => 3,
+            Some(Popup::Units(..) | Popup::Effects(_)) => 3,
             Some(Popup::Spawn(..)) => 4,
             Some(Popup::Team(_)) => 7,
             _ => 1,
@@ -688,6 +669,13 @@ impl WaveInfoDialog {
             .find(|(i, (_, enabled))| *enabled && self.choice_bounds(*i).contains(x, y))
             .map(|(i, _)| Hit::Choice(i))
     }
+    fn open_units(&mut self, choice: UnitChoice, registry: &ContentRegistry, units: &UnitWorld) {
+        let references = units.unit_types.values()
+            .filter(|unit| !unit.is_hidden())
+            .map(|unit| registry.unit_reference(unit.id))
+            .collect();
+        self.open(Popup::Units(choice, references));
+    }
     fn open(&mut self, popup: Popup) {
         self.popup = Some(popup);
         self.popup_scroll = 0.0;
@@ -697,23 +685,16 @@ impl WaveInfoDialog {
     }
     fn copy_group(
         &mut self,
-        key: u64,
+        group: SpawnGroupRef,
         _registry: &ContentRegistry,
         units: &UnitWorld,
         metrics: &impl TextMetrics,
     ) -> Result<(), String> {
-        let original = self.index(key);
-        let g = self.graph.groups[original].clone();
-        let i = self
-            .graph
-            .groups
-            .iter()
-            .position(|other| group_equals(other, &g))
-            .unwrap();
-        self.next_key += 1;
-        self.keys.insert(i + 1, self.next_key);
-        self.graph.groups.insert(i + 1, g);
-        self.expanded = Some(self.next_key);
+        let index = self.graph.groups.iter()
+            .position(|other| group_equals(&other, &group)).unwrap();
+        let copy = group.copy();
+        self.graph.groups.insert(index + 1, copy.clone());
+        self.expanded = Some(copy);
         self.rebuild(units, metrics);
         Ok(())
     }
@@ -730,8 +711,8 @@ impl WaveInfoDialog {
             .as_array()
             .ok_or("wave array expected")?
             .iter()
-            .map(|v| SpawnGroup::from_json_runtime(v, registry, units))
-            .collect::<Result<Vec<_>, _>>()?;
+            .map(|v| SpawnGroup::from_json_runtime(v, registry, units).map(SpawnGroupRef::new))
+            .collect::<Result<SpawnGroups, _>>()?;
         self.replace_groups(groups);
         self.rebuild(units, metrics);
         self.popup = None;
@@ -818,7 +799,7 @@ impl WaveInfoDialog {
                 }
             }
             if response.changed {
-                changes.push((f.kind, f.group, f.field.text().map_err(invalid)?));
+                changes.push((f.kind, f.group.clone(), f.field.text().map_err(invalid)?));
             }
         }
         if let Some((id, backwards)) = traverse {
@@ -860,8 +841,8 @@ impl WaveInfoDialog {
                 };
                 self.rebuild(units, metrics);
             } else {
-                let i = self.index(key.unwrap());
-                let g = &mut self.graph.groups[i];
+                let group = key.unwrap();
+                let mut g = group.borrow_mut();
                 let number = text.parse::<i32>().ok().filter(|&n| n >= 0);
                 match kind {
                     FieldKind::Begin => {
@@ -910,6 +891,7 @@ impl WaveInfoDialog {
                     }
                     FieldKind::Search => unreachable!(),
                 };
+                drop(g);
                 self.graph.rebuild(units);
             }
         }
@@ -961,19 +943,19 @@ impl WaveInfoDialog {
                             self.graph.groups.clear();
                             let mut random = Rand::default();
                             let groups =
-                                Waves::generate_for_sector(0.1, &mut random, registry, |id| {
-                                    let u = units.unit_type(id);
+                                Waves::generate_for_sector(0.1, &mut random, registry, |reference| {
+                                    let u = units.resolve_unit_type(reference);
                                     (u.flying, u.naval)
                                 })
                                 .map_err(invalid)?;
                             self.replace_groups(groups);
                             self.rebuild(units, metrics);
                         }
-                        Some(Hit::Add) => self.open(Popup::Units(UnitChoice::Add)),
-                        Some(Hit::Filter) => self.open(Popup::Units(UnitChoice::Filter)),
+                        Some(Hit::Add) => self.open_units(UnitChoice::Add, registry, units),
+                        Some(Hit::Filter) => self.open_units(UnitChoice::Filter, registry, units),
                         Some(Hit::Sort) => self.open(Popup::Sort),
                         Some(Hit::Expand(k)) => {
-                            self.expanded = if self.expanded == Some(k) {
+                            self.expanded = if self.expanded.as_ref() == Some(&k) {
                                 None
                             } else {
                                 Some(k)
@@ -984,30 +966,21 @@ impl WaveInfoDialog {
                             .copy_group(k, registry, units, metrics)
                             .map_err(invalid)?,
                         Some(Hit::Effect(k)) => self.open(Popup::Effects(k)),
-                        Some(Hit::Unit(k)) => self.open(Popup::Units(UnitChoice::Change(k))),
+                        Some(Hit::Unit(k)) => self.open_units(UnitChoice::Change(k), registry, units),
                         Some(Hit::Remove(k)) => {
-                            let original = self.index(k);
-                            let i = self
-                                .graph
-                                .groups
-                                .iter()
-                                .position(|other| group_equals(other, &self.graph.groups[original]))
-                                .unwrap();
-                            self.keys.remove(i);
-                            self.graph.groups.remove(i);
-                            if self.expanded == Some(k) {
-                                self.expanded = None;
-                            }
+                            let index = self.graph.groups.iter()
+                                .position(|other| group_equals(&other, &k)).unwrap();
+                            self.graph.groups.remove(index);
+                            if self.expanded.as_ref() == Some(&k) { self.expanded = None; }
                             self.rebuild(units, metrics);
                         }
                         Some(Hit::Guardian(k)) => {
-                            let i = self.index(k);
-                            self.graph.groups[i].effect =
-                                if self.graph.groups[i].effect == Some(StatusEffects::BOSS) {
+                            {
+                                let mut group = k.borrow_mut();
+                                group.effect = if group.effect == Some(StatusEffects::BOSS) {
                                     None
-                                } else {
-                                    Some(StatusEffects::BOSS)
-                                };
+                                } else { Some(StatusEffects::BOSS) };
+                            }
                             self.rebuild(units, metrics);
                         }
                         Some(Hit::Team(k)) => self.open(Popup::Team(k)),
@@ -1017,7 +990,7 @@ impl WaveInfoDialog {
                                 spawner.reset(world, &spawn);
                                 self.checked_spawns = true;
                             }
-                            let selected = self.graph.groups[self.index(k)].spawn;
+                            let selected = k.borrow().spawn;
                             let all = spawner.get_spawns();
                             self.open(Popup::Spawn(
                                 k,
@@ -1077,13 +1050,14 @@ impl WaveInfoDialog {
                             .iter()
                             .map(|g| {
                                 g.to_json(registry).and_then(|v| {
-                                    SpawnGroup::from_json_runtime(&v, registry, units)
+                                    SpawnGroup::from_json_runtime(&v, registry, units).map(SpawnGroupRef::new)
                                 })
                             })
-                            .collect::<Result<Vec<_>, _>>()
+                            .collect::<Result<SpawnGroups, _>>()
                             .map_err(invalid)?
                     } else {
-                        Vec::new()
+                        self.graph.groups.clear();
+                        self.graph.groups.clone()
                     };
                     self.replace_groups(groups);
                     self.rebuild(units, metrics);
@@ -1100,7 +1074,7 @@ impl WaveInfoDialog {
                 }
                 self.rebuild(units, metrics);
             }
-            Popup::Units(choice) => {
+            Popup::Units(choice, references) => {
                 let mut index = index;
                 let unit = if matches!(choice, UnitChoice::Filter) && index == 0 {
                     None
@@ -1108,27 +1082,17 @@ impl WaveInfoDialog {
                     if matches!(choice, UnitChoice::Filter) {
                         index -= 1;
                     }
-                    Some(
-                        units
-                            .unit_types
-                            .values()
-                            .filter(|u| !u.is_hidden())
-                            .nth(index)
-                            .unwrap()
-                            .id,
-                    )
+                    Some(references[index].clone())
                 };
                 match choice {
                     UnitChoice::Filter => self.filter_type = unit,
                     UnitChoice::Add => {
-                        self.next_key += 1;
-                        self.keys.push(self.next_key);
-                        self.graph.groups.push(SpawnGroup::new(unit.unwrap()));
-                        self.expanded = Some(self.next_key);
+                        let group = SpawnGroupRef::new(SpawnGroup::new(unit));
+                        self.graph.groups.push(group.clone());
+                        self.expanded = Some(group);
                     }
                     UnitChoice::Change(k) => {
-                        let i = self.index(k);
-                        self.graph.groups[i].unit_type = unit.unwrap();
+                        k.borrow().set_unit_type(unit);
                     }
                 }
                 self.rebuild(units, metrics);
@@ -1147,21 +1111,18 @@ impl WaveInfoDialog {
                             .id,
                     )
                 };
-                let i = self.index(k);
-                self.graph.groups[i].effect = value;
+                k.borrow_mut().effect = value;
                 self.rebuild(units, metrics);
             }
             Popup::Team(k) => {
-                let i = self.index(k);
-                self.graph.groups[i].team = if index == 0 {
+                k.borrow_mut().team = if index == 0 {
                     None
                 } else {
                     Some(Team::base_teams()[index - 1].id)
                 };
             }
             Popup::Spawn(k, list, _, _) => {
-                let i = self.index(k);
-                self.graph.groups[i].spawn = if index == list.len() { -1 } else { list[index].tile.pos() };
+                k.borrow_mut().spawn = if index == list.len() { -1 } else { list[index].tile.pos() };
             }
         }
         Ok(())
@@ -1216,10 +1177,10 @@ impl WaveInfoDialog {
             ) {
                 continue;
             }
-            if *h == Hit::Filter {
+            if h == &Hit::Filter {
                 self.frame.button(list, bundle, styles, 0, *b, "", true);
-                if let Some(unit) = self.filter_type {
-                    let icon = units.unit_type(unit).ui_icon.as_ref().unwrap();
+                if let Some(unit) = &self.filter_type {
+                    let icon = units.resolve_unit_type(unit).ui_icon.as_ref().unwrap();
                     let factor = (32.0 * s / icon.width as f32).min(32.0 * s / icon.height as f32);
                     list.color = WHITE;
                     list.sprite(
@@ -1238,12 +1199,13 @@ impl WaveInfoDialog {
             }
         }
         list.push_clip(pane.rect());
-        for &key in &self.visible {
-            let b = self.row_bounds(key);
+        for (row, key) in self.visible.iter().enumerate() {
+            let b = self.row_bounds(row);
             list.color = rgba(0x242424ff);
             list.rect(b.x, b.y, b.width, b.height);
-            let g = &self.graph.groups[self.index(key)];
-            let u = units.unit_type(g.unit_type);
+            let g = key.borrow();
+            let reference = g.unit_type_ref().unwrap();
+            let u = units.resolve_unit_type(&reference);
             list.color = WHITE;
             let icon = u.ui_icon.as_ref().unwrap();
             let ratio = icon.width as f32 / icon.height as f32;
@@ -1286,7 +1248,7 @@ impl WaveInfoDialog {
                 align::LEFT,
                 FontKind::Default,
             );
-            if self.expanded == Some(key) {
+            if self.expanded.as_ref() == Some(key) {
                 for (text, dy) in [
                     ("@waves.every", 137.0),
                     ("@waves.perspawn", 181.0),
@@ -1317,12 +1279,12 @@ impl WaveInfoDialog {
                     | Hit::Team(_)
                     | Hit::Spawn(_)
             ) {
-                match *h {
+                match h {
                     Hit::Copy(_) => self.draw_icon(list, styles, *b, "copySmall"),
                     Hit::Unit(_) => self.draw_icon(list, styles, *b, "unitsSmall"),
                     Hit::Remove(_) => self.draw_icon(list, styles, *b, "cancel"),
                     Hit::Effect(k) => {
-                        let g = &self.graph.groups[self.index(k)];
+                        let g = k.borrow();
                         if let Some(status) = g.effect {
                             let icon = units.status_effects[status as usize]
                                 .ui_icon
@@ -1347,13 +1309,12 @@ impl WaveInfoDialog {
                         styles,
                         *b,
                         label,
-                        self.graph.groups[self.index(k)].effect == Some(StatusEffects::BOSS),
+                        k.borrow().effect == Some(StatusEffects::BOSS),
                         true,
                     ),
                     Hit::Team(k) => {
                         self.frame.button(list, bundle, styles, 0, *b, "", true);
-                        list.color = self.graph.groups[self.index(k)]
-                            .team
+                        list.color = k.borrow().team
                             .map(|t| Team::get(t as i32).color)
                             .unwrap_or(crate::arc::graphics::Color::CLEAR);
                         list.rect(
@@ -1414,19 +1375,12 @@ impl WaveInfoDialog {
                     list.rect(bounds.x, bounds.y, bounds.width, 3.0 * s);
                 }
                 let icon = match self.popup.as_ref().unwrap() {
-                    Popup::Units(choice) => {
+                    Popup::Units(choice, references) => {
                         let offset = usize::from(matches!(choice, UnitChoice::Filter));
                         if i < offset {
                             None
                         } else {
-                            units
-                                .unit_types
-                                .values()
-                                .filter(|u| !u.is_hidden())
-                                .nth(i - offset)
-                                .unwrap()
-                                .ui_icon
-                                .as_ref()
+                            units.resolve_unit_type(&references[i - offset]).ui_icon.as_ref()
                         }
                     }
                     Popup::Effects(_) => {
@@ -1537,16 +1491,6 @@ fn java_float_cmp(a: f32, b: f32) -> Ordering {
     }
 }
 
-fn group_equals(a: &SpawnGroup, b: &SpawnGroup) -> bool {
-    a.unit_type == b.unit_type
-        && a.effect == b.effect
-        && a.items == b.items
-        && a.begin == b.begin
-        && a.end == b.end
-        && a.spacing == b.spacing
-        && a.max == b.max
-        && a.unit_amount == b.unit_amount
-        && java_float_cmp(a.unit_scaling, b.unit_scaling) == Ordering::Equal
-        && java_float_cmp(a.shields, b.shields) == Ordering::Equal
-        && java_float_cmp(a.shield_scaling, b.shield_scaling) == Ordering::Equal
+fn group_equals(a: &SpawnGroupRef, b: &SpawnGroupRef) -> bool {
+    *a.borrow() == *b.borrow()
 }

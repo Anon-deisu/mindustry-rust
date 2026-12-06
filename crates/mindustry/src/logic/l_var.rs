@@ -11,15 +11,19 @@ pub enum LogicObject {
     String(Rc<[u16]>),
     Building(BuildingRef),
     Unit(crate::entities::unit_ref::UnitRef),
+    Bullet(crate::entities::entity_pool::EntityHandle),
     Team(TeamId),
     Block(crate::ctype::ContentRef),
-    /// Non-Block content retains its current numeric representation.
+    TeamEntry(crate::ctype::ContentRef),
+    Weather(crate::ctype::ContentRef),
+    UnitType(crate::ctype::ContentRef),
+    /// Content families not yet carrying an original handle retain their current representation.
     Content { kind: u8, id: ContentId },
     Access(LAccess),
     Sequence(Rc<LogicSequence>),
+    Array(Rc<LogicArray>),
     Boolean(bool),
     Data(Rc<LogicData>),
-    Object(u64),
 }
 /// Non-top-level values from TypeIO.readObjectBoxed retain their BuildingBox
 /// positions. Memory/processor afterRead unboxes the top-level value only.
@@ -45,8 +49,7 @@ impl PartialEq for LogicData {
                 ((a.x.is_nan() && b.x.is_nan()) || a.x.to_bits() == b.x.to_bits())
                     && ((a.y.is_nan() && b.y.is_nan()) || a.y.to_bits() == b.y.to_bits())
             }
-            (Object::TechNode(ak, ai), Object::TechNode(bk, bi)) => ak == bk && ai == bi,
-            (Object::BlockTechNode(a), Object::BlockTechNode(b)) => a == b,
+            (Object::TechNode(a), Object::TechNode(b)) => a == b,
             (Object::UnitCommand(a), Object::UnitCommand(b)) => a == b,
             _ => false,
         }
@@ -64,21 +67,28 @@ impl LogicObject {
         }
     }
 }
+/// An actual Java Object[] allocation, distinct from the query Seq.
+/// The outer Rc shares identity; mutation changes this one original array.
+#[derive(Debug)]
+pub struct LogicArray {
+    pub items: std::cell::RefCell<Vec<Option<LogicObject>>>,
+}
+impl PartialEq for LogicArray {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
 // Source: Arc/arc-core/src/arc/struct/Seq.java
 #[derive(Clone, Debug)]
 pub struct LogicSequence {
     pub ordered: bool,
-    pub items: Vec<Option<LogicObject>>,
+    pub items: std::cell::RefCell<Vec<Option<LogicObject>>>,
 }
 impl PartialEq for LogicSequence {
     fn eq(&self, other: &Self) -> bool {
-        std::ptr::eq(self, other) || self.ordered && other.ordered && self.items == other.items
-    }
-}
-impl std::ops::Deref for LogicSequence {
-    type Target = Vec<Option<LogicObject>>;
-    fn deref(&self) -> &Self::Target {
-        &self.items
+        std::ptr::eq(self, other)
+            || self.ordered && other.ordered && *self.items.borrow() == *other.items.borrow()
     }
 }
 

@@ -157,14 +157,15 @@ impl Map {
         mode: Gamemode,
         registry: &ContentRegistry,
         waves: &mut Waves,
+        read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<Rules, String> {
         let mut base = Rules::default();
         mode.apply(&mut base);
-        self.rules_with_base(base, registry, waves)
+        self.rules_with_base(base, registry, waves, read)
     }
 
-    pub fn rules(&self, registry: &ContentRegistry, waves: &mut Waves) -> Result<Rules, String> {
-        self.rules_with_base(Rules::default(), registry, waves)
+    pub fn rules(&self, registry: &ContentRegistry, waves: &mut Waves, read: &crate::io::json_io::JsonReadContext<'_>) -> Result<Rules, String> {
+        self.rules_with_base(Rules::default(), registry, waves, read)
     }
 
     pub fn rules_with_base(
@@ -172,15 +173,16 @@ impl Map {
         base: Rules,
         registry: &ContentRegistry,
         waves: &mut Waves,
+        read: &crate::io::json_io::JsonReadContext<'_>,
     ) -> Result<Rules, String> {
         let serialized = self.tags.get("rules").map(String::as_str).unwrap_or("{}");
         let value = crate::io::json_reader::parse(serialized).map_err(|error| error.to_string())?;
-        let mut rules = Rules::from_json_base(base, &value, registry)?;
+        let mut rules = Rules::from_json_base(base, &value, registry, read)?;
         if rules.planet == Planets::SERPULO && rules.has_env(env::SCORCHING) {
             rules.planet = Planets::EREKIR;
         }
         if rules.spawns.is_empty() {
-            rules.spawns = waves.get(registry)?.to_vec();
+            rules.spawns = waves.get(registry)?;
         }
         Ok(rules)
     }

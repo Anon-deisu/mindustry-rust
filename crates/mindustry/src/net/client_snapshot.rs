@@ -32,6 +32,7 @@ pub fn read_client_snapshot(
     _combat: &mut CombatWorld,
     connection: ConnectionId,
     packet: &RpcPacket,
+    weathers: &[crate::type_::Weather],
 ) -> io::Result<()> {
     // Generated server packets inject con.player; there is no Player field on
     // this client-to-server wire message.
@@ -81,7 +82,12 @@ pub fn read_client_snapshot(
             .get(input.read_i16()? as usize)
             .map(|block| block.reference());
         let selected_rotation = input.read_i32()?;
-        let plans = type_io::read_plans_queue_net(input, world, units, frame.services.registry)?;
+        let plans = type_io::read_plans_queue_net(
+            input, world, units, frame.services.registry,
+            &|key| crate::content::runtime_context::read_tech_node(
+                world, units, weathers, frame.services.planets, frame.services.presets, key,
+            ),
+        )?;
         let view_x = input.read_f32()?;
         let view_y = input.read_f32()?;
         let view_width = input.read_f32()?;
@@ -151,7 +157,7 @@ pub fn read_client_snapshot(
         if unit.is_flying() && unit.entity_kind == UnitEntityKind::Mech {
             shooting = false;
         }
-        let definition = units.unit_type(unit.type_id);
+        let definition = units.resolve_unit_type(unit.type_ref());
         if definition.flying || !definition.can_boost {
             boosting = false;
         }
@@ -218,6 +224,7 @@ pub fn read_client_snapshot(
                     item: None,
                     item_amount: 0,
                     unit: None,
+                    payload: None,
                     plans: None,
                     unit_ids: None,
                     unit_command: None,
@@ -275,12 +282,13 @@ pub fn read_client_snapshot(
     if !player.dead(world, units) {
         let reference = reference.as_ref().unwrap();
         let unit = units.resolve_ref(world, reference, None);
-        let definition = units.unit_type_ref(unit.type_id);
+        let definition = units.resolve_unit_type(unit.type_ref());
         let class = match unit.generated_class {
             Some(class) => class,
             None => unit_class(&definition)?,
         };
-        units.with_unit_ref_mut(world, reference, |unit, world| -> io::Result<()> {
+        units.with_unit_ref_mut_access(world, reference, |unit, world, units| -> io::Result<()> {
+            let definition = units.resolve_unit_type(unit.type_ref());
             unit.control_weapons(shooting, shooting, &definition);
             unit.aim(pointer_x, pointer_y, &definition, true);
             unit.mine_tile = mining;

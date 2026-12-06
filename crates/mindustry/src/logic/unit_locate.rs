@@ -69,7 +69,7 @@ impl UnitLocateInstruction {
             unit.x,
             unit.y,
             unit.team,
-            units.unit_type(unit.type_id).max_range,
+            units.resolve_unit_type(unit.type_ref()).max_range,
         );
         let old_logic = matches!(&unit.controller, UnitControllerKind::Logic(_));
         units.logic_mut_ref(world, reference, access.processor);

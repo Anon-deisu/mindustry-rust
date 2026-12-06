@@ -8303,7 +8303,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "unit-cargo-loader")?;
             let mut b = Block::new(id, "unit-cargo-loader");
-            let mut config = UnitCargoLoader::new(&mut b);
+            let mut config = UnitCargoLoader::new(&mut b, registry.unit_reference(crate::content::UnitTypes::MANIFOLD));
             b.solid = true;
             b.update = true;
             b.has_items = true;
@@ -10998,7 +10998,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "core-shard")?;
             let mut b = Block::new(id, "core-shard");
-            let mut config = CoreBlock::default();
+            let mut config = CoreBlock::new(registry.unit_reference(crate::content::UnitTypes::ALPHA));
             b.has_items = true;
             b.solid = true;
             b.update = false;
@@ -11036,7 +11036,7 @@ impl Blocks {
             b.unit_cap_modifier = 8;
             b.subclass = Some("CoreBlock".into());
             config.is_first_tier = true;
-            config.unit_type = UnitTypes::ALPHA;
+            config.unit_type = registry.unit_reference(UnitTypes::ALPHA);
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::CoreZoneOnly;
             b.requirements = vec![
@@ -11055,7 +11055,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "core-foundation")?;
             let mut b = Block::new(id, "core-foundation");
-            let mut config = CoreBlock::default();
+            let mut config = CoreBlock::new(registry.unit_reference(crate::content::UnitTypes::ALPHA));
             b.has_items = true;
             b.solid = true;
             b.update = false;
@@ -11091,7 +11091,7 @@ impl Blocks {
             b.unit_cap_modifier = 16;
             b.research_cost_multiplier = 0.07;
             b.subclass = Some("CoreBlock".into());
-            config.unit_type = UnitTypes::BETA;
+            config.unit_type = registry.unit_reference(UnitTypes::BETA);
             config.thruster_length = 34.0 / 4.0;
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
@@ -11112,7 +11112,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "core-nucleus")?;
             let mut b = Block::new(id, "core-nucleus");
-            let mut config = CoreBlock::default();
+            let mut config = CoreBlock::new(registry.unit_reference(crate::content::UnitTypes::ALPHA));
             b.has_items = true;
             b.solid = true;
             b.update = false;
@@ -11148,7 +11148,7 @@ impl Blocks {
             b.unit_cap_modifier = 24;
             b.research_cost_multiplier = 0.11;
             b.subclass = Some("CoreBlock".into());
-            config.unit_type = UnitTypes::GAMMA;
+            config.unit_type = registry.unit_reference(UnitTypes::GAMMA);
             config.thruster_length = 40.0 / 4.0;
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
@@ -11170,7 +11170,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "core-bastion")?;
             let mut b = Block::new(id, "core-bastion");
-            let mut config = CoreBlock::default();
+            let mut config = CoreBlock::new(registry.unit_reference(crate::content::UnitTypes::ALPHA));
             b.has_items = true;
             b.solid = true;
             b.update = false;
@@ -11210,7 +11210,7 @@ impl Blocks {
             b.research_cost_multiplier = 0.07;
             b.subclass = Some("CoreBlock".into());
             config.is_first_tier = true;
-            config.unit_type = UnitTypes::EVOKE;
+            config.unit_type = registry.unit_reference(UnitTypes::EVOKE);
             config.thruster_length = 34.0 / 4.0;
             config.incinerate_non_buildable = true;
             config.requires_core_zone = true;
@@ -11233,7 +11233,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "core-citadel")?;
             let mut b = Block::new(id, "core-citadel");
-            let mut config = CoreBlock::default();
+            let mut config = CoreBlock::new(registry.unit_reference(crate::content::UnitTypes::ALPHA));
             b.has_items = true;
             b.solid = true;
             b.update = false;
@@ -11271,7 +11271,7 @@ impl Blocks {
             b.unit_cap_modifier = 15;
             b.research_cost_multiplier = 0.17;
             b.subclass = Some("CoreBlock".into());
-            config.unit_type = UnitTypes::INCITE;
+            config.unit_type = registry.unit_reference(UnitTypes::INCITE);
             config.thruster_length = 40.0 / 4.0;
             config.incinerate_non_buildable = true;
             config.requires_core_zone = true;
@@ -11296,7 +11296,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "core-acropolis")?;
             let mut b = Block::new(id, "core-acropolis");
-            let mut config = CoreBlock::default();
+            let mut config = CoreBlock::new(registry.unit_reference(crate::content::UnitTypes::ALPHA));
             b.has_items = true;
             b.solid = true;
             b.update = false;
@@ -11334,7 +11334,7 @@ impl Blocks {
             b.unit_cap_modifier = 15;
             b.research_cost_multiplier = 0.1;
             b.subclass = Some("CoreBlock".into());
-            config.unit_type = UnitTypes::EMANATE;
+            config.unit_type = registry.unit_reference(UnitTypes::EMANATE);
             config.thruster_length = 48.0 / 4.0;
             config.incinerate_non_buildable = true;
             config.requires_core_zone = true;
@@ -13345,7 +13345,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "tank-assembler")?;
             let mut b = Block::new(id, "tank-assembler");
-            let config = crate::world::blocks::units::UnitAssembler::new(&mut b);
+            let config = crate::world::blocks::units::UnitAssembler::new(&mut b, registry.unit_reference(crate::content::UnitTypes::ASSEMBLY_DRONE));
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -13390,7 +13390,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "ship-assembler")?;
             let mut b = Block::new(id, "ship-assembler");
-            let config = crate::world::blocks::units::UnitAssembler::new(&mut b);
+            let config = crate::world::blocks::units::UnitAssembler::new(&mut b, registry.unit_reference(crate::content::UnitTypes::ASSEMBLY_DRONE));
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -13435,7 +13435,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "mech-assembler")?;
             let mut b = Block::new(id, "mech-assembler");
-            let config = crate::world::blocks::units::UnitAssembler::new(&mut b);
+            let config = crate::world::blocks::units::UnitAssembler::new(&mut b, registry.unit_reference(crate::content::UnitTypes::ASSEMBLY_DRONE));
             b.update = true;
             b.sync = true;
             b.group = BlockGroup::Payloads;
@@ -14289,7 +14289,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "target-dummy")?;
             let mut b = Block::new(id, "target-dummy");
-            let mut config = TargetDummy::new(&mut b);
+            let mut config = TargetDummy::new(&mut b, registry.unit_reference(crate::content::UnitTypes::DUMMY));
             b.update = true;
             b.always_update_in_units = true;
             b.configurable = true;
@@ -15020,6 +15020,7 @@ impl Blocks {
             &mut all,
             &mut payloads,
             items.len(),
+            registry,
             |block| initialize(block, items, liquids),
         );
         crate::content::block_defenses::install(&mut all, &mut defense, |block| {
@@ -15096,7 +15097,7 @@ impl Blocks {
                 let block = world.blocks.resolve(definition.content_ref());
                 let id = registry.register(ContentType::Unit, &format!("turret-unit-{}", block.name))?;
                 let unit = config.init_after_block(block, id);
-                units.unit_types.insert(id, std::sync::Arc::new(unit));
+                registry.bind_unit(units.unit_types.declare(unit));
             }
         }
         let mass_driver = world.blocks.current_ref(Self::MASS_DRIVER);
@@ -17539,7 +17540,7 @@ impl Blocks {
             ];
             config.shoot = {
                 let mut shoot = ShootBarrel::default();
-                shoot.barrels = vec![-4.0, -1.25, 0.0, 0.0, 0.0, 0.0, 4.0, -1.25, 0.0];
+                shoot.barrels = vec![-4.0, -1.25, 0.0, 0.0, 0.0, 0.0, 4.0, -1.25, 0.0].into();
                 shoot.base.shots = 4;
                 shoot.base.shot_delay = 5.0;
                 Pattern::Barrel(shoot)
@@ -20307,7 +20308,7 @@ impl Blocks {
             config.shoot_y = 10.0;
             config.shoot = {
                 let mut shoot = ShootBarrel::default();
-                shoot.barrels = vec![0.0, 1.0, 0.0, 3.0, 0.0, 0.0, -3.0, 0.0, 0.0];
+                shoot.barrels = vec![0.0, 1.0, 0.0, 3.0, 0.0, 0.0, -3.0, 0.0, 0.0].into();
                 Pattern::Barrel(shoot)
             };
             config.recoils = 3;
@@ -25806,8 +25807,8 @@ impl Blocks {
                                 combat,
                                 registry,
                             );
-                            units.unit_types.insert(unit.id, std::sync::Arc::new(unit));
-                            missile_ids.scathe_missile
+                            registry.bind_unit(units.unit_types.declare(unit));
+                            registry.unit_reference(missile_ids.scathe_missile)
                         });
                         let BulletDefinition::Base(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
@@ -25872,8 +25873,8 @@ impl Blocks {
                                 combat,
                                 registry,
                             );
-                            units.unit_types.insert(unit.id, std::sync::Arc::new(unit));
-                            missile_ids.scathe_missile_phase
+                            registry.bind_unit(units.unit_types.declare(unit));
+                            registry.unit_reference(missile_ids.scathe_missile_phase)
                         });
                         let BulletDefinition::Base(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]
@@ -25938,9 +25939,9 @@ impl Blocks {
                                 combat,
                                 registry,
                             ) {
-                                units.unit_types.insert(unit.id, std::sync::Arc::new(unit));
+                                registry.bind_unit(units.unit_types.declare(unit));
                             }
-                            missile_ids.scathe_missile_surge
+                            registry.unit_reference(missile_ids.scathe_missile_surge)
                         });
                         let BulletDefinition::Base(bullet) =
                             &mut combat.bullet_types[bullet_id as usize]

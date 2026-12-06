@@ -205,20 +205,138 @@ fn group(array: Array, name: &str) -> Spec {
         remove: None,
     }
 }
-fn texture_text(value: &TextureReference, context: &DatabaseContext<'_>) -> String {
+// Source: MapObjectivesDialog's TextureHolder interpreter uses String.valueOf,
+// not the shortened object names used by LExecutor.PrintI.
+fn texture_content_text(value: &ContentValue, context: &DatabaseContext<'_>) -> String {
     match value {
+        ContentValue::Block(_) | ContentValue::Unit(_) | ContentValue::Weather(_)
+        | ContentValue::TeamEntry(_) => context.content_value(value).name.clone(),
+        ContentValue::Other(key) => texture_content_key_text(*key, context),
+    }
+}
+fn texture_content_key_text(key: ContentKey, context: &DatabaseContext<'_>) -> String {
+    match key.content_type {
+        ContentType::Item | ContentType::Block | ContentType::Liquid | ContentType::Status
+        | ContentType::Unit | ContentType::Weather | ContentType::Sector | ContentType::Planet
+        | ContentType::Team => context.content(key).name.clone(),
+        ContentType::UnitCommand => context.logic.world.unit_commands[key.id as usize].to_string(),
+        ContentType::UnitStance => context.logic.world.unit_stances.all[key.id as usize].to_string(),
+        ContentType::MechUnused | ContentType::Bullet | ContentType::EffectUnused
+        | ContentType::LoadoutUnused | ContentType::TypeidUnused | ContentType::Error
+        | ContentType::AmmoUnused => format!("{}#{}", key.content_type.name(), key.id),
+    }
+}
+fn texture_building_text(reference: &crate::world::BuildingRef, context: &DatabaseContext<'_>) -> String {
+    let build = context.logic.world.resolve_building_ref(&context.logic.units, reference, None);
+    format!(
+        "Building#{}[{},{}]:{}",
+        build.id,
+        build.tile_x(),
+        build.tile_y(),
+        context.logic.world.resolve_block(&build.block).name
+    )
+}
+fn texture_object_identity(class: &str, allocation: usize) -> String {
+    // Object.hashCode's numeric value is VM-specific. Use the same original Rc
+    // allocation identity convention as TechNodeRef, not an enum/Vec slot address.
+    format!("{class}@{:x}", allocation as u32)
+}
+fn texture_logic_text(value: &crate::logic::LogicObject, context: &DatabaseContext<'_>) -> String {
+    use crate::{arc::util::floating_decimal::float_to_java_string, logic::LogicObject};
+    match value {
+        LogicObject::String(value) => String::from_utf16_lossy(value),
+        LogicObject::Building(reference) => texture_building_text(reference, context),
+        LogicObject::Unit(reference) => {
+            let unit = context.logic.units.resolve_ref(&context.logic.world, reference, None);
+            format!(
+                "Unit#{}:{} ({}, {})", unit.id,
+                context.logic.units.resolve_unit_type(unit.type_ref()).name,
+                float_to_java_string(unit.x), float_to_java_string(unit.y),
+            )
+        }
+        LogicObject::Bullet(reference) => format!("Bullet#{}", reference.id()),
+        LogicObject::Team(id) => Team::all()[*id as usize].to_string(),
+        LogicObject::Block(reference) => context.logic.world.resolve_block(reference).name.clone(),
+        LogicObject::TeamEntry(reference) => context.logic.world.team_entries.resolve(reference).name.clone(),
+        LogicObject::Weather(reference) => crate::type_::Weather::resolve(
+            &context.logic.weather.definitions, reference,
+        ).name.clone(),
+        LogicObject::UnitType(reference) => context.logic.units.resolve_unit_type(reference).name.clone(),
+        LogicObject::Content { kind, id } => texture_content_key_text(
+            ContentKey { content_type: ContentType::ALL[*kind as usize], id: *id }, context,
+        ),
+        LogicObject::Access(access) => access.name().into(),
+        LogicObject::Sequence(value) => {
+            let items = value.items.borrow();
+            let values = items.iter().map(|value| match value {
+                Some(value) => texture_logic_text(value, context),
+                None => "null".into(),
+            }).collect::<Vec<_>>();
+            format!("[{}]", values.join(", "))
+        }
+        LogicObject::Array(value) => texture_object_identity(
+            "[Ljava.lang.Object;", Rc::as_ptr(value) as usize,
+        ),
+        LogicObject::Boolean(value) => value.to_string(),
+        LogicObject::Data(value) => texture_data_text(value, context),
+    }
+}
+fn texture_data_text(value: &Rc<crate::logic::l_var::LogicData>, context: &DatabaseContext<'_>) -> String {
+    use crate::{
+        arc::util::floating_decimal::{double_to_java_string, float_to_java_string},
+        io::type_io::Object,
+    };
+    let allocation = Rc::as_ptr(value) as usize;
+    match &value.0 {
+        Object::Null => "null".into(),
+        Object::Integer(value) => value.to_string(),
+        Object::Long(value) => value.to_string(),
+        Object::Float(value) => float_to_java_string(*value),
+        Object::Double(value) => double_to_java_string(*value),
+        Object::String(value) => value.clone(),
+        Object::StringUtf16(value) => String::from_utf16_lossy(value),
+        Object::Block(reference) => context.logic.world.resolve_block(reference).name.clone(),
+        Object::Weather(reference) => crate::type_::Weather::resolve(
+            &context.logic.weather.definitions, reference,
+        ).name.clone(),
+        Object::TeamEntry(reference) => context.logic.world.team_entries.resolve(reference).name.clone(),
+        Object::UnitType(reference) => context.logic.units.resolve_unit_type(reference).name.clone(),
+        Object::Content(kind, id) => texture_content_key_text(
+            ContentKey { content_type: *kind, id: *id }, context,
+        ),
+        Object::IntSeq(values) => format!(
+            "[{}]", values.iter().map(i32::to_string).collect::<Vec<_>>().join(", "),
+        ),
+        Object::Point2(value) => value.to_string(),
+        Object::Point2Array(_) => texture_object_identity("[Larc.math.geom.Point2;", allocation),
+        Object::TechNode(reference) => format!(
+            "mindustry.content.TechTree$TechNode@{:x}", reference.identity_hash() as u32,
+        ),
+        Object::Boolean(value) => value.to_string(),
+        Object::Building(position) => format!("BuildingBox{{pos={position}}}"),
+        Object::LAccess(index) => crate::logic::LAccess::ALL[*index as usize].name().into(),
+        Object::Bytes(_) => texture_object_identity("[B", allocation),
+        Object::Booleans(_) => texture_object_identity("[Z", allocation),
+        Object::Unit(id) => format!("UnitBox{{id={id}}}"),
+        Object::Vec2Array(_) => texture_object_identity("[Larc.math.geom.Vec2;", allocation),
+        Object::Vec2(value) => format!(
+            "({},{})", float_to_java_string(value.x), float_to_java_string(value.y),
+        ),
+        Object::Team(id) => Team::all()[*id as usize].to_string(),
+        Object::Ints(_) => texture_object_identity("[I", allocation),
+        Object::Objects(_) => texture_object_identity("[Ljava.lang.Object;", allocation),
+        Object::UnitCommand(id) => context.logic.world.unit_commands[*id as usize].to_string(),
+    }
+}
+fn texture_text(holder: &crate::game::objective_markers::TextureHolder, context: &DatabaseContext<'_>) -> String {
+    match &holder.borrow().value {
         TextureReference::String(value) => value.clone(),
-        TextureReference::Content(value) => context.content_value(value).name.clone(),
-        TextureReference::Building(position) => match context.logic.world.build_at(*position) {
-            Some(build) => format!(
-                "Building#{}[{},{}]:{}",
-                build.id,
-                build.tile_x(),
-                build.tile_y(),
-                context.logic.world.resolve_block(&build.block).name
-            ),
-            None => "null".into(),
-        },
+        TextureReference::Content(value) => texture_content_text(value, context),
+        TextureReference::Building(reference) => texture_building_text(reference, context),
+        TextureReference::Other(value) => texture_logic_text(value, context),
+        TextureReference::SelfHolder => texture_object_identity(
+            "mindustry.game.MapObjectives$TextureHolder", holder.allocation_id(),
+        ),
         TextureReference::None => "null".into(),
     }
 }
@@ -346,10 +464,7 @@ fn specs(objective: &MapObjective, context: &DatabaseContext<'_>) -> Vec<Spec> {
                 Path::Unit,
                 "unit",
                 Widget::Content(ContentChoice::Unit),
-                Value::Content(ContentValue::Other(ContentKey {
-                    content_type: ContentType::Unit,
-                    id: *unit,
-                })),
+                Value::Content(ContentValue::Unit(unit.clone())),
             ));
             rows.push(spec(Path::Count, "count", Widget::Int, Value::Int(*count)));
         }
@@ -476,7 +591,7 @@ fn set(objective: &mut MapObjective, path: &Path, value: Value) {
                 Path::Count,
                 Value::Int(v),
             ) => *count = v,
-            (UnitCount { unit, .. }, Path::Unit, Value::Content(ContentValue::Other(v))) => *unit = v.id,
+            (UnitCount { unit, .. }, Path::Unit, Value::Content(ContentValue::Unit(reference))) => *unit = reference,
             (Timer { text, .. } | Flag { text, .. }, Path::Text, Value::Text(v)) => *text = Some(v),
             (Timer { duration, .. }, Path::Duration, Value::Float(v)) => *duration = v,
             (Flag { flag, .. }, Path::Flag, Value::Text(v)) => *flag = v,

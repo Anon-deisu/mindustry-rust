@@ -434,6 +434,7 @@ impl ServerControl {
                                     self.runtime.logic.state.rules.clone(),
                                     &field.into(),
                                     &self.runtime.content,
+                                    &mindustry::io::json_io::JsonReadContext { building: &|position| self.runtime.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Headless, unit_internal: &|reference| self.runtime.logic.units.resolve_unit_type(reference).internal },
                                 )
                                 .map_err(io::Error::other)?;
                             object.insert(args[1].into(), value);

@@ -178,7 +178,7 @@ impl PlaneBatch {
         &self,
         gl: &glow::Context,
         projection: &Matrix4,
-        texture: glow::Texture,
+        texture: Option<glow::Texture>,
         uv: [f32; 4],
         points: [Vec3; 4],
         color: Color,
@@ -211,7 +211,7 @@ impl PlaneBatch {
             matrix(gl, self.program, "u_proj", projection);
             integer(gl, self.program, "u_texture", 0);
             gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            gl.bind_texture(glow::TEXTURE_2D, texture);
             gl.draw_arrays(glow::TRIANGLES, 0, 6);
         }
     }
@@ -448,7 +448,7 @@ impl PlanetGpu {
         &self,
         gl: &glow::Context,
         scene: &PlanetScene,
-        texture: glow::Texture,
+        texture: Option<glow::Texture>,
         uv: [f32; 4],
         points: [Vec3; 4],
         color: Color,

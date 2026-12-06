@@ -119,10 +119,14 @@ impl Unit {
         let result = if definition.mine_floor
             && tile.block == world.block_ref(crate::content::Blocks::AIR)
         {
-            world
-                .resolve_block(&tile.overlay)
-                .item_drop
-                .or(world.resolve_block(&tile.floor).item_drop)
+            let overlay = world.resolve_block(&tile.overlay);
+            if tile.overlay == world.block_ref(crate::content::Blocks::AIR)
+                || overlay.item_drop.is_none()
+            {
+                world.resolve_block(&tile.floor).item_drop
+            } else {
+                overlay.item_drop
+            }
         } else if definition.mine_walls {
             let block = world.resolve_block(&tile.block);
             if !block.solid {
@@ -219,7 +223,6 @@ impl MiningRuntime {
         &mut self,
         unit: &mut Unit,
         world: &mut World,
-        definition: &UnitType,
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
@@ -236,6 +239,7 @@ impl MiningRuntime {
             .teams
             .closest_core(unit.x, unit.y, unit.team, world, access.world)
             .map(|core| core.object_ref());
+        let definition = access.world.resolve_unit_type(unit.type_ref());
         let item = unit.get_mine_result(world.tile_at(position), definition, world);
         if let (Some(reference), Some(item)) = (core.as_ref(), item) {
             let core = world.resolve_building_ref_with_detached(
@@ -261,22 +265,23 @@ impl MiningRuntime {
                     let (x, y) = (tile.worldx(), tile.worldy());
                     let (x, y) = (x + world.rng.range(4.0), y + world.rng.range(4.0));
                     let transferred_item = unit.stack.item;
-                    Self::transfer_to_building(
-                        unit,
+                    crate::net::item_transfer_calls::transfer_item_to(
                         world,
+                        access.world,
+                        combat,
+                        frame,
+                        unit,
                         transferred_item,
                         accepted,
                         x,
                         y,
                         reference,
-                        combat,
-                        access,
-                        frame,
                     )?;
                     unit.clear_item();
                 }
             }
         }
+        let definition = access.world.resolve_unit_type(unit.type_ref());
         if (!network_client || unit.local)
             && !unit.valid_mine(world.tile_at(position), true, definition, world)
         {
@@ -308,14 +313,13 @@ impl MiningRuntime {
                         }
                 {
                     unit.mine_timer = 0.0;
-                    if frame.state.rules.sector.is_some()
-                        && unit.team == frame.state.rules.default_team
-                    {
-                        self.events.push(MiningEvent::Produced {
-                            team: unit.team,
-                            item,
-                            amount: 1,
-                        });
+                    if let Some(sector) = frame.state.rules.sector {
+                        if unit.team == frame.state.rules.default_team {
+                            frame.services.planets[sector.planet as usize].sectors
+                                [sector.id as usize]
+                                .info
+                                .handle_production(item, 1, world.item_count);
+                        }
                     }
                     let direct = core.as_ref().filter(|reference| {
                         let core = world.resolve_building_ref_with_detached(
@@ -336,14 +340,15 @@ impl MiningRuntime {
                             && unit.offload_immediately()
                     });
                     if let Some(reference) = direct {
+                        let definition = access.world.resolve_unit_type(unit.type_ref());
                         if unit.stack.item == item && !network_client {
                             unit.add_item(item, 1, definition);
                         }
                         let (x, y) = (x + world.rng.range(4.0), y + world.rng.range(4.0));
-                        Self::transfer_to_building(
-                            unit, world, item, 1, x, y, reference, combat, access, frame,
+                        crate::net::item_transfer_calls::transfer_item_to(
+                            world, access.world, combat, frame, unit, item, 1, x, y, reference,
                         )?;
-                    } else if unit.accepts_item(item, definition) {
+                    } else if unit.accepts_item(item, access.world.resolve_unit_type(unit.type_ref())) {
                         let (x, y) = (x + world.rng.range(4.0), y + world.rng.range(4.0));
                         self.transfer_to_unit(unit, world, access.world, frame, item, x, y);
                     } else {
@@ -352,6 +357,7 @@ impl MiningRuntime {
                     }
                 }
                 if !headless {
+                    let definition = access.world.resolve_unit_type(unit.type_ref());
                     frame.services.sound_loop_at(
                         &definition.mine_sound, unit.x, unit.y,
                         definition.mine_sound_volume, 1.0,
@@ -390,7 +396,10 @@ pub fn create_item_transfer(
             data: Some(target), parent: Some(parent_id),
         }, frame.services.effect_viewport.unwrap(), false,
             frame.services.settings.get_bool_or("effects", true), &world.timers,
-            |_| crate::entities::effect::strong_position_parent(&parent_data, world, units, detached));
+            |_| crate::entities::effect::strong_position_parent(&parent_data, world, units, detached),
+            |random, sound, x, y, pitch, volume| {
+                frame.services.logic_sound_at(random, sound, x, y, pitch, volume, true);
+            });
     }
     if let Some(done) = done {
         let lifetime = frame.effects.get(effect_id).unwrap().lifetime;
@@ -412,9 +421,9 @@ pub fn run_task(world: &mut World, units: &mut UnitWorld, frame: &mut UnitFrameC
                 std::rc::Rc::new(building), Some(MiningTask::TransferDone), None);
         }
         MiningTask::AddItem { unit, item } => {
-            let type_id = units.resolve_ref(world, &unit, None).type_id;
-            let definition = units.unit_type_ref(type_id);
-            units.resolve_ref_mut(world, &unit, None).add_item(item, 1, &definition);
+            units.with_unit_type_mut(world, &unit, None, |unit, definition| {
+                unit.add_item(item, 1, definition);
+            });
         }
         // Original transferItemTo supplies () -> {}, not a null callback.
         MiningTask::TransferDone => {}

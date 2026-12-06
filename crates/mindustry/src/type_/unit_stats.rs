@@ -67,7 +67,7 @@ impl UnitType {
         stats.add_bool(Stat::TARGETS_AIR, self.target_air);
         stats.add_bool(Stat::TARGETS_GROUND, self.target_ground);
         if self.abilities.iter().any(|ability| ability.data().display) {
-            stats.add(Stat::ABILITIES, StatValue::UnitAbilities { unit: self.id });
+            stats.add(Stat::ABILITIES, StatValue::UnitAbilities { unit: self.unlockable.content.reference() });
         }
         stats.add_bool(Stat::FLYING, self.flying);
         if !self.flying {
@@ -126,7 +126,7 @@ impl UnitType {
             stats.add(Stat::BUILD_COST, stat_values::items(requirements.clone()));
         }
         if !self.weapons.is_empty() {
-            stats.add(Stat::WEAPONS, StatValue::UnitWeapons { unit: self.id });
+            stats.add(Stat::WEAPONS, StatValue::UnitWeapons { unit: self.unlockable.content.reference() });
         }
         if !self.immunities.is_empty() {
             let mut effects = self.immunities.iter().copied().collect::<Vec<_>>();

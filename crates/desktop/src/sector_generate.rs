@@ -76,7 +76,7 @@ impl super::Application {
                             registry, default_team, wave_team,
                             |filter, world, combat, access, frame| {
                                 mindustry::world::blocks::logic::runtime::LogicRuntime::run_map_filter(
-                                    filter, world, &mut *access.world, combat, frame, 1.0,
+                                    filter, world, &mut *access.world, &logic.weather.definitions, combat, frame, 1.0,
                                 ).map(|_| ()).map_err(|error| error.to_string())
                             },
                         ).map_err(io::Error::other)

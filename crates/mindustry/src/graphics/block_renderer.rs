@@ -681,17 +681,7 @@ impl BlockRenderer {
         draw.color = super::Pal::GRAY;
         draw.color.a = lod.alpha2;
         Self::status_square(draw, x, y, 2.5 * multiplier);
-        let status = if let Some(definition) = world.payloads.definitions.get(&building.block.object_id()) {
-            let definition = definition.borrow();
-            match (&*definition, crate::world::blocks::payloads::update::payload_state(world, units, &building.reference, None)) {
-                (crate::world::blocks::payloads::PayloadDefinition::Units(config), crate::world::blocks::payloads::PayloadState::Units(state)) => {
-                    config.status(state, world, building, units, game)
-                }
-                _ => crate::ai::types::building_status(world, units, building, game),
-            }
-        } else {
-            crate::ai::types::building_status(world, units, building, game)
-        };
+        let status = super::building_select_base::building_status(world, units, building, game);
         draw.color = status.color();
         draw.color.a = lod.alpha2;
         Self::status_square(draw, x, y, 1.5 * multiplier);
@@ -989,7 +979,7 @@ impl BlockRenderer {
             building.y - block.size as f32 * 8.0 / 2.0 + 4.0,
             0.0,
         );
-        draw.reset();
+        draw.color = Color::WHITE;
     }
     pub fn draw_cracks(
         building: &Building,

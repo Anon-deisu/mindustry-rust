@@ -53,7 +53,7 @@ use crate::{
         unit_command::UnitCommand,
         unit_stance::UnitStance,
     },
-    arc::math::{Mathf, Rand},
+    arc::math::Mathf,
     content::ContentRegistry,
     core::{
         Logic, World,
@@ -254,10 +254,16 @@ fn write_unit_sync_view(
             Field::MineTile => output.write_i32(unit.mine_tile.unwrap_or(-1))?,
             Field::Mounts => {
                 output.write_u8(unit.mounts.len() as u8)?;
-                for mount in &unit.mounts {
-                    output.write_u8(u8::from(mount.shoot) | u8::from(mount.rotate) << 1)?;
-                    output.write_f32(mount.aim_x)?;
-                    output.write_f32(mount.aim_y)?;
+                for reference in &unit.mounts {
+                    let flags = {
+                        let mount = reference.borrow();
+                        u8::from(mount.shoot) | u8::from(mount.rotate) << 1
+                    };
+                    output.write_u8(flags)?;
+                    let x = reference.borrow().aim_x;
+                    output.write_f32(x)?;
+                    let y = reference.borrow().aim_y;
+                    output.write_f32(y)?;
                 }
             }
             Field::Payloads => {
@@ -277,17 +283,18 @@ fn write_unit_sync_view(
             Field::Stack => type_io::write_items(&mut output, &unit.stack)?,
             Field::Statuses => {
                 output.write_i32(unit.statuses.len() as i32)?;
-                for status in &unit.statuses {
+                for reference in &unit.statuses {
+                    let status = reference.borrow();
                     entity_save::write_status(
                         &mut output,
-                        status,
+                        &status,
                         units.status_effect(status.effect).dynamic,
                     )?;
                 }
             }
             Field::Team => output.write_u8(unit.team)?,
             Field::Time => output.write_f32(unit.time)?,
-            Field::Type => output.write_i16(unit.type_id)?,
+            Field::Type => output.write_i16(unit.type_ref.as_ref().map_or(-1, crate::ctype::ContentRef::id))?,
             Field::UpdateBuilding => output.write_bool(unit.update_building)?,
             Field::Vel => type_io::write_vec2(&mut output, Some(unit.vel))?,
             Field::X => output.write_f32(unit.x)?,
@@ -394,7 +401,7 @@ fn read_unit_sync_owned(
                 crate::entities::entity_group::next_id(),
                 class,
                 kind,
-                crate::content::unit_types::UnitTypes::ALPHA,
+                logic.units.unit_type_ref(crate::content::unit_types::UnitTypes::ALPHA),
                 &mut logic.world,
             );
             unit.set_id(id);
@@ -403,7 +410,8 @@ fn read_unit_sync_owned(
             reference
         }
     };
-    read_unit_sync(&reference, logic, registry, input, local_player, now_millis)?;
+    let local_player = logic.players.player(local_player).reference.clone();
+    read_unit_sync(&reference, logic, registry, input, &local_player, now_millis, services)?;
     if created {
         let class = logic
             .units
@@ -453,11 +461,12 @@ pub fn read_unit_sync(
     logic: &mut Logic,
     registry: &ContentRegistry,
     input: &mut dyn Read,
-    local_player: EntityId,
+    local_player: &crate::entities::entity_pool::EntityHandle,
     now_millis: i64,
+    services: &mut RuntimeServices<'_>,
 ) -> io::Result<()> {
-    read_unit_sync_fields(reference, logic, registry, input, local_player, now_millis)?;
-    after_unit_sync(reference, logic, local_player)
+    read_unit_sync_fields(reference, logic, registry, input, local_player, now_millis, services)?;
+    after_unit_sync(reference, logic, local_player, services)
 }
 
 /// UnitComp.afterSync: setType, then bind the existing controller to this Unit.
@@ -466,38 +475,36 @@ pub fn read_unit_sync(
 pub fn after_unit_sync(
     reference: &UnitRef,
     logic: &mut Logic,
-    local_player: EntityId,
+    local_player: &crate::entities::entity_pool::EntityHandle,
+    services: &mut RuntimeServices<'_>,
 ) -> io::Result<()> {
-    let type_id = logic
-        .units
-        .resolve_ref(&logic.world, reference, None)
-        .type_id;
-    let definition = logic
-        .units
-        .unit_types
-        .get(&type_id)
-        .cloned()
-        .ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "Unit type is null in afterSync")
-        })?;
-    logic
-        .units
-        .resolve_ref_mut(&mut logic.world, reference, None)
-        .set_type(&definition);
+    let type_ref = logic.units.resolve_ref(&logic.world, reference, None).type_ref().clone();
+    logic.units.with_unit_ref_mut_access(&mut logic.world, reference, |unit, _, units| {
+        unit.set_type(units.resolve_unit_type(&type_ref));
+    });
     let kind = &logic
         .units
         .resolve_ref(&logic.world, reference, None)
         .controller;
     if let UnitControllerKind::Player(player) = kind {
-        let mut player = logic.players.player_mut(*player);
-        player
-            .set_unit(
-                Some(reference.clone()),
-                &mut logic.world,
-                &mut logic.units,
-                &logic.state.rules,
-            )
-            .map_err(io::Error::other)?;
+        let player = player.clone();
+        let mut frame = UnitFrameContext {
+            detached_turrets: Vec::new(),
+            state: &mut logic.state,
+            paths: &mut logic.pathfinder,
+            fog: &mut logic.fog,
+            players: &mut logic.players,
+            effects: &mut logic.effects,
+            spawner: &mut logic.spawner,
+            unit_physics: &mut logic.physics,
+            services,
+        };
+        frame.set_player_unit(
+            &mut logic.world,
+            &mut logic.units,
+            &player,
+            Some(reference.clone()),
+        )?;
     } else {
         if kind == &UnitControllerKind::Uninitialized {
             // The source's setType creates the actual type factory only when its
@@ -511,11 +518,9 @@ pub fn after_unit_sync(
             .units
             .take_controller_ref(&mut logic.world, reference)
             .unwrap();
-        controller.bind_sync_unit(
-            logic.units.resolve_ref(&logic.world, reference, None),
-            &definition,
-            &logic.state.rules,
-        );
+        let unit = logic.units.resolve_ref(&logic.world, reference, None);
+        let definition = logic.units.resolve_unit_type(unit.type_ref());
+        controller.bind_sync_unit(unit, definition, &logic.state.rules);
         logic
             .units
             .put_controller_ref(&mut logic.world, reference, controller);
@@ -524,7 +529,7 @@ pub fn after_unit_sync(
         .units
         .resolve_ref_mut(&mut logic.world, reference, None);
     unit.local =
-        matches!(unit.controller, UnitControllerKind::Player(player) if player == local_player);
+        matches!(&unit.controller, UnitControllerKind::Player(player) if player.ptr_eq(local_player));
     Ok(())
 }
 
@@ -536,8 +541,9 @@ pub fn read_unit_sync_fields(
     logic: &mut Logic,
     registry: &ContentRegistry,
     input: &mut dyn Read,
-    local_player: EntityId,
+    local_player: &crate::entities::entity_pool::EntityHandle,
     now_millis: i64,
+    services: &mut RuntimeServices<'_>,
 ) -> io::Result<()> {
     let unit = logic.units.resolve_ref(&logic.world, reference, None);
     let class = EntityWriter {
@@ -548,7 +554,7 @@ pub fn read_unit_sync_fields(
     }
     .class_id(unit)?;
     let layout = layout(class)?;
-    let local = matches!(unit.controller, UnitControllerKind::Player(id) if id == local_player);
+    let local = matches!(&unit.controller, UnitControllerKind::Player(player) if player.ptr_eq(local_player));
     begin_sync(
         logic
             .units
@@ -674,8 +680,9 @@ pub fn read_unit_sync_fields(
                             .units
                             .resolve_ref_mut(&mut logic.world, reference, None)
                             .mounts
-                            .get_mut(i as usize)
+                            .get(i as usize)
                         {
+                            let mut mount = mount.borrow_mut();
                             mount.aim_x = x;
                             mount.aim_y = y;
                             mount.shoot = flags & 1 != 0;
@@ -696,7 +703,7 @@ pub fn read_unit_sync_fields(
                     logic.units.retire_payload(&mut logic.world, payload);
                 }
                 for _ in 0..count {
-                    let payload = with_entity_reader(logic, registry, &header, |reader| {
+                    let payload = with_entity_reader(logic, registry, &header, services, |reader| {
                         reader.read_payload(&mut input)
                     })?;
                     if let Some(payload) = payload {
@@ -714,6 +721,10 @@ pub fn read_unit_sync_fields(
                     &logic.world,
                     &logic.units,
                     registry,
+                    &|key| crate::content::runtime_context::read_tech_node(
+                        &logic.world, &logic.units, &logic.weather.definitions,
+                        services.planets, services.presets, key,
+                    ),
                 )?;
                 if !local {
                     let plans = plans.ok_or_else(|| {
@@ -766,7 +777,7 @@ pub fn read_unit_sync_fields(
                     .statuses
                     .clear();
                 for _ in 0..count {
-                    let status = with_entity_reader(logic, registry, &header, |reader| {
+                    let status = with_entity_reader(logic, registry, &header, services, |reader| {
                         reader.read_status(&mut input)
                     })?;
                     logic
@@ -790,10 +801,9 @@ pub fn read_unit_sync_fields(
             }
             Field::Type => {
                 let id = input.read_i16()?;
-                logic
-                    .units
-                    .resolve_ref_mut(&mut logic.world, reference, None)
-                    .type_id = header.map_id(registry, ContentType::Unit, id).unwrap_or(-1);
+                let type_ref = header.map_id(registry, ContentType::Unit, id)
+                    .map(|id| logic.units.unit_type_ref(id));
+                logic.units.resolve_ref_mut(&mut logic.world, reference, None).type_ref = type_ref;
             }
             Field::UpdateBuilding => {
                 let value = input.read_bool()?;
@@ -854,20 +864,31 @@ fn with_entity_reader<T>(
     logic: &mut Logic,
     registry: &ContentRegistry,
     header: &ContentHeader,
+    services: &mut RuntimeServices<'_>,
     read: impl FnOnce(&mut EntityReader<'_>) -> io::Result<T>,
 ) -> io::Result<T> {
-    let mut random = std::mem::replace(&mut logic.world.rng, Rand::new(0));
     let mut power_graphs = Vec::new();
+    let mut frame = UnitFrameContext {
+        detached_turrets: Vec::new(),
+        state: &mut logic.state,
+        paths: &mut logic.pathfinder,
+        fog: &mut logic.fog,
+        players: &mut logic.players,
+        effects: &mut logic.effects,
+        spawner: &mut logic.spawner,
+        unit_physics: &mut logic.physics,
+        services,
+    };
     let result = read(&mut EntityReader {
-        world: &logic.world,
+        world: &mut logic.world,
         power_graphs: &mut power_graphs,
         units: &mut logic.units,
         registry,
         header,
-        random: &mut random,
+        lifecycle: &mut frame,
+        weathers: &logic.weather.definitions,
         time: logic.time.time,
     });
-    logic.world.rng = random;
     for graph in power_graphs {
         logic.world.logistics.graphs.insert(graph.id(), graph);
     }
@@ -898,7 +919,7 @@ fn read_controller_sync(
         Ok(match input.read_i8()? {
             0 => {
                 let player = input.read_i32()?;
-                if logic.players.player_group.contains(player) {
+                if let Some(player) = logic.players.player_group.get_by_id(player) {
                     replace = true;
                     UnitControllerKind::Player(player)
                 } else {

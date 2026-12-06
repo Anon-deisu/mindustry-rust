@@ -57,7 +57,7 @@ pub fn update(
     let Logic { state, world, units, combat, pathfinder, fog, players, spawner, .. } = logic;
     let RuntimeServices {
         universe, planets, presets, settings, registry, net, events,
-        local_player_id, service, achievement, headless, blocks, minimap, regions, effect_viewport, ..
+        local_player_id, service, achievement, headless, blocks, minimap, regions, effect_viewport, sound, ..
     } = services;
     let network_client = net.client();
     let network_server = net.server();
@@ -68,6 +68,7 @@ pub fn update(
             let UniverseEventScope { state, world, units, planets, settings, .. } = scope;
             let mut context = SimulationEventContext {
                 detached_turrets: Vec::new(),
+                sound: sound.as_mut().map(|host| &mut **host as &mut dyn crate::audio::playback::SoundPlayback),
                 universe_draw: None,
                 render: if *headless {
                     None
@@ -107,7 +108,15 @@ pub fn update(
                     reset_team_controllers(context.world, context.units.world, context.state, team)
                 }
                 UniverseEvent::RulesChanged => {
-                    crate::net::call::set_rules(context.net, &context.state.rules, registry, &context.world.blocks)
+                    let detached_buildings: Vec<&crate::world::Building> = context.detached_buildings
+                        .iter().map(|building| &**building).collect();
+                    let detached_units: Vec<&crate::entities::Unit> = context.detached_units
+                        .iter().map(|unit| &**unit).collect();
+                    let parts = context.world.building_ref_parts(context.units.world);
+                    crate::net::call::set_rules(
+                        context.net, &context.state.rules, registry, &context.world.blocks,
+                        &|reference| parts.resolve(reference, &detached_buildings, &detached_units, &[]).tile,
+                    )
                 }
                 UniverseEvent::SectorInvasion(sector) => {
                     events.fire(&mut context, &mut SectorInvasionEvent { sector })

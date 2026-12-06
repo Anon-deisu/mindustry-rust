@@ -84,33 +84,11 @@ impl PayloadRuntime {
     ) {
         let reference = world.buildings[&id].block.clone();
         let handle = world.payloads.definitions[&reference.object_id()].clone();
-        let guard = handle.borrow();
-        let definition = &*guard;
         let recipe = world.payloads.recipe(id, &reference);
-        let producer = matches!(definition, PayloadDefinition::Constructor(_) | PayloadDefinition::SingleBlockProducer(_));
-        let requirements = match definition {
-            PayloadDefinition::Constructor(config) => Some(config.producer.requirements(
-                recipe.as_ref().map(|reference| world.resolve_block(reference)), &game.rules)),
-            PayloadDefinition::SingleBlockProducer(config) => Some(config.producer.requirements(
-                recipe.as_ref().map(|reference| world.resolve_block(reference)), &game.rules)),
-            _ => None,
-        };
+        let producer = matches!(&*handle.borrow(), PayloadDefinition::Constructor(_) | PayloadDefinition::SingleBlockProducer(_));
         let should_consume = world.payloads.payload_should_consume(
             world, &world.buildings[&id], &world.payloads.states[&id], units, game);
-        let extra = match definition {
-            PayloadDefinition::Units(config) => {
-                let PayloadState::Units(state) = &world.payloads.states[&id] else { unreachable!() };
-                config.payload_efficiency(state, &world.buildings[&id], &game.rules)
-            }
-            _ => None,
-        };
-        let inputs = match definition {
-            PayloadDefinition::Units(config) => {
-                let PayloadState::Units(state) = &world.payloads.states[&id] else { unreachable!() };
-                config.consumption_inputs(state, &game.rules, world.buildings[&id].team)
-            }
-            _ => ConsumptionInputs { items: requirements, ..ConsumptionInputs::default() },
-        };
+        let inputs = ConsumptionInputs::for_payload(&handle, &world.payloads.states[&id], &world.blocks, &game.rules);
         let building = world.buildings.get_mut(&id).unwrap();
         building.update_time_scale(delta);
         let mut state = ConsumptionState::base(building);
@@ -121,7 +99,7 @@ impl PayloadRuntime {
         }
         building.update_consumption_inputs(
             world.blocks.resolve(&reference), delta, state,
-            ConsumerContext { items: &world.items, liquids: &world.liquids }, inputs, extra,
+            ConsumerContext { items: &world.items, liquids: &world.liquids }, inputs, None,
         );
     }
     pub(crate) fn move_out(
@@ -834,7 +812,7 @@ impl PushGeometry {
     fn from_payload(payload: &Payload, world: &World, units: &UnitWorld) -> Self {
         Self {
             leg_step: match payload {
-                Payload::Unit(unit) => units.unit_type(unit.unit.type_id).allow_leg_step,
+                Payload::Unit(unit) => units.resolve_unit_type(unit.unit.type_ref()).allow_leg_step,
                 _ => false,
             },
             x: payload.x(),
@@ -870,7 +848,7 @@ fn push_output_geometry(units: &mut UnitWorld, geometry: PushGeometry, progress:
         let length = ((unit.x - x).powi(2) + (unit.y - y).powi(2)).sqrt();
         let sum_radius = radius + unit.hit_size / 2.0;
         if unit.is_grounded()
-            && units.unit_type(unit.type_id).allow_leg_step == leg_step
+            && units.resolve_unit_type(unit.type_ref()).allow_leg_step == leg_step
             && length < sum_radius
         {
             let mut impulse = Vec2::new(unit.x - x, unit.y - y);

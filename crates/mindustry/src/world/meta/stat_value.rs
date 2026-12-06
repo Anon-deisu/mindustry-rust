@@ -27,10 +27,10 @@ pub enum StatValue {
     StatusEffect { status: crate::ContentId, duration: f32, chance: f32 },
     Boosters { reload: f32, max_used: f32, multiplier: f32, base_reload: bool, liquids: SpeedBoosterLiquids },
     UnitAbilities {
-        unit: ContentId,
+        unit: crate::ctype::ContentRef,
     },
     UnitWeapons {
-        unit: ContentId,
+        unit: crate::ctype::ContentRef,
     },
     StatusEffects {
         effects: Vec<ContentId>,
@@ -41,14 +41,14 @@ pub enum StatValue {
         block_name: Option<String>,
     },
     UnitPlans {
-        plans: Vec<(ContentId, f32, RequirementArray<ItemStack>)>,
+        plans: Vec<(crate::ctype::ContentRef, f32, RequirementArray<ItemStack>)>,
     },
     UnitUpgrades {
-        upgrades: Vec<[ContentId; 2]>,
+        upgrades: Vec<[crate::ctype::ContentRef; 2]>,
     },
     AssemblerPlans {
         plans: Vec<(
-            ContentId,
+            crate::ctype::ContentRef,
             f32,
             RequirementArray<crate::type_::PayloadStack>,
             RequirementArray<ItemStack>,
@@ -128,6 +128,14 @@ pub enum StatValue {
         time_period: f32,
         per_second: bool,
     },
+    /// ConsumePayloads captures each original mutable PayloadStack object.
+    PayloadStack {
+        stack: crate::world::consumers::RequirementRef<crate::type_::PayloadStack>,
+    },
+    /// StatValues.content retains its content objects in their selection order.
+    Contents {
+        contents: Vec<PayloadContent>,
+    },
     Liquid {
         liquid: ContentId,
         amount: f32,
@@ -154,6 +162,14 @@ impl StatValue {
             }
             Self::Drillables { blocks, .. } => {
                 for block in blocks { visitor(block); }
+            }
+            Self::PayloadStack { stack } => {
+                if let PayloadContent::Block(block) = &stack.borrow().item { visitor(block); }
+            }
+            Self::Contents { contents } => {
+                for content in contents {
+                    if let PayloadContent::Block(block) = content { visitor(block); }
+                }
             }
             Self::AssemblerPlans { plans } => {
                 for (_, _, payloads, _, _) in plans {

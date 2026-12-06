@@ -246,7 +246,7 @@ impl BuilderAI {
         }
         let actively_building = |other: &Unit| {
             other.actively_building(
-                units.unit_type(other.type_id),
+                units.resolve_unit_type(other.type_ref()),
                 world,
                 &state.rules,
                 state.rules.editor,
@@ -323,7 +323,7 @@ impl BuilderAI {
                 for player in environment.players.iter_group() {
                     if let Some(reference) = &player.unit {
                         let other = units.resolve_ref(world, reference, Some(unit));
-                        if other.can_build(units.unit_type(other.type_id))
+                        if other.can_build(units.resolve_unit_type(other.type_ref()))
                             && actively_building(other)
                             && {
                                 let other = other.build_plan().unwrap();
@@ -403,7 +403,7 @@ impl BuilderAI {
         } else {
             if let Some(reference) = self.assist_following.as_ref().filter(|_| !hold) {
                 let other = units.resolve_ref(world, reference, Some(unit));
-                let other_type = units.unit_type(other.type_id);
+                let other_type = units.resolve_unit_type(other.type_ref());
                 let position = Vec2::new(other.x, other.y);
                 let other_hit_size = other_type.hit_size;
                 self.base.move_to(
@@ -442,7 +442,7 @@ impl BuilderAI {
                     if !other.within(unit.x, unit.y, BUILD_RADIUS + other.hit_size / 2.0) {
                         continue;
                     }
-                    if other.can_build(units.unit_type(other.type_id)) && actively_building(other) {
+                    if other.can_build(units.resolve_unit_type(other.type_ref())) && actively_building(other) {
                         let plan = other.build_plan().unwrap();
                         if let Some(build) = world.build(plan.x, plan.y) {
                             if let Some(construct) = world.construction.states.get(&build.id) {
@@ -470,7 +470,7 @@ impl BuilderAI {
                         if let Some(reference) = &player.unit {
                             let other = units.resolve_ref(world, reference, Some(unit));
                             if other.is_valid()
-                                && other.can_build(units.unit_type(other.type_id))
+                                && other.can_build(units.resolve_unit_type(other.type_ref()))
                                 && player.team == unit.team
                             {
                                 let distance = Mathf::dst2(player.x, player.y, unit.x, unit.y);

@@ -205,7 +205,7 @@ impl PayloadExtraDefinition {
             ),
             (Self::Deconstructor(block), PayloadExtraState::Deconstructor(state)) => {
                 let requirements = units
-                    .unit_type(unit.type_id)
+                    .resolve_unit_type(unit.type_ref())
                     .get_total_requirements(&RuntimeUnitRequirements { world, units });
                 let mut full = false;
                 if *source != building.object_ref() {
@@ -893,18 +893,126 @@ impl PayloadExtraState {
             Self::Source(state) => state.write_extra(output),
         }
     }
-    pub fn read_extra(
-        &mut self,
+    pub fn read_extra_in_place(
         input: &mut dyn Read,
-        revision: u8,
-        read_payload: &mut dyn FnMut(&mut dyn Read) -> io::Result<Option<Payload>>,
-        map_content: &mut dyn FnMut(ContentType, ContentId) -> Option<PayloadContent>,
+        revision: i8,
+        context: &mut impl super::state_io::PayloadStateReadContext,
     ) -> io::Result<()> {
-        match self {
-            Self::Deconstructor(state) => state.read_extra(input, read_payload),
-            Self::MassDriver(state) => state.read_extra(input, revision),
-            Self::Source(state) => state.read_extra(input, revision, map_content),
+        use super::state_io::{read_command_position, read_f32, read_i16, read_i32, read_i8};
+        enum ReadKind { Deconstructor, MassDriver, Source }
+        let kind = context.with_state(|state| match read_extra_state(state) {
+            Self::Deconstructor(_) => ReadKind::Deconstructor,
+            Self::MassDriver(_) => ReadKind::MassDriver,
+            Self::Source(_) => ReadKind::Source,
+        });
+        match kind {
+            ReadKind::Deconstructor => {
+                let progress = read_f32(input)?;
+                context.with_state(|state| {
+                    let Self::Deconstructor(state) = read_extra_state(state) else { unreachable!() };
+                    state.progress = progress;
+                });
+                let length = read_i16(input)?;
+                if length > 0 {
+                    context.with_state(|state| {
+                        let Self::Deconstructor(state) = read_extra_state(state) else { unreachable!() };
+                        state.accum = Some(vec![0.0; length as usize]);
+                    });
+                    for index in 0..length as usize {
+                        let amount = read_f32(input)?;
+                        context.with_state(|state| {
+                            let Self::Deconstructor(state) = read_extra_state(state) else { unreachable!() };
+                            state.accum.as_mut().unwrap()[index] = amount;
+                        });
+                    }
+                }
+                let payload = context.read_payload(input)?;
+                context.with_state(|state| {
+                    let Self::Deconstructor(state) = read_extra_state(state) else { unreachable!() };
+                    state.deconstructing = payload;
+                });
+            }
+            ReadKind::MassDriver => {
+                let link = read_i32(input)?;
+                context.with_state(|state| {
+                    let Self::MassDriver(state) = read_extra_state(state) else { unreachable!() };
+                    state.link = link;
+                });
+                let rotation = read_f32(input)?;
+                context.with_state(|state| {
+                    let Self::MassDriver(state) = read_extra_state(state) else { unreachable!() };
+                    state.turret_rotation = rotation;
+                });
+                let driver_state = match read_i8(input)? {
+                    0 => PayloadDriverState::Idle,
+                    1 => PayloadDriverState::Accepting,
+                    2 => PayloadDriverState::Shooting,
+                    _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid payload driver state")),
+                };
+                context.with_state(|state| {
+                    let Self::MassDriver(state) = read_extra_state(state) else { unreachable!() };
+                    state.state = driver_state;
+                });
+                if revision >= 1 {
+                    let reload = read_f32(input)?;
+                    context.with_state(|state| {
+                        let Self::MassDriver(state) = read_extra_state(state) else { unreachable!() };
+                        state.reload_counter = reload;
+                    });
+                    let charge = read_f32(input)?;
+                    context.with_state(|state| {
+                        let Self::MassDriver(state) = read_extra_state(state) else { unreachable!() };
+                        state.charge = charge;
+                    });
+                    let loaded = read_i8(input)? != 0;
+                    context.with_state(|state| {
+                        let Self::MassDriver(state) = read_extra_state(state) else { unreachable!() };
+                        state.loaded = loaded;
+                    });
+                    let charging = read_i8(input)? != 0;
+                    context.with_state(|state| {
+                        let Self::MassDriver(state) = read_extra_state(state) else { unreachable!() };
+                        state.charging = charging;
+                    });
+                }
+            }
+            ReadKind::Source => {
+                let id = read_i16(input)?;
+                let unit = if id == -1 {
+                    None
+                } else {
+                    context.map_content(ContentType::Unit, id).map(|content| match content {
+                        PayloadContent::Unit(id) => id,
+                        _ => unreachable!("unit decoder returns its original content kind"),
+                    })
+                };
+                context.with_state(|state| {
+                    let Self::Source(state) = read_extra_state(state) else { unreachable!() };
+                    state.unit = unit;
+                });
+                let id = read_i16(input)?;
+                let block = if id == -1 {
+                    None
+                } else {
+                    context.map_content(ContentType::Block, id).map(|content| match content {
+                        PayloadContent::Block(reference) => reference,
+                        _ => unreachable!("block decoder binds a canonical Block reference"),
+                    })
+                };
+                context.with_state(|state| {
+                    let Self::Source(state) = read_extra_state(state) else { unreachable!() };
+                    state.config_block = block;
+                });
+                if revision >= 1 {
+                    let position = read_command_position(input)?;
+                    context.with_state(|state| {
+                        let Self::Source(state) = read_extra_state(state) else { unreachable!() };
+                        state.command_position = position;
+                    });
+                }
+            }
         }
+        Ok(())
     }
     pub fn config(&self, building: &Building) -> Option<PayloadExtraConfig> {
         match self {
@@ -944,6 +1052,10 @@ impl PayloadExtraState {
     }
 }
 
+fn read_extra_state(state: &mut PayloadState) -> &mut PayloadExtraState {
+    let PayloadState::Extra(state) = state else { unreachable!() };
+    state
+}
 fn extra<'a>(
     world: &'a World,
     units: &'a UnitWorld,
@@ -1333,7 +1445,7 @@ fn update_source(
                     unreachable!()
                 };
                 state.scale = 0.0;
-                (state.unit, state.config_block.clone())
+                (state.unit.clone(), state.config_block.clone())
             },
         );
         let building = resolve_payload_build(world, units, receiver, detached.as_deref());
@@ -1344,7 +1456,7 @@ fn update_source(
                 units,
                 &frame.state.rules,
                 definition.content_ref().id(),
-                unit_type,
+                &unit_type,
                 team,
             )?;
             // PayloadSource reads its current commandPos after UnitType.create.
@@ -1461,7 +1573,7 @@ impl PayloadExtraDefinition {
                     let base = world.resolve_block(definition.content_ref());
                     match &config {
                     PayloadExtraConfig::Content(Some(PayloadContent::Block(reference))) => source.can_produce_block(base, world.resolve_block(reference), selection),
-                    PayloadExtraConfig::Content(Some(PayloadContent::Unit(id))) => source.can_produce_unit(units.unit_type(*id), selection.rules),
+                    PayloadExtraConfig::Content(Some(PayloadContent::Unit(id))) => source.can_produce_unit(units.resolve_unit_type(id), selection.rules),
                     PayloadExtraConfig::Content(None) | PayloadExtraConfig::Clear => true,
                     _ => false,
                     }
@@ -1487,7 +1599,7 @@ impl PayloadExtraDefinition {
                                 state.unit = None;
                             }
                             PayloadExtraConfig::Content(Some(PayloadContent::Unit(id))) => {
-                                if state.unit == Some(id) {
+                                if state.unit.as_ref() == Some(&id) {
                                     return None;
                                 }
                                 state.unit = Some(id);

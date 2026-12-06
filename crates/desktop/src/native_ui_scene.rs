@@ -156,9 +156,15 @@ impl Application {
         }
         if self.ui.loading.captures_input()
             || self.ui.error_message.text.is_some()
-            || self.ui.menus.shown()
         {
             return Ok(Some((self.ui.input(event), Vec::new())));
+        }
+        if self.ui.menus.shown() {
+            let actions = match event {
+                UiInput::Scroll { amount } => self.ui.input_menu_scroll(self.input.scroll_event_x, amount),
+                event => self.ui.input(event),
+            };
+            return Ok(Some((actions, Vec::new())));
         }
         if self.ui.controls.shown {
             return Ok(Some((
@@ -409,7 +415,7 @@ impl Application {
                     advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
                 };
                 let commands = self.ui.editor.objectives.input(event, &self.ui.bundle,
-                    self.native.as_ref().unwrap().renderer.font_metrics(), &context)?;
+                    self.native.as_ref().unwrap().renderer.font_metrics(), &context, mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer))?;
                 return Ok(Some((commands.into_iter().map(UiAction::MapObjectivesCommand).collect(), Vec::new())));
             }
             if self.ui.editor.resize_dialog.shown {
@@ -550,6 +556,7 @@ impl Application {
                 Vec::new(),
             )));
         }
+        if self.input_native_minimap(&event)? { return Ok(Some((Vec::new(), Vec::new()))); }
         Ok(None)
     }
 
@@ -558,6 +565,7 @@ impl Application {
     pub(super) fn draw_context_ui(&mut self, delta_ticks: f32) -> Result<bool, Box<dyn Error>> {
         // UI.draw establishes the screen-space batch after world/effect rendering.
         // Already submitted world commands retain their own transform and blend.
+        self.native.as_mut().unwrap().renderer.clear_minimap_submissions();
         self.draw_list.reset();
         self.draw_list.transform = Mat::new();
         self.draw_list.set_z_transform(None);
@@ -610,6 +618,7 @@ impl Application {
         } else {
             HashMap::new()
         };
+        self.update_plan_config(delta_ticks / 60.0);
         let scene = self.prepare_campaign_scene(delta_ticks);
         if scene.is_some() {
             self.draw_list.commands.clear();
@@ -617,6 +626,7 @@ impl Application {
             self.draw_list.lights.clear();
         } else {
             self.draw_game_ui();
+            self.draw_native_minimap()?;
         }
         self.sync_native_tooltips();
 
@@ -837,7 +847,7 @@ impl Application {
             self.ui.effects.animate_shields = self.ui.settings.settings.get_bool("animatedwater");
             self.ui.effects.draw(
                 &mut self.draw_list, &mut self.logic.effects, &self.logic.world,
-                &self.logic.units, &native.renderer, &native.renderer, &mut self.lights, &lighting, &self.ui.styles,
+                &self.logic.units, &self.logic.combat, &native.renderer, &native.renderer, &mut self.lights, &lighting, &self.ui.styles,
                 &self.ui.bundle, self.logic.time.global_time,
             );
         }
@@ -884,6 +894,8 @@ impl Application {
             native.renderer.font_metrics(),
             &native.renderer,
             native.renderer.content_icons(),
+            &self.planets,
+            &self.sector_presets,
         );
         self.ui.draw_saves(
             &mut self.draw_list,
@@ -910,16 +922,20 @@ impl Application {
         );
         self.ui
             .draw_text_dialogs(&mut self.draw_list, native.renderer.font_metrics());
-        self.ui
-            .draw_chat(&mut self.draw_list, native.renderer.font_metrics());
+        if !self.ui.minimapfrag.shown() {
+            self.ui.draw_chat(&mut self.draw_list, native.renderer.font_metrics());
+        }
         self.ui.draw_menus(
             &mut self.draw_list,
             &native.renderer,
             native.renderer.font_metrics(),
         );
-        self.ui.draw_announcements(
+        self.ui.draw_announcements(&mut self.draw_list);
+        let overlay_size = native.window.inner_size();
+        self.native_launch.draw_overlay(
             &mut self.draw_list,
-            native.renderer.font_metrics(), self.logic.state.is_menu(),
+            overlay_size.width as f32,
+            overlay_size.height as f32,
         );
         self.ui.draw_overlays(
             &mut self.draw_list,
@@ -971,6 +987,18 @@ impl Application {
         // User-requested OS process overlay is screen-space in both world and
         // planet presentation paths, with no dependency on simulation updates.
         let performance_size = native.window.inner_size();
+        self.ui.fade_in.draw(
+            &mut self.draw_list,
+            [performance_size.width as f32, performance_size.height as f32],
+        );
+        mindustry::core::perf_counter::with_counters(|counters| {
+            self.ui.performance.draw(
+                &mut self.draw_list, &self.ui.styles, native.renderer.font_metrics(), counters,
+                self.ui.settings.settings.get_bool_or("showperformance", false),
+                [performance_size.width as f32, performance_size.height as f32],
+                self.input.pointer, native.window.scale_factor() as f32 * self.ui_scale,
+            );
+        });
         self.performance_overlay.draw(
             &mut self.draw_list,
             native.renderer.font_metrics(),
@@ -987,6 +1015,10 @@ impl Application {
             };
             native.renderer.sync_planet_meshes(&mut self.planet_renderer)?;
             let events = self.simulation_events.clone();
+            let declared_sounds = self.logic.declared_sounds.clone();
+            let mut sound = crate::native_audio_host::NativeSoundHost::new(
+                &mut self.audio, &mut self.sound, &declared_sounds, &self.disabled_music,
+            );
             let logic = &mut self.logic;
             let planets = &mut self.planets;
             let presets = &self.sector_presets;
@@ -1016,6 +1048,7 @@ impl Application {
                     };
                     let mut context = SimulationEventContext {
                         detached_turrets: Vec::new(),
+                        sound: Some(&mut sound),
                         universe_draw: Some(&mut draw),
                         render: Some(TileRenderContext {
                             blocks: &mut *blocks,
@@ -1215,6 +1248,98 @@ impl Application {
         result
     }
 
+    pub(super) fn update_native_core_info(&mut self, delta_seconds: f32) {
+        let native = self.native.as_ref().unwrap();
+        let size = native.window.inner_size();
+        let mobile = self.ui.menu.platform.mobile;
+        self.ui.hud.mobile = mobile;
+        self.ui.hud.core_info.act(
+            &self.logic, self.local_player_id, &self.ui.bundle,
+            native.renderer.font_metrics(), self.ui.hud.shown(), mobile,
+            self.ui.hud.waiting_for_players,
+            self.ui.settings.settings.get_bool("coreitems"),
+            self.ui.settings.settings.get_bool("macnotch"),
+            [size.width as f32, size.height as f32],
+            native.window.scale_factor() as f32 * self.ui_scale, delta_seconds,
+        );
+        self.ui.hud_unit_info.update(
+            &self.logic, self.local_player_id, self.ui.hud.shown(),
+            size.height as f32, native.window.scale_factor() as f32 * self.ui_scale,
+            mobile, &native.renderer,
+        );
+    }
+
+    // UI.update runs Scene.act after Renderer.update/draw. Use the restored
+    // screen camera here, after input and simulation, exactly once per frame.
+    fn update_plan_config(&mut self, delta_seconds: f32) {
+        if !self.logic.state.is_game() {
+            return;
+        }
+        let visibility = super::visibility(&self.logic);
+        let advanced = super::advanced_launch_unlocked(&self.logic);
+        let native = self.native.as_ref().unwrap();
+        let size = native.window.inner_size();
+        let scale = native.window.scale_factor() as f32 * self.ui_scale;
+        let camera = &self.camera;
+        let unlock = mindustry::ctype::RuntimeUnlockContext {
+            state: &self.logic.state,
+            network_client: self.logic.network_client,
+            settings: &mut self.ui.settings.settings,
+            unlocked_event: |key| self.unlock_events.push(key),
+        };
+        let player = self.logic.players.player(self.local_player_id);
+        self.desktop_input.handler.plan_config.borrow_mut().update(
+            delta_seconds, &self.logic.world, &self.logic.units, &unlock,
+            &mindustry::world::plan_configuration::PlanConfigurationContext {
+                rules: &self.logic.state.rules,
+                visibility: Some(&visibility),
+                advanced_launch_pad_unlocked: advanced,
+                planet: Some(self.logic.state.get_planet()),
+                sun: mindustry::content::Planets::SUN,
+            },
+            &self.desktop_input.handler.select_plans,
+            player.unit(&self.logic.world, &self.logic.units).map(|unit| &unit.plans),
+            player.dead(&self.logic.world, &self.logic.units),
+            scale, [self.ui.menu.platform.margin_left, self.ui.menu.platform.margin_bottom],
+            |x, y| [(x - camera.x) * camera.scale + size.width as f32 * 0.5,
+                    (y - camera.y) * camera.scale + size.height as f32 * 0.5],
+        );
+    }
+
+    // Source: core/src/mindustry/ui/fragments/HintsFragment.java (Group.update)
+    pub(super) fn update_native_hints(&mut self, delta_seconds: f32, skip: bool) {
+        let hint_uncovered = !self.native_non_hint_mouse_captured();
+        self.ui.hints.sync_pointer(self.input.pointer, hint_uncovered);
+        let native = self.native.as_ref().unwrap();
+        let size = native.window.inner_size();
+        let context = mindustry::ui::fragments::hints_fragment::HintContext {
+            logic: &self.logic,
+            planets: &self.planets,
+            presets: &self.sector_presets,
+            input: &self.input,
+            bindings: &self.bindings,
+            desktop: &self.desktop_input,
+            player_id: self.local_player_id,
+            network_active: self.net.active(),
+            is_cutscene: self.native_launch.renderer.is_cutscene(),
+            planet_dialog_shown: self.ui.planet_dialog.shown,
+            content_info_shown: self.ui.content_info.shown,
+            mobile: self.ui.menu.platform.mobile,
+            mouse_world: self.camera.world_point(self.input.pointer, size.width, size.height),
+            total_playtime_millis: self.saves.get_total_playtime(),
+        };
+        self.ui.hints.resize(size.width as f32, size.height as f32,
+            native.window.scale_factor() as f32 * self.ui_scale);
+        if skip {
+            self.ui.hints.complete(&context, &mut self.ui.settings.settings, &self.ui.bundle,
+                native.renderer.content_icons());
+            self.ui.hints.prepare(context.mobile, native.renderer.font_metrics());
+        } else {
+            self.ui.hints.act(&context, &mut self.ui.settings.settings, &self.ui.bundle,
+                native.renderer.content_icons(), native.renderer.font_metrics(), self.ui.hud.shown(), delta_seconds);
+        }
+    }
+
     fn draw_game_ui(&mut self) {
         if !self.logic.state.is_game() {
             return;
@@ -1243,9 +1368,13 @@ impl Application {
                 ),
             },
         );
+        self.ui.hints.draw(&mut self.draw_list, &self.ui.bundle);
         let player = hud_player_display(&self.logic, self.local_player_id);
         self.ui
-            .draw_hud(&mut self.draw_list, &self.logic, &objectives, Some(&player));
+            .draw_hud(&mut self.draw_list, &self.logic, &objectives, Some(&player),
+                self.native.as_ref().unwrap().renderer.font_metrics(),
+                self.native.as_ref().unwrap().renderer.content_icons(),
+                mindustry::graphics::draw::RegionSource::region(&self.native.as_ref().unwrap().renderer, "bar-top").width);
         let visibility = super::visibility(&self.logic);
         let advanced = super::advanced_launch_unlocked(&self.logic);
         let unlock = mindustry::ctype::RuntimeUnlockContext {
@@ -1310,6 +1439,19 @@ impl Application {
         self.ui
             .inventory
             .draw(&mut self.draw_list, &self.logic.world, &self.logic.units, &self.ui.bundle);
+        let mut plan_config = self.desktop_input.handler.plan_config.borrow_mut();
+        plan_config.layout_text(self.native.as_ref().unwrap().renderer.font_metrics());
+        plan_config.draw(
+            &mut self.draw_list, &self.logic.world, &self.logic.units, &unlock,
+            &mindustry::world::plan_configuration::PlanConfigurationContext {
+                rules: &self.logic.state.rules,
+                visibility: Some(&visibility),
+                advanced_launch_pad_unlocked: advanced,
+                planet: Some(self.logic.state.get_planet()),
+                sun: mindustry::content::Planets::SUN,
+            },
+            &self.ui.bundle, &self.ui.styles,
+        );
     }
 }
 
@@ -1340,7 +1482,7 @@ fn hud_player_display(logic: &Logic, player_id: mindustry::EntityId) -> HudPlaye
             .find(|proxy| &proxy.unit.reference == reference)
     });
     let icon: &TextureRegion = if dead {
-        let type_id = player
+        let type_ref = player
             .best_core(&logic.state, &logic.world, &logic.units)
             .map(|reference| {
                 let core = logic
@@ -1350,10 +1492,10 @@ fn hud_player_display(logic: &Logic, player_id: mindustry::EntityId) -> HudPlaye
                 let LogisticsBlock::Core(definition) = &*config else {
                     unreachable!("Player.bestCore selects a CoreBlock")
                 };
-                definition.unit_type
+                definition.unit_type.clone()
             })
-            .unwrap_or(mindustry::content::UnitTypes::ALPHA);
-        logic.units.unit_type(type_id).ui_icon.as_ref().unwrap()
+            .unwrap_or_else(|| logic.units.unit_types.builtin_ref(mindustry::content::UnitTypes::ALPHA).clone());
+        logic.units.resolve_unit_type(&type_ref).ui_icon.as_ref().unwrap()
     } else if let Some(proxy) = block_unit {
         let building =
             logic
@@ -1366,7 +1508,7 @@ fn hud_player_display(logic: &Logic, player_id: mindustry::EntityId) -> HudPlaye
     } else {
         logic
             .units
-            .unit_type(unit.unwrap().type_id)
+            .resolve_unit_type(unit.unwrap().type_ref())
             .ui_icon
             .as_ref()
             .unwrap()
@@ -1391,7 +1533,7 @@ fn hud_player_display(logic: &Logic, player_id: mindustry::EntityId) -> HudPlaye
     } else if has_payloads {
         let unit = unit.unwrap();
         unit.payload_used(&logic.world.blocks)
-            / logic.units.unit_type(unit.type_id).payload_capacity
+            / logic.units.resolve_unit_type(unit.type_ref()).payload_capacity
     } else {
         health_fraction
     };

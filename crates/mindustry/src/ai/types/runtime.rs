@@ -118,7 +118,7 @@ impl AiRuntime {
             let controller = units.retired_controllers.get(&unit.object_id).map(Box::as_ref)
                 .or_else(|| self.controllers.get(&unit.id)
                     .filter(|controller| controller.bound_unit_object() == Some(unit.object_id)));
-            let definition = units.unit_type(unit.type_id);
+            let definition = units.resolve_unit_type(unit.type_ref());
             let builder = matches!(unit.controller, UnitControllerKind::Factory(ControllerFactory::Builder { .. }))
                 || matches!(controller, Some(ControllerState::Command(command)) if
                     matches!(command.command.and_then(|id| world.unit_commands[id as usize].controller),
@@ -167,7 +167,7 @@ impl AiRuntime {
                     &state.rules,
                     &paths.pathfinder.tiles,
                     unit,
-                    units.unit_type(unit.type_id),
+                    units.unit_types.resolve(unit.type_ref()),
                 );
                 grid.raycast_fast_avoid(
                     (World::to_tile(from.x), World::to_tile(from.y)),
@@ -267,7 +267,6 @@ impl AiRuntime {
     fn take_update_controller(
         unit: &Unit,
         units: &mut UnitWorld,
-        definition: &UnitType,
         world: &mut World,
         rules: &crate::game::Rules,
     ) -> (ControllerState, bool) {
@@ -284,7 +283,7 @@ impl AiRuntime {
         };
         let controller = match previous {
             Some(controller) if controller.matches_kind(&unit.controller) => controller,
-            _ => Self::create_state(unit, definition, rules, world.time, &mut world.rng),
+            _ => Self::create_state(unit, units.unit_types.resolve(unit.type_ref()), rules, world.time, &mut world.rng),
         };
         (controller, retired)
     }
@@ -333,10 +332,8 @@ impl AiRuntime {
             return Ok(AiUpdate::Active);
         }
         let id = unit.id;
-        let definition_ref = units.unit_type_ref(unit.type_id);
-        let definition = &*definition_ref;
         let (mut owned_controller, retired_controller) =
-            Self::take_update_controller(unit, units, definition, world, &frame.state.rules);
+            Self::take_update_controller(unit, units, world, &frame.state.rules);
         if let ControllerState::Command(command) = &mut owned_controller {
             let time = world.time;
             let mut host = command_runtime::CommandWorld {
@@ -347,7 +344,7 @@ impl AiRuntime {
                 time,
                 delta,
             };
-            match command.update(unit, definition, &mut host) {
+            match command.update(unit, &mut host) {
                 Ok(command_ai::CommandUpdate::EnteredPayload(building)) => {
                     return Ok(AiUpdate::EnterPayload {
                         building,
@@ -370,7 +367,7 @@ impl AiRuntime {
             };
             // A direct BuilderAI has no CommandAI stances: hasStance is false,
             // and BuilderAI.shouldFire is true. The controller identity stays Builder.
-            let result = host.update_builder_controller(builder, unit, definition, false, true);
+            let result = host.update_builder_controller(builder, unit, false, true);
             Self::restore_update_controller(unit, units, owned_controller, retired_controller);
             result.map_err(std::io::Error::other)?;
             return Ok(AiUpdate::Active);
@@ -385,6 +382,7 @@ impl AiRuntime {
         }
         let logic_path = if let ControllerState::Logic(logic) = controller {
             logic.requested_path(unit).map(|destination| {
+                let definition = units.unit_types.resolve(unit.type_ref());
                 let grid = ControlPathGrid::for_unit(
                     world,
                     &frame.state.rules,
@@ -416,7 +414,7 @@ impl AiRuntime {
         } else {
             None
         };
-        let requested_avoidance = matches!(controller,ControllerState::Ground(ground) if ground.stuck_time >= (ground_ai::STUCK_RANGE*2.0/definition.speed).max(1.0));
+        let requested_avoidance = matches!(controller,ControllerState::Ground(ground) if ground.stuck_time >= (ground_ai::STUCK_RANGE*2.0/units.unit_types.resolve(unit.type_ref()).speed).max(1.0));
         if requested_avoidance {
             units.ai.avoidance.get_avoidance();
         }
@@ -442,9 +440,9 @@ impl AiRuntime {
         }
         macro_rules! unload {
             ($base:expr) => {
-                if $base.should_unload_payload(unit, definition, &view!()) {
+                if $base.should_unload_payload(unit, units.unit_types.resolve(unit.type_ref()), &view!()) {
                     if let Err(error) =
-                        units.drop_last_carried_payload(world, combat, unit, definition, frame)
+                        units.drop_last_carried_payload(world, combat, unit, frame)
                     {
                         units
                             .ai
@@ -457,46 +455,65 @@ impl AiRuntime {
         let mut reset_after_logic = false;
         let radius = match controller {
             ControllerState::Base(base) => {
+                let definition = units.unit_types.resolve(unit.type_ref());
                 base.update_visuals(unit, definition, &view!());
                 base.update_targeting(unit, definition, &view!());
                 None
             }
             ControllerState::Ground(ground) => {
+                let definition = units.unit_types.resolve(unit.type_ref());
                 ground.base.update_visuals(unit, definition, &view!());
                 ground.base.update_targeting(unit, definition, &view!());
                 ground.update_movement(unit, definition, &view!())
             }
             ControllerState::Flying(flying) => {
+                let definition = units.unit_types.resolve(unit.type_ref());
                 flying.base.update_visuals(unit, definition, &view!());
                 flying.update_targeting(unit, definition, &view!());
                 unload!(flying.base);
+                let definition = units.unit_types.resolve(unit.type_ref());
                 flying.update_movement(unit, definition, &view!());
                 None
             }
             ControllerState::Boost(boost) => {
+                let definition = units.unit_types.resolve(unit.type_ref());
                 boost.update_unit(unit, definition, &view!());
                 None
             }
             ControllerState::Missile(missile) => {
+                let definition = units.unit_types.resolve(unit.type_ref());
                 missile.base.update_visuals(unit, definition, &view!());
                 missile.update_targeting(unit, definition, &view!());
                 unload!(missile.base);
+                let definition = units.unit_types.resolve(unit.type_ref());
                 if missile.update_movement(unit, definition, &view!()) {
-                    unit.kill_frame(definition, &mut world.rng, frame.services);
+                    let reference = unit.unit_ref();
+                    if let Err(error) =
+                        crate::entities::unit_combat_access::UnitCombatAccess::new(units)
+                            .kill_ref(world, combat, frame, &reference, Some(&mut *unit))
+                    {
+                        Self::restore_update_controller(
+                            unit, units, owned_controller, retired_controller,
+                        );
+                        return Err(error);
+                    }
                 }
                 None
             }
             ControllerState::Hug(hug) => {
+                let definition = units.unit_types.resolve(unit.type_ref());
                 hug.base.update_visuals(unit, definition, &view!());
                 hug.base.update_targeting(unit, definition, &view!());
                 hug.update_movement(unit, definition, &view!());
                 None
             }
             ControllerState::Suicide(suicide) => {
+                let definition = units.unit_types.resolve(unit.type_ref());
                 suicide.update_unit(unit, definition, &view!());
                 None
             }
             ControllerState::Logic(logic) => {
+                let definition = units.unit_types.resolve(unit.type_ref());
                 logic.base.update_visuals(unit, definition, &view!());
                 logic.update_targeting(unit, definition, &view!());
                 if !logic.update_movement(unit, definition, &view!(), logic_path) {
@@ -512,12 +529,14 @@ impl AiRuntime {
                 unreachable!("Command and Builder controllers are dispatched through CommandWorld")
             }
             ControllerState::Repair(repair) => {
+                let definition = units.unit_types.resolve(unit.type_ref());
                 repair.base.update_visuals(unit, definition, &view!());
                 repair.update_targeting(unit, definition, &view!());
                 repair.update_movement(unit, definition, &view!(), false);
                 None
             }
             ControllerState::Miner(miner) => {
+                let definition = units.unit_types.resolve(unit.type_ref());
                 miner.base.update_visuals(unit, definition, &view!());
                 miner.base.update_targeting(unit, definition, &view!());
                 if let Some(transfer) = miner.update_movement(unit, definition, &view!(), None) {
@@ -541,45 +560,53 @@ impl AiRuntime {
                 None
             }
             ControllerState::Cargo(cargo) => {
+                let definition = units.unit_types.resolve(unit.type_ref());
                 cargo.base.update_visuals(unit, definition, &view!());
                 cargo.base.update_targeting(unit, definition, &view!());
                 let mut context = cargo_ai::CargoWorld { world, units, combat, frame, delta };
-                if let Err(error) = cargo.update_movement(unit, definition, &mut context) {
+                if let Err(error) = cargo.update_movement(unit, &mut context) {
                     Self::restore_update_controller(unit, units, owned_controller, retired_controller);
                     return Err(error);
                 }
                 None
             }
             ControllerState::Assembler(assembler) => {
+                let definition = units.unit_types.resolve(unit.type_ref());
                 assembler.base.update_visuals(unit, definition, &view!());
                 assembler.base.update_targeting(unit, definition, &view!());
                 assembler.update_movement(unit, definition, &view!());
                 None
             }
             ControllerState::Defender(defender) => {
+                let definition = units.unit_types.resolve(unit.type_ref());
                 defender.base.update_visuals(unit, definition, &view!());
                 defender.update_targeting(unit, definition, &view!());
                 unload!(defender.base);
+                let definition = units.unit_types.resolve(unit.type_ref());
                 defender.update_movement(unit, definition, &view!());
                 None
             }
             ControllerState::FlyingFollow(follow) => {
+                let definition = units.unit_types.resolve(unit.type_ref());
                 if FlyingFollowAI::use_fallback(unit, frame.state) {
                     let fallback = follow.fallback.as_mut().unwrap();
                     fallback.base.update_visuals(unit, definition, &view!());
                     fallback.update_targeting(unit, definition, &view!());
                     unload!(fallback.base);
+                    let definition = units.unit_types.resolve(unit.type_ref());
                     fallback.update_movement(unit, definition, &view!());
                 } else {
                     follow.update_visuals(unit, definition, &view!());
                     follow.flying.update_targeting(unit, definition, &view!());
                     unload!(follow.flying.base);
+                    let definition = units.unit_types.resolve(unit.type_ref());
                     follow.update_movement(unit, definition, &view!());
                 }
                 None
             }
         };
         if reset_after_logic {
+            let definition = units.unit_types.resolve(unit.type_ref());
             let previous_kind = unit.controller.clone();
             match Self::loaded_controller(
                 unit,
@@ -623,7 +650,7 @@ impl AiRuntime {
                 {
                     let (x, y) = (other.x, other.y);
                     let stuck_time = (ground_ai::STUCK_RANGE * 2.0
-                        / units.unit_type(other.type_id).speed)
+                        / units.unit_types.resolve(other.type_ref()).speed)
                         .max(1.0)
                         + 1.0;
                     let apply = |controller: &mut ControllerState| {
@@ -660,7 +687,7 @@ impl AiRuntime {
             .flat_map(|team| &state.teams.get(team).unwrap().units)
             .map(|reference| units.resolve_ref(world, reference, None))
             .filter(|unit| {
-                let definition = units.unit_type(unit.type_id);
+                let definition = units.unit_types.resolve(unit.type_ref());
                 unit.collision_layer(definition) == crate::asyncs::physics_process::LAYER_GROUND
             })
             .map(|unit| AvoidanceRequest {

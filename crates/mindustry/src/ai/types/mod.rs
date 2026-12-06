@@ -1,4 +1,5 @@
 pub mod assembler_ai;
+use crate::ai::block_indexer::BuildingIndexContext;
 pub mod boost_ai;
 pub mod builder_ai;
 pub mod cargo_ai;
@@ -490,7 +491,7 @@ impl AiContext<'_> {
             || match reference {
                 WeaponTargetRef::Unit(reference) => {
                     let unit = self.units.resolve_ref(self.world, reference, detached);
-                    !unit.targetable(self.units.unit_type(unit.type_id), team)
+                    !unit.targetable(self.units.resolve_unit_type(unit.type_ref()), team)
                 }
                 _ => false,
             }
@@ -563,7 +564,7 @@ impl AiContext<'_> {
             detached,
         ) {
             let unit = self.units.resolve_ref(self.world, &reference, detached);
-            let definition = self.units.unit_type(unit.type_id);
+            let definition = self.units.resolve_unit_type(unit.type_ref());
             if unit.dead
                 || !unit_predicate(unit, definition)
                 || unit.team == 0
@@ -618,6 +619,7 @@ impl AiContext<'_> {
             .block_indexer
             .find_enemy_tile(
                 self.world,
+                &BuildingIndexContext::new(self.world, self.units).with_detached(&[], detached.as_slice(), &[]),
                 team,
                 x,
                 y,

@@ -15,11 +15,7 @@ pub type DataManagerHandle = Rc<RefCell<DataManager>>;
 pub trait DataAssetRuntime {
     fn with_map_resources(
         &mut self,
-        callback: &mut dyn FnMut(
-            &dyn crate::graphics::draw::RegionSource,
-            &mut crate::graphics::minimap_renderer::MinimapRenderer,
-            crate::ui::announcements::AnnouncementText<'_>,
-        ) -> std::io::Result<()>,
+        callback: &mut dyn FnMut(crate::io::save_runtime::MapRuntimeResources<'_>) -> std::io::Result<()>,
     ) -> std::io::Result<()>;
     fn bind_owner(&mut self, owner: DataManagerHandle);
     fn enqueue_texture(&mut self, name: String, png: Vec<u8>) -> Result<(), String>;

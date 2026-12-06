@@ -42,7 +42,8 @@ fn payload_deposit(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRende
             );
             (block.content.full_icon.as_ref().unwrap(), 0.0)
         }
-        PayloadEffectContent::UnitType(unit) => {
+        PayloadEffectContent::UnitType(reference) => {
+            let unit = e.units.resolve_unit_type(reference);
             // Source: core/src/mindustry/type/UnitType.java, drawSoftShadow(x,y,rotation,alpha).
             let region = unit.region.as_ref().unwrap();
             let shadow = unit.soft_shadow_region.as_ref().unwrap();
@@ -120,8 +121,8 @@ fn leg_destroy(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer,
         &data.region,
         data.a.x + offset.x,
         data.a.y + offset.y,
-        data.b.x + offset.x,
-        data.b.y + offset.y,
+        data.b.get().x + offset.x,
+        data.b.get().y + offset.y,
     );
 }
 fn debug_line(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {

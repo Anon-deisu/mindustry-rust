@@ -2,7 +2,6 @@
 // Source: annotations/src/main/java/mindustry/annotations/remote/CallGenerator.java
 use crate::{
     core::{Logic, net_server::NetServer, runtime_context::RuntimeServices},
-    ctype::ContentType,
     io::type_io,
     net::{arc_net_provider::ConnectionId, rpc::RpcPacket, rpc_schema::RpcId},
 };
@@ -11,7 +10,7 @@ use std::{cell::RefCell, io, rc::Rc};
 enum ServerPacket {
     Text(Option<String>, Option<String>),
     Binary(Option<String>, Vec<u8>),
-    LogicData(Option<String>, type_io::Object),
+    LogicData(Option<Vec<u16>>, Option<crate::logic::LogicObject>),
     DebugStatus,
 }
 
@@ -51,21 +50,13 @@ pub fn read_server_packet(
         }
         RpcId::ClientLogicDataReliable | RpcId::ClientLogicDataUnreliable => {
             let (channel, value) = packet.read(|input| {
-                let channel = type_io::read_string(input)?;
-                let value = type_io::read_object_net(
+                let channel = type_io::read_string_utf16(input)?;
+                let value = crate::logic::value_io::read_runtime_object(
                     input, &logic.world, &logic.units, services.registry, &|key| {
-                        let content = match key.content_type {
-                            ContentType::Block => &logic.world.block(key.id).content,
-                            ContentType::Item => &logic.world.items[key.id as usize].unlockable,
-                            ContentType::Liquid => &logic.world.liquids[key.id as usize].unlockable,
-                            ContentType::Unit => &logic.units.unit_type(key.id).unlockable,
-                            ContentType::Status => &logic.units.status_effects[key.id as usize].unlockable,
-                            ContentType::Weather => &logic.weather.definitions[key.id as usize].unlockable,
-                            ContentType::Planet => &services.planets[key.id as usize].unlockable,
-                            ContentType::Sector => &services.presets[key.id as usize].unlockable,
-                            kind => unreachable!("{kind} is not registered unlockable content"),
-                        };
-                        Ok(content.tech_node.is_some())
+                        crate::content::runtime_context::read_tech_node(
+                            &logic.world, &logic.units, &logic.weather.definitions,
+                            services.planets, services.presets, key,
+                        )
                     },
                 )?;
                 Ok((channel, value))
@@ -94,8 +85,11 @@ pub fn read_server_packet(
             &Rc::new(RefCell::new(contents)),
         ),
         ServerPacket::LogicData(channel, value) => NetServer::client_logic_data(
-            logic, services, &player, packet_key(channel.as_deref())?,
-            &Rc::new(RefCell::new(value)),
+            logic, services, &player,
+            channel.as_deref().ok_or_else(|| io::Error::new(
+                io::ErrorKind::InvalidData, "key cannot be null.",
+            ))?,
+            &value,
         ),
         ServerPacket::DebugStatus => {
             services.net_server.request_debug_status(services.net, logic, connection)

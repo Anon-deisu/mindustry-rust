@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/world/blocks/defense projector runtime contexts
+use crate::ai::block_indexer::BuildingIndexContext;
 use super::{
-    force_projector::{ForceContext, ShieldBulletSnapshot},
+    force_projector::{ForceBuild, ForceContext, ShieldBulletSnapshot},
     mend_projector::MendContext,
     overdrive_projector::OverdriveContext,
     runtime::{DefenseBlock, DefenseEvent},
@@ -15,7 +16,6 @@ use crate::{
 pub(super) struct ForceRuntimeContext<'a, 'b, 'frame, 'services> {
     pub(super) common: &'a mut RuntimeContext<'b, 'frame, 'services>,
     pub(super) combat: &'a mut CombatWorld,
-    pub(super) units: &'a mut UnitWorld,
     pub(super) config: &'a Definition<DefenseBlock>,
     pub(super) delta: f32,
 }
@@ -121,13 +121,20 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
             absorbed: bullet.absorbed,
         }
     }
-    fn absorb_bullet(&mut self, id: EntityId) -> std::io::Result<crate::entities::entity_pool::EntityHandle> {
+    fn absorb_bullet(&mut self, id: EntityId, force: &mut ForceBuild) -> std::io::Result<crate::entities::entity_pool::EntityHandle> {
         let reference = self.combat.bullet_ref(id).identity.clone();
-        self.combat.absorb_with_units(
-            id,
-            self.common.world,
-            &mut crate::entities::UnitCombatAccess::new(self.units),
-            self.common.frame,
+        self.common.frame.with_force_state(
+            force.base.reference.clone(),
+            &force.broken,
+            &force.phase_heat,
+            &force.radscl,
+            |frame| self.combat.absorb_with_building(
+                id,
+                self.common.world,
+                &mut crate::entities::UnitCombatAccess::new(self.common.units),
+                &mut force.base,
+                frame,
+            ),
         )?;
         Ok(reference)
     }
@@ -169,6 +176,7 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
 
 pub(super) struct RuntimeContext<'a, 'frame, 'services> {
     pub(super) world: &'a mut World,
+    pub(super) units: &'a mut UnitWorld,
     pub(super) frame: &'a mut UnitFrameContext<'frame, 'services>,
     pub(super) events: &'a mut Vec<DefenseEvent>,
 }
@@ -176,11 +184,25 @@ impl MendContext for RuntimeContext<'_, '_, '_> {
     fn time(&self) -> f32 {
         self.world.time
     }
-    fn check_suppression(&mut self, building: &Building) -> bool {
-        building.is_heal_suppressed(
-            self.world.resolve_block(&building.block).suppressable,
-            self.world.time,
-        )
+    fn check_suppression(&mut self, building: &Building, delta: f32) -> bool {
+        let block = self.world.resolve_block(&building.block);
+        if !building.is_heal_suppressed(block.suppressable, self.world.time) {
+            return false;
+        }
+        let margin = block.size as f32 * 8.0 / 2.0 - 1.0;
+        if Mathf::chance_delta(&mut self.world.rng, 0.03, delta) {
+            let x = building.x + self.world.rng.range(margin);
+            let y = building.y + self.world.rng.range(margin);
+            self.frame.emit_plain_effect(
+                &self.world.timers,
+                "regenSuppressParticle",
+                x,
+                y,
+                0.0,
+                building.suppress_color,
+            );
+        }
+        true
     }
     fn timer(&mut self, building: &mut Building, timer: i32, interval: f32) -> bool {
         building.timer(timer as usize, interval, self.world.time)
@@ -197,11 +219,11 @@ impl MendContext for RuntimeContext<'_, '_, '_> {
     fn nearby_buildings(&mut self, building: &Building, range: f32) -> Vec<EntityId> {
         self.world.block_indexer.each_block_with(
             self.world,
+            &BuildingIndexContext::new(self.world, self.units).with_detached(&[building], &[], &[]),
             Some(building.team),
             building.x,
             building.y,
             range,
-            Some(building),
             |_| true,
         )
     }
@@ -253,11 +275,11 @@ impl OverdriveContext for RuntimeContext<'_, '_, '_> {
     fn nearby_overdrivable_buildings(&mut self, building: &Building, range: f32) -> Vec<EntityId> {
         self.world.block_indexer.each_block_with(
             self.world,
+            &BuildingIndexContext::new(self.world, self.units).with_detached(&[building], &[], &[]),
             Some(building.team),
             building.x,
             building.y,
             range,
-            Some(building),
             |other| self.world.resolve_block(&other.block).can_overdrive,
         )
     }

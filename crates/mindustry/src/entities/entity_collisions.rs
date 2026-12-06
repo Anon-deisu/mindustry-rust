@@ -73,7 +73,7 @@ impl EntityCollisions {
         }
         delta_x = delta_x.clamp(-1000.0, 1000.0);
         delta_y = delta_y.clamp(-1000.0, 1000.0);
-        let size = (hit_size * 0.66).min(7.8);
+        let size = Mathf::min(hit_size * 0.66, 7.8);
         self.scratch_rect.set(tile_hitbox(*position, size));
         let radius = round(self.scratch_rect.get().width / 8.0).max(1);
         let mut moved_x = false;

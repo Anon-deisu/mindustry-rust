@@ -63,7 +63,7 @@ impl PayloadSource {
     pub fn can_produce_unit(&self, unit: &UnitType, rules: &Rules) -> bool {
         !unit.removed
             && !unit.is_hidden()
-            && !rules.is_unit_banned(unit.id)
+            && !rules.is_unit_banned(&unit.unlockable.content.reference())
             && unit.supports_env(rules.env)
     }
 
@@ -84,7 +84,7 @@ impl PayloadSource {
                     .unit_types
                     .values()
                     .filter(|unit| self.can_produce_unit(unit, context.rules))
-                    .map(|unit| PayloadContent::Unit(unit.id)),
+                    .map(|unit| PayloadContent::Unit(unit.unlockable.content.reference())),
             )
             .collect()
     }
@@ -129,7 +129,7 @@ impl PayloadSource {
 #[derive(Default)]
 pub struct PayloadSourceState {
     pub base: PayloadBlockState,
-    pub unit: Option<ContentId>,
+    pub unit: Option<ContentRef>,
     pub config_block: Option<ContentRef>,
     pub command_position: Option<CommandPositionRef>,
     pub scale: f32,
@@ -139,7 +139,7 @@ impl PayloadSourceState {
     pub const VERSION: u8 = 1;
 
     pub fn config(&self) -> Option<PayloadContent> {
-        self.unit.map(PayloadContent::Unit)
+        self.unit.clone().map(PayloadContent::Unit)
             .or_else(|| self.config_block.clone().map(PayloadContent::Block))
     }
 
@@ -163,12 +163,12 @@ impl PayloadSourceState {
     pub fn configure_unit(
         &mut self,
         source: &PayloadSource,
-        unit: ContentId,
+        unit: ContentRef,
         rules: &Rules,
         world: &mut World,
         units: &mut UnitWorld,
     ) {
-        if source.can_produce_unit(units.unit_type(unit), rules) && self.unit != Some(unit) {
+        if source.can_produce_unit(units.resolve_unit_type(&unit), rules) && self.unit.as_ref() != Some(&unit) {
             self.unit = Some(unit);
             self.config_block = None;
             self.discard_payload(world, units);
@@ -212,7 +212,7 @@ impl PayloadSourceState {
 
     /// PayloadBlock fields precede these subclass bytes.
     pub fn write_extra(&self, output: &mut dyn Write) -> io::Result<()> {
-        output.write_all(&self.unit.unwrap_or(-1).to_be_bytes())?;
+        output.write_all(&self.unit.as_ref().map_or(-1, ContentRef::id).to_be_bytes())?;
         output.write_all(&self.config_block.as_ref().map_or(-1, ContentRef::id).to_be_bytes())?;
         let position = self
             .command_position

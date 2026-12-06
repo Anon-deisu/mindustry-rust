@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/game/Teams.java (TeamData cleanup and destroyPayload)
+use crate::ai::block_indexer::BuildingIndexContext;
 // Source: core/src/mindustry/core/Logic.java (AI-core BlockDestroyEvent post)
 use super::{building_events::add_plan_ref, team::DERELICT};
 use crate::{
@@ -122,6 +123,7 @@ pub fn time_destroy(
 ) -> io::Result<()> {
     let buildings = world.block_indexer.intersect_team_buildings(
         world,
+        &BuildingIndexContext::new(world, units.world),
         team,
         Rect::new(x - range, y - range, range * 2.0, range * 2.0),
     );

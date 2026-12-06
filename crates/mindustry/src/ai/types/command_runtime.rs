@@ -52,12 +52,11 @@ impl CommandWorld<'_, '_, '_> {
         &mut self,
         controller: &mut BuilderAI,
         unit: &mut Unit,
-        definition: &UnitType,
         hold: bool,
         should_fire: bool,
     ) -> Result<(), CommandError> {
         controller.prepare_fallback(
-            unit, definition, self.frame.state, self.time, &mut self.world.rng,
+            unit, self.units.unit_types.resolve(unit.type_ref()), self.frame.state, self.time, &mut self.world.rng,
         );
         if BuilderAI::use_fallback(unit, self.frame.state) {
             match controller.fallback.as_mut().unwrap() {
@@ -66,6 +65,7 @@ impl CommandWorld<'_, '_, '_> {
                         let visibility = crate::core::logic::frame_build_visibility(self.world, self.frame);
                         let environment = crate::core::logic::frame_build_environment(self.world, self.frame, &visibility);
                         let view = self.ai();
+                        let definition = view.units.resolve_unit_type(unit.type_ref());
                         ai.base.update_visuals(unit, definition, &view);
                         ai.base.update_targeting(unit, definition, &view);
                         ai.update_movement(unit, definition, &view, &environment)
@@ -79,12 +79,14 @@ impl CommandWorld<'_, '_, '_> {
                 BuilderFallback::Flying(ai) => {
                     {
                         let view = self.ai();
+                        let definition = view.units.resolve_unit_type(unit.type_ref());
                         ai.base.update_visuals(unit, definition, &view);
                         ai.update_targeting(unit, definition, &view);
                     }
-                    if ai.base.should_unload_payload(unit, definition, &self.ai()) {
-                        self.drop_payload(unit, definition)?;
+                    if ai.base.should_unload_payload(unit, self.type_definition(unit.type_ref()), &self.ai()) {
+                        self.drop_payload(unit)?;
                     }
+                    let definition = self.type_definition(unit.type_ref());
                     ai.update_movement(unit, definition, &self.ai());
                 }
                 BuilderFallback::Ground(ai) => {
@@ -93,6 +95,7 @@ impl CommandWorld<'_, '_, '_> {
                     {
                         let world = &*self.world;
                         let units = &*self.units;
+                        let definition = units.resolve_unit_type(unit.type_ref());
                         let state = &*self.frame.state;
                         let spawn_positions: Vec<_> = units.ai.frame_spawns.iter()
                             .map(|position| World::to_tile(position.x) + World::to_tile(position.y) * world.width())
@@ -109,11 +112,14 @@ impl CommandWorld<'_, '_, '_> {
                             |building| super::building_status(world, units, building, state) == crate::world::meta::BlockStatus::NoInput,
                         );
                     }
-                    if ai.stuck_time >= (super::ground_ai::STUCK_RANGE * 2.0 / definition.speed).max(1.0) {
+                    if ai.stuck_time >= (super::ground_ai::STUCK_RANGE * 2.0
+                        / self.units.resolve_unit_type(unit.type_ref()).speed).max(1.0)
+                    {
                         self.units.ai.avoidance.get_avoidance();
                     }
                     let stuck = {
                         let view = self.ai();
+                        let definition = view.units.resolve_unit_type(unit.type_ref());
                         ai.base.update_visuals(unit, definition, &view);
                         ai.base.update_targeting(unit, definition, &view);
                         ai.update_movement(unit, definition, &view)
@@ -132,6 +138,7 @@ impl CommandWorld<'_, '_, '_> {
                 detached_turrets: &self.frame.detached_turrets,
             };
             let view = self.ai();
+            let definition = view.units.resolve_unit_type(unit.type_ref());
             controller.base.update_visuals(unit, definition, &view);
             controller.update_targeting(
                 unit, definition, &view, should_fire,
@@ -144,8 +151,14 @@ impl CommandWorld<'_, '_, '_> {
     }
 }
 impl CommandContext for CommandWorld<'_, '_, '_> {
-    fn kill_unit(&mut self, unit: &mut Unit, definition: &UnitType) {
-        unit.kill_frame(definition, &mut self.world.rng, self.frame.services);
+    fn type_definition(&self, reference: &crate::ctype::ContentRef) -> &UnitType {
+        self.units.resolve_unit_type(reference)
+    }
+    fn kill_unit(&mut self, unit: &mut Unit) -> Result<(), CommandError> {
+        let reference = unit.unit_ref();
+        crate::entities::unit_combat_access::UnitCombatAccess::new(self.units)
+            .kill_ref(self.world, self.combat, self.frame, &reference, Some(unit))
+            .map_err(|error| CommandError::Operation(error.to_string()))
     }
     fn ai(&self) -> AiContext<'_> {
         AiContext {
@@ -217,13 +230,11 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         &mut self,
         controller: &mut BuilderAI,
         unit: &mut Unit,
-        definition: &UnitType,
         stances: &StanceBits,
     ) -> Result<(), CommandError> {
         self.update_builder_controller(
             controller,
             unit,
-            definition,
             stances.get(UnitStance::HOLD_POSITION),
             !stances.get(UnitStance::HOLD_FIRE),
         )
@@ -231,10 +242,10 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
     fn path_position(
         &mut self,
         unit: &Unit,
-        definition: &UnitType,
         destination: Vec2,
         main_destination: Vec2,
     ) -> CommandPathResult {
+        let definition = self.units.unit_types.resolve(unit.type_ref());
         let grid = ControlPathGrid::for_unit(
             self.world,
             &self.frame.state.rules,
@@ -278,11 +289,12 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
             &self.frame.state.rules,
             &self.frame.paths.pathfinder.tiles,
             unit,
-            self.units.unit_type(unit.type_id),
+            self.units.unit_types.resolve(unit.type_ref()),
         );
         ControlPathfinder::is_near_obstacle(&grid, unit, other)
     }
-    fn is_path_impassable(&self, unit: &Unit, definition: &UnitType, x: i32, y: i32) -> bool {
+    fn is_path_impassable(&self, unit: &Unit, x: i32, y: i32) -> bool {
+        let definition = self.units.unit_types.resolve(unit.type_ref());
         !definition.flying
             && self.world.tile(x, y).is_some()
             && ControlPathGrid::for_unit(
@@ -310,7 +322,7 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
             &self.frame.state.rules,
             &self.frame.paths.pathfinder.tiles,
             unit,
-            self.units.unit_type(unit.type_id),
+            self.units.unit_types.resolve(unit.type_ref()),
         );
         self.units.ai.groups[group].update_raycast(index, destination, &grid);
     }
@@ -320,9 +332,9 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
     fn can_pickup_unit(
         &self,
         carrier: &Unit,
-        definition: &UnitType,
         target: &crate::entities::UnitRef,
     ) -> bool {
+        let definition = self.units.unit_types.resolve(carrier.type_ref());
         let target = self.units.resolve_ref(self.world, target, Some(carrier));
         self.units
             .can_pickup_unit_payload(self.world, carrier, definition, target)
@@ -330,19 +342,18 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
     fn pickup_unit(
         &mut self,
         carrier: &mut Unit,
-        _definition: &UnitType,
         target: &crate::entities::UnitRef,
     ) -> Result<(), CommandError> {
         self.units
-            .pickup_unit_payload_ref(self.world, carrier, target, self.frame)
+            .pickup_unit_payload_ref(self.world, self.combat, carrier, target, self.frame)
             .map_err(|error| CommandError::Operation(error.to_string()))
     }
     fn can_pickup_build_payload(
         &self,
         carrier: &Unit,
-        definition: &UnitType,
         building: EntityId,
     ) -> Result<bool, CommandError> {
+        let definition = self.units.unit_types.resolve(carrier.type_ref());
         self.world
             .building_payload(building)
             .map(|payload| {
@@ -355,9 +366,9 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
     fn can_pickup_building(
         &self,
         carrier: &Unit,
-        definition: &UnitType,
         building: EntityId,
     ) -> Result<bool, CommandError> {
+        let definition = self.units.unit_types.resolve(carrier.type_ref());
         let build = &self.world.buildings[&building];
         let block = self.world.resolve_block(&build.block);
         self.world
@@ -374,7 +385,6 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
     fn pickup_build_payload(
         &mut self,
         carrier: &mut Unit,
-        _definition: &UnitType,
         building: EntityId,
         whole_building: bool,
     ) -> Result<(), CommandError> {
@@ -385,10 +395,9 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
     fn drop_payload(
         &mut self,
         carrier: &mut Unit,
-        definition: &UnitType,
     ) -> Result<(), CommandError> {
         self.units
-            .drop_last_carried_payload(self.world, self.combat, carrier, definition, self.frame)
+            .drop_last_carried_payload(self.world, self.combat, carrier, self.frame)
             .map(|_| ())
             .map_err(|error| CommandError::Operation(error.to_string()))
     }
@@ -400,7 +409,7 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         if self.world.resolve_building_ref_with_detached(self.units, building, &[], &[unit], &[]).team != unit.team {
             return Ok(None);
         }
-        let definition = self.units.unit_type(unit.type_id);
+        let definition = self.units.unit_types.resolve(unit.type_ref());
         if !self
             .world
             .can_enter_unit_payload_ref(building, unit, definition, self.units, self.frame.state)
@@ -441,7 +450,7 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
             {
                 let (x, y) = (other.x, other.y);
                 let stuck_time = (super::ground_ai::STUCK_RANGE * 2.0
-                    / self.units.unit_type(other.type_id).speed)
+                    / self.units.unit_types.resolve(other.type_ref()).speed)
                     .max(1.0)
                     + 1.0;
                 let apply = |controller: &mut ControllerState| {
@@ -598,15 +607,15 @@ impl CommandBehavior for NestedController {
     fn update(
         &mut self,
         unit: &mut Unit,
-        definition: &UnitType,
         context: &mut dyn CommandContext,
         stances: &StanceBits,
     ) -> Result<CommandUpdate, CommandError> {
         let mut stuck = None;
         match self {
-            Self::Builder(ai) => context.update_builder(ai, unit, definition, stances)?,
+            Self::Builder(ai) => context.update_builder(ai, unit, stances)?,
             Self::Ground(ai) => {
                 let view = context.ai();
+                let definition = view.units.resolve_unit_type(unit.type_ref());
                 ai.base.update_visuals(unit, definition, &view);
                 ai.base.update_targeting(unit, definition, &view);
                 stuck = ai.update_movement(unit, definition, &view);
@@ -614,43 +623,55 @@ impl CommandBehavior for NestedController {
             Self::Flying(ai) => {
                 {
                     let view = context.ai();
+                    let definition = view.units.resolve_unit_type(unit.type_ref());
                     ai.base.update_visuals(unit, definition, &view);
                     ai.update_targeting(unit, definition, &view);
                 }
                 if ai
                     .base
-                    .should_unload_payload(unit, definition, &context.ai())
+                    .should_unload_payload(unit, context.type_definition(unit.type_ref()), &context.ai())
                 {
-                    context.drop_payload(unit, definition)?;
+                    context.drop_payload(unit)?;
                 }
+                let definition = context.type_definition(unit.type_ref());
                 ai.update_movement(unit, definition, &context.ai());
             }
             Self::Missile(ai) => {
                 {
                     let view = context.ai();
+                    let definition = view.units.resolve_unit_type(unit.type_ref());
                     ai.base.update_visuals(unit, definition, &view);
                     ai.update_targeting(unit, definition, &view);
                 }
                 if ai
                     .base
-                    .should_unload_payload(unit, definition, &context.ai())
+                    .should_unload_payload(unit, context.type_definition(unit.type_ref()), &context.ai())
                 {
-                    context.drop_payload(unit, definition)?;
+                    context.drop_payload(unit)?;
                 }
+                let definition = context.type_definition(unit.type_ref());
                 if ai.update_movement(unit, definition, &context.ai()) {
-                    context.kill_unit(unit, definition);
+                    context.kill_unit(unit)?;
                 }
             }
             Self::Hug(ai) => {
                 let view = context.ai();
+                let definition = view.units.resolve_unit_type(unit.type_ref());
                 ai.base.update_visuals(unit, definition, &view);
                 ai.base.update_targeting(unit, definition, &view);
                 ai.update_movement(unit, definition, &view);
             }
-            Self::Suicide(ai) => ai.update_unit(unit, definition, &context.ai()),
-            Self::Boost(ai) => ai.update_unit(unit, definition, &context.ai()),
+            Self::Suicide(ai) => {
+                let definition = context.type_definition(unit.type_ref());
+                ai.update_unit(unit, definition, &context.ai());
+            },
+            Self::Boost(ai) => {
+                let definition = context.type_definition(unit.type_ref());
+                ai.update_unit(unit, definition, &context.ai());
+            },
             Self::Repair(ai) => {
                 let view = context.ai();
+                let definition = view.units.resolve_unit_type(unit.type_ref());
                 ai.base.update_visuals(unit, definition, &view);
                 ai.update_targeting(unit, definition, &view);
                 ai.update_movement(
@@ -663,6 +684,7 @@ impl CommandBehavior for NestedController {
             Self::Miner(ai) => {
                 let transfer = {
                     let view = context.ai();
+                    let definition = view.units.resolve_unit_type(unit.type_ref());
                     ai.base.update_visuals(unit, definition, &view);
                     ai.base.update_targeting(unit, definition, &view);
                     ai.update_movement(unit, definition, &view, Some((stances, context.stances())))

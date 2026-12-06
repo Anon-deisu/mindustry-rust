@@ -83,9 +83,9 @@ impl DesktopInput {
                 state.last_config.clone(),
             );
             let reference = player.unit.as_ref().unwrap();
-            let definition = units.unit_type_ref(player.unit(world, units).unwrap().type_id);
-            units.with_unit_ref_mut(world, reference, |unit, world| {
-                unit.add_build(plan, false, &definition, world);
+            units.with_unit_ref_mut_access(world, reference, |unit, world, units| {
+                let definition = units.resolve_unit_type(unit.type_ref());
+                unit.add_build(plan, false, definition, world);
                 unit.update_building = self.handler.is_building;
             });
         }
@@ -231,7 +231,6 @@ impl DesktopInput {
             (area.y2 - area.y) as f32 * TILE_SIZE,
         );
         let reference = player.unit.as_ref().unwrap();
-        let definition = units.unit_type_ref(player.unit(world, units).unwrap().type_id);
         let team = environment.state.teams.get(player.team).unwrap();
         for plan in team.plans.borrow().iter() {
             let plan = plan.borrow();
@@ -244,8 +243,9 @@ impl DesktopInput {
                     block,
                     plan.config.clone(),
                 );
-                units.with_unit_ref_mut(world, reference, |unit, world| {
-                    unit.add_build(plan, true, &definition, world);
+                units.with_unit_ref_mut_access(world, reference, |unit, world, units| {
+                    let definition = units.resolve_unit_type(unit.type_ref());
+                    unit.add_build(plan, true, definition, world);
                 });
             }
         }
@@ -293,8 +293,9 @@ impl DesktopInput {
                         Some(Rc::new(config))
                     },
                 );
-                units.with_unit_ref_mut(world, reference, |unit, world| {
-                    unit.add_build(plan, true, &definition, world);
+                units.with_unit_ref_mut_access(world, reference, |unit, world, units| {
+                    let definition = units.resolve_unit_type(unit.type_ref());
+                    unit.add_build(plan, true, definition, world);
                 });
             }
         }

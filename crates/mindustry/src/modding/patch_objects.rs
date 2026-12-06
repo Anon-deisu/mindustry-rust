@@ -321,9 +321,9 @@ impl PatchObject for UnitType {
             "stances" => Field::ContentVec(&mut self.stances, ContentType::UnitStance),
             "outlineColor" => Field::Color(&mut self.outline_color),
             "mechLegColor" => Field::Color(&mut self.mech_leg_color),
-            "segmentUnit" => Field::OptionalContent(&mut self.segment_unit, ContentType::Unit),
+            "segmentUnit" => Field::OptionalUnit(&mut self.segment_unit),
             "segmentEndUnit" => {
-                Field::OptionalContent(&mut self.segment_end_unit, ContentType::Unit)
+                Field::OptionalUnit(&mut self.segment_end_unit)
             }
             "buildTime" => Field::F32Cell(&self.build_time),
             "totalRequirements" => Field::OptionalItemStacks(self.total_requirements.get_mut()),
@@ -574,7 +574,7 @@ impl super::patch_blocks::BlockPatch for Floor {
 impl PatchObject for Weapon {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
-            "shoot" => Field::Pattern(&mut self.shoot),
+            "shoot" => Field::PatternRef(&mut self.shoot),
             "name" => Field::Text(&mut self.name),
             "bullet" => Field::Content(&mut self.bullet, ContentType::Bullet),
             "ejectEffect" => Field::EffectName(&mut self.eject_effect),
@@ -638,7 +638,7 @@ impl PatchObject for Weapon {
             "shootSoundVolume" => Field::F32(&mut self.shoot_sound_volume),
             "initialShootSound" => Field::SoundName(&mut self.initial_shoot_sound),
             "chargeSound" => Field::SoundName(&mut self.charge_sound),
-            "heatColor" => Field::Color(&mut self.heat_color),
+            "heatColor" => Field::WeaponColor(&mut self.heat_color),
             "shootStatus" => Field::Content(&mut self.shoot_status, ContentType::Status),
             "shootStatusDuration" => Field::F32(&mut self.shoot_status_duration),
             "shootOnDeath" => Field::Bool(&mut self.shoot_on_death),

@@ -149,16 +149,13 @@ impl NetworkReadHooks for DesktopReadHooks<'_, '_> {
         &mut self,
         logic: &mut Logic,
         registry: &ContentRegistry,
-        resources: Option<(
-            &dyn mindustry::graphics::draw::RegionSource,
-            &mut mindustry::graphics::minimap_renderer::MinimapRenderer,
-            mindustry::ui::announcements::AnnouncementText<'_>,
-        )>,
+        mut resources: mindustry::io::save_runtime::MapRuntimeResources<'_>,
         player_units: &mut dyn PlayerUnitResolver,
         local_player: EntityId,
         action: &mut dyn FnMut(&mut Logic, &mut RuntimeServices<'_>) -> io::Result<()>,
     ) -> io::Result<()> {
-        let (regions, minimap, announcement_text) = match resources {
+        let mindustry::io::save_runtime::MapRuntimeResources { logic_text, marker_textures, marker_graphics, graphics } = resources.reborrow();
+        let (regions, minimap, announcement_text) = match graphics {
             Some((regions, minimap, text)) => (Some(regions), Some(minimap as &mut dyn mindustry::graphics::minimap_renderer::MinimapMutation), Some(text)),
             None => (None, None, None),
         };
@@ -167,6 +164,9 @@ impl NetworkReadHooks for DesktopReadHooks<'_, '_> {
         );
         let mut services = RuntimeServices {
             sound: Some(&mut sound),
+            logic_text,
+            marker_textures,
+            marker_graphics,
             announcements: Some(self.announcements.clone()),
             placement: Some(self.placement.clone()),
             announcement_text,
@@ -202,11 +202,7 @@ impl NetworkReadHooks for DesktopReadHooks<'_, '_> {
         logic: &mut Logic,
         _registry: &ContentRegistry,
         local_player: EntityId,
-        _resources: Option<(
-            &dyn mindustry::graphics::draw::RegionSource,
-            &mut mindustry::graphics::minimap_renderer::MinimapRenderer,
-            mindustry::ui::announcements::AnnouncementText<'_>,
-        )>,
+        _resources: mindustry::io::save_runtime::MapRuntimeResources<'_>,
         _player_units: &mut dyn PlayerUnitResolver,
     ) -> io::Result<()> {
         let mut camera = mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y);
@@ -255,7 +251,7 @@ struct DesktopClientContext<'a> {
     simulation_events: SimulationEventBus,
     service: Option<&'a mut ActiveGameService>,
     username: &'a str,
-    tech_tree: &'a TechTree,
+    tech_tree: &'a mut TechTree,
     saves: &'a mut Saves,
     planet_renderer: &'a mut mindustry::graphics::g3d::PlanetRenderer,
     landing_buildings: &'a mut LandingBuildings,
@@ -278,7 +274,8 @@ struct DesktopServerChatContext<'a> {
     username: &'a str,
     local_player: EntityId,
     chat: &'a mut mindustry::ui::fragments::chat_fragment::ChatFragment,
-    audio: Option<&'a mut NativeAudio>,
+    audio: crate::native_audio_host::NativeAudioAccess<'a>,
+    sound: &'a mut mindustry::audio::SoundControl,
 }
 
 impl DesktopServerChatContext<'_> {
@@ -290,6 +287,10 @@ impl DesktopServerChatContext<'_> {
         message: &str,
         settings: &mut mindustry::arc::settings::Settings,
     ) -> io::Result<()> {
+        let declared_sounds = logic.declared_sounds.clone();
+        let mut sound = crate::native_audio_host::NativeSoundHost::with_access(
+            self.audio.clone(), &mut *self.sound, &declared_sounds,
+        );
         let mut event = PlayerChatEvent {
             player,
             message: message.into(),
@@ -299,6 +300,7 @@ impl DesktopServerChatContext<'_> {
                 detached_turrets: Vec::new(),
                 universe_draw: None,
                 render: Some(self.render.reborrow()),
+                sound: Some(&mut sound),
                 control: None,
             capture: None,
                 world: &mut logic.world,
@@ -339,17 +341,24 @@ impl DesktopClientContext<'_> {
     ) -> io::Result<()> {
         let size = self.native.as_deref().unwrap().window.inner_size();
         let viewport = self.camera.view(size.width, size.height);
-        let (regions, minimap) = self.native.as_deref_mut().unwrap().renderer.runtime_region_parts();
+        self.native.as_deref_mut().unwrap().renderer.with_marker_resources(|resources| {
         let declared_sounds = logic.declared_sounds.clone();
         let mut sound = crate::native_audio_host::NativeSoundHost::with_access(
             self.audio.clone(), &mut *self.sound, &declared_sounds,
         );
         let mut services = RuntimeServices {
             sound: Some(&mut sound),
+            marker_textures: resources.marker_textures,
+            marker_graphics: Some(resources.marker_graphics),
+            logic_text: mindustry::logic::message_runtime::LogicText {
+                bundle: &self.ui.bundle, icons: resources.icons,
+                system_language: self.ui.system_locale.split('_').next().unwrap(),
+                mobile: self.ui.menu.platform.mobile,
+            },
             announcements: Some(self.ui.announcements.clone()),
             placement: Some(self.ui.placement.categories_handle()),
             announcement_text: Some(mindustry::ui::announcements::AnnouncementText {
-                bundle: &self.ui.bundle, icons: regions.content_icons,
+                bundle: &self.ui.bundle, layout: resources.layout, icons: resources.icons,
             }),
             events: self.simulation_events.clone(),
             net,
@@ -364,10 +373,10 @@ impl DesktopClientContext<'_> {
             achievement: mindustry::service::AchievementContext {
                 console_shown: false, username: self.username,
             },
-            regions: Some(&regions),
+            regions: Some(resources.regions),
             blocks: Some(self.blocks),
             fog_renderer: Some(self.fog_renderer),
-            minimap: Some(minimap),
+            minimap: Some(resources.minimap),
             player_units: self.player_units,
             local_player_id: Some(*self.local_player),
             command_selection: Some(self.input.command_units.clone()),
@@ -375,6 +384,7 @@ impl DesktopClientContext<'_> {
             headless: false,
             effect_viewport: Some(viewport),
         };
+        let tech_tree = std::cell::RefCell::new(&mut *self.tech_tree);
         let mut host = crate::capture_save::CaptureSaveHost {
             modal_pause: &mut self.ui.modal_pause,
             campaign_complete: &mut self.ui.campaign_complete,
@@ -382,7 +392,7 @@ impl DesktopClientContext<'_> {
             landing_buildings: self.landing_buildings,
             events: self.events,
             planet_renderer: self.planet_renderer,
-            tech_tree: self.tech_tree,
+            tech_tree: &tech_tree,
             asset_cache: self.cache,
             custom_chunks: self.chunks,
             entity_mapping: self.entity_mapping,
@@ -392,6 +402,7 @@ impl DesktopClientContext<'_> {
             player_id: *self.local_player,
         };
         logic.sector_capture(&mut services, Some(&mut host))
+        })
     }
 
     fn menu_choice(
@@ -483,14 +494,17 @@ impl DesktopClientContext<'_> {
     ) -> io::Result<()> {
         let linear = self.ui.settings.settings.get_bool("linear");
         let size = self.native.as_deref().unwrap().window.inner_size();
-        let mut runtime = self.native.as_deref_mut().map(|native| NativeAssetRuntime {
+        let native = self.native.as_deref_mut().unwrap();
+        let mut runtime = NativeAssetRuntime {
+            system_language: self.ui.system_locale.split('_').next().unwrap(),
+            mobile: self.ui.menu.platform.mobile,
             owner: logic.state.data.clone(),
             renderer: &mut native.renderer,
             audio: self.audio.clone(),
             bundle: &mut self.ui.bundle,
             state: self.assets,
             linear,
-        });
+        };
         let declared_sounds = logic.declared_sounds.clone();
         network_io::read_world(
             logic,
@@ -498,9 +512,7 @@ impl DesktopClientContext<'_> {
             &mut NetworkReadContext {
                 registry: self.registry,
                 asset_cache: self.cache,
-                asset_runtime: runtime
-                    .as_mut()
-                    .map(|runtime| runtime as &mut dyn DataAssetRuntime),
+                asset_runtime: mindustry::io::save_runtime::MapRuntimeAssets::Native(&mut runtime),
                 custom_chunks: self.chunks,
                 custom_map_directory: &self.maps,
                 local_player: self.local_player,
@@ -545,21 +557,24 @@ impl DesktopClientContext<'_> {
         let size = self.native.as_deref().unwrap().window.inner_size();
         let viewport = self.camera.view(size.width, size.height);
         let mut camera_position = mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y);
-        let mut runtime = self.native.as_deref_mut().map(|native| NativeAssetRuntime {
+        let native = self.native.as_deref_mut().unwrap();
+        let mut runtime = NativeAssetRuntime {
+            system_language: self.ui.system_locale.split('_').next().unwrap(),
+            mobile: self.ui.menu.platform.mobile,
             owner: logic.state.data.clone(),
             renderer: &mut native.renderer,
             audio: self.audio.clone(),
             bundle: &mut self.ui.bundle,
             state: self.assets,
             linear,
-        });
+        };
         let mut hooks = DesktopCampaignHooks {
             audio: self.audio.clone(),
             sound: &mut *self.sound,
             declared_sounds: logic.declared_sounds.clone(),
             planets: self.planets,
             presets: self.presets,
-            tech_tree: self.tech_tree,
+            tech_tree: &*self.tech_tree,
             settings: &mut self.ui.settings.settings,
             universe: self.universe,
             saves: self.saves,
@@ -601,9 +616,7 @@ impl DesktopClientContext<'_> {
         let result = mindustry::io::save_runtime::reset_game_with_hooks(
             logic,
             self.registry,
-            runtime
-                .as_mut()
-                .map(|runtime| runtime as &mut dyn DataAssetRuntime),
+            mindustry::io::save_runtime::MapRuntimeAssets::Native(&mut runtime),
             &mut hooks,
             Some(&mut save_client),
         );
@@ -747,21 +760,23 @@ impl DesktopClientContext<'_> {
     ) -> io::Result<T> {
         let size = self.native.as_deref().unwrap().window.inner_size();
         let viewport = self.camera.view(size.width, size.height);
-        let (regions, minimap) = self
-            .native
-            .as_deref_mut()
-            .unwrap()
-            .renderer
-            .runtime_region_parts();
+        self.native.as_deref_mut().unwrap().renderer.with_marker_resources(|resources| {
         let declared_sounds = logic.declared_sounds.clone();
         let mut sound = crate::native_audio_host::NativeSoundHost::with_access(
             self.audio.clone(), &mut *self.sound, &declared_sounds,
         );
         let mut services = RuntimeServices {
             sound: Some(&mut sound),
+            marker_textures: resources.marker_textures,
+            marker_graphics: Some(resources.marker_graphics),
+            logic_text: mindustry::logic::message_runtime::LogicText {
+                bundle: &self.ui.bundle, icons: resources.icons,
+                system_language: self.ui.system_locale.split('_').next().unwrap(),
+                mobile: self.ui.menu.platform.mobile,
+            },
             announcements: Some(self.ui.announcements.clone()),
             placement: Some(self.ui.placement.categories_handle()),
-            announcement_text: Some(mindustry::ui::announcements::AnnouncementText { bundle: &self.ui.bundle, icons: regions.content_icons }),
+            announcement_text: Some(mindustry::ui::announcements::AnnouncementText { bundle: &self.ui.bundle, layout: resources.layout, icons: resources.icons }),
             events: self.simulation_events.clone(),
             net,
             net_server: self.server,
@@ -776,10 +791,10 @@ impl DesktopClientContext<'_> {
                 console_shown: false,
                 username: self.username,
             },
-            regions: Some(&regions),
+            regions: Some(resources.regions),
             blocks: Some(self.blocks),
             fog_renderer: Some(self.fog_renderer),
-            minimap: Some(minimap),
+            minimap: Some(resources.minimap),
             player_units: self.player_units,
             local_player_id: Some(*self.local_player),
             command_selection: Some(self.input.command_units.clone()),
@@ -788,6 +803,7 @@ impl DesktopClientContext<'_> {
             effect_viewport: Some(viewport),
         };
         run(logic, &mut services, &mut self.ui.editor.editor, self.input)
+        })
     }
 }
 
@@ -836,6 +852,9 @@ impl super::Application {
         }
         self.logic.network_client = self.net.client();
         self.ui.join.network_active = self.net.active();
+        self.ui.paused_dialog.network_active = self.net.active();
+        self.ui.paused_dialog.network_client = self.net.client();
+        self.ui.paused_dialog.network_server = self.net.server();
         self.ui.hud.network_active = self.net.active();
         self.ui.hud.network_server = self.net.server();
         self.ui.hud.player_admin = self.logic.players.player(self.local_player_id).admin;
@@ -1050,21 +1069,23 @@ impl super::Application {
                         |client, net, logic, settings| {
                             let size = self.native.as_ref().unwrap().window.inner_size();
                             let viewport = self.camera.view(size.width, size.height);
-                            let (regions, minimap) = self
-                                .native
-                                .as_mut()
-                                .unwrap()
-                                .renderer
-                                .runtime_region_parts();
+                            self.native.as_mut().unwrap().renderer.with_marker_resources(|resources| {
                             let declared_sounds = logic.declared_sounds.clone();
                             let mut sound = crate::native_audio_host::NativeSoundHost::new(
-                                &mut self.audio, &mut self.sound, &declared_sounds,
+                                &mut self.audio, &mut self.sound, &declared_sounds, &self.disabled_music,
                             );
                             let mut services = RuntimeServices {
                                 sound: Some(&mut sound),
+            marker_textures: resources.marker_textures,
+            marker_graphics: Some(resources.marker_graphics),
+            logic_text: mindustry::logic::message_runtime::LogicText {
+                bundle: &self.ui.bundle, icons: resources.icons,
+                system_language: self.ui.system_locale.split('_').next().unwrap(),
+                mobile: self.ui.menu.platform.mobile,
+            },
             announcements: Some(self.ui.announcements.clone()),
             placement: Some(self.ui.placement.categories_handle()),
-            announcement_text: Some(mindustry::ui::announcements::AnnouncementText { bundle: &self.ui.bundle, icons: regions.content_icons }),
+            announcement_text: Some(mindustry::ui::announcements::AnnouncementText { bundle: &self.ui.bundle, layout: resources.layout, icons: resources.icons }),
                                 events: self.simulation_events.clone(),
                                 net,
                                 net_server: &mut self.net_server,
@@ -1079,10 +1100,10 @@ impl super::Application {
                                     console_shown: false,
                                     username: &self.os_username,
                                 },
-                                regions: Some(&regions),
+                                regions: Some(resources.regions),
                                 blocks: Some(&mut self.blocks),
                                 fog_renderer: Some(&mut self.fog_renderer),
-                                minimap: Some(minimap),
+                                minimap: Some(resources.minimap),
                                 player_units: &mut self.player_units,
                                 local_player_id: Some(self.local_player_id),
                                 command_selection: Some(self.desktop_input.handler.command_units.clone()),
@@ -1091,6 +1112,7 @@ impl super::Application {
                                 effect_viewport: Some(viewport),
                             };
                             logic.clear_groups(&mut services)
+                            })
                         },
                     )?;
                     self.ui.chat.clear_messages();
@@ -1251,7 +1273,7 @@ impl super::Application {
         ) -> io::Result<T>,
     ) -> io::Result<T> {
         let maps = self.ui.settings.settings.get_data_directory().join("maps");
-        let audio = crate::native_audio_host::NativeAudioAccess::new(&mut self.audio);
+        let audio = crate::native_audio_host::NativeAudioAccess::new(&mut self.audio, &self.disabled_music);
         run(
             &mut self.net_client,
             &mut self.logic,
@@ -1283,7 +1305,7 @@ impl super::Application {
                 simulation_events: self.simulation_events.clone(),
                 service: self.service.as_mut(),
                 username: &self.os_username,
-                tech_tree: &self.tech_tree,
+                tech_tree: &mut self.tech_tree,
                 saves: &mut self.saves,
                 planet_renderer: &mut self.planet_renderer,
                 landing_buildings: &mut self.landing_buildings,
@@ -1336,7 +1358,7 @@ impl super::Application {
                     .placement
                     .world_loaded(&mut self.desktop_input.handler.block);
                 self.ui.placement.reset();
-                self.ui.hud.core_items.reset_used();
+                self.ui.hud.core_info.reset_used();
                 let player = self.logic.players.player(self.local_player_id);
                 self.camera.x = player.x;
                 self.camera.y = player.y;
@@ -1462,9 +1484,11 @@ impl super::Application {
             let length = type_io::array_length(input.read_i32()?)?;
             let png = input.read_bytes(length)?;
             let mut runtime = NativeAssetRuntime {
+                system_language: self.ui.system_locale.split('_').next().unwrap(),
+                mobile: self.ui.menu.platform.mobile,
                 owner: self.logic.state.data.clone(),
                 renderer: &mut self.native.as_mut().unwrap().renderer,
-                audio: crate::native_audio_host::NativeAudioAccess::new(&mut self.audio),
+                audio: crate::native_audio_host::NativeAudioAccess::new(&mut self.audio, &self.disabled_music),
                 bundle: &mut self.ui.bundle,
                 state: &mut self.native_assets,
                 linear: self.ui.settings.settings.get_bool("linear"),
@@ -1560,9 +1584,21 @@ impl super::Application {
                 &self.content,
             ),
             RpcId::ClientSnapshot => self.with_network_client(|client, logic, net, context| {
-                context.with_frame(client, logic, net, |world, units, combat, frame| {
+                context.with_services(client, logic, net, |logic, services| {
+                    let mut frame = UnitFrameContext {
+                        detached_turrets: Vec::new(),
+                        state: &mut logic.state,
+                        paths: &mut logic.pathfinder,
+                        fog: &mut logic.fog,
+                        players: &mut logic.players,
+                        effects: &mut logic.effects,
+                        spawner: &mut logic.spawner,
+                        unit_physics: &mut logic.physics,
+                        services,
+                    };
                     mindustry::net::client_snapshot::read_client_snapshot(
-                        frame, world, units, combat, connection, &packet,
+                        &mut frame, &mut logic.world, &mut logic.units, &mut logic.combat,
+                        connection, &packet, &logic.weather.definitions,
                     )
                 })
             }),
@@ -1607,10 +1643,19 @@ impl super::Application {
                     let action = *AdminAction::ALL.get(ordinal as usize).ok_or_else(|| {
                         io::Error::new(io::ErrorKind::InvalidData, "Unknown AdminAction ordinal")
                     })?;
-                    Ok((target, action, type_io::read_object(input)?))
+                    let params = type_io::read_object_bound(
+                        input,
+                        &|key| mindustry::content::runtime_context::read_tech_node(
+                            &self.logic.world, &self.logic.units, &self.logic.weather.definitions,
+                            &self.planets.all, &self.sector_presets.all, key,
+                        ),
+                    )?;
+                    Ok((target, action, params))
                 })?;
+                let mut params = params.resolve_blocks(&self.logic.world.blocks, Some);
+                mindustry::io::type_io::bind_team_entries(&mut params, &self.logic.world.team_entries)?;
                 let params = mindustry::io::type_io::resolve_object_entities(
-                    params.resolve_blocks(&self.logic.world.blocks, Some),
+                    params,
                     &|position| self.logic.world.build_at(position).map(mindustry::world::Building::object_ref),
                     &|id| self.logic.units.units.contains_key(&id),
                 );
@@ -1722,7 +1767,8 @@ impl super::Application {
             username: &self.os_username,
             local_player: self.local_player_id,
             chat: &mut self.ui.chat,
-            audio: self.audio.as_mut(),
+            audio: crate::native_audio_host::NativeAudioAccess::new(&mut self.audio, &self.disabled_music),
+            sound: &mut self.sound,
         };
         self.net_server.send_chat_message(
             &mut self.net,
@@ -1776,19 +1822,19 @@ impl super::Application {
                             },
                         )
                     },
-                    |message| present_command(chat, audio.as_deref_mut(), message),
+                    |message| audio.with(|audio| present_command(chat, audio.as_mut(), message)),
                 )
             },
             |net, logic, message, settings, context| {
-                present_chat(
+                context.audio.with(|audio| present_chat(
                     context.chat,
-                    context.audio.as_deref_mut(),
+                    audio.as_mut(),
                     logic,
                     Some(message.formatted.clone()),
                     Some(message.message.clone()),
                     Some(message.sender),
                     true,
-                );
+                ));
                 context.fire_chat(net, logic, message.sender, &message.message, settings)
             },
         )?;
@@ -1796,6 +1842,9 @@ impl super::Application {
     }
 
     pub(super) fn submit_location_ping(&mut self, x: f32, y: f32, text: &str) -> io::Result<()> {
+        self.submit_location_ping_optional(x, y, Some(text))
+    }
+    pub(super) fn submit_location_ping_optional(&mut self, x: f32, y: f32, text: Option<&str>) -> io::Result<()> {
         if !self.net.client() {
             self.net_server.ping_location(
                 &mut self.net,
@@ -1804,7 +1853,7 @@ impl super::Application {
                 Some(self.local_player_id),
                 x,
                 y,
-                Some(text),
+                text,
                 &self.ui.settings.settings,
             )?;
         }
@@ -1813,7 +1862,7 @@ impl super::Application {
                 (!self.net.client()).then_some(self.local_player_id),
                 x,
                 y,
-                Some(text),
+                text,
             )?)?;
         }
         Ok(())
@@ -1918,6 +1967,9 @@ fn admin_request(
 ) -> io::Result<AdminRequestResult> {
     let RuntimeServices {
         sound,
+        logic_text,
+        marker_textures,
+        marker_graphics,
         announcements,
         placement,
         announcement_text,
@@ -1953,6 +2005,11 @@ fn admin_request(
         |server, net, logic| {
             let mut services = RuntimeServices {
                 sound: sound.as_mut().map(|sound| &mut **sound as &mut dyn mindustry::audio::playback::SoundPlayback),
+                logic_text: *logic_text,
+                marker_textures: *marker_textures,
+                marker_graphics: match &mut *marker_graphics {
+                    Some(graphics) => Some(&mut **graphics), None => None,
+                },
             announcements: announcements.clone(),
                 placement: placement.clone(),
                 announcement_text: *announcement_text,
@@ -2033,7 +2090,7 @@ fn receive_building_control_rpc(
     services: &mut RuntimeServices<'_>,
     connection: Option<ConnectionId>,
     packet: &RpcPacket,
-    controlled_type: Option<&mut Option<mindustry::ContentId>>,
+    controlled_type: Option<&mut Option<mindustry::ctype::ContentRef>>,
 ) -> io::Result<()> {
     let mut frame = UnitFrameContext {
         detached_turrets: Vec::new(),
@@ -2078,23 +2135,9 @@ fn receive_input_rpc(
         connection,
         packet,
         &|key, world, units, frame| {
-            use mindustry::ctype::ContentType;
-            let content = match key.content_type {
-                ContentType::Block => &world.blocks[key.id as usize].content,
-                ContentType::Item => &world.items[key.id as usize].unlockable,
-                ContentType::Liquid => &world.liquids[key.id as usize].unlockable,
-                ContentType::Unit => &units.unit_type(key.id).unlockable,
-                ContentType::Status => &units.status_effects[key.id as usize].unlockable,
-                ContentType::Weather => &weathers[key.id as usize].unlockable,
-                ContentType::Planet => &frame.services.planets[key.id as usize].unlockable,
-                ContentType::Sector => &frame.services.presets[key.id as usize].unlockable,
-                ContentType::Team => return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "TeamEntry canonical content owner is not implemented",
-                )),
-                _ => unreachable!("TypeIO validates UnlockableContent before tech-node lookup"),
-            };
-            Ok(content.tech_node.is_some())
+            mindustry::content::runtime_context::read_tech_node(
+                world, units, weathers, frame.services.planets, frame.services.presets, key,
+            )
         },
     )
 }
@@ -2115,6 +2158,11 @@ fn receive_client_rpc(
             .map(UiAction::MenuCommand),
     );
     match packet.id {
+        RpcId::SyncVariable => {
+            context.with_services(client, logic, net, |logic, services| {
+                mindustry::net::logic_media_calls::read_sync_variable(logic, services, &packet)
+            })?;
+        }
         RpcId::ClientPacketReliable | RpcId::ClientPacketUnreliable => {
             let (packet_type, contents) = packet.read(|input| {
                 Ok((type_io::read_string(input)?, type_io::read_string(input)?))
@@ -2210,7 +2258,7 @@ fn receive_client_rpc(
                 let rotation = input.read_f32()?;
                 // TypeIO.readUnitType binds the current content at delivery;
                 // ContentLoader.getByID returns null for an absent ordinal.
-                let unit_type = logic.units.unit_types.get(&input.read_i16()?).cloned();
+                let unit_type = logic.units.unit_types.get(&input.read_i16()?).map(|definition| definition.reference());
                 Ok((x, y, rotation, unit_type))
             })?;
             context.with_frame(client, logic, net, |world, _, _, frame| {
@@ -2391,33 +2439,48 @@ fn receive_client_rpc(
             }
         }
         RpcId::BlockSnapshot => {
-            let header = mindustry::io::save_runtime::content_header(context.registry);
-            let mut entities = mindustry::io::map_io::MapEntityContext {
-                units: &mut logic.units,
-                rules: &logic.state.rules,
-                header: &header,
-                time: logic.time.time,
-                read_buildings: None,
-            };
-            if let Err(error) = client.block_snapshot(
-                &mut logic.world,
-                context.registry,
-                &header,
-                &logic.state.rules,
-                &packet,
-                Some(&mut entities),
-            ) {
+            let header = mindustry::io::save_runtime::content_header(&*context.registry);
+            let time = logic.time.time;
+            if let Err(error) = context.with_services(client, logic, net, |logic, services| {
+                let registry = services.registry;
+                let mut frame = UnitFrameContext {
+                    detached_turrets: Vec::new(),
+                    state: &mut logic.state,
+                    paths: &mut logic.pathfinder,
+                    fog: &mut logic.fog,
+                    players: &mut logic.players,
+                    effects: &mut logic.effects,
+                    spawner: &mut logic.spawner,
+                    unit_physics: &mut logic.physics,
+                    services,
+                };
+                let mut entities = mindustry::io::map_io::MapEntityContext {
+                    units: &mut logic.units,
+                    lifecycle: &mut frame,
+                    weathers: &logic.weather.definitions,
+                    header: &header,
+                    time,
+                    read_buildings: None,
+                };
+                // blockSnapshot has no NetClient-owned state. The real client
+                // remains borrowed by services for synchronous read callbacks.
+                NetClient::block_snapshot(&mut logic.world, registry, &header, &packet, &mut entities)
+            }) {
                 eprintln!("[NetClient] Error reading block snapshot: {error}");
             }
         }
         RpcId::PingResponse => client.ping_response(packet.read(|input| input.read_i64())?),
         RpcId::HiddenSnapshot => {
-            client.hidden_snapshot(logic, &packet.read(|input| type_io::read_int_seq(input))?)
+            let ids = packet.read(|input| type_io::read_int_seq(input))?;
+            context.with_services(client, logic, net, |logic, services| {
+                NetClient::hidden_snapshot(logic, &ids, services);
+                Ok(())
+            })?;
         }
         RpcId::ClientPlanSnapshotReceived => {
             client.client_plan_snapshot_received(logic, &packet, context.registry)?
         }
-        RpcId::SetRules => client.apply_rules(logic, &packet, context.registry)?,
+        RpcId::SetRules => client.apply_rules(logic, &packet, context.registry, mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&context.native.as_ref().unwrap().renderer))?,
         RpcId::GameOver => {
             let winner = packet.read(|input| input.read_u8())?;
             client.game_over(logic, *context.local_player, winner, |delay, winner| {
@@ -2446,10 +2509,33 @@ fn receive_client_rpc(
         RpcId::CompleteObjective => {
             let index = packet.read(|input| input.read_i32())?;
             let delta = logic.time.delta;
-            let error = context.with_frame(client, logic, net, |world, units, combat, frame| {
-                mindustry::game::objective_runtime::complete_objective_body(world, units, combat, frame, index, delta)
+            let error = context.with_services(client, logic, net, |logic, services| {
+                let mut frame = UnitFrameContext {
+                    detached_turrets: Vec::new(),
+                    state: &mut logic.state,
+                    paths: &mut logic.pathfinder,
+                    fog: &mut logic.fog,
+                    players: &mut logic.players,
+                    effects: &mut logic.effects,
+                    spawner: &mut logic.spawner,
+                    unit_physics: &mut logic.physics,
+                    services,
+                };
+                mindustry::game::objective_runtime::complete_objective_body(
+                    &mut logic.world, &mut logic.units, &mut logic.combat, &mut frame,
+                    &logic.weather.definitions, index, delta,
+                )
             })?;
             if let Some(error) = error { eprintln!("[ObjectiveScript] {error}"); }
+        }
+        RpcId::CreateWeather => {
+            let (weather, intensity, duration, wind_x, wind_y) = packet.read(|input| {
+                let weather = logic.weather.current_reference(input.read_i16()?);
+                Ok((weather, input.read_f32()?, input.read_f32()?, input.read_f32()?, input.read_f32()?))
+            })?;
+            mindustry::net::weather_calls::create_weather_body(
+                &mut logic.world, weather.unwrap(), intensity, duration, wind_x, wind_y,
+            );
         }
         RpcId::CreateBullet => {
             let spawn = packet.read(|input| {
@@ -2558,24 +2644,9 @@ fn receive_client_rpc(
                     &mut logic.world, &mut logic.units, &mut logic.combat,
                     &mut frame, &packet,
                     &|key, world, units, frame| {
-                        use mindustry::ctype::ContentType;
-                        let content = match key.content_type {
-                            ContentType::Block => &world.blocks[key.id as usize].content,
-                            ContentType::Item => &world.items[key.id as usize].unlockable,
-                            ContentType::Liquid => &world.liquids[key.id as usize].unlockable,
-                            ContentType::Unit => &units.unit_type(key.id).unlockable,
-                            ContentType::Status => &units.status_effects[key.id as usize].unlockable,
-                            ContentType::Weather => &weathers[key.id as usize].unlockable,
-                            ContentType::Planet => &frame.services.planets[key.id as usize].unlockable,
-                            ContentType::Sector => &frame.services.presets[key.id as usize].unlockable,
-                            // TeamEntry has no canonical collection in this port.
-                            ContentType::Team => return Err(io::Error::new(
-                                io::ErrorKind::Unsupported,
-                                "TeamEntry canonical content owner is not implemented",
-                            )),
-                            _ => unreachable!("TypeIO validates UnlockableContent before tech-node lookup"),
-                        };
-                        Ok(content.tech_node.is_some())
+                        mindustry::content::runtime_context::read_tech_node(
+                            world, units, weathers, frame.services.planets, frame.services.presets, key,
+                        )
                     },
                 )
             })?;

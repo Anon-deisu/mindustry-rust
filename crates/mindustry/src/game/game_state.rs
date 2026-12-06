@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/core/GameState.java
 use super::{GameStats, MapMarkers, Rules, Teams};
 use crate::{
-    ContentId, EntityId,
+    ContentId,
     maps::Map,
     type_::{MapLocales, SectorId},
     world::blocks::Attributes,
@@ -78,8 +78,8 @@ impl GameState {
     pub(crate) fn set_state_value(&mut self, state: State) {
         self.state = state;
     }
-    pub fn boss(&self) -> Option<EntityId> {
-        self.teams.bosses.first().copied()
+    pub fn boss(&self) -> Option<&crate::entities::unit_ref::UnitRef> {
+        self.teams.bosses.first()
     }
     /// Fires the event before changing state, matching the Java event ordering.
     pub fn set(&mut self, state: State, mut fire: impl FnMut(StateChangeEvent, &GameState)) {

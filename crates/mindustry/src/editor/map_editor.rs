@@ -90,6 +90,7 @@ impl MapEditor {
         &mut self,
         world: &mut World,
         registry: &crate::content::ContentRegistry,
+        weathers: &[crate::type_::Weather],
         map: &Map,
         stone: ContentRef,
         combat: &mut CombatWorld,
@@ -112,7 +113,7 @@ impl MapEditor {
                 air.clone(),
             );
         }
-        crate::io::map_io::load_map(&map.file, world, registry, combat, access, frame)?;
+        crate::io::map_io::load_map(&map.file, world, registry, weathers, combat, access, frame)?;
         self.invalidations.resized = Some((world.width(), world.height()));
         self.loading = false;
         Ok(())

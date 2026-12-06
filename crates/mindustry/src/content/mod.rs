@@ -27,7 +27,7 @@ pub use loadouts::Loadouts;
 pub use planets::Planets;
 pub use registry::{ContentRegistry, DuplicateContentName};
 pub use status_effects::StatusEffects;
-pub use tech_tree::{TechNode, TechNodeId, TechTree, TechTreeContext};
+pub use tech_tree::{TechNode, TechNodeId, TechNodeRef, TechTree, TechTreeContext};
 pub use serpulo_tech_tree::SerpuloTechTree;
 pub use erekir_tech_tree::ErekirTechTree;
 pub use unit_types::UnitTypes;

@@ -3,7 +3,7 @@
 use super::{AssemblerUnitPlan, UnitDefinition, UnitPlan};
 use crate::{
     ContentId,
-    content::{Blocks, Items, UnitTypes},
+    content::{Blocks, ContentRegistry, Items, UnitTypes},
     ctype::ContentRef,
     type_::{ItemStack, PayloadStack, UnitProductionRecipe},
     world::{
@@ -19,6 +19,7 @@ pub fn install(
     blocks: &mut BlockStore,
     runtime: &mut PayloadRuntime,
     item_count: usize,
+    registry: &ContentRegistry,
     mut initialize: impl FnMut(&mut Block),
 ) {
     let beryllium_wall = blocks.current_ref(Blocks::BERYLLIUM_WALL_LARGE);
@@ -40,7 +41,7 @@ pub fn install(
                 };
                 config.plans = vec![
                     UnitPlan::new(
-                        UnitTypes::DAGGER,
+                        registry.unit_reference(UnitTypes::DAGGER),
                         900.0,
                         vec![
                             ItemStack::new(Items::SILICON, 10),
@@ -48,7 +49,7 @@ pub fn install(
                         ],
                     ),
                     UnitPlan::new(
-                        UnitTypes::CRAWLER,
+                        registry.unit_reference(UnitTypes::CRAWLER),
                         600.0,
                         vec![
                             ItemStack::new(Items::SILICON, 8),
@@ -56,7 +57,7 @@ pub fn install(
                         ],
                     ),
                     UnitPlan::new(
-                        UnitTypes::NOVA,
+                        registry.unit_reference(UnitTypes::NOVA),
                         2400.0,
                         vec![
                             ItemStack::new(Items::SILICON, 30),
@@ -74,12 +75,12 @@ pub fn install(
                 };
                 config.plans = vec![
                     UnitPlan::new(
-                        UnitTypes::FLARE,
+                        registry.unit_reference(UnitTypes::FLARE),
                         900.0,
                         vec![ItemStack::new(Items::SILICON, 15)],
                     ),
                     UnitPlan::new(
-                        UnitTypes::MONO,
+                        registry.unit_reference(UnitTypes::MONO),
                         2100.0,
                         vec![
                             ItemStack::new(Items::SILICON, 30),
@@ -96,7 +97,7 @@ pub fn install(
                 };
                 config.plans = vec![
                     UnitPlan::new(
-                        UnitTypes::RISSO,
+                        registry.unit_reference(UnitTypes::RISSO),
                         2700.0,
                         vec![
                             ItemStack::new(Items::SILICON, 20),
@@ -104,7 +105,7 @@ pub fn install(
                         ],
                     ),
                     UnitPlan::new(
-                        UnitTypes::RETUSA,
+                        registry.unit_reference(UnitTypes::RETUSA),
                         2100.0,
                         vec![
                             ItemStack::new(Items::SILICON, 15),
@@ -121,13 +122,13 @@ pub fn install(
                 };
                 config.construct_time = 600.0;
                 config.upgrades = vec![
-                    [UnitTypes::NOVA, UnitTypes::PULSAR],
-                    [UnitTypes::DAGGER, UnitTypes::MACE],
-                    [UnitTypes::CRAWLER, UnitTypes::ATRAX],
-                    [UnitTypes::FLARE, UnitTypes::HORIZON],
-                    [UnitTypes::MONO, UnitTypes::POLY],
-                    [UnitTypes::RISSO, UnitTypes::MINKE],
-                    [UnitTypes::RETUSA, UnitTypes::OXYNOE],
+                    [registry.unit_reference(UnitTypes::NOVA), registry.unit_reference(UnitTypes::PULSAR)],
+                    [registry.unit_reference(UnitTypes::DAGGER), registry.unit_reference(UnitTypes::MACE)],
+                    [registry.unit_reference(UnitTypes::CRAWLER), registry.unit_reference(UnitTypes::ATRAX)],
+                    [registry.unit_reference(UnitTypes::FLARE), registry.unit_reference(UnitTypes::HORIZON)],
+                    [registry.unit_reference(UnitTypes::MONO), registry.unit_reference(UnitTypes::POLY)],
+                    [registry.unit_reference(UnitTypes::RISSO), registry.unit_reference(UnitTypes::MINKE)],
+                    [registry.unit_reference(UnitTypes::RETUSA), registry.unit_reference(UnitTypes::OXYNOE)],
                 ];
                 config.init_capacities(block, item_count);
             }
@@ -137,13 +138,13 @@ pub fn install(
                 };
                 config.construct_time = 1800.0;
                 config.upgrades = vec![
-                    [UnitTypes::HORIZON, UnitTypes::ZENITH],
-                    [UnitTypes::MACE, UnitTypes::FORTRESS],
-                    [UnitTypes::POLY, UnitTypes::MEGA],
-                    [UnitTypes::MINKE, UnitTypes::BRYDE],
-                    [UnitTypes::PULSAR, UnitTypes::QUASAR],
-                    [UnitTypes::ATRAX, UnitTypes::SPIROCT],
-                    [UnitTypes::OXYNOE, UnitTypes::CYERCE],
+                    [registry.unit_reference(UnitTypes::HORIZON), registry.unit_reference(UnitTypes::ZENITH)],
+                    [registry.unit_reference(UnitTypes::MACE), registry.unit_reference(UnitTypes::FORTRESS)],
+                    [registry.unit_reference(UnitTypes::POLY), registry.unit_reference(UnitTypes::MEGA)],
+                    [registry.unit_reference(UnitTypes::MINKE), registry.unit_reference(UnitTypes::BRYDE)],
+                    [registry.unit_reference(UnitTypes::PULSAR), registry.unit_reference(UnitTypes::QUASAR)],
+                    [registry.unit_reference(UnitTypes::ATRAX), registry.unit_reference(UnitTypes::SPIROCT)],
+                    [registry.unit_reference(UnitTypes::OXYNOE), registry.unit_reference(UnitTypes::CYERCE)],
                 ];
                 config.init_capacities(block, item_count);
             }
@@ -154,13 +155,13 @@ pub fn install(
                 config.construct_time = 5400.0;
                 config.create_sound = "unitCreateBig".into();
                 config.upgrades = vec![
-                    [UnitTypes::ZENITH, UnitTypes::ANTUMBRA],
-                    [UnitTypes::SPIROCT, UnitTypes::ARKYID],
-                    [UnitTypes::FORTRESS, UnitTypes::SCEPTER],
-                    [UnitTypes::BRYDE, UnitTypes::SEI],
-                    [UnitTypes::MEGA, UnitTypes::QUAD],
-                    [UnitTypes::QUASAR, UnitTypes::VELA],
-                    [UnitTypes::CYERCE, UnitTypes::AEGIRES],
+                    [registry.unit_reference(UnitTypes::ZENITH), registry.unit_reference(UnitTypes::ANTUMBRA)],
+                    [registry.unit_reference(UnitTypes::SPIROCT), registry.unit_reference(UnitTypes::ARKYID)],
+                    [registry.unit_reference(UnitTypes::FORTRESS), registry.unit_reference(UnitTypes::SCEPTER)],
+                    [registry.unit_reference(UnitTypes::BRYDE), registry.unit_reference(UnitTypes::SEI)],
+                    [registry.unit_reference(UnitTypes::MEGA), registry.unit_reference(UnitTypes::QUAD)],
+                    [registry.unit_reference(UnitTypes::QUASAR), registry.unit_reference(UnitTypes::VELA)],
+                    [registry.unit_reference(UnitTypes::CYERCE), registry.unit_reference(UnitTypes::AEGIRES)],
                 ];
                 config.init_capacities(block, item_count);
             }
@@ -171,13 +172,13 @@ pub fn install(
                 config.construct_time = 14400.0;
                 config.create_sound = "unitCreateBig".into();
                 config.upgrades = vec![
-                    [UnitTypes::ANTUMBRA, UnitTypes::ECLIPSE],
-                    [UnitTypes::ARKYID, UnitTypes::TOXOPID],
-                    [UnitTypes::SCEPTER, UnitTypes::REIGN],
-                    [UnitTypes::SEI, UnitTypes::OMURA],
-                    [UnitTypes::QUAD, UnitTypes::OCT],
-                    [UnitTypes::VELA, UnitTypes::CORVUS],
-                    [UnitTypes::AEGIRES, UnitTypes::NAVANAX],
+                    [registry.unit_reference(UnitTypes::ANTUMBRA), registry.unit_reference(UnitTypes::ECLIPSE)],
+                    [registry.unit_reference(UnitTypes::ARKYID), registry.unit_reference(UnitTypes::TOXOPID)],
+                    [registry.unit_reference(UnitTypes::SCEPTER), registry.unit_reference(UnitTypes::REIGN)],
+                    [registry.unit_reference(UnitTypes::SEI), registry.unit_reference(UnitTypes::OMURA)],
+                    [registry.unit_reference(UnitTypes::QUAD), registry.unit_reference(UnitTypes::OCT)],
+                    [registry.unit_reference(UnitTypes::VELA), registry.unit_reference(UnitTypes::CORVUS)],
+                    [registry.unit_reference(UnitTypes::AEGIRES), registry.unit_reference(UnitTypes::NAVANAX)],
                 ];
                 config.init_capacities(block, item_count);
             }
@@ -187,7 +188,7 @@ pub fn install(
                 };
                 config.unit.payload.region_suffix = "-dark".into();
                 config.plans = vec![UnitPlan::new(
-                    UnitTypes::STELL,
+                    registry.unit_reference(UnitTypes::STELL),
                     2100.0,
                     vec![
                         ItemStack::new(Items::BERYLLIUM, 40),
@@ -203,7 +204,7 @@ pub fn install(
                 };
                 config.unit.payload.region_suffix = "-dark".into();
                 config.plans = vec![UnitPlan::new(
-                    UnitTypes::ELUDE,
+                    registry.unit_reference(UnitTypes::ELUDE),
                     2400.0,
                     vec![
                         ItemStack::new(Items::GRAPHITE, 50),
@@ -219,7 +220,7 @@ pub fn install(
                 };
                 config.unit.payload.region_suffix = "-dark".into();
                 config.plans = vec![UnitPlan::new(
-                    UnitTypes::MERUI,
+                    registry.unit_reference(UnitTypes::MERUI),
                     2400.0,
                     vec![
                         ItemStack::new(Items::BERYLLIUM, 50),
@@ -236,7 +237,7 @@ pub fn install(
                 config.unit.payload.region_suffix = "-dark".into();
                 config.construct_time = 1800.0;
                 config.show_all_commands = false;
-                config.upgrades = vec![[UnitTypes::STELL, UnitTypes::LOCUS]];
+                config.upgrades = vec![[registry.unit_reference(UnitTypes::STELL), registry.unit_reference(UnitTypes::LOCUS)]];
                 config.init_capacities(block, item_count);
             }
             "ship-refabricator" => {
@@ -246,7 +247,7 @@ pub fn install(
                 config.unit.payload.region_suffix = "-dark".into();
                 config.construct_time = 3000.0;
                 config.show_all_commands = false;
-                config.upgrades = vec![[UnitTypes::ELUDE, UnitTypes::AVERT]];
+                config.upgrades = vec![[registry.unit_reference(UnitTypes::ELUDE), registry.unit_reference(UnitTypes::AVERT)]];
                 config.init_capacities(block, item_count);
             }
             "mech-refabricator" => {
@@ -256,7 +257,7 @@ pub fn install(
                 config.unit.payload.region_suffix = "-dark".into();
                 config.construct_time = 2700.0;
                 config.show_all_commands = false;
-                config.upgrades = vec![[UnitTypes::MERUI, UnitTypes::CLEROI]];
+                config.upgrades = vec![[registry.unit_reference(UnitTypes::MERUI), registry.unit_reference(UnitTypes::CLEROI)]];
                 config.init_capacities(block, item_count);
             }
             "prime-refabricator" => {
@@ -267,9 +268,9 @@ pub fn install(
                 config.construct_time = 3600.0;
                 config.show_all_commands = false;
                 config.upgrades = vec![
-                    [UnitTypes::LOCUS, UnitTypes::PRECEPT],
-                    [UnitTypes::CLEROI, UnitTypes::ANTHICUS],
-                    [UnitTypes::AVERT, UnitTypes::OBVIATE],
+                    [registry.unit_reference(UnitTypes::LOCUS), registry.unit_reference(UnitTypes::PRECEPT)],
+                    [registry.unit_reference(UnitTypes::CLEROI), registry.unit_reference(UnitTypes::ANTHICUS)],
+                    [registry.unit_reference(UnitTypes::AVERT), registry.unit_reference(UnitTypes::OBVIATE)],
                 ];
                 config.init_capacities(block, item_count);
             }
@@ -280,18 +281,18 @@ pub fn install(
                 config.payload.region_suffix = "-dark".into();
                 config.plans = vec![
                     AssemblerUnitPlan::new(
-                        UnitTypes::VANQUISH,
+                        registry.unit_reference(UnitTypes::VANQUISH),
                         3000.0,
                         vec![
-                            PayloadStack::new(PayloadContent::Unit(UnitTypes::STELL), 4),
+                            PayloadStack::new(PayloadContent::Unit(registry.unit_reference(UnitTypes::STELL)), 4),
                             PayloadStack::new(PayloadContent::Block(tungsten_wall.clone()), 10),
                         ],
                     ),
                     AssemblerUnitPlan::new(
-                        UnitTypes::CONQUER,
+                        registry.unit_reference(UnitTypes::CONQUER),
                         10800.0,
                         vec![
-                            PayloadStack::new(PayloadContent::Unit(UnitTypes::LOCUS), 6),
+                            PayloadStack::new(PayloadContent::Unit(registry.unit_reference(UnitTypes::LOCUS)), 6),
                             PayloadStack::new(PayloadContent::Block(carbide_wall.clone()), 20),
                         ],
                     ),
@@ -307,18 +308,18 @@ pub fn install(
                 config.payload.region_suffix = "-dark".into();
                 config.plans = vec![
                     AssemblerUnitPlan::new(
-                        UnitTypes::QUELL,
+                        registry.unit_reference(UnitTypes::QUELL),
                         3600.0,
                         vec![
-                            PayloadStack::new(PayloadContent::Unit(UnitTypes::ELUDE), 4),
+                            PayloadStack::new(PayloadContent::Unit(registry.unit_reference(UnitTypes::ELUDE)), 4),
                             PayloadStack::new(PayloadContent::Block(beryllium_wall.clone()), 12),
                         ],
                     ),
                     AssemblerUnitPlan::new(
-                        UnitTypes::DISRUPT,
+                        registry.unit_reference(UnitTypes::DISRUPT),
                         10800.0,
                         vec![
-                            PayloadStack::new(PayloadContent::Unit(UnitTypes::AVERT), 6),
+                            PayloadStack::new(PayloadContent::Unit(registry.unit_reference(UnitTypes::AVERT)), 6),
                             PayloadStack::new(PayloadContent::Block(carbide_wall.clone()), 20),
                         ],
                     ),
@@ -334,18 +335,18 @@ pub fn install(
                 config.payload.region_suffix = "-dark".into();
                 config.plans = vec![
                     AssemblerUnitPlan::new(
-                        UnitTypes::TECTA,
+                        registry.unit_reference(UnitTypes::TECTA),
                         4200.0,
                         vec![
-                            PayloadStack::new(PayloadContent::Unit(UnitTypes::MERUI), 5),
+                            PayloadStack::new(PayloadContent::Unit(registry.unit_reference(UnitTypes::MERUI)), 5),
                             PayloadStack::new(PayloadContent::Block(tungsten_wall.clone()), 12),
                         ],
                     ),
                     AssemblerUnitPlan::new(
-                        UnitTypes::COLLARIS,
+                        registry.unit_reference(UnitTypes::COLLARIS),
                         10800.0,
                         vec![
-                            PayloadStack::new(PayloadContent::Unit(UnitTypes::CLEROI), 6),
+                            PayloadStack::new(PayloadContent::Unit(registry.unit_reference(UnitTypes::CLEROI)), 6),
                             PayloadStack::new(PayloadContent::Block(carbide_wall.clone()), 20),
                         ],
                     ),
@@ -377,7 +378,7 @@ pub fn install(
 pub fn production_recipe(
     blocks: &BlockStore,
     definitions: &BTreeMap<u64, Definition<PayloadDefinition>>,
-    unit: ContentId,
+    unit: &ContentRef,
 ) -> Option<UnitProductionRecipe> {
     // UnitType searches the current content.blocks sequence, not retired
     // definitions and not the configuration store's object-id ordering.
@@ -388,7 +389,7 @@ pub fn production_recipe(
         if let PayloadDefinition::Units(UnitDefinition::Reconstructor(config)) =
             &*definition.borrow()
         {
-            if let Some(upgrade) = config.upgrades.iter().find(|pair| pair[1] == unit) {
+            if let Some(upgrade) = config.upgrades.iter().find(|pair| &pair[1] == unit) {
                 if let Some(consumer) = block.find_consumer(|consumer| matches!(consumer, Consumer::Items(_))) {
                     let requirements = {
                         let consumer = consumer.borrow();
@@ -396,7 +397,7 @@ pub fn production_recipe(
                         items.items.clone()
                     };
                     return Some(UnitProductionRecipe::Reconstructor {
-                        previous: upgrade[0],
+                        previous: upgrade[0].clone(),
                         requirements,
                         time: config.construct_time,
                     });
@@ -412,7 +413,7 @@ pub fn production_recipe(
             continue;
         };
         if let PayloadDefinition::Units(UnitDefinition::Factory(config)) = &*definition.borrow() {
-            if let Some(plan) = config.plans.iter().find(|plan| plan.unit == unit) {
+            if let Some(plan) = config.plans.iter().find(|plan| &plan.unit == unit) {
                 return Some(UnitProductionRecipe::Factory {
                     requirements: plan.requirements.clone(),
                     time: plan.time,
@@ -425,7 +426,7 @@ pub fn production_recipe(
             continue;
         };
         if let PayloadDefinition::Units(UnitDefinition::Assembler(config)) = &*definition.borrow() {
-            if let Some(plan) = config.plans.iter().find(|plan| plan.unit == unit) {
+            if let Some(plan) = config.plans.iter().find(|plan| &plan.unit == unit) {
                 return Some(UnitProductionRecipe::Assembler {
                     requirements: plan.requirements.clone(),
                     time: plan.time,
@@ -439,7 +440,7 @@ pub fn production_recipe(
 pub fn reconstructor_dependencies(
     blocks: &BlockStore,
     definitions: &BTreeMap<u64, Definition<PayloadDefinition>>,
-    unit: ContentId,
+    unit: &ContentRef,
 ) -> Vec<ContentRef> {
     let mut dependencies = Vec::new();
     for block in blocks.active() {
@@ -450,7 +451,7 @@ pub fn reconstructor_dependencies(
             &*definition.borrow()
         {
             for upgrade in &config.upgrades {
-                if upgrade[1] == unit {
+                if &upgrade[1] == unit {
                     dependencies.push(block.reference());
                 }
             }

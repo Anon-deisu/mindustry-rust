@@ -205,6 +205,7 @@ pub enum ProductionState {
         time_drilled: f32,
         last_drill_speed: f32,
         dominant_items: i32,
+        dominant_item: Option<ContentId>,
         smooth_progress: f32,
         invert_time: f32,
     },
@@ -223,6 +224,7 @@ pub enum ProductionState {
         time_drilled: f32,
         last_drill_speed: f32,
         dominant_items: i32,
+        dominant_item: Option<ContentId>,
     },
     Pump {
         warmup: f32,
@@ -540,7 +542,10 @@ impl ProductionRuntime {
             return GenericCrafterBuild::should_consume_base(building, crafter, base, modifiers);
         }
         match (&*definition, &state.state) {
-            (ProductionBlock::Drill(_), ProductionState::Drill { .. }) => false,
+            (ProductionBlock::Drill(_), ProductionState::Drill { dominant_item, .. }) => {
+                building.enabled && dominant_item.is_some()
+                    && building.items.as_ref().unwrap().total() < base.item_capacity
+            },
             (
                 ProductionBlock::BurstDrill(drill),
                 ProductionState::BurstDrill { dominant_items, .. },
@@ -685,17 +690,14 @@ impl ProductionRuntime {
             ProductionBlock::Drill(_) | ProductionBlock::BurstDrill(_) => {
                 scale *= (block.size * block.size) as f32 / 4.0;
                 if let ProductionBlock::BurstDrill(burst) = &*definition {
-                    let ProductionState::BurstDrill { progress, .. } = self.states[&building.id]
+                    let ProductionState::BurstDrill { progress, dominant_item, .. } = self.states[&building.id]
                     else {
                         unreachable!()
                     };
-                    let fraction = burst
-                        .drill
-                        .count_ore(drill_samples(world, building, &burst.drill))
-                        .map_or(0.0, |(ore, _)| {
-                            (progress / burst.drill.get_drill_time(ore.item, ore.hardness))
-                                .clamp(0.0, 1.0)
-                        });
+                    let fraction = dominant_item.map_or(0.0, |item| {
+                        (progress / burst.drill.get_drill_time(item, world.items[item as usize].hardness))
+                            .clamp(0.0, 1.0)
+                    });
                     scale *= crate::arc::math::Mathf::pow(fraction, 4.0);
                 }
                 building.efficiency > 0.01
@@ -728,6 +730,8 @@ impl ProductionRuntime {
             }
         }
         match &mut payload.state {
+            ProductionState::Drill { dominant_item, .. }
+            | ProductionState::BurstDrill { dominant_item, .. } => *dominant_item = None,
             ProductionState::SolidPump { boost, valid_tiles, .. }
             | ProductionState::Fracker { boost, valid_tiles, .. } => {
                 *boost = 0.0;
@@ -1093,7 +1097,7 @@ impl ProductionRuntime {
         };
         enum Update {
             Attribute(f32),
-            Drill(i32),
+            Drill(Option<(OreSample, i32)>),
             Pump(Option<ContentId>),
             SolidPump { boost: f32, valid_tiles: f32 },
             Beam(super::beam_drill::BeamFacing),
@@ -1112,8 +1116,7 @@ impl ProductionRuntime {
             )),
             ProductionBlock::Drill(drill)
             | ProductionBlock::BurstDrill(BurstDrill { drill, .. }) => {
-                Update::Drill(drill.count_ore(drill_samples(world, building, drill))
-                    .map_or(0, |(_, count)| count))
+                Update::Drill(drill.count_ore(drill_samples(world, building, drill)))
             }
             ProductionBlock::Pump(pump) => Update::Pump(
                 linked_tiles(world, building, base).into_iter()
@@ -1148,8 +1151,11 @@ impl ProductionRuntime {
         };
         match (update, state) {
             (Update::Attribute(value), ProductionState::Crafter { attrsum, .. }) => *attrsum = value,
-            (Update::Drill(count), ProductionState::Drill { dominant_items, .. }
-                | ProductionState::BurstDrill { dominant_items, .. }) => *dominant_items = count,
+            (Update::Drill(ore), ProductionState::Drill { dominant_items, dominant_item, .. }
+                | ProductionState::BurstDrill { dominant_items, dominant_item, .. }) => {
+                *dominant_item = ore.as_ref().map(|(ore, _)| ore.item);
+                *dominant_items = ore.map_or(0, |(_, count)| count);
+            },
             (Update::Pump(drop), ProductionState::Pump { liquid_drop, .. }) => *liquid_drop = drop,
             (Update::SolidPump { boost: value, valid_tiles: valid },
                 ProductionState::SolidPump { boost, valid_tiles, .. }
@@ -1504,27 +1510,6 @@ impl ProductionRuntime {
                 let config = definition.borrow();
                 let ProductionBlock::Drill(block) = &*config else { unreachable!() };
                 let canonical = world.resolve_block(&content);
-                let mut samples = Vec::new();
-                let offset = -(canonical.size - 1) / 2;
-                for dx in 0..canonical.size {
-                    for dy in 0..canonical.size {
-                        if let Some(tile) =
-                            world.tile(base.tile_x() + offset + dx, base.tile_y() + offset + dy)
-                        {
-                            let overlay = world.resolve_block(&tile.overlay);
-                            let floor = world.resolve_block(&tile.floor);
-                            if let Some(item) = overlay.item_drop.or(floor.item_drop) {
-                                let definition = &world.items[item as usize];
-                                samples.push(OreSample {
-                                    item,
-                                    hardness: definition.hardness,
-                                    low_priority: definition.low_priority,
-                                    static_block: world.resolve_block(&tile.block).is_static(),
-                                });
-                            }
-                        }
-                    }
-                }
                 let mut build = DrillBuild::new(base);
                 if let Some(ProductionState::Drill {
                     progress,
@@ -1532,6 +1517,7 @@ impl ProductionRuntime {
                     time_drilled,
                     last_drill_speed,
                     dominant_items,
+                    dominant_item,
                 }) = previous
                 {
                     build.progress = progress;
@@ -1539,9 +1525,10 @@ impl ProductionRuntime {
                     build.time_drilled = time_drilled;
                     build.last_drill_speed = last_drill_speed;
                     build.dominant_items = dominant_items;
-                }
-                if placed {
-                    build.on_proximity_update(block, samples);
+                    build.dominant_item = dominant_item;
+                    if let Some(item) = dominant_item {
+                        build.dominant_hardness = world.items[item as usize].hardness;
+                    }
                 }
                 let mut consumption = ConsumptionState::base(&build.base);
                 consumption.cheating = frame.state.rules.teams.get(build.base.team).cheat;
@@ -1566,6 +1553,7 @@ impl ProductionRuntime {
                     time_drilled,
                     last_drill_speed,
                     dominant_items,
+                    dominant_item,
                     ..
                 } = build;
                 (
@@ -1576,6 +1564,7 @@ impl ProductionRuntime {
                         time_drilled,
                         last_drill_speed,
                         dominant_items,
+                        dominant_item,
                     },
                 )
             }
@@ -1876,7 +1865,6 @@ impl ProductionRuntime {
                 let config = definition.borrow();
                 let ProductionBlock::BurstDrill(block) = &*config else { unreachable!() };
                 let canonical = world.resolve_block(&content);
-                let samples = drill_samples(world, &base, &block.drill);
                 let mut build = BurstDrillBuild::new(DrillBuild::new(base));
                 if let Some(ProductionState::BurstDrill {
                     progress,
@@ -1884,6 +1872,7 @@ impl ProductionRuntime {
                     time_drilled,
                     last_drill_speed,
                     dominant_items,
+                    dominant_item,
                     smooth_progress,
                     invert_time,
                 }) = previous
@@ -1893,11 +1882,12 @@ impl ProductionRuntime {
                     build.drill.time_drilled = time_drilled;
                     build.drill.last_drill_speed = last_drill_speed;
                     build.drill.dominant_items = dominant_items;
+                    build.drill.dominant_item = dominant_item;
+                    if let Some(item) = dominant_item {
+                        build.drill.dominant_hardness = world.items[item as usize].hardness;
+                    }
                     build.smooth_progress = smooth_progress;
                     build.invert_time = invert_time;
-                }
-                if placed {
-                    build.drill.on_proximity_update(&block.drill, samples);
                 }
                 let mut consumption = ConsumptionState::base(&build.drill.base);
                 consumption.cheating = frame.state.rules.teams.get(build.drill.base.team).cheat;
@@ -1920,6 +1910,7 @@ impl ProductionRuntime {
                     time_drilled: build.drill.time_drilled,
                     last_drill_speed: build.drill.last_drill_speed,
                     dominant_items: build.drill.dominant_items,
+                    dominant_item: build.drill.dominant_item,
                     smooth_progress: build.smooth_progress,
                     invert_time: build.invert_time,
                 };
@@ -2219,6 +2210,7 @@ fn initial_state(definition: &ProductionBlock) -> ProductionState {
             time_drilled: 0.0,
             last_drill_speed: 0.0,
             dominant_items: 0,
+            dominant_item: None,
         },
         ProductionBlock::Pump(_) => ProductionState::Pump {
             warmup: 0.0,
@@ -2259,6 +2251,7 @@ fn initial_state(definition: &ProductionBlock) -> ProductionState {
             time_drilled: 0.0,
             last_drill_speed: 0.0,
             dominant_items: 0,
+            dominant_item: None,
             smooth_progress: 0.0,
             invert_time: 0.0,
         },

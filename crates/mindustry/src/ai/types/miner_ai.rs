@@ -219,7 +219,7 @@ impl MinerAI {
     ) {
         unit.clear_item();
         self.mining = true;
-        let definition = context.units.unit_type(unit.type_id);
+        let definition = context.units.resolve_unit_type(unit.type_ref());
         let position = {
             let core = context.world.resolve_building_ref_with_detached(
                 context.units, core, &[], &[&*unit], &[],

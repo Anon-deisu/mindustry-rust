@@ -30,7 +30,7 @@ struct Framebuffer {
     framebuffer: glow::Framebuffer,
 }
 impl Framebuffer {
-    fn new(gl: &glow::Context, size: [u32; 2]) -> Result<Self, Box<dyn Error>> {
+    fn new(gl: &Rc<glow::Context>, size: [u32; 2]) -> Result<Self, Box<dyn Error>> {
         unsafe {
             let id = gl.create_texture()?;
             gl.bind_texture(glow::TEXTURE_2D, Some(id));
@@ -85,11 +85,10 @@ impl Framebuffer {
             Ok(Self {
                 framebuffer,
                 texture: Texture {
-                    id,
+                    allocation: super::texture_allocation(gl, id),
                     width: size[0],
                     height: size[1],
                     fixed_linear: Some(true),
-                    disposed: false,
                 },
             })
         }
@@ -106,7 +105,7 @@ impl Framebuffer {
     fn dispose(self, gl: &glow::Context) {
         unsafe {
             gl.delete_framebuffer(self.framebuffer);
-            gl.delete_texture(self.texture.id);
+            self.texture.dispose();
         }
     }
 }
@@ -125,7 +124,7 @@ pub(super) struct SchematicGpu {
     mobile: bool,
 }
 impl SchematicGpu {
-    pub(super) fn new(gl: &glow::Context, max_schematic_size: i32) -> Result<Self, Box<dyn Error>> {
+    pub(super) fn new(gl: &Rc<glow::Context>, max_schematic_size: i32) -> Result<Self, Box<dyn Error>> {
         let side = (max_schematic_size + SCHEMATIC_PADDING + 8) as u32;
         Ok(Self {
             shadow: Framebuffer::new(gl, [side, side])?,
@@ -145,7 +144,7 @@ impl SchematicGpu {
         }
         unsafe {
             gl.delete_framebuffer(self.shadow.framebuffer);
-            gl.delete_texture(self.shadow.texture.id);
+            self.shadow.texture.dispose();
         }
     }
 }
@@ -368,7 +367,7 @@ impl Renderer {
             return Err(error);
         }
         let path = PathBuf::from(&namespace);
-        self.textures.insert(path.clone(), target.texture);
+        self.textures.insert(path.clone(), target.texture.clone());
         self.regions.insert(
             namespace.clone(),
             Region {
@@ -404,7 +403,7 @@ impl Renderer {
             self.upload_logic_pixels(&texture.region, &texture.image)?;
         }
         self.schematics.shadow.begin(&self.gl);
-        let shadow = self.schematics.shadow.texture;
+        let shadow = self.schematics.shadow.texture.clone();
         self.render_commands_to_fbo([shadow.width, shadow.height], &frame.shadow)?;
         target.begin(&self.gl);
         self.render_commands_to_fbo(frame.size, &DrawList::new())?;
@@ -421,7 +420,7 @@ impl Renderer {
                 frame.shadow_crop[0] as f32 / shadow.width as f32,
                 frame.shadow_crop[1] as f32 / shadow.height as f32,
             ],
-            shadow,
+            shadow.clone(),
             Color::BLACK,
         );
         self.render_commands_to_fbo(frame.size, &frame.plans)
@@ -446,7 +445,7 @@ impl Renderer {
         self.schematic_buffer(schematic, world)?;
         let previous = TargetState::capture(self);
         let buffer = self.schematics.previews.get(schematic).unwrap();
-        let texture = buffer.target.texture;
+        let texture = buffer.target.texture.clone();
         let mut pixels = vec![0; texture.width as usize * texture.height as usize * 4];
         unsafe {
             self.gl

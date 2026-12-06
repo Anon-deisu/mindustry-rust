@@ -16,18 +16,18 @@ use mindustry::{
     maps::Map,
     modding::{Mods, data_asset_cache::DataAssetCache},
 };
-use std::{collections::BTreeMap, io, time::{SystemTime, UNIX_EPOCH}};
+use std::{cell::RefCell, collections::BTreeMap, io, time::{SystemTime, UNIX_EPOCH}};
 
 /// Control fields not borrowed by the simulation frame. The frame supplies its
 /// original services again at the synchronous sectorCapture save call site.
-pub(super) struct CaptureSaveHost<'a> {
+pub(super) struct CaptureSaveHost<'a, 'tree> {
     pub modal_pause: &'a mut mindustry::ui::ModalPauseState,
     pub campaign_complete: &'a mut mindustry::ui::dialogs::campaign_complete_dialog::CampaignCompleteDialog,
     pub saves: &'a mut Saves,
     pub landing_buildings: &'a mut LandingBuildings,
     pub events: &'a mut CampaignEvents,
     pub planet_renderer: &'a mut PlanetRenderer,
-    pub tech_tree: &'a TechTree,
+    pub tech_tree: &'a RefCell<&'tree mut TechTree>,
     pub asset_cache: &'a mut DataAssetCache,
     pub custom_chunks: &'a mut CustomChunks,
     pub entity_mapping: &'a BTreeMap<i16, String>,
@@ -37,7 +37,7 @@ pub(super) struct CaptureSaveHost<'a> {
     pub player_id: mindustry::EntityId,
 }
 
-impl mindustry::core::campaign_capture::CampaignControlHost for CaptureSaveHost<'_> {
+impl mindustry::core::campaign_capture::CampaignControlHost for CaptureSaveHost<'_, '_> {
     fn save(&mut self, logic: &mut Logic, services: &mut RuntimeServices<'_>) -> io::Result<()> {
         let key = logic.state.rules.sector.unwrap();
         let id = self.saves.prepare_sector_save(
@@ -57,14 +57,17 @@ impl mindustry::core::campaign_capture::CampaignControlHost for CaptureSaveHost<
                         services.settings, self.planet_renderer,
                     )?;
                 }
-                runtime_context::flush_tech_nodes(self.tech_tree, &mut RuntimeTechSaveContext {
-                    world: &logic.world,
-                    units: &logic.units,
-                    weathers: &logic.weather.definitions,
-                    planets: services.planets,
-                    presets: services.presets,
-                    settings: services.settings,
-                });
+                {
+                    let tree = self.tech_tree.borrow();
+                    runtime_context::flush_tech_nodes(&**tree, &mut RuntimeTechSaveContext {
+                        world: &logic.world,
+                        units: &logic.units,
+                        weathers: &logic.weather.definitions,
+                        planets: services.planets,
+                        presets: services.presets,
+                        settings: services.settings,
+                    });
+                }
                 let mods = self.mods.mod_strings();
                 let sector_preset_name = logic.state.rules.sector
                     .and_then(|sector| services.planets[sector.planet as usize]
@@ -82,7 +85,7 @@ impl mindustry::core::campaign_capture::CampaignControlHost for CaptureSaveHost<
                     sector_preset_name,
                     client: Some(SaveWriteClient {
                         player_id: self.player_id,
-                        controlled_type: self.input.controlled_type,
+                        controlled_type: self.input.controlled_type.clone(),
                         control_groups: &self.input.control_groups,
                     }),
                 }, &SaveOptions::default())
@@ -90,6 +93,7 @@ impl mindustry::core::campaign_capture::CampaignControlHost for CaptureSaveHost<
         })?;
         let meta = save_io::get_meta(
             &mut save_io::get_stream(&request.file)?, services.registry, Some(self.maps),
+            &mindustry::io::json_io::JsonReadContext { building: &|position| logic.world.current_build_ref(position), marker_textures: services.marker_textures, unit_internal: &|reference| logic.units.resolve_unit_type(reference).internal },
         )?;
         self.saves.commit_slot_saved(request, meta, logic.state.is_game());
         self.saves.commit_sector_save(id, services.settings);
@@ -115,26 +119,51 @@ impl mindustry::core::campaign_capture::CampaignControlHost for CaptureSaveHost<
 
 impl crate::Application {
     pub(super) fn update_simulation_with_capture_save(&mut self, delta: f32) -> io::Result<()> {
-        self.with_campaign_control(|logic, services, host| logic.update(delta, services, Some(host)))
+        self.with_campaign_control_and_tree(|logic, services, host, tree| {
+            logic.update(delta, services, Some(host), |logic| {
+                logic.collect_retained(&mut **tree.borrow_mut());
+            })
+        })
     }
 
     pub(super) fn with_campaign_control<R>(
         &mut self,
         action: impl FnOnce(&mut Logic, &mut RuntimeServices<'_>, &mut dyn mindustry::core::campaign_capture::CampaignControlHost) -> io::Result<R>,
     ) -> io::Result<R> {
+        self.with_campaign_control_and_tree(|logic, services, host, _tree| {
+            action(logic, services, host)
+        })
+    }
+
+    fn with_campaign_control_and_tree<R>(
+        &mut self,
+        action: impl FnOnce(
+            &mut Logic,
+            &mut RuntimeServices<'_>,
+            &mut dyn mindustry::core::campaign_capture::CampaignControlHost,
+            &RefCell<&mut TechTree>,
+        ) -> io::Result<R>,
+    ) -> io::Result<R> {
         let size = self.native.as_ref().unwrap().window.inner_size();
         let effect_viewport = self.camera.view(size.width, size.height);
-        let (regions, minimap) = self.native.as_mut().unwrap().renderer.runtime_region_parts();
+        self.native.as_mut().unwrap().renderer.with_marker_resources(|resources| {
+        let tech_tree = RefCell::new(&mut self.tech_tree);
         let declared_sounds = self.logic.declared_sounds.clone();
         let mut sound = crate::native_audio_host::NativeSoundHost::new(
-            &mut self.audio, &mut self.sound, &declared_sounds,
+            &mut self.audio, &mut self.sound, &declared_sounds, &self.disabled_music,
         );
         let mut services = RuntimeServices {
             sound: Some(&mut sound),
+            marker_textures: resources.marker_textures,
+            logic_text: mindustry::logic::message_runtime::LogicText {
+                bundle: &self.ui.bundle, icons: resources.icons,
+                system_language: self.ui.system_locale.split('_').next().unwrap(),
+                mobile: self.ui.menu.platform.mobile,
+            },
             announcements: Some(self.ui.announcements.clone()),
             placement: Some(self.ui.placement.categories_handle()),
             announcement_text: Some(mindustry::ui::announcements::AnnouncementText {
-                bundle: &self.ui.bundle, icons: regions.content_icons,
+                bundle: &self.ui.bundle, layout: resources.layout, icons: resources.icons,
             }),
             events: self.simulation_events.clone(),
             net: &mut self.net,
@@ -149,10 +178,11 @@ impl crate::Application {
             achievement: mindustry::service::AchievementContext {
                 console_shown: false, username: &self.os_username,
             },
-            regions: Some(&regions),
+            regions: Some(resources.regions),
             blocks: Some(&mut self.blocks),
             fog_renderer: Some(&mut self.fog_renderer),
-            minimap: Some(minimap),
+            minimap: Some(resources.minimap),
+            marker_graphics: Some(resources.marker_graphics),
             player_units: &mut self.player_units,
             local_player_id: Some(self.local_player_id),
             command_selection: Some(self.desktop_input.handler.command_units.clone()),
@@ -167,7 +197,7 @@ impl crate::Application {
             landing_buildings: &mut self.landing_buildings,
             events: &mut self.campaign_events,
             planet_renderer: &mut self.planet_renderer,
-            tech_tree: &self.tech_tree,
+            tech_tree: &tech_tree,
             asset_cache: &mut self.asset_cache,
             custom_chunks: &mut self.custom_chunks,
             entity_mapping: &self.entity_mapping,
@@ -176,6 +206,7 @@ impl crate::Application {
             input: &self.desktop_input.handler,
             player_id: self.local_player_id,
         };
-        action(&mut self.logic, &mut services, &mut host)
+        action(&mut self.logic, &mut services, &mut host, &tech_tree)
+        })
     }
 }

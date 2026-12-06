@@ -10,7 +10,7 @@ use std::cell::Ref;
 /// Recipe values read from the original definitions in source block order.
 pub enum UnitProductionRecipe {
     Reconstructor {
-        previous: ContentId,
+        previous: ContentRef,
         requirements: RequirementArray<ItemStack>,
         time: f32,
     },
@@ -26,23 +26,23 @@ pub enum UnitProductionRecipe {
 
 /// The factory owner supplies exact subtype/recipe selection; content remains in its canonical stores.
 pub trait UnitRequirementSource {
-    fn unit_type(&self, unit: ContentId) -> &UnitType;
+    fn unit_type(&self, unit: &ContentRef) -> &UnitType;
     fn block_requirements(&self, block: &ContentRef) -> &[ItemStack];
     fn item_count(&self) -> usize;
     fn item_cost(&self, item: ContentId) -> f32;
-    fn production_recipe(&self, unit: ContentId) -> Option<UnitProductionRecipe>;
-    fn reconstructor_dependencies(&self, unit: ContentId) -> Vec<ContentRef>;
+    fn production_recipe(&self, unit: &ContentRef) -> Option<UnitProductionRecipe>;
+    fn reconstructor_dependencies(&self, unit: &ContentRef) -> Vec<ContentRef>;
 }
 
 pub struct UnitRequirements {
     pub items: Vec<ItemStack>,
-    pub previous: Option<ContentId>,
+    pub previous: Option<ContentRef>,
     pub time: f32,
 }
 
 impl UnitType {
     pub fn get_requirements(&self, source: &dyn UnitRequirementSource) -> Option<UnitRequirements> {
-        match source.production_recipe(self.id)? {
+        match source.production_recipe(&self.unlockable.content.reference())? {
             UnitProductionRecipe::Reconstructor {
                 previous,
                 requirements,
@@ -88,7 +88,7 @@ impl UnitType {
                         &content
                     {
                         for requirement in source
-                            .unit_type(*id)
+                            .unit_type(id)
                             .get_total_requirements(source)
                             .iter()
                         {
@@ -119,7 +119,7 @@ impl UnitType {
                 let mut total = ItemSeq::new(source.item_count());
                 total.add_stacks(&result.items);
                 if let Some(previous) = result.previous {
-                    total.add_stacks(&source.unit_type(previous).get_total_requirements(source));
+                    total.add_stacks(&source.unit_type(&previous).get_total_requirements(source));
                 }
                 self.total_requirements.replace(Some(total.to_array()));
             }
@@ -179,7 +179,7 @@ impl UnitType {
     }
     pub fn get_dependencies(&self, source: &dyn UnitRequirementSource) -> Vec<ContentValue> {
         let mut result = source
-            .reconstructor_dependencies(self.id)
+            .reconstructor_dependencies(&self.unlockable.content.reference())
             .into_iter()
             .map(ContentValue::Block)
             .collect::<Vec<_>>();

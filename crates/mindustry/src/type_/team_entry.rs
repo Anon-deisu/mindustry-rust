@@ -21,6 +21,10 @@ impl TeamEntry {
     pub fn from_team(id: ContentId, team: &Team) -> Self {
         Self::new(id, &team.name, team.id)
     }
+    /// Inherited from core/src/mindustry/ctype/UnlockableContent.java:237-239.
+    pub fn is_hidden(&self) -> bool {
+        false
+    }
     pub fn lore_key(&self) -> String {
         format!("team.{}.log", self.name)
     }

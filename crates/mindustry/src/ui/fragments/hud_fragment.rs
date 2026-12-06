@@ -10,7 +10,8 @@ use crate::{
     },
     ui::{
         Bundle, UiAction, UiInput,
-        core_items_display::CoreItemsDisplay,
+        fonts::ContentIcons,
+        element::TextMetrics,
         element::{Bounds, WHITE, alpha, lerp_color},
         fonts::icon_code,
         format::format_time,
@@ -134,10 +135,7 @@ pub struct HudFragment {
     pub network_server: bool,
     pub player_admin: bool,
     pub waiting_for_players: bool,
-    pub core_items: CoreItemsDisplay,
-    hud_text: String,
-    show_hud_text: bool,
-    hud_alpha: f32,
+    pub core_info: super::hud_core_info::CoreInfo,
     width: f32,
     height: f32,
     scale: f32,
@@ -158,10 +156,7 @@ impl Default for HudFragment {
             network_server: false,
             player_admin: false,
             waiting_for_players: false,
-            core_items: CoreItemsDisplay::default(),
-            hud_text: String::new(),
-            show_hud_text: false,
-            hud_alpha: 0.0,
+            core_info: super::hud_core_info::CoreInfo::default(),
             width: 0.0,
             height: 0.0,
             scale: 1.0,
@@ -178,15 +173,15 @@ impl HudFragment {
     pub fn shown(&self) -> bool {
         self.shown && !self.cutscene.hide_hud()
     }
+    pub fn core_info_view(&self) -> std::rc::Rc<dyn crate::ui::announcements::CoreInfoView> { self.core_info.view() }
     pub fn toggle_menus(&mut self) {
         self.shown = !self.shown;
     }
     pub fn set_hud_text(&mut self, text: impl Into<String>) {
-        self.show_hud_text = true;
-        self.hud_text = text.into();
+        self.core_info.set_text(text.into());
     }
     pub fn toggle_hud_text(&mut self, shown: bool) {
-        self.show_hud_text = shown;
+        self.core_info.show_text(shown);
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
@@ -195,8 +190,6 @@ impl HudFragment {
     }
     pub fn update(&mut self, delta_seconds: f32) {
         self.delta = delta_seconds * 60.0;
-        let target = if self.show_hud_text { 1.0 } else { 0.0 };
-        self.hud_alpha += (target - self.hud_alpha) * (0.2 * self.delta).clamp(0.0, 1.0);
     }
     pub fn can_skip_wave(&self, logic: &Logic) -> bool {
         logic.state.rules.waves
@@ -319,28 +312,30 @@ impl HudFragment {
     /// makeStatusTable is touchable even without an enabled skip action; both
     /// the original wave pane and its button prevent clicks reaching the world.
     pub fn has_mouse(&self, point: [f32; 2], logic: &Logic) -> bool {
-        if !self.shown() || logic.state.is_editor() || logic.state.is_menu() {
-            return false;
-        }
+        if !self.shown() || logic.state.is_menu() { return false; }
+        if self.core_info.has_mouse(point) { return true; }
+        if logic.state.is_editor() { return false; }
         let skip = self.skip_bounds();
         Bounds::new(0.0, skip.y, skip.x + skip.width, skip.height).contains(point[0], point[1])
     }
     /// The skip Button's ClickListener accepts left down even while disabled.
     /// The wave-status background is touchable but has no active click listener.
     pub fn consumes_pointer_down(&self, point: [f32; 2], logic: &Logic) -> bool {
-        self.shown() && !logic.state.is_editor() && !logic.state.is_menu()
-            && self.skip_bounds().contains(point[0], point[1])
+        self.shown() && !logic.state.is_menu()
+            && (self.core_info.attack_hit(point) || (!logic.state.is_editor() && self.skip_bounds().contains(point[0], point[1])))
     }
     pub fn input(&mut self, event: &UiInput, logic: &Logic) -> Vec<UiAction> {
-        if !self.shown() || logic.state.is_editor() || logic.state.is_menu() {
-            return Vec::new();
-        }
+        if !self.shown() || logic.state.is_menu() { return Vec::new(); }
         match event {
             UiInput::PointerMoved { x, y } => self.pointer = [*x, *y],
             UiInput::PointerDown => {
-                self.pressed = self.skip_bounds().contains(self.pointer[0], self.pointer[1])
+                self.core_info.pointer_down(self.pointer);
+                self.pressed = !logic.state.is_editor() && self.skip_bounds().contains(self.pointer[0], self.pointer[1])
             }
             UiInput::PointerUp => {
+                if let Some(core) = self.core_info.pointer_up(self.pointer) {
+                    return vec![UiAction::PanToCore(core)];
+                }
                 let pressed = std::mem::take(&mut self.pressed);
                 if pressed
                     && self.can_skip_wave(logic)
@@ -366,6 +361,9 @@ impl HudFragment {
         bundle: &Bundle,
         objective_texts: &[String],
         player: Option<&HudPlayerDisplay<'_>>,
+        metrics: &impl TextMetrics,
+        icons: &ContentIcons,
+        bar_top_width: f32,
     ) {
         if !self.shown() || logic.state.is_menu() {
             return;
@@ -500,17 +498,7 @@ impl HudFragment {
                 FontKind::Outline,
             );
         }
-        if self.hud_alpha >= 0.001 {
-            list.color = alpha(WHITE, self.hud_alpha);
-            list.text(
-                &self.hud_text,
-                [self.width / 2.0, self.height - 70.0 * self.scale],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Outline,
-            );
-        }
+        self.core_info.draw(list, logic, bundle, metrics, icons, self.delta, bar_top_width);
         list.reset();
     }
 }

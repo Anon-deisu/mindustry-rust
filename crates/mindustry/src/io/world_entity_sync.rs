@@ -76,11 +76,7 @@ pub fn resolve_world_sync_entity(
             .iter()
             .find(|(_, entity)| entity.identity.ptr_eq(identity))
             .map(|(&key, _)| (PUDDLE_CLASS, key)),
-        SyncEntity::Weather(identity) => weather
-            .states
-            .iter()
-            .find(|(_, entity)| entity.identity.ptr_eq(identity))
-            .map(|(&key, _)| (WEATHER_CLASS, key)),
+        SyncEntity::Weather(identity) => Some((WEATHER_CLASS, world.weather_entities.resolve(identity).id)),
         SyncEntity::WorldLabel(_) => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -115,6 +111,12 @@ pub fn read_world_entity_sync(
     already_removed: bool,
 ) -> io::Result<WorldSyncRead> {
     let reference = world.sync_entities.get_by_id(id);
+    if let Some(SyncEntity::Weather(reference)) = &reference {
+        return read_weather_sync(Some(reference.clone()), id, world, weather, input, now_millis, already_removed);
+    }
+    if reference.is_none() && class == WEATHER_CLASS {
+        return read_weather_sync(None, id, world, weather, input, now_millis, already_removed);
+    }
     if matches!(&reference, Some(SyncEntity::WorldLabel(_)))
         || (reference.is_none() && class == WORLD_LABEL_CLASS)
     {
@@ -146,11 +148,6 @@ pub fn read_world_entity_sync(
                 entity.set_id(id);
                 world.puddles.by_id.insert(id, entity);
             }
-            WEATHER_CLASS => {
-                let mut entity = WeatherState::new(&mut world.rng);
-                entity.set_id(id);
-                weather.states.insert(id, entity);
-            }
             _ => return Err(unsupported_class(class)),
         }
         (class, id)
@@ -171,7 +168,6 @@ pub fn read_world_entity_sync(
         match class {
             FIRE_CLASS => Fires::add_existing(world, key),
             PUDDLE_CLASS => Puddles::add_existing(world, key),
-            WEATHER_CLASS => weather.add_existing(world, key),
             _ => unreachable!(),
         }
     } else if created {
@@ -181,7 +177,6 @@ pub fn read_world_entity_sync(
         let retained = match class {
             FIRE_CLASS => world.fires.by_id[&key].tile.is_some(),
             PUDDLE_CLASS => world.puddles.by_id[&key].liquid >= 0,
-            WEATHER_CLASS => false,
             _ => unreachable!(),
         };
         if !retained {
@@ -200,9 +195,6 @@ fn discard_unadded_entity(class: u8, key: EntityId, world: &mut World, weather: 
         PUDDLE_CLASS => {
             world.puddles.by_id.remove(&key);
         }
-        WEATHER_CLASS => {
-            weather.states.remove(&key);
-        }
         _ => unreachable!(),
     }
 }
@@ -218,8 +210,99 @@ pub fn write_world_entity_sync_ref(
     if let SyncEntity::WorldLabel(reference) = reference {
         return write_world_label_sync(reference, world, output);
     }
+    if let SyncEntity::Weather(reference) = reference {
+        return write_weather_sync(reference, world, output);
+    }
     let (class, key) = resolve_world_sync_entity(reference, world, weather)?;
     write_world_entity_sync(class, key, world, weather, output)
+}
+
+/// WeatherState's canonical body is keyed by its original allocation, not its
+/// mutable network ID. The enclosing NetClient ID lookup happens once here.
+pub fn read_weather_sync(
+    reference: Option<EntityHandle>,
+    id: EntityId,
+    world: &mut World,
+    weather: &WeatherWorld,
+    input: &mut dyn Read,
+    now_millis: i64,
+    already_removed: bool,
+) -> io::Result<WorldSyncRead> {
+    let (reference, created) = match reference {
+        Some(reference) => (reference, false),
+        None => {
+            let mut state = WeatherState::new(&mut world.rng);
+            state.set_id(id);
+            (world.weather_entities.insert(state), true)
+        }
+    };
+    if let Err(error) = read_weather_sync_fields(&reference, world, weather, input, now_millis) {
+        if created { world.weather_entities.discard_unadded(&reference); }
+        return Err(error);
+    }
+    if created {
+        let state = world.weather_entities.resolve_mut(&reference);
+        let position = weather_position(state);
+        *position.update_spacing = 16;
+        *position.last_updated = now_millis;
+        *position.x_last = *position.x_target;
+        *position.x = *position.x_target;
+        *position.y_last = *position.y_target;
+        *position.y = *position.y_target;
+    }
+    let added = created && !already_removed;
+    if added {
+        crate::entities::weather_entities::WeatherEntities::add_existing(world, &reference);
+    } else if created {
+        world.weather_entities.discard_unadded(&reference);
+    }
+    Ok(WorldSyncRead { created, added })
+}
+
+pub fn read_weather_sync_fields(
+    reference: &EntityHandle,
+    world: &mut World,
+    weather: &WeatherWorld,
+    input: &mut dyn Read,
+    now_millis: i64,
+) -> io::Result<()> {
+    let mut input = Reads::new(input);
+    let state = world.weather_entities.resolve_mut(reference);
+    weather_position(state).begin_sync(now_millis);
+    state.effect_timer = input.read_f32()?;
+    state.intensity = input.read_f32()?;
+    state.life = input.read_f32()?;
+    state.opacity = input.read_f32()?;
+    state.weather = weather.current_reference(input.read_i16()?);
+    state.wind_vector.set(input.read_f32()?, input.read_f32()?);
+    state.x_last = state.x;
+    state.x_target = input.read_f32()?;
+    state.y_last = state.y;
+    state.y_target = input.read_f32()?;
+    Ok(())
+}
+
+pub fn write_weather_sync(reference: &EntityHandle, world: &World, output: &mut dyn Write) -> io::Result<()> {
+    let state = world.weather_entities.resolve(reference);
+    let mut output = Writes::new(output);
+    output.write_f32(state.effect_timer)?;
+    output.write_f32(state.intensity)?;
+    output.write_f32(state.life)?;
+    output.write_f32(state.opacity)?;
+    output.write_i16(state.weather.as_ref().map_or(-1, |weather| weather.id()))?;
+    output.write_f32(state.wind_vector.x)?;
+    output.write_f32(state.wind_vector.y)?;
+    output.write_f32(state.x)?;
+    output.write_f32(state.y)
+}
+
+/// Explicit ID-taking public codecs perform the original Groups.sync lookup.
+/// Reference-taking snapshot dispatch above never takes this numeric route.
+fn weather_sync_reference(world: &World, id: EntityId) -> EntityHandle {
+    world.sync_entities.get_by_id(id).and_then(|entity| match entity {
+        SyncEntity::Weather(reference) => Some(reference),
+        _ => None,
+    }).unwrap()
 }
 
 /// WorldLabel.writeSync is generated even though serialize() returns false.
@@ -341,6 +424,9 @@ pub fn write_world_entity_sync(
     weather: &WeatherWorld,
     output: &mut dyn Write,
 ) -> io::Result<()> {
+    if class == WEATHER_CLASS {
+        return write_weather_sync(&weather_sync_reference(world, id), world, output);
+    }
     let mut output = Writes::new(output);
     match class {
         FIRE_CLASS => {
@@ -359,18 +445,6 @@ pub fn write_world_entity_sync(
             output.write_f32(entity.x)?;
             output.write_f32(entity.y)
         }
-        WEATHER_CLASS => {
-            let entity = &weather.states[&id];
-            output.write_f32(entity.effect_timer)?;
-            output.write_f32(entity.intensity)?;
-            output.write_f32(entity.life)?;
-            output.write_f32(entity.opacity)?;
-            output.write_i16(entity.weather)?;
-            output.write_f32(entity.wind_vector.x)?;
-            output.write_f32(entity.wind_vector.y)?;
-            output.write_f32(entity.x)?;
-            output.write_f32(entity.y)
-        }
         _ => Err(unsupported_class(class)),
     }
 }
@@ -386,6 +460,10 @@ pub fn read_world_entity_sync_fields(
     input: &mut dyn Read,
     now_millis: i64,
 ) -> io::Result<()> {
+    if class == WEATHER_CLASS {
+        let reference = weather_sync_reference(world, id);
+        return read_weather_sync_fields(&reference, world, weather, input, now_millis);
+    }
     position_sync(class, id, world, weather)?.begin_sync(now_millis);
     let mut input = Reads::new(input);
     match class {
@@ -404,16 +482,6 @@ pub fn read_world_entity_sync_fields(
             let tile = input.read_i32()?;
             let tile = world.tile_at(tile).map_or(-1, |tile| tile.pos());
             world.puddles.by_id.get_mut(&id).unwrap().tile = tile;
-        }
-        WEATHER_CLASS => {
-            let entity = weather.states.get_mut(&id).unwrap();
-            entity.effect_timer = input.read_f32()?;
-            entity.intensity = input.read_f32()?;
-            entity.life = input.read_f32()?;
-            entity.opacity = input.read_f32()?;
-            entity.weather = read_content(&mut input, registry, ContentType::Weather)?;
-            // TypeIO.readVec2(Reads, Vec2) mutates the existing reference.
-            entity.wind_vector.set(input.read_f32()?, input.read_f32()?);
         }
         _ => return Err(unsupported_class(class)),
     }
@@ -462,7 +530,8 @@ pub fn write_world_entity_sync_manual(
             [entity.x, entity.y]
         }
         WEATHER_CLASS => {
-            let entity = &weather.states[&id];
+            let reference = weather_sync_reference(world, id);
+            let entity = world.weather_entities.resolve(&reference);
             [entity.x, entity.y]
         }
         _ => return Err(unsupported_class(class)),
@@ -614,7 +683,10 @@ fn position_sync<'a>(
     Ok(match class {
         FIRE_CLASS => fire_position(world.fires.by_id.get_mut(&id).unwrap()),
         PUDDLE_CLASS => puddle_position(world.puddles.by_id.get_mut(&id).unwrap()),
-        WEATHER_CLASS => weather_position(weather.states.get_mut(&id).unwrap()),
+        WEATHER_CLASS => {
+            let reference = weather_sync_reference(world, id);
+            weather_position(world.weather_entities.resolve_mut(&reference))
+        }
         _ => return Err(unsupported_class(class)),
     })
 }

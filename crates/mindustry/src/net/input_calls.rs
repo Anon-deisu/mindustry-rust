@@ -152,7 +152,7 @@ impl InputCall {
 }
 
 pub fn handles(id: RpcId) -> bool {
-    matches!(
+    crate::input::remote_payload::handles(id) || matches!(
         id,
         RpcId::TileConfig
             | RpcId::TileTap
@@ -185,13 +185,16 @@ pub fn read_input_call(
     combat: &mut CombatWorld,
     connection: Option<ConnectionId>,
     packet: &RpcPacket,
-    tech_node_exists: &impl Fn(
+    tech_node_ref: &impl Fn(
         crate::ctype::ContentKey,
         &World,
         &UnitWorld,
         &UnitFrameContext<'_, '_>,
-    ) -> io::Result<bool>,
+    ) -> io::Result<Option<crate::content::TechNodeRef>>,
 ) -> io::Result<()> {
+    if crate::input::remote_payload::handles(packet.id) {
+        return crate::input::remote_payload::read_call(frame, world, units, combat, connection, packet);
+    }
     let (player, call) = packet.read(|input| {
         let player = if !has_caller(packet.id) {
             None
@@ -207,7 +210,7 @@ pub fn read_input_call(
         let call = match packet.id {
             RpcId::TileConfig => InputCall::TileConfig {
                 build: read_building(input, world)?,
-                value: read_config(input, world, units, frame, tech_node_exists)?,
+                value: read_config(input, world, units, frame, tech_node_ref)?,
             },
             RpcId::TileTap => InputCall::TileTap {
                 tile: world.tile_at(input.read_i32()?).map(|tile| tile.pos()),
@@ -511,15 +514,15 @@ fn read_config(
     world: &World,
     units: &UnitWorld,
     frame: &UnitFrameContext<'_, '_>,
-    tech_node_exists: &impl Fn(
+    tech_node_ref: &impl Fn(
         crate::ctype::ContentKey,
         &World,
         &UnitWorld,
         &UnitFrameContext<'_, '_>,
-    ) -> io::Result<bool>,
+    ) -> io::Result<Option<crate::content::TechNodeRef>>,
 ) -> io::Result<Object> {
     type_io::read_object_net(input, world, units, frame.services.registry, &|key| {
-        tech_node_exists(key, world, units, frame)
+        tech_node_ref(key, world, units, frame)
     })
 }
 
@@ -790,6 +793,9 @@ fn input_body(
                     frame.services.settings.get_bool_or("effects", true),
                     &world.timers,
                     |_| None,
+                    |random, sound, x, y, pitch, volume| {
+                        frame.services.logic_sound_at(random, sound, x, y, pitch, volume, true);
+                    },
                 );
             }
             units.resolve_ref_mut(world, reference, None).clear_item();
@@ -987,6 +993,7 @@ fn action<'a>(player: Option<EntityId>, action_type: ActionType) -> PlayerAction
         item: None,
         item_amount: 0,
         unit: None,
+        payload: None,
         plans: None,
         unit_ids: None,
         unit_command: None,
@@ -997,7 +1004,7 @@ fn action<'a>(player: Option<EntityId>, action_type: ActionType) -> PlayerAction
     }
 }
 
-fn allow_action(
+pub(crate) fn allow_action(
     frame: &mut UnitFrameContext<'_, '_>,
     action: &PlayerAction<'_>,
 ) -> io::Result<bool> {
@@ -1379,18 +1386,17 @@ fn command_units_body(
         };
         let move_command = ai.command.is_none()
             || world.unit_commands[ai.current_command() as usize].switch_to_move;
-        let definition = units.unit_type_ref(unit.type_id);
         let mut controller = units.take_controller_ref(world, &reference).unwrap();
         let ControllerState::Command(ai) = &mut *controller else {
             unreachable!()
         };
         if move_command {
-            ai.command(
-                UnitCommand::MOVE,
-                units.resolve_ref_mut(world, &reference, None),
-                &definition,
-            );
+            units.with_unit_type_mut(world, &reference, None, |unit, definition| {
+                ai.command(UnitCommand::MOVE, unit, definition);
+            });
         }
+        let unit = units.resolve_ref(world, &reference, None);
+        let definition = units.resolve_unit_type(unit.type_ref());
         let can_target = match &team_target {
             Some(CommandTarget::Building(target)) => {
                 world.resolve_building_ref(units, target, None).team != player_team
@@ -1453,7 +1459,7 @@ fn command_units_body(
             };
             if ai.command_queue.is_empty() && ids.len() > 1 {
                 let unit = units.resolve_ref(world, reference, None);
-                let layer = unit.collision_layer(units.unit_type(unit.type_id));
+                let layer = unit.collision_layer(units.resolve_unit_type(unit.type_ref()));
                 let layer = if layer == -1 { 0 } else { layer as usize };
                 let group = *groups[layer].get_or_insert_with(|| {
                     let index = units.ai.groups.len();
@@ -1536,7 +1542,7 @@ fn set_unit_stance_body(
         let Some(ControllerState::Command(ai)) = units.controller_ref(world, &reference) else {
             continue;
         };
-        let definition = units.unit_type(unit.type_id);
+        let definition = units.resolve_unit_type(unit.type_ref());
         let allowed = definition.allow_stance(
             unit,
             Some(&world.unit_commands[ai.current_command() as usize]),
@@ -1592,7 +1598,7 @@ fn set_unit_command_body(
             continue;
         };
         let unit = units.resolve_ref(world, &reference, None);
-        let definition = units.unit_type_ref(unit.type_id);
+        let definition = units.resolve_unit_type(unit.type_ref());
         if unit.team != player.team || !definition.allow_command(command) {
             continue;
         }
@@ -1607,13 +1613,16 @@ fn set_unit_command_body(
         let ControllerState::Command(ai) = &mut *controller else {
             unreachable!()
         };
-        let unit = units.resolve_ref_mut(world, &reference, None);
-        ai.command(command, unit, &definition);
+        units.with_unit_type_mut(world, &reference, None, |unit, definition| {
+            ai.command(command, unit, definition);
+        });
         if reset {
             ai.target_pos = None;
             ai.attack_target = None;
         }
-        unit.last_commanded = Some(player.colored_name());
+        units.resolve_ref_mut(world, &reference, None).last_commanded = Some(player.colored_name());
+        let unit = units.resolve_ref(world, &reference, None);
+        let definition = units.resolve_unit_type(unit.type_ref());
         let mut available = Vec::new();
         definition.get_unit_stances(
             units.resolve_ref(world, &reference, None),

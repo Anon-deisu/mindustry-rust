@@ -12,7 +12,6 @@ use super::{
 };
 use crate::{
     EntityId,
-    arc::math::Rand,
     content::ContentRegistry,
     core::{
         Logic,
@@ -139,7 +138,8 @@ pub fn install_entities(
                 .map_id(registry, ContentType::Block, plan.block)
                 .unwrap_or(0);
             header.map_object(registry, &mut plan.config);
-            let config = plan.config.resolve_blocks(&logic.world.blocks, Some);
+            let mut config = plan.config.resolve_blocks(&logic.world.blocks, Some);
+            super::type_io::bind_team_entries(&mut config, &logic.world.team_entries)?;
             let config = super::type_io::resolve_object_entities(
                 config,
                 &|position| logic.world.build_at(position).map(crate::world::Building::object_ref),
@@ -200,20 +200,29 @@ pub fn install_entities(
             } else {
                 fresh_id
             };
-            let mut random = std::mem::replace(&mut logic.world.rng, Rand::new(0));
             let mut power_graphs = Vec::new();
+            let mut frame = UnitFrameContext {
+                detached_turrets: Vec::new(),
+                state: &mut logic.state,
+                paths: &mut logic.pathfinder,
+                fog: &mut logic.fog,
+                players: &mut logic.players,
+                effects: &mut logic.effects,
+                spawner: &mut logic.spawner,
+                unit_physics: &mut logic.physics,
+                services,
+            };
             let result = EntityReader {
-                world: &logic.world,
+                world: &mut logic.world,
                 power_graphs: &mut power_graphs,
                 units: &mut logic.units,
-                registry: registry,
+                registry,
                 header,
-
-                random: &mut random,
+                lifecycle: &mut frame,
+                weathers: &logic.weather.definitions,
                 time: logic.time.time,
             }
             .read_unit(&mut chunk, class, id);
-            logic.world.rng = random;
             for graph in power_graphs {
                 logic.world.logistics.graphs.insert(graph.id(), graph);
             }

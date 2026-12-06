@@ -1,58 +1,71 @@
-// Source: ConsumeItemDynamic.java, ConsumeLiquidsDynamic.java
-//! Shared original arrays and stack objects of the building's current plan.
-use crate::{type_::{ItemStack, LiquidStack}, world::Building};
-use super::RequirementArray;
+// Source: core/src/mindustry/world/consumers/ConsumeItemDynamic.java
+// Source: core/src/mindustry/world/consumers/ConsumeLiquidsDynamic.java
+// Source: core/src/mindustry/world/consumers/ConsumePayloadDynamic.java
+//! The original virtual receiver, not a snapshot of its selected requirements.
+//! Each built-in Func briefly borrows the canonical definition and returns the
+//! shared original array before any subsequent callback is invoked.
+use crate::{
+    game::Rules,
+    type_::{ItemStack, LiquidStack, PayloadStack, PayloadSeq},
+    world::{BlockStore, Building, Definition, blocks::{
+        units::{UnitDefinition, UnitState},
+        payloads::{PayloadDefinition, PayloadState},
+    }},
+};
+use super::{RequirementArray, empty_item_requirements};
 
-#[derive(Clone, Default)]
-pub struct ConsumptionInputs {
-    pub items: Option<RequirementArray<ItemStack>>,
-    pub liquids: Option<RequirementArray<LiquidStack>>,
-    /// The original unit-production consumer multiplier, evaluated from live rules.
-    pub multiplier: Option<f32>,
+#[derive(Default)]
+pub struct ConsumptionInputs<'a> {
+    pub source: Option<(&'a Definition<PayloadDefinition>, &'a PayloadState, &'a BlockStore)>,
+    pub rules: Option<&'a Rules>,
+    pub inventory: Option<&'a PayloadSeq>,
 }
-impl ConsumptionInputs {
-    pub fn has_consumers(&self) -> bool { self.items.is_some() || self.liquids.is_some() }
-    pub fn efficiency(&self, build: &Building, delta: f32, trigger_valid: bool, _scale: f32) -> f32 {
-        let multiplier = self.multiplier.unwrap_or(1.0);
-        let mut result: f32 = 1.0;
-        if let Some(items) = &self.items {
-            if !trigger_valid && !items.borrow().iter().all(|stack| {
-                let stack = stack.borrow();
-                let inventory = build.items.as_ref().unwrap();
-                i32::from(stack.item) < inventory.length() as i32
-                    && inventory.has_amount(stack.item, (f64::from(stack.amount as f32 * multiplier) + 0.5).floor() as i32)
-            }) { result = 0.0; }
-        }
-        if let Some(liquids) = &self.liquids {
-            // ConsumeLiquidsDynamic uses edelta directly, unlike ConsumeLiquids.
-            let ed = build.edelta(delta);
-            if ed <= 0.00000001 { return 0.0; }
-            for stack in liquids.borrow().iter() {
-                let stack = stack.borrow();
-                result = crate::arc::math::Mathf::min(
-                    build.liquids.as_ref().unwrap().get(stack.liquid) / (stack.amount * ed * multiplier), result,
-                );
-            }
-        }
-        result
+impl<'a> ConsumptionInputs<'a> {
+    pub fn for_payload(definition: &'a Definition<PayloadDefinition>, state: &'a PayloadState,
+        blocks: &'a BlockStore, rules: &'a Rules) -> Self {
+        Self { source: Some((definition, state, blocks)), rules: Some(rules), inventory: None }
     }
-    pub fn update(&self, build: &mut Building, delta: f32) {
-        if let Some(liquids) = &self.liquids {
-            let edelta = build.edelta(delta);
-            let multiplier = self.multiplier.unwrap_or(1.0);
-            for stack in liquids.borrow().iter() {
-                let stack = stack.borrow();
-                build.liquids.as_mut().unwrap().remove(stack.liquid, stack.amount * edelta * multiplier);
+    pub fn multiplier(&self, build: &Building) -> Option<f32> {
+        let (definition, _, _) = self.source?;
+        matches!(&*definition.borrow(), PayloadDefinition::Units(
+            UnitDefinition::Factory(_) | UnitDefinition::Reconstructor(_) | UnitDefinition::Assembler(_)
+        )).then(|| self.rules.unwrap().unit_cost(build.team))
+    }
+    pub fn items(&self, _build: &Building) -> RequirementArray<ItemStack> {
+        let (definition, state, blocks) = self.source.unwrap();
+        match (&*definition.borrow(), state) {
+            (PayloadDefinition::Units(UnitDefinition::Factory(config)), PayloadState::Units(UnitState::Factory(state))) => {
+                if state.current_plan == -1 { empty_item_requirements() }
+                else { config.plans[state.current_plan.min(config.plans.len() as i32 - 1) as usize].requirements.clone() }
             }
+            (PayloadDefinition::Units(UnitDefinition::Assembler(config)), PayloadState::Units(UnitState::Assembler(state))) => state.plan(config).item_req.clone(),
+            (PayloadDefinition::Constructor(config), PayloadState::Producer(state)) => config.producer.requirements(
+                state.recipe.as_ref().map(|recipe| blocks.resolve(recipe)), self.rules.unwrap()),
+            (PayloadDefinition::SingleBlockProducer(config), PayloadState::Producer(_)) => config.producer.requirements(
+                Some(blocks.resolve(&config.result)), self.rules.unwrap()),
+            _ => unreachable!("dynamic items invoke their original building receiver"),
         }
     }
-    pub fn trigger(&self, build: &mut Building) {
-        if let Some(items) = &self.items {
-            let multiplier = self.multiplier.unwrap_or(1.0);
-            for stack in items.borrow().iter() {
-                let stack = stack.borrow();
-                build.items.as_mut().unwrap().remove(stack.item, (f64::from(stack.amount as f32 * multiplier) + 0.5).floor() as i32);
-            }
+    pub fn liquids(&self, _build: &Building) -> RequirementArray<LiquidStack> {
+        let (definition, state, _) = self.source.unwrap();
+        let definition = definition.borrow();
+        let (PayloadDefinition::Units(UnitDefinition::Assembler(config)), PayloadState::Units(UnitState::Assembler(state))) = (&*definition, state) else {
+            unreachable!("dynamic liquids invoke their original assembler receiver")
+        };
+        state.plan(config).liquid_req.clone()
+    }
+    pub fn payloads(&self, _build: &Building) -> RequirementArray<PayloadStack> {
+        let (definition, state, _) = self.source.unwrap();
+        let definition = definition.borrow();
+        let (PayloadDefinition::Units(UnitDefinition::Assembler(config)), PayloadState::Units(UnitState::Assembler(state))) = (&*definition, state) else {
+            unreachable!("dynamic payloads invoke their original assembler receiver")
+        };
+        state.plan(config).requirements.clone()
+    }
+    pub fn payload_inventory_optional(&self) -> Option<PayloadSeq> {
+        match self.source.map(|(_, state, _)| state) {
+            Some(PayloadState::Units(UnitState::Assembler(state))) => Some(state.blocks.clone()),
+            _ => self.inventory.cloned(),
         }
     }
 }

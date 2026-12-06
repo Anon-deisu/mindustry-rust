@@ -107,8 +107,8 @@ impl Puddle {
     pub const fn clip_size(&self) -> f32 {
         50.0
     }
-    pub fn remove(world: &mut World, id: EntityId) {
-        Puddles::remove(world, id);
+    pub fn remove(world: &mut World, id: EntityId, services: &mut crate::core::runtime_context::RuntimeServices<'_>) {
+        Puddles::remove(world, id, services);
     }
     pub fn after_read(world: &mut World, id: EntityId) {
         Puddles::register(world, id);
@@ -152,11 +152,11 @@ impl Puddle {
         };
         // ContentId -1 is the generated TypeIO null-liquid representation.
         if liquid_id < 0 {
-            Puddles::remove_ref(world, identity);
+            Puddles::remove_ref(world, identity, frame.services);
             return Ok(());
         }
         let Some(tile) = world.tile_at(position).map(|tile| tile.object_ref()) else {
-            Puddles::remove_ref(world, identity);
+            Puddles::remove_ref(world, identity, frame.services);
             return Ok(());
         };
         let liquid = world.liquids[liquid_id as usize].clone();
@@ -208,7 +208,7 @@ impl Puddle {
             puddle.amount = Mathf::clamp_range(puddle.amount, 0.0, Puddles::MAX_LIQUID);
         }
         if world.puddles.resolve(identity).amount <= 0.0 {
-            Puddles::remove_ref(world, identity);
+            Puddles::remove_ref(world, identity, frame.services);
             return Ok(());
         }
         if world.tiles.get_puddle(world.resolve_tile(&tile).array(world.width())).as_ref() != Some(identity)
@@ -225,7 +225,7 @@ impl Puddle {
             let rect = Rect::new(x - size / 2.0, y - size / 2.0, size, size);
             for reference in units.units_in_rect(world, None, rect) {
                 let unit = units.resolve_ref(world, &reference, None);
-                let definition = &units.unit_types[&unit.type_id];
+                let definition = units.resolve_unit_type(unit.type_ref());
                 if !unit.is_grounded()
                     || definition.hovering
                     || !rect.overlaps(unit.hitbox.hitbox(unit.x, unit.y))
@@ -234,32 +234,38 @@ impl Puddle {
                 }
                 units.apply_status_ref(
                     world,
+                    combat,
                     &reference,
                     liquid.effect,
                     120.0,
                     context.wave_team,
                     None,
                     frame,
-                );
+                )?;
                 let unit = units.resolve_ref(world, &reference, None);
                 let (unit_x, unit_y, velocity2, ripple_scale) = (
                     unit.x,
                     unit.y,
                     unit.vel.len2(),
-                    units.unit_types[&unit.type_id].ripple_scale,
+                    units.resolve_unit_type(unit.type_ref()).ripple_scale,
                 );
                 if velocity2 > 0.1 * 0.1 {
                     Puddles::effect(world, frame, "ripple", unit_x, unit_y, ripple_scale, liquid.color);
                 }
             }
             if liquid.temperature > 0.7 && world.resolve_tile(&tile).build.is_some() && chance(&mut world.rng, 0.5) {
-                Fires::create_for_environment(
+                if Fires::create_for_environment(
                     world,
                     Some(position),
                     context.network_client,
                     context.fire_enabled,
                     context.env,
-                );
+                ) {
+                    frame.fire_combat_trigger(
+                        world, units, combat, crate::game::event_type::Trigger::FireCreate,
+                        None, None,
+                    )?;
+                }
             }
             world.puddles.resolve_mut(identity).update_time = 40.0;
             // BuildingComp.puddleOn is empty in the fixed upstream and has no

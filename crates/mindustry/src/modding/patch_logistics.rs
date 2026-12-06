@@ -246,7 +246,7 @@ root_fields!(StorageBlock, "coreMerge" => Bool(core_merge));
 root_fields!(CoreBlock,
     "isFirstTier" => Bool(is_first_tier),
     "allowSpawn" => Bool(allow_spawn),
-    "unitType" => Content(unit_type, ContentType::Unit),
+    "unitType" => Unit(unit_type),
     "requiresCoreZone" => Bool(requires_core_zone),
     "incinerateNonBuildable" => Bool(incinerate_non_buildable),
     "thrusterLength" => F32(thruster_length),

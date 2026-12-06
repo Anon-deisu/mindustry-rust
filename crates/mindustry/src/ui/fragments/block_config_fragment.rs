@@ -77,6 +77,9 @@ impl BuildingConfigValue {
             Self::Integer(value) => Object::Integer(value),
             Self::Boolean(value) => Object::Boolean(value),
             Self::Content(ContentValue::Block(reference)) => Object::Block(reference),
+            Self::Content(ContentValue::Weather(reference)) => Object::Weather(reference),
+            Self::Content(ContentValue::TeamEntry(reference)) => Object::TeamEntry(reference),
+            Self::Content(ContentValue::Unit(reference)) => Object::UnitType(reference),
             Self::Content(ContentValue::Other(key)) => Object::Content(key.content_type, key.id),
             Self::Ints(values) => Object::Ints(values),
             Self::Point2Array(points) => Object::Point2Array(points),
@@ -520,9 +523,9 @@ impl BlockConfigFragment {
             let count = factory
                 .plans
                 .iter()
-                .map(|plan| context.units.unit_type(plan.unit))
+                .map(|plan| context.units.resolve_unit_type(&plan.unit))
                 .filter(|unit| {
-                    unit.unlocked_now(unlocks) && !context.game.rules.is_unit_banned(unit.id)
+                    unit.unlocked_now(unlocks) && !context.game.rules.is_unit_banned(&unit.reference())
                 })
                 .count();
             self.factory_columns = count.min(block.selection_columns as usize).max(2);
@@ -618,8 +621,8 @@ impl BlockConfigFragment {
                 factory
                     .plans
                     .iter()
-                    .map(|plan| context.units.unit_type(plan.unit))
-                    .filter(|unit| !rules.is_unit_banned(unit.id))
+                    .map(|plan| context.units.resolve_unit_type(&plan.unit))
+                    .filter(|unit| !rules.is_unit_banned(&unit.reference()))
                     .map(|unit| SelectableContent {
                         content: &unit.unlockable,
                         hidden: unit.is_hidden(),
@@ -680,7 +683,7 @@ impl BlockConfigFragment {
                         .filter(|unit| {
                             (!source || !unit.removed)
                                 && !unit.is_hidden()
-                                && !rules.is_unit_banned(unit.id)
+                                && !rules.is_unit_banned(&unit.reference())
                                 && unit.supports_env(rules.env)
                         })
                         .map(|unit| SelectableContent {
@@ -711,10 +714,7 @@ impl BlockConfigFragment {
             let PayloadState::Units(UnitState::Factory(state)) = crate::ui::dialogs::building_view::payload_state(world, units, self.actor_ref.as_ref().unwrap()) else {
                 unreachable!()
             };
-            state.unit_type(factory).map(|id| ContentValue::Other(ContentKey {
-                content_type: ContentType::Unit,
-                id,
-            }))
+            state.unit_type(factory).map(ContentValue::Unit)
         } else if matches!(
             self.panel,
             Some(
@@ -729,6 +729,9 @@ impl BlockConfigFragment {
                 .expect("registered content configuration provider")
             {
                 Object::Block(reference) => Some(ContentValue::Block(reference)),
+                Object::Weather(reference) => Some(ContentValue::Weather(reference)),
+                Object::TeamEntry(reference) => Some(ContentValue::TeamEntry(reference)),
+                Object::UnitType(reference) => Some(ContentValue::Unit(reference)),
                 Object::Content(content_type, id) => Some(ContentValue::Other(ContentKey { content_type, id })),
                 Object::Null => None,
                 _ => unreachable!("content selection owns a content configuration"),
@@ -760,7 +763,7 @@ impl BlockConfigFragment {
                 if !state.can_set_command(factory, context.units) {
                     return (Vec::new(), None, self.factory_columns, 40.0);
                 }
-                let unit = context.units.unit_type(state.unit_type(factory).unwrap());
+                let unit = context.units.resolve_unit_type(&state.unit_type(factory).unwrap());
                 (
                     unit.commands.clone(),
                     state.command.or(unit.default_command),
@@ -781,7 +784,7 @@ impl BlockConfigFragment {
                 };
                 let unit = state
                     .output_unit(definition, building.team, context.units, context.game)
-                    .map(|id| context.units.unit_type(id));
+                    .map(|reference| context.units.resolve_unit_type(&reference));
                 (
                     unit.map_or_else(
                         || {
@@ -1088,13 +1091,13 @@ impl BlockConfigFragment {
                         unreachable!()
                     };
                     BuildingConfigValue::Integer(content.map_or(-1, |content| {
-                        let ContentValue::Other(content) = content else {
+                        let ContentValue::Unit(reference) = content else {
                             unreachable!("factory selector contains unit types");
                         };
                         factory
                             .plans
                             .iter()
-                            .position(|plan| plan.unit == content.id)
+                            .position(|plan| plan.unit == reference)
                             .unwrap() as i32
                     }))
                 } else {

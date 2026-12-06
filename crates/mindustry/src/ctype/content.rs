@@ -5,7 +5,7 @@ use std::{
     hash::{Hash, Hasher},
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -15,6 +15,7 @@ static NEXT_CONTENT_OBJECT: AtomicU64 = AtomicU64::new(1);
 #[derive(Debug)]
 struct ContentIdentity {
     object_id: u64,
+    declared_name: OnceLock<String>,
 }
 
 /// Strong identity token for a canonical content object. The lookup key is not its hash or equality.
@@ -32,6 +33,10 @@ impl ContentRef {
     }
     pub fn object_id(&self) -> u64 {
         self.identity.object_id
+    }
+    /// The original final MappableContent name, independent of loader membership.
+    pub fn declared_name(&self) -> &str {
+        self.identity.declared_name.get().unwrap()
     }
     /// Native object identity hash. Java does not specify the numeric value across runtimes.
     pub fn identity_hash(&self) -> i32 {
@@ -95,8 +100,13 @@ impl Content {
             removed: false,
             identity: Arc::new(ContentIdentity {
                 object_id: NEXT_CONTENT_OBJECT.fetch_add(1, Ordering::Relaxed),
+                declared_name: OnceLock::new(),
             }),
         }
+    }
+    /// Called once by the original MappableContent constructor.
+    pub(crate) fn bind_mappable_name(&self, name: String) {
+        self.identity.declared_name.set(name).unwrap();
     }
     pub fn key(&self) -> ContentKey {
         ContentKey {

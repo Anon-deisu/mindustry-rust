@@ -395,7 +395,7 @@ pub fn load_scathe_missile_surge(
     split_ability.color = smoke_color;
     split_ability.interval = 5.0;
     split.abilities.push(Ability::MoveEffect(split_ability));
-    combat.bullet_types[fragment_id as usize].spawn_unit = Some(ids.scathe_missile_surge_split);
+    combat.bullet_types[fragment_id as usize].spawn_unit = Some(split.unlockable.content.reference());
     combat.bullet_types[bullet_id as usize].frag_bullet = Some(fragment_id);
     weapon.bullet = bullet_id;
     unit.weapons.push(weapon);

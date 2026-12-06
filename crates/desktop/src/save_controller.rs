@@ -117,17 +117,20 @@ impl super::Application {
             self.camera.view(size.width, size.height)
         });
         let mut camera_position = Vec2::new(self.camera.x, self.camera.y);
-        let audio = crate::native_audio_host::NativeAudioAccess::new(&mut self.audio);
+        let audio = crate::native_audio_host::NativeAudioAccess::new(&mut self.audio, &self.disabled_music);
         let declared_sounds = self.logic.declared_sounds.clone();
         let result = {
-            let mut native_assets = self.native.as_mut().map(|native| NativeAssetRuntime {
+            let native = self.native.as_mut().unwrap();
+            let mut native_assets = NativeAssetRuntime {
+                system_language: self.ui.system_locale.split('_').next().unwrap(),
+                mobile: self.ui.menu.platform.mobile,
                 owner: self.logic.state.data.clone(),
                 renderer: &mut native.renderer,
                 audio: audio.clone(),
                 bundle: &mut self.ui.bundle,
                 state: &mut self.native_assets,
                 linear,
-            });
+            };
             let mut hooks = DesktopCampaignHooks {
                 audio: audio.clone(),
                 sound: &mut self.sound,
@@ -172,9 +175,7 @@ impl super::Application {
                 logic: &mut self.logic,
                 registry: &mut self.content,
                 waves: &mut self.waves,
-                asset_runtime: native_assets
-                    .as_mut()
-                    .map(|assets| assets as &mut dyn DataAssetRuntime),
+                asset_runtime: mindustry::io::save_runtime::MapRuntimeAssets::Native(&mut native_assets),
                 asset_cache: &mut self.asset_cache,
                 maps: &self.ui.custom.list.maps,
                 custom_map_directory: &directory,
@@ -460,7 +461,7 @@ impl super::Application {
         let mut rules = match edited_rules {
             Some(rules) => rules,
             None => map
-                .apply_rules(mode, &self.content, &mut self.waves)
+                .apply_rules(mode, &self.content, &mut self.waves, &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal })
                 .map_err(io::Error::other)?,
         };
         // Control.playMap resets before World.loadMap; SaveIO's stream overload
@@ -496,6 +497,7 @@ impl super::Application {
                                 filter,
                                 world,
                                 &mut *access.world,
+                                &logic.weather.definitions,
                                 combat,
                                 frame,
                                 1.0,
@@ -776,6 +778,7 @@ impl super::Application {
                         &file,
                         &self.content,
                         Some(&self.ui.custom.list.maps),
+                        &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal },
                     ) {
                         self.ui.show_error_message("@save.import.invalid");
                         continue;
@@ -785,6 +788,7 @@ impl super::Application {
                             &file,
                             &self.content,
                             Some(&self.ui.custom.list.maps),
+                            &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal },
                         )?;
                         if meta.rules.sector.is_some() {
                             self.ui.show_error_message("@save.nocampaign");
@@ -794,6 +798,7 @@ impl super::Application {
                                 &mut self.ui.settings.settings,
                                 &self.content,
                                 Some(&self.ui.custom.list.maps),
+                                &mindustry::io::json_io::JsonReadContext { building: &|position| self.logic.world.current_build_ref(position), marker_textures: mindustry::graphics::objective_marker_renderer::MarkerReadTextures::Client(&self.native.as_ref().unwrap().renderer), unit_internal: &|reference| self.logic.units.resolve_unit_type(reference).internal },
                             )?;
                         }
                         Ok::<_, io::Error>(())

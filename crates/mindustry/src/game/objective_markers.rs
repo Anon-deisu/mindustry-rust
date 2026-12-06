@@ -5,10 +5,11 @@ use crate::{
     content::ContentRegistry,
     ctype::ContentValue,
     logic::LMarkerControl,
-    world::BlockStore,
+    world::{BlockStore, BuildingRef},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::{cell::{Ref, RefCell, RefMut}, rc::Rc};
 
 macro_rules! marker_fields {
     ($name:ident { $($(#[$meta:meta])* $field:ident: $ty:ty = $value:expr),* $(,)? }) => {
@@ -67,10 +68,14 @@ marker_fields!(TextureMarker {
     height: f32 = 0.0,
     #[serde(skip)]
     texture: TextureHolder = TextureHolder::default(),
+    #[serde(skip)]
+    fetched_region: Option<crate::graphics::objective_marker_renderer::MarkerRegion> = None,
     color: Color = Color::WHITE,
 });
 marker_fields!(QuadMarker {
-    #[serde(skip)] texture: TextureHolder = TextureHolder::default(), vertices: Vec<f32> = quad_vertices(), map_region: bool = true,
+    #[serde(skip)] texture: TextureHolder = TextureHolder::default(),
+    #[serde(skip)] fetched_region: Option<crate::graphics::objective_marker_renderer::MarkerRegion> = None,
+    vertices: Vec<f32> = quad_vertices(), map_region: bool = true,
 });
 marker_fields!(LightMarker {
     pos: Vec2 = Vec2::default(),
@@ -90,61 +95,102 @@ fn quad_vertices() -> Vec<f32> {
 pub enum TextureReference {
     String(String),
     Content(ContentValue),
-    Building(TilePosition),
+    Building(BuildingRef),
+    /// setTexture retains other original objects even when the selected region is the error texture.
+    Other(crate::logic::LogicObject),
+    /// QuadMarker.setUv passes its own TextureHolder to setTexture on first use.
+    SelfHolder,
     None,
 }
+impl TextureReference {
+    pub fn from_logic(value: Option<crate::logic::LogicObject>) -> Self {
+        use crate::logic::LogicObject;
+        match value {
+            Some(LogicObject::String(value)) => Self::String(String::from_utf16_lossy(&value)),
+            Some(LogicObject::Block(reference)) => Self::Content(ContentValue::Block(reference)),
+            Some(LogicObject::UnitType(reference)) => Self::Content(ContentValue::Unit(reference)),
+            Some(LogicObject::Weather(reference)) => Self::Content(ContentValue::Weather(reference)),
+            Some(LogicObject::TeamEntry(reference)) => Self::Content(ContentValue::TeamEntry(reference)),
+            Some(LogicObject::Content { kind, id }) => Self::Content(ContentValue::Other(crate::ctype::ContentKey {
+                content_type: crate::ctype::ContentType::from_ordinal(kind).unwrap(), id,
+            })),
+            Some(LogicObject::Building(reference)) => Self::Building(reference),
+            Some(value) => Self::Other(value),
+            None => Self::None,
+        }
+    }
+    pub fn unlockable_content(&self) -> Option<&ContentValue> {
+        use crate::ctype::ContentType;
+        match self {
+            Self::Content(content @ (ContentValue::Block(_) | ContentValue::Unit(_) | ContentValue::Weather(_) | ContentValue::TeamEntry(_))) => Some(content),
+            Self::Content(content @ ContentValue::Other(key)) if matches!(key.content_type,
+                ContentType::Item | ContentType::Liquid | ContentType::Status | ContentType::Unit |
+                ContentType::Weather | ContentType::Sector | ContentType::Planet | ContentType::Team
+            ) => Some(content),
+            _ => None,
+        }
+    }
+}
+
+/// One original TextureHolder object shared by every retained reference.
 #[derive(Clone, Debug)]
-pub struct TextureHolder {
+pub struct TextureHolder(Rc<RefCell<TextureHolderData>>);
+#[derive(Debug)]
+pub struct TextureHolderData {
     pub value: TextureReference,
 }
 impl Default for TextureHolder {
     fn default() -> Self {
-        Self {
-            value: TextureReference::String("white".into()),
-        }
+        Self::new(TextureReference::String("white".into()))
     }
 }
 impl TextureHolder {
-    pub fn to_json(&self, registry: &ContentRegistry, blocks: &BlockStore) -> Result<Value, String> {
-        Ok(match &self.value {
+    fn new(value: TextureReference) -> Self {
+        Self(Rc::new(RefCell::new(TextureHolderData { value })))
+    }
+    pub fn borrow(&self) -> Ref<'_, TextureHolderData> {
+        self.0.borrow()
+    }
+    pub fn borrow_mut(&self) -> RefMut<'_, TextureHolderData> {
+        self.0.borrow_mut()
+    }
+    pub fn allocation_id(&self) -> usize {
+        Rc::as_ptr(&self.0) as usize
+    }
+    pub fn to_json(&self, registry: &ContentRegistry, blocks: &BlockStore, position: &dyn Fn(&BuildingRef) -> TilePosition) -> Result<Value, String> {
+        let holder = self.borrow();
+        Ok(match &holder.value {
             TextureReference::String(value) => serde_json::json!({"string": value}),
-            TextureReference::Content(content) => {
+            TextureReference::Content(content) if holder.value.unlockable_content().is_some() => {
                 let name = match content {
-                    ContentValue::Block(reference) => blocks.resolve(reference).name.as_str(),
+                    ContentValue::Block(reference) | ContentValue::Unit(reference) | ContentValue::Weather(reference) | ContentValue::TeamEntry(reference) => reference.declared_name(),
+                    ContentValue::Unit(reference) => reference.declared_name(),
+                    ContentValue::Weather(reference) => reference.declared_name(),
+                    ContentValue::TeamEntry(reference) => reference.declared_name(),
                     ContentValue::Other(key) => registry
                         .name(key.content_type, key.id)
                         .ok_or("Unknown marker texture content")?,
                 };
                 serde_json::json!({"content": name})
             }
-            TextureReference::Building(position) => serde_json::json!({"building": position}),
-            TextureReference::None => serde_json::json!({}),
+            TextureReference::Building(reference) => serde_json::json!({"building": position(reference)}),
+            TextureReference::Content(_) | TextureReference::Other(_) | TextureReference::SelfHolder | TextureReference::None => serde_json::json!({}),
         })
     }
-    pub fn from_json(value: &Value, registry: &ContentRegistry) -> Result<Self, String> {
+    pub fn from_json(value: &Value, registry: &ContentRegistry, binding: &dyn Fn(TilePosition) -> Option<BuildingRef>) -> Result<Self, String> {
         let object = value.as_object().ok_or("TextureHolder must be an object")?;
-        Ok(Self {
-            value: if let Some(value) = object.get("string") {
-                TextureReference::String(
-                    serde_json::from_value(value.clone()).map_err(|e| e.to_string())?,
-                )
+        Ok(Self::new(if let Some(value) = object.get("string") {
+                marker_json_string(value)?.map_or(TextureReference::None, TextureReference::String)
             } else if let Some(value) = object.get("content") {
-                match registry.by_name_value(
-                    value
-                        .as_str()
-                        .ok_or("TextureHolder.content must be a name")?,
-                ) {
-                    Some(key) => TextureReference::Content(key),
-                    None => TextureReference::None,
-                }
+                // ContentLoader.byName uses ObjectMap.get: null keys are rejected.
+                let name = marker_json_string(value)?.ok_or("key cannot be null.")?;
+                registry.by_name_value(&name).map_or(TextureReference::None, TextureReference::Content)
             } else if let Some(value) = object.get("building") {
-                TextureReference::Building(
-                    serde_json::from_value(value.clone()).map_err(|e| e.to_string())?,
-                )
+                let position = marker_json_int(value)?;
+                binding(position).map_or(TextureReference::None, TextureReference::Building)
             } else {
                 TextureReference::String("white".into())
-            },
-        })
+            }))
     }
 }
 
@@ -192,6 +238,20 @@ impl ObjectiveMarker {
             kind,
         }
     }
+    /// The fixed MapObjectives markerNameToType registry, including its legacy aliases.
+    pub fn constructor(name: &str) -> Option<fn() -> MarkerKind> {
+        Some(match name {
+            "shapeText" | "ShapeText" => || MarkerKind::ShapeText(ShapeTextMarker::default()),
+            "point" | "Point" | "minimap" | "Minimap" => || MarkerKind::Point(PointMarker::default()),
+            "shape" | "Shape" => || MarkerKind::Shape(ShapeMarker::default()),
+            "text" | "Text" => || MarkerKind::Text(TextMarker::default()),
+            "line" | "Line" => || MarkerKind::Line(LineMarker::default()),
+            "texture" | "Texture" => || MarkerKind::Texture(TextureMarker::default()),
+            "quad" | "Quad" => || MarkerKind::Quad(QuadMarker::default()),
+            "light" | "Light" => || MarkerKind::Light(LightMarker::default()),
+            _ => return None,
+        })
+    }
     pub fn type_name(&self) -> &'static str {
         match self.kind {
             MarkerKind::ShapeText(_) => "ShapeText",
@@ -226,31 +286,32 @@ impl ObjectiveMarker {
     pub fn set_text(&mut self, text: String, fetch: bool, fetch_text: impl FnOnce(&str) -> String) {
         match &mut self.kind {
             MarkerKind::ShapeText(value) => {
-                value.fetched_text = Some(if fetch {
-                    fetch_text(&text)
-                } else {
-                    text.clone()
-                });
                 value.text = text;
+                value.fetched_text = Some(if fetch {
+                    fetch_text(&value.text)
+                } else {
+                    value.text.clone()
+                });
             }
             MarkerKind::Text(value) => {
-                value.fetched_text = Some(if fetch {
-                    fetch_text(&text)
-                } else {
-                    text.clone()
-                });
                 value.text = text;
+                value.fetched_text = Some(if fetch {
+                    fetch_text(&value.text)
+                } else {
+                    value.text.clone()
+                });
             }
             _ => {}
         }
     }
-    pub fn to_json(&self, registry: &ContentRegistry, blocks: &BlockStore) -> Result<Value, String> {
-        serde_json::to_value(self.serialized(registry, blocks)?).map_err(|error| error.to_string())
+    pub fn to_json(&self, registry: &ContentRegistry, blocks: &BlockStore, position: &dyn Fn(&BuildingRef) -> TilePosition) -> Result<Value, String> {
+        serde_json::to_value(self.serialized(registry, blocks, position)?).map_err(|error| error.to_string())
     }
     pub(crate) fn serialized(
         &self,
         registry: &ContentRegistry,
         blocks: &BlockStore,
+        position: &dyn Fn(&BuildingRef) -> TilePosition,
     ) -> Result<SerializedMarker<'_>, String> {
         let texture = match &self.kind {
             MarkerKind::Texture(value) => Some(&value.texture),
@@ -260,13 +321,15 @@ impl ObjectiveMarker {
         Ok(SerializedMarker {
             marker: self,
             texture: texture
-                .map(|texture| texture.to_json(registry, blocks))
+                .map(|texture| texture.to_json(registry, blocks, position))
                 .transpose()?,
         })
     }
     pub fn from_ubjson(
         mut value: crate::io::ubjson::UbjsonValue,
         registry: &ContentRegistry,
+        binding: &dyn Fn(TilePosition) -> Option<BuildingRef>,
+        textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>,
     ) -> Result<Self, String> {
         use crate::io::ubjson::{self, UbjsonValue};
         let UbjsonValue::Object(fields) = &mut value else {
@@ -300,21 +363,22 @@ impl ObjectiveMarker {
                 *holder = TextureHolder::from_json(
                     &texture.into_json().map_err(|error| error.to_string())?,
                     registry,
+                    binding,
                 )?;
             }
-            if let Some(texture_name) = texture_name {
-                let UbjsonValue::String(name) = texture_name else {
-                    return Err("textureName must be a string".into());
-                };
-                holder.value = TextureReference::String(name);
-            }
+        }
+        if let Some(texture_name) = texture_name {
+            let name = marker_ubjson_string(&texture_name)?;
+            marker.set_texture_string(name, textures).map_err(|error| error.to_string())?;
         }
         Ok(marker)
     }
-    pub fn from_json(value: &Value, registry: &ContentRegistry) -> Result<Self, String> {
+    pub fn from_json(value: &Value, registry: &ContentRegistry, binding: &dyn Fn(TilePosition) -> Option<BuildingRef>, textures: crate::graphics::objective_marker_renderer::MarkerReadTextures<'_>) -> Result<Self, String> {
         Self::from_ubjson(
             crate::io::ubjson::UbjsonValue::from_json(value.clone()),
             registry,
+            binding,
+            textures,
         )
     }
     /// Visibility commands are applied by MapMarkers so its indexed lists stay synchronized.
@@ -518,5 +582,30 @@ fn bitmask(flags: &mut i8, mask: i8, value: bool) {
         *flags |= mask;
     } else {
         *flags &= !mask;
+    }
+}
+
+// The original JsonValue.asString/asInt conversions used by TextureHolder.read.
+fn marker_json_string(value: &Value) -> Result<Option<String>, String> {
+    marker_ubjson_string(&crate::io::ubjson::UbjsonValue::from_json(value.clone()))
+}
+fn marker_ubjson_string(value: &crate::io::ubjson::UbjsonValue) -> Result<Option<String>, String> {
+    use crate::io::ubjson::UbjsonValue;
+    match value {
+        UbjsonValue::Null => Ok(None),
+        UbjsonValue::String(value) => Ok(Some(value.clone())),
+        UbjsonValue::Bool(value) => Ok(Some(value.to_string())),
+        UbjsonValue::Integer(value) => Ok(Some(value.to_string())),
+        UbjsonValue::Float(value) => Ok(Some(crate::arc::util::floating_decimal::double_to_java_string(*value))),
+        _ => Err("Marker texture value cannot be converted to a string".into()),
+    }
+}
+fn marker_json_int(value: &Value) -> Result<i32, String> {
+    match value {
+        Value::String(value) => value.parse::<i32>().map_err(|error| error.to_string()),
+        Value::Bool(value) => Ok(i32::from(*value)),
+        Value::Number(value) => Ok(if value.is_f64() { value.as_f64().unwrap() as i32 }
+            else { value.as_i64().unwrap() as i32 }),
+        _ => Err("Marker building position cannot be converted to an int".into()),
     }
 }

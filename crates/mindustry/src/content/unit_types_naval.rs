@@ -85,7 +85,7 @@ pub(super) fn retusa(combat: &mut CombatWorld) -> UnitType {
             shots: 3,
             shot_delay: 7.0,
             ..crate::entities::pattern::ShootPattern::default()
-        });
+        }).into();
     // These assignments in BasicBulletType's Java initializer bind the enclosing Weapon.
     weapon.ignore_rotation = true;
     weapon.eject_effect = "none".into();

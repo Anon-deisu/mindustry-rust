@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/world/blocks/defense/BaseShield.java
+use crate::ai::block_indexer::BuildingIndexContext;
 // Source: core/src/mindustry/world/blocks/defense/ShockMine.java
 // Source: core/src/mindustry/world/blocks/defense/ShockwaveTower.java
 // Source: core/src/mindustry/world/blocks/defense/Radar.java
@@ -132,10 +133,10 @@ impl TargetDummyContext for LeafRuntimeContext<'_, '_, '_, '_> {
     }
     fn spawn_unit(
         &mut self,
-        unit_type: ContentId,
+        unit_type: &crate::ctype::ContentRef,
         building: &Building,
     ) -> std::io::Result<UnitRef> {
-        let mut detached = self.core.units.create_detached(
+        let mut detached = self.core.units.create_detached_ref(
             unit_type,
             building.team,
             &self.core.frame.state.rules,
@@ -173,29 +174,16 @@ impl TargetDummyContext for LeafRuntimeContext<'_, '_, '_, '_> {
         );
     }
     fn move_unit(&mut self, reference: &UnitRef, dx: f32, dy: f32) {
-        let definition = self.core.units.unit_type_ref(
-            self.core
-                .units
-                .resolve_ref(self.core.world, reference, None)
-                .type_id,
-        );
-        self.core
-            .units
-            .with_unit_ref_mut(self.core.world, reference, |unit, world| {
-                unit.move_by(&definition, world, dx, dy)
-            });
+        self.core.units.with_unit_ref_mut_access(self.core.world, reference, |unit, world, units| {
+            let definition = units.resolve_unit_type(unit.type_ref());
+            unit.move_by(definition, world, dx, dy)
+        });
     }
     fn look_at(&mut self, reference: &UnitRef, angle: f32) {
-        let definition = self.core.units.unit_type_ref(
-            self.core
-                .units
-                .resolve_ref(self.core.world, reference, None)
-                .type_id,
-        );
-        self.core
-            .units
-            .resolve_ref_mut(self.core.world, reference, None)
-            .look_at(angle, &definition, self.delta);
+        let delta = self.delta;
+        self.core.units.with_unit_type_mut(self.core.world, reference, None, |unit, definition| {
+            unit.look_at(angle, definition, delta);
+        });
     }
     fn spawn_effect(&mut self, building: &Building) {
         self.core.frame.emit_position_effect(self.core.world, "spawn", building.x, building.y, 0.0, Color::WHITE);
@@ -277,18 +265,11 @@ impl BaseShieldContext for LeafRuntimeContext<'_, '_, '_, '_> {
         )
     }
     fn repel_unit(&mut self, reference: &UnitRef, dx: f32, dy: f32) {
-        let definition = self.core.units.unit_type_ref(
-            self.core
-                .units
-                .resolve_ref(self.core.world, reference, None)
-                .type_id,
-        );
-        self.core
-            .units
-            .with_unit_ref_mut(self.core.world, reference, |unit, world| {
-                unit.vel.set_zero();
-                unit.move_by(&definition, world, dx, dy);
-            });
+        self.core.units.with_unit_ref_mut_access(self.core.world, reference, |unit, world, units| {
+            let definition = units.resolve_unit_type(unit.type_ref());
+            unit.vel.set_zero();
+            unit.move_by(definition, world, dx, dy);
+        });
     }
     fn chance_delta(&mut self, chance: f64, delta: f32) -> bool {
         Mathf::chance_delta(&mut self.core.world.rng, chance, delta)
@@ -463,9 +444,9 @@ impl RegenContext for LeafRuntimeContext<'_, '_, '_, '_> {
             .block_indexer
             .each_block_rect_with(
                 self.core.world,
+                &BuildingIndexContext::new(self.core.world, self.core.units).with_detached(&[building], &[], &[]),
                 building.team,
                 Rect::new(building.x - side / 2.0, building.y - side / 2.0, side, side),
-                Some(building),
                 |_| true,
             )
             .into_iter()

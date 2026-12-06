@@ -1126,7 +1126,7 @@ impl ConstructRuntime {
                     .controller;
                 let name = match controller {
                     UnitControllerKind::Player(player) => {
-                        Some(frame.players.player(*player).colored_name())
+                        Some(frame.players.resolve_handle(player).colored_name())
                     }
                     UnitControllerKind::Logic(Some(controller)) => world
                         .resolve_building_ref_with_detached(

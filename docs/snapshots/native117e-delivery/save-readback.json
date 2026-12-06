@@ -1,0 +1,120 @@
+{
+  "file": "D:\\MDT\\mindustryrust\\target\\verification\\native117e-delivery\\profile\\saves\\0.msav",
+  "sha256": "d1320da2f316cfb3298713d77265f54776caa6e583d1388d45dbf71db945d083",
+  "compressed_bytes": 13911,
+  "decompressed_bytes": 41759,
+  "decompressed_consumed_bytes": 41759,
+  "version": 13,
+  "width": 256,
+  "height": 256,
+  "tile_count": 65536,
+  "regions": {
+    "meta": {
+      "offset": 12,
+      "bytes": 5667,
+      "consumed_bytes": 5667,
+      "sha256": "ac2b33603478e13d5572b4fdfc78b5518ef75eb0b391c090f6fbba33e3bf9cdc"
+    },
+    "patches": {
+      "offset": 5683,
+      "bytes": 8,
+      "consumed_bytes": 8,
+      "sha256": "9ee50aea7e52f17dc807488bbd631e368da3a3ad3d5a31ad4b0f049581366c4d"
+    },
+    "content": {
+      "offset": 5695,
+      "bytes": 9888,
+      "consumed_bytes": 9888,
+      "sha256": "d7e4243a3e10256666e61bd9ce128f8a2a20bf556004bb4040b9cb36ad204fd9",
+      "parsed_bytes": 9888
+    },
+    "map": {
+      "offset": 15587,
+      "bytes": 26128,
+      "consumed_bytes": 26128,
+      "sha256": "51b4aaeefd5b3d5bddcbb6565e678a417c8ea52d1c83f19df1ee3f868e016190",
+      "parsed_bytes": 26128
+    },
+    "entities": {
+      "offset": 41719,
+      "bytes": 26,
+      "consumed_bytes": 26,
+      "sha256": "1fab7ef968580592e3e4a8ca085abde98efbcf772fe611bb28060c9d10cad864"
+    },
+    "markers": {
+      "offset": 41749,
+      "bytes": 2,
+      "consumed_bytes": 2,
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "custom": {
+      "offset": 41755,
+      "bytes": 4,
+      "consumed_bytes": 4,
+      "sha256": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119"
+    }
+  },
+  "content_kind_counts": {
+    "0": 22,
+    "1": 447,
+    "4": 11,
+    "5": 23,
+    "6": 70,
+    "7": 6,
+    "9": 95,
+    "13": 7,
+    "16": 10,
+    "17": 30
+  },
+  "block_content_ordinal": 1,
+  "floor_overlay_sha256": "762010df7f64541287a12181e01f796d65e72529e954f1a0fc6c6f97159b2684",
+  "floor_overlay_block_sha256": "5b3f86fb94dd50e755383eb70c59b7967c4507569ce1b0b7b96c584e3f7c9728",
+  "main_buildings": 1,
+  "linked_building_tiles": 8,
+  "tiles": [
+    {
+      "x": 111,
+      "y": 84,
+      "index": 21615,
+      "floor": "stone",
+      "overlay": "air",
+      "block": "core-shard",
+      "saved_block_id": 339,
+      "flags": 1,
+      "building_status": "main",
+      "has_building": true,
+      "has_main_building_chunk": true,
+      "building_revision": 1,
+      "building_chunk_offset": 35219,
+      "building_chunk_bytes": 28,
+      "building_chunk_sha256": "e5987bea416a98ffa98a3153ed5d23fea9d04acaf105f54b28bd5f70da8e6017",
+      "building_body_sha256": "4fcea0331fe1d16b45e4df4de34b970d6908b576d950be44ff13b8a1009ba473"
+    },
+    {
+      "x": 114,
+      "y": 84,
+      "index": 21618,
+      "floor": "stone",
+      "overlay": "air",
+      "block": "air",
+      "saved_block_id": 0,
+      "flags": 0,
+      "building_status": "none",
+      "has_building": false,
+      "has_main_building_chunk": false
+    },
+    {
+      "x": 115,
+      "y": 84,
+      "index": 21619,
+      "floor": "stone",
+      "overlay": "air",
+      "block": "air",
+      "saved_block_id": 0,
+      "flags": 0,
+      "building_status": "none",
+      "has_building": false,
+      "has_main_building_chunk": false
+    }
+  ]
+}

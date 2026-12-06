@@ -36,8 +36,21 @@ pub struct PowerGeneratorIgnition {
 }
 
 impl PowerGeneratorIgnition {
-    pub fn run(self, world: &mut World, context: FireContext) {
-        Fires::create(world, self.tile, context);
+    pub fn run(
+        self,
+        world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        context: FireContext,
+    ) -> io::Result<()> {
+        if Fires::create(world, self.tile, context) {
+            frame.fire_combat_trigger(
+                world, access, combat, crate::game::event_type::Trigger::FireCreate,
+                None, None,
+            )?;
+        }
+        Ok(())
     }
 }
 

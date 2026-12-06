@@ -179,6 +179,14 @@ impl ItemSelection {
         self.pane().contains(point[0], point[1])
             || left_button && self.search_shown && self.search_field().contains(point[0], point[1])
     }
+    /// The original item button retains its accepted pointer until touchUp.
+    pub fn has_touch_focus(&self) -> bool {
+        self.pressed.is_some()
+    }
+    /// Scene cancellation releases that button without changing its value.
+    pub fn cancel_touch_focus(&mut self) {
+        self.pressed = None;
+    }
     fn hit(&self, ids: &[ContentValue]) -> Option<ContentValue> {
         if !self.pane().contains(self.pointer[0], self.pointer[1]) {
             return None;

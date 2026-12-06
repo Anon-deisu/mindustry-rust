@@ -1373,20 +1373,23 @@ pub(crate) fn requested_power_of(world: &World, building: &Building) -> f32 {
             .or_else(|| world.defense.states.get(&building.id)).unwrap();
         let crate::world::blocks::defense::runtime::DefenseState::RepairTurret(state) = state else { unreachable!() };
         // ConsumePowerCondition only evaluates target != null, not shouldConsume/enabled.
-        return if state.target.is_some() { world.resolve_block(&building.block).cons_power.as_ref().unwrap().power().usage } else { 0.0 };
+        return world.resolve_block(&building.block).cons_power.as_ref().unwrap().requested_power_with_inputs(
+            building, building.should_consume(),
+            &crate::world::consumers::consume_power_condition::PowerConditionInputs::Condition(&|| state.target.is_some()),
+        );
     }
     if matches!(world.defense.blocks.get(&building.block.object_id()).map(Definition::borrow).as_deref(), Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(_))) {
         let state = world_power_payload(world, &building.reference)
             .and_then(|p| p.defense.as_ref()).and_then(|p| p.defense.as_ref())
             .or_else(|| world.defense.states.get(&building.id)).unwrap();
         let crate::world::blocks::defense::runtime::DefenseState::RepairTower(state) = state else { unreachable!() };
-        return world.resolve_block(&building.block).cons_power.as_ref().unwrap().power()
+        return world.resolve_block(&building.block).cons_power.as_ref().unwrap()
             .requested_power(building, state.should_consume());
     }
 
     if world.cargo.definitions.contains_key(&building.block.object_id()) {
         let body = world.cargo.state_ref(&building.reference);
-        return world.resolve_block(&building.block).cons_power.as_ref().unwrap().power()
+        return world.resolve_block(&building.block).cons_power.as_ref().unwrap()
             .requested_power(building, body.borrow().should_consume(building));
     }
     if world.payloads.definitions.contains_key(&building.block.object_id()) {
@@ -1399,7 +1402,7 @@ pub(crate) fn requested_power_of(world: &World, building: &Building) -> f32 {
         (_, Some(state)) => state.should_consume(building),
         _ => building.should_consume(),
     };
-    world.resolve_block(&building.block).cons_power.as_ref().unwrap().power().requested_power(building, should_consume)
+    world.resolve_block(&building.block).cons_power.as_ref().unwrap().requested_power(building, should_consume)
 }
 
 pub(crate) fn power_connections_of(world: &World, building: &Building, detached: Option<&Building>) -> Vec<crate::world::BuildingRef> {

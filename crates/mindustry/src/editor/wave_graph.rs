@@ -3,7 +3,7 @@ use crate::{
     arc::{graphics::Color, math::Mathf, structs::object_set::ObjectSet},
     ctype::ContentRef,
     entities::UnitWorld,
-    game::SpawnGroup,
+    game::SpawnGroups,
     graphics::{
         DrawList, Pal,
         draw::{FontKind, align},
@@ -66,7 +66,7 @@ enum Button {
 /// The graph is a reusable scene component. WaveInfoDialog owns its placement,
 /// forwards input (and pinch gestures), and calls rebuild after editing groups.
 pub struct WaveGraph {
-    pub groups: Vec<SpawnGroup>,
+    pub groups: SpawnGroups,
     pub mode: WaveGraphMode,
     values: Vec<Vec<i32>>,
     used: Vec<ContentRef>,
@@ -93,7 +93,7 @@ pub struct WaveGraph {
 impl Default for WaveGraph {
     fn default() -> Self {
         Self {
-            groups: Vec::new(),
+            groups: SpawnGroups::new(),
             mode: WaveGraphMode::Counts,
             values: Vec::new(),
             used: Vec::new(),
@@ -177,13 +177,14 @@ impl WaveGraph {
             let row = &mut self.values[(wave - self.from) as usize];
             let mut health_sum = 0.0f32;
             let mut sum = 0i32;
-            for spawn in &mut self.groups {
+            for reference in self.groups.iter() {
+                let mut spawn = reference.borrow_mut();
                 let spawned = spawn.get_spawned(wave);
-                let unit = units.unit_type(spawn.unit_type);
-                let value = &mut row[spawn.unit_type as usize];
+                let reference = spawn.unit_type_ref().unwrap();
+                let unit = units.resolve_unit_type(&reference);
+                let value = &mut row[reference.id() as usize];
                 *value = value.wrapping_add(spawned);
                 if spawned > 0 {
-                    let reference = unit.reference();
                     if self.used_set.add(reference.clone()) {
                         self.used.push(reference);
                     }
@@ -444,7 +445,7 @@ impl WaveGraph {
                                 self.used
                                     .iter()
                                     .map(|unit| {
-                                        units.unit_type(unit.id()).health
+                                        units.resolve_unit_type(unit).health
                                             * row[unit.id() as usize] as f32
                                     })
                                     .sum()
@@ -468,7 +469,7 @@ impl WaveGraph {
                 if amount > 0 {
                     counts.push_str(&format!(
                         "{} {}\n",
-                        icons.unicode_str(&units.unit_type(unit.id()).name),
+                        icons.unicode_str(&units.resolve_unit_type(unit).name),
                         amount
                     ));
                 }
@@ -603,7 +604,7 @@ impl WaveGraph {
             draw.color = alpha(color, color.a * parent_alpha);
             draw.rect(b.x, b.y, 32.0 * s, 32.0 * s);
             draw.color = alpha(if checked { Color::GRAY } else { WHITE }, parent_alpha);
-            let region = units.unit_type(unit.id()).ui_icon.as_ref().unwrap();
+            let region = units.resolve_unit_type(unit).ui_icon.as_ref().unwrap();
             let factor = (32.0 * s / region.width as f32).min(32.0 * s / region.height as f32);
             draw.sprite(
                 &region.name,

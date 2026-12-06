@@ -29,20 +29,141 @@ impl ConsumerRef {
     pub fn power(&self) -> Ref<'_, ConsumePower> {
         Ref::map(self.borrow(), |consumer| match consumer {
             Consumer::Power(power) => power,
+            Consumer::PowerCondition(condition) => &condition.power,
             _ => unreachable!("consPower is a ConsumePower reference"),
         })
     }
     pub fn power_mut(&self) -> RefMut<'_, ConsumePower> {
         RefMut::map(self.borrow_mut(), |consumer| match consumer {
             Consumer::Power(power) => power,
+            Consumer::PowerCondition(condition) => &mut condition.power,
             _ => unreachable!("consPower is a ConsumePower reference"),
         })
+    }
+    pub fn requested_power(&self, build: &Building, should_consume: bool) -> f32 {
+        self.requested_power_with_inputs(build, should_consume, &super::consume_power_condition::PowerConditionInputs::None)
+    }
+    pub fn requested_power_with_inputs(&self, build: &Building, should_consume: bool, inputs: &super::consume_power_condition::PowerConditionInputs<'_>) -> f32 {
+        let predicate = {
+            let consumer = self.borrow();
+            match &*consumer {
+                Consumer::PowerCondition(condition) => condition.consume.clone(),
+                Consumer::Power(power) => return power.requested_power(build, should_consume),
+                _ => unreachable!("requestedPower uses consPower"),
+            }
+        };
+        super::ConsumePowerCondition::requested_power(build, inputs, predicate.as_ref(), || self.power().usage)
+    }
+    /// UnitAssembler.shouldConsume invokes its retained consPayload/consItem
+    /// objects, including after either object is removed from Block.consumers.
+    pub fn requirement_efficiency(&self, build: &Building, inputs: &super::ConsumptionInputs<'_>) -> f32 {
+        let consumer = self.borrow();
+        match &*consumer {
+            Consumer::ItemDynamic(c) => {
+                let callback = c.items.clone(); drop(consumer);
+                super::ConsumeItemDynamic::efficiency(build, inputs, callback.as_ref(), false,
+                    |build| inputs.multiplier(build).unwrap_or_else(|| self.multiplier(build)))
+            }
+            Consumer::PayloadDynamic(_) => {
+                drop(consumer);
+                let multiplier = inputs.multiplier(build).unwrap_or_else(|| self.multiplier(build));
+                let callback = match &*self.borrow() { Consumer::PayloadDynamic(c) => c.payloads.clone(), _ => unreachable!() };
+                let array = callback.get(build, inputs);
+                super::consume_payload_dynamic::efficiency_requirements(&array, || inputs.payload_inventory_optional(), multiplier)
+            }
+            _ => unreachable!("UnitAssembler retains its original dynamic requirement consumers"),
+        }
+    }
+    pub fn efficiency_with_inputs(&self, build: &Building, delta: f32, state: ConsumptionState, content: ConsumerContext<'_>, inputs: &super::ConsumptionInputs<'_>) -> f32 {
+        self.efficiency_resolved(build, delta, state, content, inputs, None)
+    }
+    pub fn efficiency_with_multiplier(&self, build: &Building, delta: f32, state: ConsumptionState, content: ConsumerContext<'_>, multiplier: Option<f32>) -> f32 {
+        self.efficiency_resolved(build, delta, state, content, &super::ConsumptionInputs::default(), multiplier)
+    }
+    fn efficiency_resolved(&self, build: &Building, delta: f32, state: ConsumptionState, content: ConsumerContext<'_>, inputs: &super::ConsumptionInputs<'_>, explicit: Option<f32>) -> f32 {
+        let consumer = self.borrow();
+        match &*consumer {
+            Consumer::ItemDynamic(c) => {
+                let callback = c.items.clone(); drop(consumer);
+                super::ConsumeItemDynamic::efficiency(build, inputs, callback.as_ref(), state.trigger_valid,
+                    |build| explicit.or_else(|| inputs.multiplier(build)).unwrap_or_else(|| self.multiplier(build)))
+            }
+            Consumer::LiquidsDynamic(c) => {
+                let callback = c.liquids.clone(); drop(consumer);
+                super::ConsumeLiquidsDynamic::efficiency(build, inputs, callback.as_ref(), delta,
+                    |build| explicit.or_else(|| inputs.multiplier(build)).unwrap_or_else(|| self.multiplier(build)))
+            }
+            Consumer::PayloadDynamic(_) => {
+                drop(consumer);
+                let multiplier = explicit.or_else(|| inputs.multiplier(build)).unwrap_or_else(|| self.multiplier(build));
+                let callback = match &*self.borrow() { Consumer::PayloadDynamic(c) => c.payloads.clone(), _ => unreachable!() };
+                let array = callback.get(build, inputs);
+                super::consume_payload_dynamic::efficiency_requirements(&array, || inputs.payload_inventory_optional(), multiplier)
+            }
+            Consumer::Payloads(_) => {
+                drop(consumer);
+                let multiplier = explicit.or_else(|| inputs.multiplier(build)).unwrap_or_else(|| self.multiplier(build));
+                let array = match &*self.borrow() { Consumer::Payloads(c) => c.payloads.clone(), _ => unreachable!() };
+                super::consume_payload_dynamic::efficiency_requirements(&array, || inputs.payload_inventory_optional(), multiplier)
+            }
+            Consumer::PayloadFilter(c) => c.efficiency(|| inputs.payload_inventory_optional()),
+            _ => { drop(consumer); self.efficiency_static_with_multiplier(build, delta, state, content, explicit.or_else(|| inputs.multiplier(build))) }
+        }
+    }
+    pub fn update_with_inputs(&self, build: &mut Building, delta: f32, content: ConsumerContext<'_>, inputs: &super::ConsumptionInputs<'_>) {
+        self.update_resolved(build, delta, content, inputs, None)
+    }
+    pub fn update_with_multiplier(&self, build: &mut Building, delta: f32, content: ConsumerContext<'_>, multiplier: Option<f32>) {
+        self.update_resolved(build, delta, content, &super::ConsumptionInputs::default(), multiplier)
+    }
+    fn update_resolved(&self, build: &mut Building, delta: f32, content: ConsumerContext<'_>, inputs: &super::ConsumptionInputs<'_>, explicit: Option<f32>) {
+        let consumer = self.borrow();
+        if let Consumer::LiquidsDynamic(c) = &*consumer {
+            let callback = c.liquids.clone(); drop(consumer);
+            super::ConsumeLiquidsDynamic::update(build, inputs, callback.as_ref(), delta,
+                |build| explicit.or_else(|| inputs.multiplier(build)).unwrap_or_else(|| self.multiplier(build)));
+        } else {
+            drop(consumer);
+            self.update_static_with_multiplier(build, delta, content, explicit.or_else(|| inputs.multiplier(build)));
+        }
+    }
+    pub fn trigger_with_inputs(&self, build: &mut Building, content: ConsumerContext<'_>, inputs: &super::ConsumptionInputs<'_>) {
+        self.trigger_resolved(build, content, inputs, None)
+    }
+    pub fn trigger_with_multiplier(&self, build: &mut Building, content: ConsumerContext<'_>, multiplier: Option<f32>) {
+        self.trigger_resolved(build, content, &super::ConsumptionInputs::default(), multiplier)
+    }
+    fn trigger_resolved(&self, build: &mut Building, content: ConsumerContext<'_>, inputs: &super::ConsumptionInputs<'_>, explicit: Option<f32>) {
+        let consumer = self.borrow();
+        match &*consumer {
+            Consumer::ItemDynamic(c) => {
+                let callback = c.items.clone(); drop(consumer);
+                super::ConsumeItemDynamic::trigger(build, inputs, callback.as_ref(),
+                    |build| explicit.or_else(|| inputs.multiplier(build)).unwrap_or_else(|| self.multiplier(build)));
+            }
+            Consumer::PayloadDynamic(_) => {
+                drop(consumer);
+                let multiplier = explicit.or_else(|| inputs.multiplier(build)).unwrap_or_else(|| self.multiplier(build));
+                let callback = match &*self.borrow() { Consumer::PayloadDynamic(c) => c.payloads.clone(), _ => unreachable!() };
+                let array = callback.get(build, inputs);
+                super::consume_payload_dynamic::trigger_requirements(&array, || inputs.payload_inventory_optional(), multiplier);
+            }
+            Consumer::Payloads(_) => {
+                drop(consumer);
+                let multiplier = explicit.or_else(|| inputs.multiplier(build)).unwrap_or_else(|| self.multiplier(build));
+                let array = match &*self.borrow() { Consumer::Payloads(c) => c.payloads.clone(), _ => unreachable!() };
+                super::consume_payload_dynamic::trigger_requirements(&array, || inputs.payload_inventory_optional(), multiplier);
+            }
+            Consumer::PayloadFilter(c) => c.trigger(|| inputs.payload_inventory_optional()),
+            _ => { drop(consumer); self.trigger_static_with_multiplier(build, content, explicit.or_else(|| inputs.multiplier(build))); }
+        }
     }
     pub fn ignore(&self) -> bool { self.borrow().ignore() }
     pub fn is_power(&self) -> bool { self.borrow().is_power() }
     pub fn is_item_explode(&self) -> bool { matches!(&*self.borrow(), Consumer::ItemExplode(_)) }
     pub fn is_item_filter(&self) -> bool { self.borrow().is_item_filter() }
     pub fn is_liquid_filter(&self) -> bool { self.borrow().is_liquid_filter() }
+    /// Source: core/src/mindustry/world/consumers/ConsumeLiquidBase.java
     pub fn is_liquid_base(&self) -> bool {
         matches!(&*self.borrow(), Consumer::LandingPadLiquid(_) | Consumer::Liquid(_)
             | Consumer::LiquidFilter(_) | Consumer::LiquidFlammable(_) | Consumer::Coolant(_))
@@ -134,7 +255,7 @@ impl ConsumerRef {
     pub fn efficiency(&self, build: &Building, delta: f32, state: ConsumptionState, content: ConsumerContext<'_>) -> f32 {
         self.efficiency_with_multiplier(build, delta, state, content, None)
     }
-    pub fn efficiency_with_multiplier(&self, build: &Building, delta: f32, state: ConsumptionState, content: ConsumerContext<'_>, multiplier: Option<f32>) -> f32 {
+    fn efficiency_static_with_multiplier(&self, build: &Building, delta: f32, state: ConsumptionState, content: ConsumerContext<'_>, multiplier: Option<f32>) -> f32 {
         if self.is_item_explode() { return 1.0; }
         if self.is_item_filter() {
             return if state.trigger_valid || self.consumed_item(build, content.items).is_some() { 1.0 } else { 0.0 };
@@ -199,7 +320,7 @@ impl ConsumerRef {
     pub fn update(&self, build: &mut Building, delta: f32, content: ConsumerContext<'_>) {
         self.update_with_multiplier(build, delta, content, None);
     }
-    pub fn update_with_multiplier(&self, build: &mut Building, delta: f32, content: ConsumerContext<'_>, multiplier: Option<f32>) {
+    fn update_static_with_multiplier(&self, build: &mut Building, delta: f32, content: ConsumerContext<'_>, multiplier: Option<f32>) {
         if self.is_liquid_filter() {
             let Some(liquid) = self.consumed_liquid(build, content.liquids) else { return; };
             let amount = match &*self.borrow() {
@@ -248,7 +369,7 @@ impl ConsumerRef {
     pub fn trigger(&self, build: &mut Building, content: ConsumerContext<'_>) {
         self.trigger_with_multiplier(build, content, None);
     }
-    pub fn trigger_with_multiplier(&self, build: &mut Building, content: ConsumerContext<'_>, multiplier: Option<f32>) {
+    fn trigger_static_with_multiplier(&self, build: &mut Building, content: ConsumerContext<'_>, multiplier: Option<f32>) {
         if self.is_item_explode() { return; }
         if self.is_item_filter() {
             if let Some(item) = self.consumed_item(build, content.items) {

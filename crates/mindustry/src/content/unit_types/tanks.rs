@@ -38,9 +38,9 @@ pub(super) fn locus(combat: &mut CombatWorld) -> UnitType {
     weapon.shoot_cone = 2.0;
     weapon.x = 0.0;
     weapon.y = 0.0;
-    weapon.heat_color = Color::rgba8888(0xf9350fff);
+    weapon.heat_color = Color::rgba8888(0xf9350fff).into();
     weapon.cooldown_time = 30.0;
-    weapon.shoot = Pattern::Alternate(ShootAlternate::new(3.5));
+    weapon.shoot = Pattern::Alternate(ShootAlternate::new(3.5)).into();
     let mut bullet = RailBulletType::default();
     bullet.length = 160.0;
     bullet.damage = 48.0;

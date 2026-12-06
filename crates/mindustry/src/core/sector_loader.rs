@@ -202,8 +202,8 @@ impl SectorLoader {
                     &mut self.bases.borrow_mut(),
                     params,
                     registry,
-                    |id, access| {
-                        let unit = access.unit_type(id);
+                    |reference, access| {
+                        let unit = access.resolve_unit_type(reference);
                         (unit.flying, unit.naval)
                     },
                     &darkness,
@@ -232,8 +232,8 @@ impl SectorLoader {
                     frame,
                     key,
                     registry,
-                    |id, access| {
-                        let unit = access.unit_type(id);
+                    |reference, access| {
+                        let unit = access.resolve_unit_type(reference);
                         (unit.flying, unit.naval)
                     },
                     count_ground_spawns,
@@ -496,10 +496,5 @@ fn with_frame<H: SaveRuntimeHooks>(
             },
         )
     };
-    match runtime.asset_runtime.as_mut() {
-        Some(assets) => {
-            assets.with_map_resources(&mut |regions, minimap, announcement_text| run(Some((regions, minimap, announcement_text))))
-        }
-        None => run(None),
-    }
+    runtime.asset_runtime.with_map_resources(&mut run)
 }

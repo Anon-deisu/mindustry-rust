@@ -232,7 +232,7 @@ impl BlockPatch for ForceProjector {
 impl BlockPatch for TargetDummy {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
-            "unitType" => Field::Content(&mut self.unit_type, crate::ctype::ContentType::Unit),
+            "unitType" => Field::Unit(&mut self.unit_type),
             "pullScale" => Field::F32(&mut self.pull_scale),
             "emptyStr" => Field::Text(&mut self.empty_str),
             _ => return base.field(name),

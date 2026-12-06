@@ -30,6 +30,7 @@ pub enum WorldLabelParent {
     Effect(EntityHandle),
     Decal(EntityHandle),
     LaunchPayload(EntityHandle),
+    LaunchCore(EntityHandle),
 }
 
 impl WorldLabelParent {
@@ -40,7 +41,8 @@ impl WorldLabelParent {
             Self::Bullet(entity)
             | Self::Effect(entity)
             | Self::Decal(entity)
-            | Self::LaunchPayload(entity) => entity.id(),
+            | Self::LaunchPayload(entity)
+            | Self::LaunchCore(entity) => entity.id(),
         }
     }
 }

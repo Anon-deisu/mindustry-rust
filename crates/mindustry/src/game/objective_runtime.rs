@@ -50,10 +50,12 @@ impl MapObjectiveUpdateContext for RuntimeContext<'_, '_, '_> {
     fn unlocked(&self, value: &ContentValue) -> bool {
         let content = match value {
             ContentValue::Block(reference) => &self.world.resolve_block(reference).content,
+            ContentValue::Unit(reference) => &self.units.resolve_unit_type(reference).unlockable,
+            ContentValue::Weather(reference) => &crate::type_::Weather::resolve(self.environment.weather, reference).unlockable,
+            ContentValue::TeamEntry(reference) => &self.world.team_entries.resolve(reference).unlockable,
             ContentValue::Other(key) => match key.content_type {
                 ContentType::Item => &self.world.items[key.id as usize].unlockable,
                 ContentType::Liquid => &self.world.liquids[key.id as usize].unlockable,
-                ContentType::Unit => &self.units.unit_type(key.id).unlockable,
                 ContentType::Status => &self.units.status_effects[key.id as usize].unlockable,
                 ContentType::Weather => &self.environment.weather[key.id as usize].unlockable,
                 ContentType::Planet => &self.frame.services.planets[key.id as usize].unlockable,
@@ -124,7 +126,7 @@ impl MapObjectiveUpdateContext for RuntimeContext<'_, '_, '_> {
     }
     fn complete_objective(&mut self, index: i32) -> io::Result<()> {
         let script_error = crate::net::call::complete_objective_parts(
-            self.world, self.units, self.combat, self.frame, index, self.delta,
+            self.world, self.units, self.combat, self.frame, self.environment.weather, index, self.delta,
         )?;
         self.events.push(ObjectiveRuntimeEvent { completed: index, script_error });
         Ok(())
@@ -136,7 +138,7 @@ impl MapObjectiveUpdateContext for RuntimeContext<'_, '_, '_> {
 /// the received packet. Resolve the CURRENT executor before retaining its body.
 pub fn complete_objective_body(
     world: &mut World, units: &mut UnitWorld, combat: &mut CombatWorld,
-    frame: &mut UnitFrameContext<'_, '_>, index: i32, delta: f32,
+    frame: &mut UnitFrameContext<'_, '_>, weathers: &[crate::type_::Weather], index: i32, delta: f32,
 ) -> io::Result<Option<LogicError>> {
     let Some(reference) = frame.state.rules.objectives.get_ref(index) else { return Ok(None); };
     {
@@ -151,12 +153,12 @@ pub fn complete_objective_body(
     };
     // The synchronous script may replace Rules/its membership. No RefCell
     // borrow crosses this callback; reference retains the original done object.
-    run_objective_script(world, units, combat, frame, code.as_deref(), delta)
+    run_objective_script(world, units, combat, frame, weathers, code.as_deref(), delta)
 }
 
 fn run_objective_script(
     world: &mut World, units: &mut UnitWorld, combat: &mut CombatWorld,
-    frame: &mut UnitFrameContext<'_, '_>, script: Option<&str>, delta: f32,
+    frame: &mut UnitFrameContext<'_, '_>, weathers: &[crate::type_::Weather], script: Option<&str>, delta: f32,
 ) -> io::Result<Option<LogicError>> {
     let Some(code) = script.filter(|code| !code.is_empty()) else { return Ok(None); };
     let mut runtime = std::mem::take(&mut world.processors);
@@ -166,7 +168,7 @@ fn run_objective_script(
     runtime.delta = delta;
     let globals = runtime.globals.clone();
     let mut host = crate::world::blocks::logic::runtime::WorldLogicHost {
-        world, units, combat, runtime: &mut runtime, globals: &globals, current: None, frame,
+        world, units, combat, weathers, runtime: &mut runtime, globals: &globals, current: None, frame,
     };
     let result = LExecutor::run_logic_script(code, 100_000, false, &globals, &mut host, delta);
     world.processors = runtime;

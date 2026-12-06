@@ -29,7 +29,7 @@ impl super::Application {
 
             // Rules.copy is the source's JSON copy. Only the editor-mode copy
             // is new; resumeEditing receives the original owned Rules value.
-            let mut playing_rules = logic.state.rules.copy(services.registry, &logic.world.blocks)
+            let mut playing_rules = logic.state.rules.copy(services.registry, &logic.world.blocks, &|reference| logic.world.resolve_building_ref(&logic.units, reference, None).tile, &mindustry::io::json_io::JsonReadContext { building: &|position| logic.world.current_build_ref(position), marker_textures: services.marker_textures, unit_internal: &|reference| logic.units.resolve_unit_type(reference).internal })
                 .map_err(io::Error::other)?;
             Gamemode::Editor.apply(&mut playing_rules);
             let saved_rules = std::mem::replace(&mut logic.state.rules, playing_rules);
@@ -73,11 +73,11 @@ impl super::Application {
                 index += 1;
                 if logic.units.resolve_ref(&logic.world, &reference, None).spawned_by_core {
                     logic.units.remove_ref(
-                        &mut logic.world, &mut logic.combat, &reference, None,
+                        &mut logic.world, &mut logic.combat, services, &reference, None,
                     );
                 }
             }
-            logic.weather.clear(&mut logic.world);
+            logic.weather.clear(&mut logic.world, services);
             logic.play(services)?;
 
             let center = editor.project_view_point(
@@ -99,10 +99,10 @@ impl super::Application {
                     let LogisticsBlock::Core(config) = &*definition else {
                         unreachable!("Player.bestCore returns a CoreBuild");
                     };
-                    config.unit_type
+                    config.unit_type.clone()
                 }
-                None if logic.state.rules.has_env(env::SCORCHING) => UnitTypes::EVOKE,
-                None => UnitTypes::ALPHA,
+                None if logic.state.rules.has_env(env::SCORCHING) => logic.units.builtin_unit_type_ref(UnitTypes::EVOKE),
+                None => logic.units.builtin_unit_type_ref(UnitTypes::ALPHA),
             };
             let current = logic.players.resolve_handle(&player);
             let (x, y) = (current.x, current.y);
@@ -117,8 +117,8 @@ impl super::Application {
                 unit_physics: &mut logic.physics,
                 services,
             };
-            let unit = logic.units.spawn_ref(
-                unit_type, editor.editor.draw_team, x, y, 0.0,
+            let unit = logic.units.spawn_ref_type(
+                &unit_type, editor.editor.draw_team, x, y, 0.0,
                 &mut UnitCreateContext { world: &mut logic.world, frame: &mut frame },
             )?;
             logic.units.resolve_ref_mut(&mut logic.world, &unit, None).spawned_by_core = true;

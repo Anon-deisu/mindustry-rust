@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/core/UI.java (formatIcons, formatTime, formatAmount, roundAmount)
 use super::Bundle;
 
-pub fn format_icons(text: &str, icons: &super::fonts::ContentIcons) -> String {
+pub fn format_icons(text: &str, icons: &dyn super::fonts::ContentIconSource) -> String {
     if !text.contains(':') {
         return text.to_owned();
     }
@@ -20,7 +20,7 @@ pub fn format_icons(text: &str, icons: &super::fonts::ContentIcons) -> String {
                 changed = true;
                 check_icon = false;
             } else if icons.has_unicode_str(token) {
-                output.push_str(icons.unicode_str(token));
+                output.push_str(&icons.unicode_str(token));
                 changed = true;
                 check_icon = false;
             } else {

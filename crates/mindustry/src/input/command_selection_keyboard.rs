@@ -80,7 +80,7 @@ pub fn update_keyboard_selection(
             let mut index = 0;
             while index < selected.len() {
                 let unit = units.resolve_ref(world, &selected[index], None);
-                if units.unit_type(unit.type_id).control_select_global {
+                if units.resolve_unit_type(unit.type_ref()).control_select_global {
                     index += 1;
                 } else {
                     selected.swap_remove(index);
@@ -91,7 +91,7 @@ pub fn update_keyboard_selection(
             let mut selected = desktop.handler.command_units.borrow_mut();
             for reference in &data.units {
                 let unit = units.resolve_ref(world, reference, None);
-                if is_commandable_unit(unit) && units.unit_type(unit.type_id).control_select_global
+                if is_commandable_unit(unit) && units.resolve_unit_type(unit.type_ref()).control_select_global
                 {
                     selected.push(reference.clone());
                 }

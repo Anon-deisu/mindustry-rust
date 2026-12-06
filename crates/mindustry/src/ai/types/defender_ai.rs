@@ -38,12 +38,12 @@ impl DefenderAI {
     ) -> Option<WeaponTargetRef> {
         let range = definition.max_range.max(400.0);
         let ally = context.closest_ally(unit, range, |other| {
-            let other_type = context.units.unit_type(other.type_id);
+            let other_type = context.units.resolve_unit_type(other.type_ref());
             let controllable = other_type.player_controllable && !matches!(&other.controller, UnitControllerKind::Logic(Some(reference)) if {
                 let building = context.world.resolve_building_ref_with_detached(context.units, reference, &[], &[unit], &[]);
                 context.world.resolve_block(&building.block).privileged
             });
-            other.type_id != unit.type_id && other.targetable(other_type, unit.team) && controllable
+            other.type_ref.as_ref() != unit.type_ref.as_ref() && other.targetable(other_type, unit.team) && controllable
         }, |other| -other.max_health + Mathf::dst2(other.x, other.y, unit.x, unit.y) / 6400.0);
         if let Some(ally) = ally {
             return Some(WeaponTargetRef::Unit(ally));

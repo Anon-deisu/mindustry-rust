@@ -246,9 +246,12 @@ impl TooltipManager {
     }
 
     fn position(&mut self, target: &TooltipTarget, metrics: &dyn TextMetrics) {
-        let margin = self.text_margin * self.ui_scale;
-        let width = metrics.width(target.tooltip.text(), FontKind::Default, self.ui_scale) + margin * 2.0;
-        let height = metrics.wrapped_height(target.tooltip.text(), FontKind::Default, self.ui_scale, 0.0) + margin * 2.0;
+        let style = target.tooltip.0.style.as_ref();
+        let font = style.map_or(FontKind::Default, |style| style.font);
+        let margin = style.map_or(self.text_margin, |style| style.margin) * self.ui_scale;
+        let text = target.tooltip.text();
+        let width = metrics.width(&text, font, self.ui_scale) + margin * 2.0;
+        let height = metrics.wrapped_height(&text, font, self.ui_scale, 0.0) + margin * 2.0;
         let mut point = [self.pointer[0] + self.offset_x, self.pointer[1] - self.offset_y - height];
         let dist = self.edge_distance;
         if point[1] < dist { point[1] = self.pointer[1] + self.offset_y; }
@@ -321,17 +324,19 @@ impl TooltipManager {
             transform.set_affine(container.scale, 0.0, origin[0] * (1.0 - container.scale),
                 0.0, container.scale, origin[1] * (1.0 - container.scale));
             list.push_transform(transform);
-            if let Some(background) = &self.text_background {
+            let style = tooltip.style.as_ref();
+            let background = style.map(|style| &style.background).or(self.text_background.as_ref());
+            if let Some(background) = background {
                 background.draw(list, bounds, self.ui_scale, container.alpha);
             }
             list.color = crate::arc::graphics::Color { a: container.alpha, ..WHITE };
-            let margin = self.text_margin * self.ui_scale;
+            let margin = style.map_or(self.text_margin, |style| style.margin) * self.ui_scale;
             // Table.layout rounds child bounds, not the table's stage position.
             let label_x = margin.round();
             let label_y = margin.round();
             let label_height = (bounds.height - 2.0 * margin).round();
-            list.text(&tooltip.text, [bounds.x + label_x, bounds.y + label_y + label_height / 2.0],
-                self.ui_scale, 0.0, align::LEFT, FontKind::Default);
+            list.text(tooltip.text.borrow().as_str(), [bounds.x + label_x, bounds.y + label_y + label_height / 2.0],
+                self.ui_scale, 0.0, align::LEFT, style.map_or(FontKind::Default, |style| style.font));
             list.pop_transform();
         }
         list.color = previous_color;

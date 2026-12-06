@@ -7,6 +7,7 @@ use crate::audio_backend::NativeAudio;
 use mindustry::{
     EntityId,
     arc::{graphics::Color, math::Rand},
+    audio::playback::{SoundListener, SoundPlayback},
     content::{Blocks, Fx, UnitTypes},
     core::{Logic, logic::effect_parent},
     entities::{
@@ -91,6 +92,8 @@ impl VisualEffects {
         system: &mut mindustry::entities::effect::EffectSystem,
         view: Viewport,
         enabled: bool,
+        sound: &mut dyn SoundPlayback,
+        listener: SoundListener,
     ) {
         self.emit_in_world(
             PendingEffect::plain(event.effect, event.x, event.y, event.rotation, event.color),
@@ -100,6 +103,8 @@ impl VisualEffects {
             system,
             view,
             enabled,
+            sound,
+            listener,
         );
     }
     fn emit_in_world(
@@ -111,6 +116,8 @@ impl VisualEffects {
         system: &mut mindustry::entities::effect::EffectSystem,
         view: Viewport,
         enabled: bool,
+        sound: &mut dyn SoundPlayback,
+        listener: SoundListener,
     ) {
         let Some(effect) = system.find(&event.name).map(|effect| effect.id) else {
             if self.reported.insert(event.name.clone()) {
@@ -134,6 +141,9 @@ impl VisualEffects {
             enabled,
             &world.timers,
             |id| effect_parent(world, units, combat, id),
+            |random, id, x, y, pitch, volume| {
+                sound.logic_at(random, listener, id, x, y, pitch, volume, true);
+            },
         );
     }
     /// Gameplay audio runs synchronously through RuntimeServices. This pass
@@ -227,6 +237,7 @@ impl VisualEffects {
         logic.effects.draw(
             &logic.world,
             &logic.units,
+            &logic.combat,
             assets,
             draw,
             lights,
